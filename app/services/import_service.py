@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+from typing import Any
+
+from app.ad.client import ADClient, build_ad_config
+from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
+from app.audit.logger import AuditLogger, ImportJob
+from app.config import get_settings, load_yaml_config, project_root
+from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
+from app.transform.names import build_password
+from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
+from app.transform.reconcile import RowAction, plan_user_reconcile
+
+
+class ImportService:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        self.config = load_yaml_config(project_root() / "config.yaml")
+        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+
+    def get_config_summary(self) -> dict[str, Any]:
+        adsync = self.config.get("adsync", {})
+        return {
+            "domains": self.config.get("domains", {}),
+            "ous": self.config.get("ous", {}),
+            "defaults": self.config.get("defaults", {}),
+            "adsync": {
+                "enabled": adsync.get("enabled", False),
+                "host": adsync.get("host", ""),
+                "execution": adsync.get("execution", "local"),
+                "winrm_host": adsync.get("winrm_host", ""),
+                "current_host": current_host(),
+                "default_policy": adsync.get("default_policy", "delta"),
+                "auto_sync_after_import": adsync.get("auto_sync_after_import", False),
+            },
+        }
+
+    def _adsync_settings(self) -> dict[str, Any]:
+        return self.config.get("adsync", {})
+
+    def _adsync_kwargs(self, adsync: dict[str, Any]) -> dict[str, Any]:
+        execution = SyncExecution(adsync.get("execution", "local"))
+        return {
+            "powershell_path": adsync.get("powershell_path", "powershell.exe"),
+            "execution": execution,
+            "expected_host": adsync.get("host", "MVSU-AZURE"),
+            "winrm_host": adsync.get("winrm_host"),
+            "require_local_host": adsync.get("require_local_host", execution == SyncExecution.LOCAL),
+        }
+
+    def _adsync_credentials(self) -> tuple[str, str]:
+        return self.settings.ad_bind_user, self.settings.ad_bind_password
+
+    def run_adsync(self, policy_type: SyncPolicyType | None = None) -> dict[str, Any]:
+        self.reload_config()
+        adsync = self._adsync_settings()
+        if not adsync.get("enabled", False):
+            raise ValueError("AD sync is disabled in config.yaml.")
+
+        policy_name = (policy_type or SyncPolicyType(adsync.get("default_policy", "delta"))).value
+        policy = SyncPolicyType(policy_name)
+        bind_user, bind_password = self._adsync_credentials()
+
+        return trigger_adsync(
+            policy_type=policy,
+            timeout_seconds=adsync.get("timeout_seconds", 300),
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync_config=adsync,
+            **self._adsync_kwargs(adsync),
+        )
+
+    def get_adsync_status(self) -> dict[str, Any]:
+        self.reload_config()
+        adsync = self._adsync_settings()
+        bind_user, bind_password = self._adsync_credentials()
+        return get_adsync_status(
+            timeout_seconds=min(adsync.get("timeout_seconds", 300), 60),
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync_config=adsync,
+            **self._adsync_kwargs(adsync),
+        )
+
+    def resolve_target_ou(self, user_type: str, override: str | None = None) -> str:
+        target_ou = (override or "").strip() or self.config["ous"].get(user_type, "")
+        if not target_ou:
+            raise ValueError(
+                f"Target OU for '{user_type}' is not configured. "
+                f"Run AD discovery, set ous.{user_type} in config.yaml, or choose a target OU in the UI."
+            )
+        return target_ou
+
+    def _ad_client(self) -> ADClient:
+        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
+            raise ValueError(
+                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
+            )
+        ad_config = build_ad_config(self.config)
+        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+
+    def discover(self) -> dict[str, Any]:
+        self.reload_config()
+        with self._ad_client() as client:
+            return client.discover()
+
+    def test_connection(self) -> dict[str, Any]:
+        self.reload_config()
+        with self._ad_client() as client:
+            return client.test_connection()
+
+    def preview_rows(
+        self,
+        rows: list[ArgosRow],
+        *,
+        user_type: str = "student",
+        suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC,
+        target_ou_override: str | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        self.reload_config()
+        unique_rows, dedupe_issues = dedupe_rows(rows)
+        domain = self.config["domains"][user_type]
+        target_ou = self.resolve_target_ou(user_type, target_ou_override)
+
+        sam_cfg = self.config["sam_account"]
+        ext_attr = self.config["defaults"]["extension_attribute1"][user_type]
+        usage_location = self.config["defaults"]["usage_location"]
+
+        planned: list[dict[str, Any]] = []
+        issues = [issue.__dict__ for issue in dedupe_issues]
+
+        import_cfg = self.config["import"]
+        ms_np_allow_dialin = import_cfg.get("ms_np_allow_dialin", True)
+
+        with self._ad_client() as client:
+            for row in unique_rows:
+                user = plan_user_reconcile(
+                    row,
+                    client,
+                    user_type=user_type,
+                    domain=domain,
+                    target_ou=target_ou,
+                    usage_location=usage_location,
+                    extension_attribute1=ext_attr,
+                    sam_max_length=sam_cfg["max_length"],
+                    suffix_reserve=sam_cfg["suffix_reserve"],
+                    suffix_strategy=suffix_strategy,
+                    ms_np_allow_dialin=ms_np_allow_dialin,
+                )
+                planned.append(user.to_dict())
+
+        return planned, issues
+
+    def execute_import(
+        self,
+        planned_users: list[PlannedUser],
+        *,
+        source_files: list[str],
+        dry_run: bool,
+        adsync_result: dict[str, Any] | None = None,
+    ) -> ImportJob:
+        self.reload_config()
+        target_ou = planned_users[0].target_ou if planned_users else ""
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=source_files,
+            run_type="import",
+            target_ou=target_ou,
+        )
+        import_cfg = self.config["import"]
+
+        if dry_run:
+            for user in planned_users:
+                payload = user.to_dict()
+                payload["status"] = f"DRY_{user.action}"
+                self.audit.append_event(job, payload)
+            job.adsync = adsync_result
+            self.audit.summarize(job)
+            self.audit.save_job(job)
+            return job
+
+        with self._ad_client() as client:
+            for user in planned_users:
+                payload = user.to_dict()
+                action = RowAction(user.action or user.suggested_action or RowAction.SKIP.value)
+
+                if action == RowAction.SKIP:
+                    payload["status"] = RowStatus.SKIPPED.value
+                    payload["messages"] = [*user.messages, "Skipped by reconcile action"]
+                    self.audit.append_event(job, payload)
+                    continue
+
+                if action in {RowAction.UPDATE, RowAction.LINK}:
+                    target_dn = (user.ad_existing or {}).get("distinguished_name", "")
+                    if not target_dn:
+                        payload["status"] = RowStatus.FAILED.value
+                        payload["messages"] = [*user.messages, "UPDATE/LINK requires ad_existing.distinguished_name"]
+                        self.audit.append_event(job, payload)
+                        continue
+                    try:
+                        client.update_user(
+                            target_dn,
+                            given_name=user.given_name,
+                            surname=user.surname,
+                            display_name=user.display_name,
+                            mail=user.mail,
+                            user_principal_name=user.user_principal_name or user.mail,
+                            extension_attribute1=user.extension_attribute1,
+                            extension_attribute3=user.extension_attribute3,
+                            extension_attribute9=user.extension_attribute9,
+                            usage_location=user.usage_location,
+                            link_only=action == RowAction.LINK,
+                        )
+                        payload["status"] = (
+                            RowStatus.LINKED.value if action == RowAction.LINK else RowStatus.UPDATED.value
+                        )
+                        payload["distinguished_name"] = target_dn
+                        payload["messages"] = [
+                            *user.messages,
+                            "Linked Argos identifiers to existing AD account"
+                            if action == RowAction.LINK
+                            else "Updated existing AD account from Argos",
+                        ]
+                    except Exception as exc:
+                        payload["status"] = RowStatus.FAILED.value
+                        payload["messages"] = [*user.messages, str(exc)]
+                    self.audit.append_event(job, payload)
+                    continue
+
+                if user.status in {RowStatus.FAILED, RowStatus.DUPLICATE_ID}:
+                    payload["status"] = RowStatus.SKIPPED.value
+                    payload["messages"] = [*user.messages, "Skipped — row not eligible for create"]
+                    self.audit.append_event(job, payload)
+                    continue
+
+                try:
+                    dn = client.create_user(
+                        target_ou=user.target_ou,
+                        sam_account_name=user.sam_account_name,
+                        user_principal_name=user.user_principal_name,
+                        given_name=user.given_name,
+                        surname=user.surname,
+                        display_name=user.display_name,
+                        mail=user.mail,
+                        password=user.password,
+                        extension_attribute1=user.extension_attribute1,
+                        extension_attribute3=user.extension_attribute3,
+                        extension_attribute9=user.extension_attribute9,
+                        usage_location=user.usage_location,
+                        account_enabled=import_cfg.get("account_enabled", True),
+                        force_password_change=import_cfg.get("force_password_change", False),
+                        ms_np_allow_dialin=user.ms_np_allow_dialin,
+                    )
+                    payload["status"] = RowStatus.CREATED.value
+                    payload["distinguished_name"] = dn
+                    payload["messages"] = [*user.messages, "User created in Active Directory"]
+                except Exception as exc:
+                    payload["status"] = RowStatus.FAILED.value
+                    payload["messages"] = [*user.messages, str(exc)]
+
+                self.audit.append_event(job, payload)
+
+        job.adsync = adsync_result
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
+
+    def save_preview_report(
+        self,
+        *,
+        planned_rows: list[dict[str, Any]],
+        issues: list[dict[str, Any]],
+        source_files: list[str],
+        target_ou: str,
+    ) -> ImportJob:
+        self.reload_config()
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=source_files,
+            run_type="preview",
+            target_ou=target_ou,
+        )
+        for row in planned_rows:
+            self.audit.append_event(job, row)
+        for issue in issues:
+            self.audit.append_issue(job, issue)
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
+
+
+def dicts_to_planned_users(rows: list[dict[str, Any]]) -> list[PlannedUser]:
+    planned: list[PlannedUser] = []
+    for row in rows:
+        password = row.get("password") or build_password(row["student_id"], row["given_name"], row["surname"])
+        planned.append(
+            PlannedUser(
+                source_file=row["source_file"],
+                line_number=row["line_number"],
+                student_id=row["student_id"],
+                user_type=row["user_type"],
+                given_name=row["given_name"],
+                surname=row["surname"],
+                display_name=row["display_name"],
+                sam_account_name=row["sam_account_name"],
+                user_principal_name=row["user_principal_name"],
+                mail=row["mail"],
+                password=password,
+                extension_attribute1=row["extension_attribute1"],
+                extension_attribute3=row["extension_attribute3"],
+                extension_attribute9=row["extension_attribute9"],
+                usage_location=row["usage_location"],
+                target_ou=row["target_ou"],
+                ms_np_allow_dialin=row.get("ms_np_allow_dialin", True),
+                status=RowStatus(row.get("status", RowStatus.READY.value)),
+                flags=row.get("flags", []),
+                messages=row.get("messages", []),
+                action=row.get("action", RowAction.CREATE.value),
+                suggested_action=row.get("suggested_action", row.get("action", RowAction.CREATE.value)),
+                ad_existing=row.get("ad_existing"),
+            )
+        )
+    return planned

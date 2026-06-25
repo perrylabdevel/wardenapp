@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api.routes import router
+from app.config import ensure_data_dirs, load_yaml_config, project_root
+from app.server_process import (
+    ensure_port_available,
+    pid_file_path,
+    remove_pid_file,
+    server_status,
+    stop_server,
+    write_pid_file,
+)
+
+static_dir = project_root() / "app" / "static"
+
+
+def create_app() -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        config = load_yaml_config(project_root() / "config.yaml")
+        ensure_data_dirs(config)
+        pid_path = pid_file_path(config)
+        write_pid_file(pid_path, os.getpid())
+        try:
+            yield
+        finally:
+            remove_pid_file(pid_path)
+
+    application = FastAPI(title="Argos AD Importer", version="0.1.0", lifespan=lifespan)
+    application.include_router(router)
+    application.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    @application.get("/", response_class=HTMLResponse)
+    def index() -> HTMLResponse:
+        html_path = static_dir / "index.html"
+        return HTMLResponse(
+            html_path.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    return application
+
+
+app = create_app()
+
+
+def start_server() -> None:
+    import uvicorn
+
+    config = load_yaml_config(project_root() / "config.yaml")
+    server_cfg = config.get("server", {})
+    host = server_cfg.get("host", "127.0.0.1")
+    port = int(server_cfg.get("port", 8080))
+    auto_stop = server_cfg.get("auto_stop_existing", True)
+
+    stopped_pid = ensure_port_available(host, port, auto_stop_existing=auto_stop)
+    if stopped_pid:
+        print(f"Stopped previous Argos AD Importer instance (PID {stopped_pid}).", flush=True)
+
+    print(f"Starting Argos AD Importer at http://{host}:{port}", flush=True)
+    print("Stop with: python -m app.main stop", flush=True)
+
+    uvicorn.run(
+        "app.main:app",
+        host=host,
+        port=port,
+        reload=False,
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Argos AD Importer server")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="start",
+        choices=["start", "stop", "status"],
+        help="start (default), stop, or status",
+    )
+    args = parser.parse_args(argv)
+    config = load_yaml_config(project_root() / "config.yaml")
+
+    if args.command == "stop":
+        if stop_server(config):
+            print("Argos AD Importer stopped.")
+        else:
+            print("No running Argos AD Importer instance found.")
+        return
+
+    if args.command == "status":
+        status = server_status(config)
+        if status["running"]:
+            print(f"Running on {status['host']}:{status['port']} (PID {status['listener_pid']})")
+        else:
+            print(f"Not running on {status['host']}:{status['port']}")
+        if status["listener_command"]:
+            print(f"Listener: {status['listener_command']}")
+        return
+
+    try:
+        start_server()
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

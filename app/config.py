@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    ad_bind_user: str = Field(default="", alias="AD_BIND_USER")
+    ad_bind_password: str = Field(default="", alias="AD_BIND_PASSWORD")
+
+
+def load_yaml_config(path: str | Path = "config.yaml") -> dict[str, Any]:
+    config_path = Path(path)
+    if not config_path.exists():
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+    with config_path.open(encoding="utf-8") as handle:
+        return yaml.safe_load(handle) or {}
+
+
+def get_settings() -> Settings:
+    return Settings()
+
+
+def project_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def ensure_data_dirs(config: dict[str, Any]) -> None:
+    paths = config.get("paths", {})
+    for key in ("uploads", "audit"):
+        rel = paths.get(key, f"data/{key}")
+        (project_root() / rel).mkdir(parents=True, exist_ok=True)

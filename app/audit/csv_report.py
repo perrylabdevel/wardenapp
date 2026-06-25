@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+RESULT_COLUMNS = [
+    "timestamp",
+    "status",
+    "student_id",
+    "given_name",
+    "surname",
+    "display_name",
+    "sam_account_name",
+    "user_principal_name",
+    "mail",
+    "extension_attribute1",
+    "extension_attribute3",
+    "extension_attribute9",
+    "usage_location",
+    "target_ou",
+    "ms_np_allow_dialin",
+    "distinguished_name",
+    "flags",
+    "messages",
+    "source_file",
+    "line_number",
+]
+
+ISSUE_COLUMNS = [
+    "timestamp",
+    "code",
+    "student_id",
+    "source_file",
+    "line_number",
+    "message",
+]
+
+SUMMARY_COLUMNS = [
+    "job_id",
+    "created_at",
+    "run_type",
+    "dry_run",
+    "source_files",
+    "status",
+    "count",
+]
+
+
+def _join_list(value: Any) -> str:
+    if not value:
+        return ""
+    if isinstance(value, list):
+        return "; ".join(str(item) for item in value)
+    return str(value)
+
+
+def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
+    return {
+        "timestamp": str(row.get("timestamp", "")),
+        "status": str(row.get("status", "")),
+        "student_id": str(row.get("student_id", "")),
+        "given_name": str(row.get("given_name", "")),
+        "surname": str(row.get("surname", "")),
+        "display_name": str(row.get("display_name", "")),
+        "sam_account_name": str(row.get("sam_account_name", "")),
+        "user_principal_name": str(row.get("user_principal_name", "")),
+        "mail": str(row.get("mail", "")),
+        "extension_attribute1": str(row.get("extension_attribute1", "")),
+        "extension_attribute3": str(row.get("extension_attribute3", "")),
+        "extension_attribute9": str(row.get("extension_attribute9", "")),
+        "usage_location": str(row.get("usage_location", "")),
+        "target_ou": str(row.get("target_ou", "")),
+        "ms_np_allow_dialin": str(row.get("ms_np_allow_dialin", "")),
+        "distinguished_name": str(row.get("distinguished_name", "")),
+        "flags": _join_list(row.get("flags")),
+        "messages": _join_list(row.get("messages")),
+        "source_file": str(row.get("source_file", "")),
+        "line_number": str(row.get("line_number", "")),
+    }
+
+
+def write_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=RESULT_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(_row_to_csv_dict(row))
+
+
+def write_issues_csv(path: Path, issues: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=ISSUE_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for issue in issues:
+            writer.writerow(
+                {
+                    "timestamp": str(issue.get("timestamp", "")),
+                    "code": str(issue.get("code", "")),
+                    "student_id": str(issue.get("student_id", "")),
+                    "source_file": str(issue.get("source_file", "")),
+                    "line_number": str(issue.get("line_number", "")),
+                    "message": str(issue.get("message", "")),
+                }
+            )
+
+
+def write_summary_csv(path: Path, job: dict[str, Any]) -> None:
+    source_files = ", ".join(job.get("source_files", []))
+    run_type = job.get("run_type", "import")
+    rows = [
+        {
+            "job_id": job.get("job_id", ""),
+            "created_at": job.get("created_at", ""),
+            "run_type": run_type,
+            "dry_run": str(job.get("dry_run", "")),
+            "source_files": source_files,
+            "status": status,
+            "count": str(count),
+        }
+        for status, count in sorted((job.get("summary") or {}).items())
+    ]
+    if not rows:
+        rows = [
+            {
+                "job_id": job.get("job_id", ""),
+                "created_at": job.get("created_at", ""),
+                "run_type": run_type,
+                "dry_run": str(job.get("dry_run", "")),
+                "source_files": source_files,
+                "status": "",
+                "count": "0",
+            }
+        ]
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SUMMARY_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)

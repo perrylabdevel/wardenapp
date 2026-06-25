@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+
+
+def normalize_name(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value.strip())
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def name_tokens(value: str) -> list[str]:
+    return [part for part in re.split(r"\s+", normalize_name(value)) if part]
+
+
+def primary_first_name(value: str) -> str:
+    tokens = name_tokens(value)
+    return tokens[0] if tokens else ""
+
+
+def primary_last_name(value: str) -> str:
+    tokens = name_tokens(value)
+    return tokens[-1] if tokens else ""
+
+
+def compound_name_flags(first_name: str, last_name: str) -> list[str]:
+    flags: list[str] = []
+    if len(name_tokens(first_name)) > 1:
+        flags.append("COMPOUND_FIRST_NAME")
+    if len(name_tokens(last_name)) > 1:
+        flags.append("COMPOUND_LAST_NAME")
+    return flags
+
+
+def sanitize_account_part(value: str) -> str:
+    text = normalize_name(value).lower()
+    text = re.sub(r"[^a-z0-9]+", "", text)
+    return text
+
+
+def build_sam_account_base(first_name: str, last_name: str) -> str:
+    first = sanitize_account_part(primary_first_name(first_name))
+    last = sanitize_account_part(primary_last_name(last_name))
+    if not first or not last:
+        raise ValueError("First and last name are required for sAMAccountName")
+    return f"{first}.{last}"
+
+
+def truncate_for_suffix(base: str, max_length: int, suffix_reserve: int) -> str:
+    limit = max(1, max_length - suffix_reserve)
+    if len(base) <= limit:
+        return base
+    if "." in base[:limit]:
+        return base[:limit].rstrip(".")
+    return base[:limit]
+
+
+def build_email_local_part(first_name: str, last_name: str) -> str:
+    return build_sam_account_base(first_name, last_name)
+
+
+def build_email(first_name: str, last_name: str, domain: str) -> str:
+    local = build_email_local_part(first_name, last_name)
+    return f"{local}@{domain}"
+
+
+def normalize_school_email(value: str, domain: str) -> str:
+    email = value.strip().lower()
+    if "@" not in email:
+        email = f"{email}@{domain}"
+    return email
+
+
+def sam_from_email(email: str, *, max_length: int = 20) -> str:
+    local, _, _ = email.partition("@")
+    local = re.sub(r"[^a-z0-9.]", "", local.lower()).strip(".")
+    if not local:
+        raise ValueError(f"Cannot derive sAMAccountName from email: {email}")
+    return local[:max_length].rstrip(".")
+
+
+def suffix_email(email: str, suffix: int) -> str:
+    local, _, domain = email.partition("@")
+    return f"{local}{suffix}@{domain}"
+
+
+def build_password(student_id: str, first_name: str, last_name: str) -> str:
+    first_initial = primary_first_name(first_name)[0].upper()
+    last_initial = primary_last_name(last_name)[0].upper()
+    return f"{student_id.strip()}@{first_initial}{last_initial}"
+
+
+def display_name(first_name: str, last_name: str) -> str:
+    return f"{normalize_name(first_name)} {normalize_name(last_name)}".strip()

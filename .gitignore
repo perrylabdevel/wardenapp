@@ -1,0 +1,17 @@
+.cursor/
+__pycache__/
+*.py[cod]
+.env
+.venv/
+venv/
+data/uploads/*
+data/audit/*
+!data/uploads/.gitkeep
+!data/audit/.gitkeep
+data/server.pid
+*.log
+.DS_Store
+.pytest_cache/
+dist/
+build/
+*.egg-info/

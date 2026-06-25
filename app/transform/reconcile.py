@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+from enum import Enum
+
+from app.ad.client import ADClient, ADUserSummary
+from app.transform.argos_parser import ArgosRow
+from app.transform.names import (
+    build_email,
+    build_password,
+    build_sam_account_base,
+    compound_name_flags,
+    display_name,
+    normalize_school_email,
+    sam_from_email,
+    truncate_for_suffix,
+)
+from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy, _sam_suffixes
+
+
+class RowAction(str, Enum):
+    CREATE = "CREATE"
+    SKIP = "SKIP"
+    UPDATE = "UPDATE"
+    LINK = "LINK"
+
+
+def _user_summary_to_dict(user: ADUserSummary | None) -> dict[str, str] | None:
+    if user is None:
+        return None
+    return {
+        "distinguished_name": user.dn,
+        "sam_account_name": user.sam_account_name,
+        "user_principal_name": user.user_principal_name,
+        "mail": user.mail,
+        "extension_attribute3": user.extension_attribute3,
+        "given_name": user.given_name,
+        "surname": user.surname,
+        "display_name": user.display_name,
+        "extension_attribute9": user.extension_attribute9,
+    }
+
+
+def _normalize_id(value: str) -> str:
+    return (value or "").strip().upper()
+
+
+def _resolve_identity(
+    row: ArgosRow,
+    *,
+    domain: str,
+    sam_max_length: int,
+) -> tuple[str, str, list[str], list[str]]:
+    flags: list[str] = []
+    messages: list[str] = []
+
+    if row.school_email:
+        email = normalize_school_email(row.school_email, domain)
+        flags.append("USES_SCHOOL_EMAIL")
+        messages.append(f"Using assigned email from CSV (SCHOOL): {email}")
+        base_sam = sam_from_email(email, max_length=sam_max_length)
+    else:
+        compound = compound_name_flags(row.fname, row.lname)
+        flags.extend(compound)
+        base_sam = build_sam_account_base(row.fname, row.lname)
+        email = build_email(row.fname, row.lname, domain)
+        if compound:
+            messages.append(f"Compound name: account uses '{base_sam}' (first given + last surname)")
+
+    return email, base_sam, flags, messages
+
+
+def _pick_ad_match(
+    ad_by_id: ADUserSummary | None,
+    ad_by_mail: ADUserSummary | None,
+    ad_by_sam: ADUserSummary | None,
+) -> ADUserSummary | None:
+    return ad_by_id or ad_by_mail or ad_by_sam
+
+
+def _suggest_action_and_status(
+    *,
+    row: ArgosRow,
+    ad_by_id: ADUserSummary | None,
+    ad_by_mail: ADUserSummary | None,
+    ad_by_sam: ADUserSummary | None,
+    target_email: str,
+    sam_account_name: str,
+) -> tuple[RowAction, RowStatus, list[str], list[str]]:
+    flags: list[str] = []
+    messages: list[str] = []
+    argos_id = _normalize_id(row.student_id)
+
+    if ad_by_id:
+        flags.append("ID_EXISTS_IN_AD")
+        ad_id = _normalize_id(ad_by_id.extension_attribute3)
+        if ad_id == argos_id:
+            messages.append("Student ID already exists in Active Directory")
+            return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
+        messages.append(
+            f"Student ID exists in AD with different identifier ({ad_by_id.extension_attribute3})"
+        )
+        return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
+
+    if ad_by_mail:
+        ad_id = _normalize_id(ad_by_mail.extension_attribute3)
+        flags.append("MAIL_EXISTS_IN_AD")
+        if ad_id and ad_id != argos_id:
+            flags.append("ID_MISMATCH")
+            messages.append(
+                f"Mail/UPN {target_email} belongs to AD user with ID {ad_by_mail.extension_attribute3}; "
+                f"Argos ID is {row.student_id} — review UPDATE vs SKIP"
+            )
+            return RowAction.UPDATE, RowStatus.NEEDS_REVIEW, flags, messages
+        if ad_id == argos_id:
+            messages.append("Mail/UPN already assigned to this student ID in AD")
+            return RowAction.LINK, RowStatus.NEEDS_REVIEW, flags, messages
+        messages.append(
+            f"Mail/UPN {target_email} exists in AD without a student ID — review UPDATE or SKIP"
+        )
+        return RowAction.UPDATE, RowStatus.NEEDS_REVIEW, flags, messages
+
+    if ad_by_sam:
+        flags.append("SAM_EXISTS_IN_AD")
+        if row.school_email:
+            messages.append(
+                f"sAMAccountName '{sam_account_name}' is in use and SCHOOL email is fixed at {target_email}"
+            )
+            return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
+        messages.append(f"sAMAccountName '{sam_account_name}' is in use — suffix or edit before create")
+        return RowAction.CREATE, RowStatus.NEEDS_REVIEW, flags, messages
+
+    messages.append("No matching account in AD — safe to create")
+    return RowAction.CREATE, RowStatus.READY, flags, messages
+
+
+def plan_user_reconcile(
+    row: ArgosRow,
+    client: ADClient,
+    *,
+    user_type: str,
+    domain: str,
+    target_ou: str,
+    usage_location: str,
+    extension_attribute1: str,
+    sam_max_length: int,
+    suffix_reserve: int,
+    suffix_strategy: SuffixStrategy,
+    ms_np_allow_dialin: bool,
+) -> PlannedUser:
+    display = display_name(row.fname, row.lname)
+    password = build_password(row.student_id, row.fname, row.lname)
+    flags: list[str] = []
+    messages: list[str] = []
+
+    ad_by_id = client.find_user_by_student_id(row.student_id)
+
+    try:
+        target_email, base_sam, identity_flags, identity_messages = _resolve_identity(
+            row,
+            domain=domain,
+            sam_max_length=sam_max_length,
+        )
+    except ValueError as exc:
+        return PlannedUser(
+            source_file=row.source_file,
+            line_number=row.line_number,
+            student_id=row.student_id,
+            user_type=user_type,
+            given_name=row.fname,
+            surname=row.lname,
+            display_name=display,
+            sam_account_name="",
+            user_principal_name="",
+            mail="",
+            password=password,
+            extension_attribute1=extension_attribute1,
+            extension_attribute3=row.student_id,
+            extension_attribute9=row.ucid,
+            usage_location=usage_location,
+            target_ou=target_ou,
+            ms_np_allow_dialin=ms_np_allow_dialin,
+            status=RowStatus.FAILED,
+            flags=["INVALID_SCHOOL_EMAIL"],
+            messages=[str(exc)],
+            action=RowAction.SKIP.value,
+            suggested_action=RowAction.SKIP.value,
+            ad_existing=None,
+        )
+
+    flags.extend(identity_flags)
+    messages.extend(identity_messages)
+
+    ad_by_mail = client.find_user_by_mail(target_email)
+    truncated_base = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
+    sam_account_name = truncated_base
+    ad_by_sam = client.find_user_by_sam(sam_account_name) if sam_account_name else None
+
+    suggested_action, status, reconcile_flags, reconcile_messages = _suggest_action_and_status(
+        row=row,
+        ad_by_id=ad_by_id,
+        ad_by_mail=ad_by_mail,
+        ad_by_sam=ad_by_sam,
+        target_email=target_email,
+        sam_account_name=sam_account_name,
+    )
+    flags.extend(reconcile_flags)
+    messages.extend(reconcile_messages)
+    action = suggested_action
+
+    ad_existing = _pick_ad_match(ad_by_id, ad_by_mail, ad_by_sam)
+
+    if (
+        suggested_action == RowAction.CREATE
+        and status == RowStatus.NEEDS_REVIEW
+        and ad_by_sam
+        and not row.school_email
+    ):
+        status = RowStatus.SAM_SUFFIXED
+        flags.append("SAM_SUFFIXED")
+        for suffix in _sam_suffixes(suffix_strategy, row.student_id):
+            candidate_base = truncate_for_suffix(base_sam, sam_max_length, len(suffix))
+            candidate = f"{candidate_base}{suffix}"[:sam_max_length]
+            if not client.find_user_by_sam(candidate):
+                sam_account_name = candidate
+                messages.append(f"sAMAccountName suffixed to '{candidate}'")
+                status = RowStatus.READY
+                break
+        else:
+            return PlannedUser(
+                source_file=row.source_file,
+                line_number=row.line_number,
+                student_id=row.student_id,
+                user_type=user_type,
+                given_name=row.fname,
+                surname=row.lname,
+                display_name=display,
+                sam_account_name=sam_account_name,
+                user_principal_name=target_email,
+                mail=target_email,
+                password=password,
+                extension_attribute1=extension_attribute1,
+                extension_attribute3=row.student_id,
+                extension_attribute9=row.ucid,
+                usage_location=usage_location,
+                target_ou=target_ou,
+                ms_np_allow_dialin=ms_np_allow_dialin,
+                status=RowStatus.FAILED,
+                flags=[*flags, "SAM_COLLISION_EXHAUSTED"],
+                messages=[*messages, "Unable to find an available sAMAccountName"],
+                action=RowAction.SKIP.value,
+                suggested_action=RowAction.SKIP.value,
+                ad_existing=_user_summary_to_dict(ad_existing),
+            )
+
+    mail = target_email
+    sam = sam_account_name
+
+    return PlannedUser(
+        source_file=row.source_file,
+        line_number=row.line_number,
+        student_id=row.student_id,
+        user_type=user_type,
+        given_name=row.fname,
+        surname=row.lname,
+        display_name=display,
+        sam_account_name=sam,
+        user_principal_name=mail,
+        mail=mail,
+        password=password,
+        extension_attribute1=extension_attribute1,
+        extension_attribute3=row.student_id,
+        extension_attribute9=row.ucid,
+        usage_location=usage_location,
+        target_ou=target_ou,
+        ms_np_allow_dialin=ms_np_allow_dialin,
+        status=status,
+        flags=flags,
+        messages=messages,
+        action=action.value,
+        suggested_action=suggested_action.value,
+        ad_existing=_user_summary_to_dict(ad_existing),
+    )

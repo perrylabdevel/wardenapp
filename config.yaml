@@ -1,0 +1,66 @@
+ad:
+  domain: mvsu.edu
+  base_dn: DC=mvsu,DC=edu
+  servers:
+    - host: MVSU-DC6.mvsu.edu
+      ip: 10.0.0.6
+    - host: mvsu-dc9.mvsu.edu
+      ip: 10.0.0.9
+    - host: MVSU-DC3.mvsu.edu
+      ip: 10.0.1.3
+  use_ssl: true
+  port: 636
+  fallback_port: 389
+  connect_timeout: 10
+
+domains:
+  student: mvsu.edu
+  staff: mvsu.edu
+
+ous:
+  student: "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
+  staff: "OU=process,OU=MVSU Employees,DC=mvsu,DC=edu"
+
+defaults:
+  usage_location: US
+  extension_attribute1:
+    student: Student
+    staff: Staff
+
+sam_account:
+  max_length: 20
+  suffix_reserve: 3
+  default_suffix_strategy: numeric
+
+import:
+  account_enabled: true
+  force_password_change: false
+  ms_np_allow_dialin: true
+
+adsync:
+  enabled: true
+  host: MVSU-AZURE
+  execution: winrm
+  winrm_host: MVSU-AZURE.mvsu.edu
+  winrm_use_ssl: false
+  winrm_authentication: Negotiate
+  # winrm_port: 5985
+  require_local_host: false
+  default_policy: delta
+  auto_sync_after_import: true
+  powershell_path: powershell.exe
+  timeout_seconds: 300
+
+server:
+  host: 127.0.0.1
+  port: 8080
+  auto_stop_existing: true
+  pid_file: data/server.pid
+
+paths:
+  uploads: data/uploads
+  audit: data/audit
+
+reports:
+  # CSV files written alongside JSON for every preview/import run:
+  # {job_id}-results.csv, {job_id}-summary.csv, {job_id}-issues.csv (if any)

@@ -1,0 +1,228 @@
+from __future__ import annotations
+
+import io
+from typing import Any
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from app.ad.sync import SyncPolicyType
+from app.audit.logger import AuditLogger
+from app.config import load_yaml_config, project_root
+from app.services.import_service import ImportService, dicts_to_planned_users
+from app.transform.argos_parser import parse_argos_csv
+from app.transform.planner import SuffixStrategy
+
+router = APIRouter(prefix="/api")
+
+
+def get_service() -> ImportService:
+    return ImportService()
+
+
+def _job_response(job) -> dict[str, Any]:
+    reports = job.report_paths()
+    return {
+        "job_id": job.job_id,
+        "created_at": job.created_at,
+        "run_type": job.run_type,
+        "dry_run": job.dry_run,
+        "source_files": job.source_files,
+        "target_ou": job.target_ou,
+        "summary": job.summary,
+        "rows": job.rows,
+        "issues": job.issues,
+        "adsync": job.adsync,
+        "reports": reports,
+        "report_urls": {
+            key: f"/api/jobs/{job.job_id}/report/{key.replace('_csv', '')}" for key in reports
+        },
+    }
+
+
+def _get_audit() -> AuditLogger:
+    return AuditLogger(project_root() / load_yaml_config(project_root() / "config.yaml")["paths"]["audit"])
+
+
+class ImportRequest(BaseModel):
+    planned_rows: list[dict[str, Any]]
+    source_files: list[str] = Field(default_factory=list)
+    dry_run: bool = True
+    run_adsync: bool = False
+    adsync_policy: SyncPolicyType | None = None
+
+
+@router.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/config")
+def get_config() -> dict[str, Any]:
+    return get_service().get_config_summary()
+
+
+@router.get("/ad/test-connection")
+def test_connection() -> dict[str, Any]:
+    try:
+        return get_service().test_connection()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/discover")
+def discover() -> dict[str, Any]:
+    try:
+        return get_service().discover()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/sync/status")
+def adsync_status() -> dict[str, Any]:
+    try:
+        return get_service().get_adsync_status()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/sync")
+def adsync_run(policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA)) -> dict[str, Any]:
+    try:
+        return get_service().run_adsync(policy_type)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/upload")
+async def upload_csv(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    all_rows = []
+    all_issues = []
+    source_files: list[str] = []
+
+    for upload in files:
+        content = await upload.read()
+        source_name = upload.filename or "upload.csv"
+        source_files.append(source_name)
+        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
+        all_rows.extend(rows)
+        all_issues.extend([issue.__dict__ for issue in issues])
+
+    return {
+        "source_files": source_files,
+        "row_count": len(all_rows),
+        "rows": [
+            {
+                "source_file": row.source_file,
+                "line_number": row.line_number,
+                "student_id": row.student_id,
+                "fname": row.fname,
+                "lname": row.lname,
+                "ucid": row.ucid,
+            }
+            for row in all_rows
+        ],
+        "issues": all_issues,
+    }
+
+
+@router.post("/preview")
+async def preview(
+    files: list[UploadFile] = File(...),
+    user_type: str = Query(default="student"),
+    suffix_strategy: SuffixStrategy = Query(default=SuffixStrategy.NUMERIC),
+    target_ou: str | None = Query(default=None),
+) -> dict[str, Any]:
+    all_rows = []
+    parse_issues = []
+    source_files: list[str] = []
+
+    for upload in files:
+        content = await upload.read()
+        source_name = upload.filename or "upload.csv"
+        source_files.append(source_name)
+        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
+        all_rows.extend(rows)
+        parse_issues.extend([issue.__dict__ for issue in issues])
+
+    try:
+        service = get_service()
+        planned, dedupe_issues = service.preview_rows(
+            all_rows,
+            user_type=user_type,
+            suffix_strategy=suffix_strategy,
+            target_ou_override=target_ou,
+        )
+        resolved_ou = service.resolve_target_ou(user_type, target_ou)
+        all_issues = [*parse_issues, *dedupe_issues]
+        job = service.save_preview_report(
+            planned_rows=planned,
+            issues=all_issues,
+            source_files=source_files,
+            target_ou=resolved_ou,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    response = _job_response(job)
+    response["planned_rows"] = planned
+    response["target_ou"] = resolved_ou
+    return response
+
+
+@router.post("/import")
+def import_users(request: ImportRequest) -> dict[str, Any]:
+    planned_users = dicts_to_planned_users(request.planned_rows)
+    service = get_service()
+    try:
+        job = service.execute_import(
+            planned_users,
+            source_files=request.source_files,
+            dry_run=request.dry_run,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    adsync_result = None
+    should_sync = request.run_adsync or (
+        not request.dry_run and service.config.get("adsync", {}).get("auto_sync_after_import", False)
+    )
+    if should_sync and not request.dry_run:
+        try:
+            adsync_result = service.run_adsync(request.adsync_policy)
+        except Exception as exc:
+            adsync_result = {"status": "failed", "message": str(exc)}
+
+    if adsync_result and not request.dry_run:
+        job.adsync = adsync_result
+        service.audit.save_job(job)
+
+    return _job_response(job)
+
+
+@router.get("/jobs")
+def list_jobs(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+    jobs = _get_audit().list_jobs(limit=limit)
+    return {"jobs": jobs, "count": len(jobs)}
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str) -> JSONResponse:
+    job = _get_audit().load_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return JSONResponse(_job_response(job))
+
+
+@router.get("/jobs/{job_id}/report/{report_type}")
+def download_job_report(job_id: str, report_type: str) -> FileResponse:
+    key = f"{report_type}_csv"
+    path = _get_audit().report_file_path(job_id, key)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return FileResponse(
+        path,
+        media_type="text/csv",
+        filename=path.name,
+    )

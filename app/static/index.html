@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Argos AD Importer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            surface: { DEFAULT: "#0f172a", raised: "#1e293b", border: "#334155" },
+          },
+          fontFamily: { sans: ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
+</head>
+<body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
+
+  <!-- App shell: full viewport, no page scroll -->
+  <div class="flex h-full flex-col">
+
+    <!-- Top bar -->
+    <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/80 px-4 py-3 backdrop-blur">
+      <div class="min-w-0">
+        <h1 class="text-lg font-semibold tracking-tight">Argos AD Importer</h1>
+        <p class="truncate text-xs text-slate-400">Upload Argos CSV → preview → import to Active Directory</p>
+      </div>
+      <div id="status-bar" class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <span id="ad-status-pill" class="status-pill status-pill-unknown" title="Active Directory">AD: checking…</span>
+        <span id="adsync-status-pill" class="status-pill status-pill-unknown" title="Azure AD Connect">Sync: —</span>
+      </div>
+    </header>
+
+    <div class="flex min-h-0 flex-1">
+
+      <!-- Sidebar: infrastructure actions -->
+      <aside class="flex min-h-0 w-56 shrink-0 flex-col gap-3 border-r border-slate-800 bg-slate-900/50 p-3 lg:w-64">
+        <div>
+          <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Directory</h2>
+          <div class="flex flex-col gap-1.5">
+            <button type="button" id="test-connection" class="btn btn-secondary" data-action="test-connection">Test connection</button>
+            <button type="button" id="discover-ous" class="btn btn-secondary" data-action="discover-ous">Discover OUs</button>
+          </div>
+        </div>
+        <div>
+          <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Azure AD Connect</h2>
+          <div class="flex flex-col gap-1.5">
+            <button type="button" id="adsync-status" class="btn btn-secondary" data-action="adsync-status">Sync status</button>
+            <button type="button" id="adsync-delta" class="btn btn-secondary" data-action="adsync-delta">Force delta sync</button>
+            <button type="button" id="adsync-initial" class="btn btn-secondary" data-action="adsync-initial">Force full sync</button>
+          </div>
+        </div>
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Report history</h2>
+            <button type="button" id="refresh-history" class="text-[11px] font-medium text-sky-400 hover:text-sky-300">Refresh</button>
+          </div>
+          <div id="job-history" class="history-list min-h-0 flex-1 overflow-y-auto rounded-md border border-slate-800 bg-slate-950/40 p-1.5">
+            <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
+          </div>
+        </div>
+        <p class="text-[11px] leading-relaxed text-slate-600">
+          Infrastructure actions run in the background. Details appear in the debug panel below results.
+        </p>
+      </aside>
+
+      <!-- Main workspace -->
+      <main class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 lg:p-4">
+
+        <!-- Import panel: compact grid -->
+        <section class="shrink-0 rounded-lg border border-slate-800 bg-slate-900/60 p-3 lg:p-4">
+          <form id="import-form" class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
+            <div class="lg:col-span-2 xl:col-span-3">
+              <label class="field-label" for="csv-files">Argos CSV files</label>
+              <div id="drop-zone" class="drop-zone">
+                <input id="csv-files" type="file" accept=".csv" multiple required class="sr-only" />
+                <p class="text-sm text-slate-300">
+                  <span class="font-medium text-sky-400">Click to browse</span> or drag files here
+                </p>
+                <p id="file-list" class="mt-1 truncate text-xs text-slate-500">No files selected</p>
+              </div>
+            </div>
+
+            <div>
+              <label class="field-label" for="user-type">User type</label>
+              <select id="user-type" class="field-input">
+                <option value="student">Student</option>
+                <option value="staff">Staff</option>
+              </select>
+              <p id="target-ou-display" class="mt-1 truncate text-xs text-slate-500" title=""></p>
+            </div>
+
+            <div>
+              <label class="field-label" for="suffix-strategy">sAMAccountName suffix</label>
+              <select id="suffix-strategy" class="field-input">
+                <option value="numeric">Numeric (1, 2, 3)</option>
+                <option value="id_suffix">ID suffix, then numeric</option>
+              </select>
+            </div>
+
+            <div class="flex items-end lg:col-span-2 xl:col-span-3">
+              <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+                <input id="run-adsync" type="checkbox" checked class="rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500/40" />
+                Force Azure AD Connect sync after live import
+              </label>
+            </div>
+
+            <div class="flex flex-wrap gap-2 lg:col-span-2 xl:col-span-3">
+              <button type="button" id="preview-btn" class="btn btn-primary" data-action="preview">Preview</button>
+              <button type="button" id="dry-run-btn" class="btn btn-primary" data-action="dry-run">Dry run</button>
+              <button type="button" id="import-btn" class="btn btn-danger" data-action="import">Live import</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Results toolbar -->
+        <section class="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-900/60">
+          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
+            <h2 class="mr-2 text-sm font-semibold text-slate-200">Results</h2>
+            <div id="summary" class="flex flex-wrap gap-1.5"></div>
+            <div class="ml-auto flex flex-wrap items-center gap-2">
+              <label class="flex items-center gap-1.5 text-xs text-slate-400">
+                <input id="filter-review" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+                Review only
+              </label>
+              <select id="status-filter" class="field-input field-input-compact" aria-label="Filter by status">
+                <option value="">All statuses</option>
+              </select>
+              <input id="search-filter" type="search" placeholder="Search ID or name…" class="field-input field-input-compact w-40" aria-label="Search results" />
+              <div id="report-links" class="flex flex-wrap gap-2"></div>
+            </div>
+          </div>
+
+          <div class="table-wrap min-h-0 flex-1 overflow-auto">
+            <table id="results-table" class="w-full text-sm">
+              <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th class="px-2 py-2 font-semibold">Action</th>
+                  <th class="px-2 py-2 font-semibold">Status</th>
+                  <th class="px-2 py-2 font-semibold">Student ID</th>
+                  <th class="px-2 py-2 font-semibold">First</th>
+                  <th class="px-2 py-2 font-semibold">Last</th>
+                  <th class="px-2 py-2 font-semibold">sAMAccountName</th>
+                  <th class="px-2 py-2 font-semibold">Email / UPN</th>
+                  <th class="px-2 py-2 font-semibold">AD existing</th>
+                  <th class="px-2 py-2 font-semibold w-8"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/80">
+                <tr id="empty-state">
+                  <td colspan="9" class="px-3 py-12 text-center text-slate-500">
+                    Upload a CSV and run <span class="text-sky-400">Preview</span> to see planned changes here.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Collapsed by default — migration note: becomes a React <Collapsible> in Option B -->
+          <details id="debug-panel" class="shrink-0 border-t border-slate-800">
+            <summary class="cursor-pointer select-none px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-300">
+              Debug / raw API response
+            </summary>
+            <pre id="connection-output" class="max-h-48 overflow-auto bg-slate-950 p-3 text-xs text-slate-400"></pre>
+          </details>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js?v=5"></script>
+</body>
+</html>

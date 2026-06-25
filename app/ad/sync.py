@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import os
+import platform
+import socket
+import subprocess
+from enum import Enum
+from typing import Any
+
+
+class SyncPolicyType(str, Enum):
+    DELTA = "delta"
+    INITIAL = "initial"
+
+    @property
+    def powershell_value(self) -> str:
+        return "Delta" if self == SyncPolicyType.DELTA else "Initial"
+
+
+class SyncExecution(str, Enum):
+    LOCAL = "local"
+    WINRM = "winrm"
+
+
+class AdSyncError(Exception):
+    pass
+
+
+def _normalize_host(name: str) -> str:
+    return name.strip().upper().removesuffix(".MVSU.EDU").removesuffix(".LOCAL")
+
+
+def current_host() -> str:
+    return _normalize_host(socket.gethostname())
+
+
+def host_matches(expected: str) -> bool:
+    return _normalize_host(expected) == current_host()
+
+
+def _adsync_script(policy: str) -> str:
+    return f"""
+Import-Module ADSync
+Start-ADSyncSyncCycle -PolicyType {policy}
+Write-Output "Started {policy} sync cycle."
+"""
+
+
+def _status_script() -> str:
+    return """
+Import-Module ADSync
+$scheduler = Get-ADSyncScheduler
+[PSCustomObject]@{
+    SyncCycleEnabled = [bool]$scheduler.SyncCycleEnabled
+    StagingModeEnabled = [bool]$scheduler.StagingModeEnabled
+    LastSuccessfulSyncCycleStartTime = "$($scheduler.LastSuccessfulSyncCycleStartTime)"
+    NextSyncCycleStartTimeInUTC = "$($scheduler.NextSyncCycleStartTimeInUTC)"
+} | ConvertTo-Json -Compress
+"""
+
+
+def _escape_ps_single_quoted(value: str) -> str:
+    return value.replace("'", "''")
+
+
+def _credential_env(bind_user: str, bind_password: str, adsync: dict[str, Any]) -> dict[str, str]:
+    env = {
+        "AD_BIND_USER": bind_user,
+        "AD_BIND_PASSWORD": bind_password,
+        "AD_SYNC_USE_SSL": "true" if adsync.get("winrm_use_ssl", False) else "false",
+        "AD_SYNC_AUTH": str(adsync.get("winrm_authentication", "Negotiate")),
+    }
+    if adsync.get("winrm_port"):
+        env["AD_SYNC_PORT"] = str(adsync["winrm_port"])
+    return env
+
+
+def _run_powershell(
+    script: str,
+    *,
+    powershell_path: str,
+    timeout_seconds: int,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    try:
+        return subprocess.run(
+            [powershell_path, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AdSyncError(f"AD sync command timed out after {timeout_seconds} seconds.") from exc
+    except FileNotFoundError as exc:
+        raise AdSyncError(f"PowerShell not found at '{powershell_path}'.") from exc
+
+
+def _winrm_invoke_script(
+    remote_host: str,
+    inner_script: str,
+    *,
+    powershell_path: str,
+    timeout_seconds: int,
+    bind_user: str,
+    bind_password: str,
+    adsync: dict[str, Any],
+) -> subprocess.CompletedProcess[str]:
+    if not bind_user or not bind_password:
+        raise AdSyncError(
+            "WinRM sync requires AD_BIND_USER and AD_BIND_PASSWORD in .env "
+            "(especially on non-domain-joined machines)."
+        )
+
+    escaped_host = _escape_ps_single_quoted(remote_host)
+    wrapper = f"""
+$ErrorActionPreference = 'Stop'
+if (-not $env:AD_BIND_USER -or -not $env:AD_BIND_PASSWORD) {{
+    throw 'AD_BIND_USER and AD_BIND_PASSWORD must be set in the environment.'
+}}
+$secure = ConvertTo-SecureString $env:AD_BIND_PASSWORD -AsPlainText -Force
+$cred = New-Object System.Management.Automation.PSCredential($env:AD_BIND_USER, $secure)
+$params = @{{
+    ComputerName = '{escaped_host}'
+    Credential = $cred
+    ScriptBlock = {{
+        $ErrorActionPreference = 'Stop'
+{inner_script}
+    }}
+}}
+if ($env:AD_SYNC_AUTH) {{ $params.Authentication = $env:AD_SYNC_AUTH }}
+if ($env:AD_SYNC_USE_SSL -eq 'true') {{ $params.UseSSL = $true }}
+if ($env:AD_SYNC_PORT) {{ $params.Port = [int]$env:AD_SYNC_PORT }}
+Invoke-Command @params
+"""
+    return _run_powershell(
+        wrapper,
+        powershell_path=powershell_path,
+        timeout_seconds=timeout_seconds,
+        extra_env=_credential_env(bind_user, bind_password, adsync),
+    )
+
+
+def _parse_sync_result(
+    completed: subprocess.CompletedProcess[str],
+    *,
+    policy_type: SyncPolicyType,
+    target_host: str,
+    execution: SyncExecution,
+) -> dict[str, Any]:
+    stdout = (completed.stdout or "").strip()
+    stderr = (completed.stderr or "").strip()
+    combined = "\n".join(part for part in (stdout, stderr) if part)
+
+    if completed.returncode != 0:
+        if "already in progress" in combined.lower():
+            return {
+                "status": "already_running",
+                "policy_type": policy_type.value,
+                "execution": execution.value,
+                "host": current_host(),
+                "target_host": target_host,
+                "message": combined or "A synchronization cycle is already in progress.",
+            }
+        raise AdSyncError(combined or f"AD sync failed with exit code {completed.returncode}.")
+
+    return {
+        "status": "started",
+        "policy_type": policy_type.value,
+        "execution": execution.value,
+        "host": current_host(),
+        "target_host": target_host,
+        "message": stdout or f"Started {policy_type.powershell_value} sync cycle on {target_host}.",
+    }
+
+
+def trigger_adsync(
+    *,
+    policy_type: SyncPolicyType = SyncPolicyType.DELTA,
+    powershell_path: str = "powershell.exe",
+    timeout_seconds: int = 300,
+    execution: SyncExecution = SyncExecution.LOCAL,
+    expected_host: str = "MVSU-AZURE",
+    winrm_host: str | None = None,
+    require_local_host: bool = True,
+    bind_user: str = "",
+    bind_password: str = "",
+    adsync_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise AdSyncError("Azure AD Connect sync can only be triggered from Windows.")
+
+    adsync = adsync_config or {}
+    policy = policy_type.powershell_value
+    script = _adsync_script(policy)
+
+    if execution == SyncExecution.WINRM:
+        remote = winrm_host or expected_host
+        if not remote:
+            raise AdSyncError("winrm_host is not configured for remote AD sync.")
+        completed = _winrm_invoke_script(
+            remote,
+            script,
+            powershell_path=powershell_path,
+            timeout_seconds=timeout_seconds,
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync=adsync,
+        )
+        return _parse_sync_result(
+            completed,
+            policy_type=policy_type,
+            target_host=remote,
+            execution=execution,
+        )
+
+    host = current_host()
+    if require_local_host and not host_matches(expected_host):
+        raise AdSyncError(
+            f"AD sync must run on {expected_host}. This server is {host}. "
+            f"Set adsync.execution to 'winrm' to trigger sync remotely."
+        )
+
+    completed = _run_powershell(script, powershell_path=powershell_path, timeout_seconds=timeout_seconds)
+    return _parse_sync_result(
+        completed,
+        policy_type=policy_type,
+        target_host=host,
+        execution=execution,
+    )
+
+
+def get_adsync_status(
+    *,
+    powershell_path: str = "powershell.exe",
+    timeout_seconds: int = 60,
+    execution: SyncExecution = SyncExecution.LOCAL,
+    expected_host: str = "MVSU-AZURE",
+    winrm_host: str | None = None,
+    require_local_host: bool = True,
+    bind_user: str = "",
+    bind_password: str = "",
+    adsync_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise AdSyncError("Azure AD Connect status is only available on Windows.")
+
+    adsync = adsync_config or {}
+    script = _status_script()
+
+    if execution == SyncExecution.WINRM:
+        remote = winrm_host or expected_host
+        if not remote:
+            raise AdSyncError("winrm_host is not configured for remote AD sync.")
+        completed = _winrm_invoke_script(
+            remote,
+            script,
+            powershell_path=powershell_path,
+            timeout_seconds=timeout_seconds,
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync=adsync,
+        )
+        target_host = remote
+    else:
+        host = current_host()
+        if require_local_host and not host_matches(expected_host):
+            raise AdSyncError(
+                f"AD sync status must be read on {expected_host}. This server is {host}."
+            )
+        completed = _run_powershell(script, powershell_path=powershell_path, timeout_seconds=timeout_seconds)
+        target_host = host
+
+    if completed.returncode != 0:
+        raise AdSyncError((completed.stderr or completed.stdout or "Unable to read AD sync status.").strip())
+
+    return {
+        "host": current_host(),
+        "target_host": target_host,
+        "execution": execution.value,
+        "scheduler": completed.stdout.strip(),
+    }

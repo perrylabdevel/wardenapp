@@ -1,0 +1,425 @@
+from __future__ import annotations
+
+import ssl
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
+from ldap3.core.exceptions import LDAPAttributeError, LDAPException, LDAPOperationResult
+from ldap3.protocol.rfc4512 import AttributeTypeInfo
+
+
+@dataclass
+class ADServerConfig:
+    host: str
+    ip: str | None = None
+
+
+@dataclass
+class ADConfig:
+    domain: str
+    base_dn: str
+    servers: list[ADServerConfig]
+    use_ssl: bool = True
+    port: int = 636
+    fallback_port: int = 389
+    connect_timeout: int = 10
+
+
+@dataclass
+class ADUserSummary:
+    dn: str
+    sam_account_name: str
+    user_principal_name: str
+    mail: str
+    extension_attribute3: str
+    given_name: str = ""
+    surname: str = ""
+    display_name: str = ""
+    extension_attribute9: str = ""
+
+
+USER_LOOKUP_ATTRS = [
+    "distinguishedName",
+    "sAMAccountName",
+    "userPrincipalName",
+    "mail",
+    "extensionAttribute3",
+    "extensionAttribute9",
+    "givenName",
+    "sn",
+    "displayName",
+]
+
+
+class ADClient:
+    def __init__(self, config: ADConfig, bind_user: str, bind_password: str) -> None:
+        self.config = config
+        self.bind_user = bind_user
+        self.bind_password = bind_password
+        self._connection: Connection | None = None
+        self._connected_host: str | None = None
+        self._supports_usage_location: bool | None = None
+
+    def connect(self) -> str:
+        last_error: Exception | None = None
+        for server_cfg in self.config.servers:
+            hosts = [h for h in (server_cfg.host, server_cfg.ip) if h]
+            for host in hosts:
+                for use_ssl, port in self._connection_modes():
+                    try:
+                        connection = self._open_connection(host, port, use_ssl)
+                        self._connection = connection
+                        self._connected_host = host
+                        return host
+                    except LDAPException as exc:
+                        last_error = exc
+        if last_error:
+            raise ConnectionError(f"Unable to connect to any domain controller: {last_error}") from last_error
+        raise ConnectionError("No domain controllers configured")
+
+    def _connection_modes(self) -> list[tuple[bool, int]]:
+        if self.config.use_ssl:
+            return [(True, self.config.port), (False, self.config.fallback_port)]
+        return [(False, self.config.fallback_port), (True, self.config.port)]
+
+    def _open_connection(self, host: str, port: int, use_ssl: bool) -> Connection:
+        tls = Tls(validate=ssl.CERT_NONE)
+        server = Server(
+            host,
+            port=port,
+            use_ssl=use_ssl,
+            get_info=ALL,
+            connect_timeout=self.config.connect_timeout,
+            tls=tls,
+        )
+        connection = Connection(
+            server,
+            user=self.bind_user,
+            password=self.bind_password,
+            auto_bind=True,
+            raise_exceptions=True,
+        )
+        self._ensure_schema_attributes(connection)
+        return connection
+
+    @staticmethod
+    def _ensure_schema_attributes(connection: Connection) -> None:
+        """Register attributes missing from ldap3's loaded AD schema."""
+        schema = connection.server.schema
+        if "usageLocation" not in schema.attribute_types:
+            schema.attribute_types["usageLocation"] = AttributeTypeInfo(
+                definition=(
+                    "( 1.2.840.113556.1.4.296 NAME 'usageLocation' "
+                    "SYNTAX '1.3.6.1.4.1.1466.115.121.1.15' SINGLE-VALUE )"
+                )
+            )
+
+    @property
+    def connection(self) -> Connection:
+        if self._connection is None:
+            self.connect()
+        assert self._connection is not None
+        return self._connection
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.unbind()
+            self._connection = None
+            self._connected_host = None
+
+    def __enter__(self) -> ADClient:
+        self.connect()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def test_connection(self) -> dict[str, Any]:
+        host = self.connect()
+        info = self.connection.server.info
+        naming_contexts = list(info.naming_contexts) if info and info.naming_contexts else []
+        return {
+            "connected_host": host,
+            "base_dn": self.config.base_dn,
+            "naming_contexts": naming_contexts,
+            "domain": self.config.domain,
+        }
+
+    def search_one(self, search_filter: str, attributes: list[str] | None = None) -> dict[str, Any] | None:
+        attrs = attributes or USER_LOOKUP_ATTRS
+        self.connection.search(
+            search_base=self.config.base_dn,
+            search_filter=search_filter,
+            search_scope="SUBTREE",
+            attributes=attrs,
+        )
+        if not self.connection.entries:
+            return None
+        entry = self.connection.entries[0]
+        return {attr: str(getattr(entry, attr).value) for attr in attrs if hasattr(entry, attr)}
+
+    @staticmethod
+    def _entry_to_summary(entry: dict[str, Any]) -> ADUserSummary:
+        return ADUserSummary(
+            dn=entry.get("distinguishedName", ""),
+            sam_account_name=entry.get("sAMAccountName", ""),
+            user_principal_name=entry.get("userPrincipalName", ""),
+            mail=entry.get("mail", ""),
+            extension_attribute3=entry.get("extensionAttribute3", ""),
+            given_name=entry.get("givenName", ""),
+            surname=entry.get("sn", ""),
+            display_name=entry.get("displayName", ""),
+            extension_attribute9=entry.get("extensionAttribute9", ""),
+        )
+
+    def find_user_by_student_id(self, student_id: str) -> ADUserSummary | None:
+        entry = self.search_one(f"(&(objectClass=user)(extensionAttribute3={self._escape(student_id)}))")
+        return self._entry_to_summary(entry) if entry else None
+
+    def find_user_by_sam(self, sam_account_name: str) -> ADUserSummary | None:
+        entry = self.search_one(f"(&(objectClass=user)(sAMAccountName={self._escape(sam_account_name)}))")
+        return self._entry_to_summary(entry) if entry else None
+
+    def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
+        escaped = self._escape(mail)
+        entry = self.search_one(f"(&(objectClass=user)(|(userPrincipalName={escaped})(mail={escaped})))")
+        return self._entry_to_summary(entry) if entry else None
+
+    def student_id_exists(self, student_id: str) -> bool:
+        return self.find_user_by_student_id(student_id) is not None
+
+    def sam_account_name_exists(self, sam_account_name: str) -> bool:
+        return self.find_user_by_sam(sam_account_name) is not None
+
+    def mail_exists(self, mail: str) -> bool:
+        return self.find_user_by_mail(mail) is not None
+
+    def list_organizational_units(self) -> list[dict[str, str]]:
+        self.connection.search(
+            search_base=self.config.base_dn,
+            search_filter="(objectClass=organizationalUnit)",
+            search_scope="SUBTREE",
+            attributes=["distinguishedName", "name", "description"],
+        )
+        results: list[dict[str, str]] = []
+        for entry in self.connection.entries:
+            results.append(
+                {
+                    "name": str(entry.name.value) if hasattr(entry, "name") else "",
+                    "dn": str(entry.entry_dn),
+                    "description": str(entry.description.value) if hasattr(entry, "description") else "",
+                }
+            )
+        results.sort(key=lambda item: item["dn"])
+        return results
+
+    def discover(self) -> dict[str, Any]:
+        connection_info = self.test_connection()
+        ous = self.list_organizational_units()
+        suggestions = self._suggest_ous(ous)
+        return {
+            **connection_info,
+            "organizational_units": ous,
+            "suggested_ous": suggestions,
+        }
+
+    def _suggest_ous(self, ous: list[dict[str, str]]) -> dict[str, str | None]:
+        student = self._find_ou(ous, ("student", "students"))
+        staff = self._find_ou(ous, ("staff", "employee", "employees"))
+        return {"student": student, "staff": staff}
+
+    @staticmethod
+    def _find_ou(ous: list[dict[str, str]], keywords: tuple[str, ...]) -> str | None:
+        for item in ous:
+            haystack = f"{item['name']} {item['dn']} {item['description']}".lower()
+            if any(keyword in haystack for keyword in keywords):
+                return item["dn"]
+        return None
+
+    def create_user(
+        self,
+        *,
+        target_ou: str,
+        sam_account_name: str,
+        user_principal_name: str,
+        given_name: str,
+        surname: str,
+        display_name: str,
+        mail: str,
+        password: str,
+        extension_attribute1: str,
+        extension_attribute3: str,
+        extension_attribute9: str,
+        usage_location: str,
+        account_enabled: bool,
+        force_password_change: bool,
+        ms_np_allow_dialin: bool = True,
+    ) -> str:
+        cn = display_name
+        user_dn = f"CN={self._escape_rdn(cn)},{target_ou}"
+
+        # AD requires the account to be disabled before setting unicodePwd.
+        user_account_control = 514
+
+        attributes = {
+            "objectClass": ["top", "person", "organizationalPerson", "user"],
+            "cn": cn,
+            "sAMAccountName": sam_account_name,
+            "userPrincipalName": user_principal_name,
+            "givenName": given_name,
+            "sn": surname,
+            "displayName": display_name,
+            "name": display_name,
+            "mail": mail,
+            "extensionAttribute1": extension_attribute1,
+            "extensionAttribute3": extension_attribute3,
+            "extensionAttribute9": extension_attribute9,
+            "userAccountControl": user_account_control,
+        }
+
+        if not self.connection.add(user_dn, attributes=attributes):
+            raise RuntimeError(self._format_ldap_error("create user"))
+
+        try:
+            self._set_password(user_dn, password)
+            self._modify(user_dn, {"userAccountControl": [(MODIFY_REPLACE, [512 if account_enabled else 514])]}, step="enable account")
+            if usage_location:
+                self._set_usage_location(user_dn, usage_location)
+            if ms_np_allow_dialin:
+                self._modify(user_dn, {"msNPAllowDialin": [(MODIFY_REPLACE, [True])]}, step="set msNPAllowDialin")
+            if force_password_change:
+                self._modify(user_dn, {"pwdLastSet": [(MODIFY_REPLACE, [0])]}, step="force password change")
+        except Exception:
+            self.connection.delete(user_dn)
+            raise
+
+        return user_dn
+
+    def update_user(
+        self,
+        user_dn: str,
+        *,
+        given_name: str | None = None,
+        surname: str | None = None,
+        display_name: str | None = None,
+        mail: str | None = None,
+        user_principal_name: str | None = None,
+        extension_attribute1: str | None = None,
+        extension_attribute3: str | None = None,
+        extension_attribute9: str | None = None,
+        usage_location: str | None = None,
+        link_only: bool = False,
+    ) -> None:
+        changes: dict[str, list[tuple[int, list[Any]]]] = {}
+
+        def set_attr(key: str, value: str | None) -> None:
+            if value is not None and value != "":
+                changes[key] = [(MODIFY_REPLACE, [value])]
+
+        if link_only:
+            set_attr("extensionAttribute1", extension_attribute1)
+            set_attr("extensionAttribute3", extension_attribute3)
+            set_attr("extensionAttribute9", extension_attribute9)
+        else:
+            set_attr("givenName", given_name)
+            set_attr("sn", surname)
+            set_attr("displayName", display_name)
+            # Do not set "name" — it mirrors CN/RDN and AD rejects in-place modifies (CANT_ON_RDN).
+            set_attr("mail", mail)
+            set_attr("userPrincipalName", user_principal_name)
+            set_attr("extensionAttribute1", extension_attribute1)
+            set_attr("extensionAttribute3", extension_attribute3)
+            set_attr("extensionAttribute9", extension_attribute9)
+
+        if usage_location:
+            if self.supports_usage_location():
+                changes["usageLocation"] = [(MODIFY_REPLACE, [usage_location])]
+            else:
+                changes["c"] = [(MODIFY_REPLACE, [usage_location])]
+
+        if not changes:
+            return
+        self._modify(user_dn, changes, step="update user")
+
+    def supports_usage_location(self) -> bool:
+        if self._supports_usage_location is not None:
+            return self._supports_usage_location
+        schema_base = f"CN=Schema,CN=Configuration,{self.config.base_dn}"
+        self.connection.search(
+            search_base=schema_base,
+            search_filter="(lDAPDisplayName=usageLocation)",
+            search_scope="SUBTREE",
+            attributes=["lDAPDisplayName"],
+        )
+        self._supports_usage_location = bool(self.connection.entries)
+        return self._supports_usage_location
+
+    def _set_usage_location(self, user_dn: str, usage_location: str) -> str:
+        if self.supports_usage_location():
+            self._modify(
+                user_dn,
+                {"usageLocation": [(MODIFY_REPLACE, [usage_location])]},
+                step="set usageLocation",
+            )
+            return "usageLocation"
+        self._modify(user_dn, {"c": [(MODIFY_REPLACE, [usage_location])]}, step="set country (c)")
+        return "c"
+
+    def _modify(self, user_dn: str, changes: dict, *, step: str) -> None:
+        try:
+            if not self.connection.modify(user_dn, changes):
+                raise RuntimeError(self._format_ldap_error(step))
+        except LDAPAttributeError as exc:
+            raise RuntimeError(f"{step}: {exc}") from exc
+        except LDAPOperationResult as exc:
+            raise RuntimeError(f"{step}: {exc}") from exc
+
+    def _format_ldap_error(self, step: str) -> str:
+        result = self.connection.result
+        description = result.get("description", "unknown error")
+        message = (result.get("message") or "").strip()
+        if description == "unwillingToPerform" and step == "set password":
+            return (
+                f"{step}: password rejected by domain policy or insufficient rights "
+                f"({message or description})"
+            )
+        return f"{step}: {message or description}"
+
+    def _set_password(self, user_dn: str, password: str) -> None:
+        if not self.connection.server.ssl:
+            raise RuntimeError("set password: secure LDAPS connection is required")
+        encoded = f'"{password}"'.encode("utf-16-le")
+        self._modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [encoded])]}, step="set password")
+
+    @staticmethod
+    def _escape(value: str) -> str:
+        return (
+            value.replace("\\", "\\5c")
+            .replace("*", "\\2a")
+            .replace("(", "\\28")
+            .replace(")", "\\29")
+            .replace("\x00", "\\00")
+        )
+
+    @staticmethod
+    def _escape_rdn(value: str) -> str:
+        return value.replace("\\", "\\\\").replace(",", "\\,").replace("+", "\\+").replace('"', '\\"')
+
+
+def build_ad_config(raw: dict[str, Any]) -> ADConfig:
+    ad = raw["ad"]
+    servers = [ADServerConfig(host=item["host"], ip=item.get("ip")) for item in ad.get("servers", [])]
+    return ADConfig(
+        domain=ad["domain"],
+        base_dn=ad["base_dn"],
+        servers=servers,
+        use_ssl=ad.get("use_ssl", True),
+        port=ad.get("port", 636),
+        fallback_port=ad.get("fallback_port", 389),
+        connect_timeout=ad.get("connect_timeout", 10),
+    )
+
+
+def lookup_checker(client: ADClient) -> tuple[Callable[[str], bool], Callable[[str], bool], Callable[[str], bool]]:
+    return client.student_id_exists, client.sam_account_name_exists, client.mail_exists
