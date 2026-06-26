@@ -18,6 +18,9 @@ Cross-platform web application for importing Argos CSV student exports into on-p
 - Query AD for duplicate student IDs, account names, and email addresses
 - Configurable `sAMAccountName` suffix strategies
 - Dry-run and live import modes
+- **Read-only AD audit scan** — duplicate IDs/mail/UPN/SAM, stale accounts, missing extAttr3, OU inventory
+- **Argos CSV vs AD compare** — match, missing, mail/ID mismatch, AD-only accounts
+- **Remediation dry-run / live** — move selected accounts to process OU, disable accounts
 - Audit log per import job
 - AD discovery endpoint for OU selection
 
@@ -68,6 +71,9 @@ If port 8080 is held by another application, change `server.port` in `config.yam
 - `GET /api/ad/discover`
 - `GET /api/ad/sync/status`
 - `POST /api/ad/sync?policy_type=delta|initial`
+- `POST /api/ad/audit` — read-only AD hygiene scan (optional `search_base`, `stale_days`)
+- `POST /api/ad/compare` — cross-reference Argos CSV against AD (multipart CSV upload)
+- `POST /api/ad/remediate` — move/disable selected accounts (`dry_run` defaults to true)
 - `POST /api/preview`
 - `POST /api/import`
 - `GET /api/jobs/{job_id}`

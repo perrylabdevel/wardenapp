@@ -31,7 +31,11 @@ def test_list_jobs_returns_newest_first(tmp_path: Path) -> None:
     }
 
     (tmp_path / f"{older['job_id']}.json").write_text(json.dumps(older), encoding="utf-8")
+    import os
+    import time
+    time.sleep(0.05)
     (tmp_path / f"{newer['job_id']}.json").write_text(json.dumps(newer), encoding="utf-8")
+    os.utime(tmp_path / f"{newer['job_id']}.json", None)
 
     jobs = audit.list_jobs(limit=10)
     assert len(jobs) == 2

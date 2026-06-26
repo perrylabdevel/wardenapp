@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.audit.csv_report import write_issues_csv, write_results_csv, write_summary_csv
+from app.audit.csv_report import write_ad_audit_results_csv, write_issues_csv, write_results_csv, write_summary_csv
 
 
 @dataclass
@@ -80,8 +80,11 @@ class AuditLogger:
         with json_path.open("w", encoding="utf-8") as handle:
             json.dump(job.to_payload(), handle, indent=2)
 
-        write_results_csv(results_csv, job.rows)
         write_summary_csv(summary_csv, job.to_payload())
+        if job.run_type in {"ad_audit", "ad_compare", "ad_remediate"}:
+            write_ad_audit_results_csv(results_csv, job.rows)
+        else:
+            write_results_csv(results_csv, job.rows)
         paths: dict[str, Path] = {
             "json": json_path,
             "results_csv": results_csv,

@@ -75,6 +75,42 @@ export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync })
   return parseJson(response);
 }
 
+export async function compareCsvToAd({ files, searchBase, userType }) {
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("files", file);
+  }
+  const params = new URLSearchParams({ user_type: userType || "student" });
+  if (searchBase) params.set("search_base", searchBase);
+  const response = await fetch(`/api/ad/compare?${params.toString()}`, {
+    method: "POST",
+    body: formData,
+  });
+  return parseJson(response);
+}
+
+export async function runRemediation({ actions, dryRun, targetOu }) {
+  const response = await fetch("/api/ad/remediate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      actions,
+      dry_run: dryRun,
+      target_ou: targetOu || "",
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function runAdAudit({ searchBase, staleDays }) {
+  const params = new URLSearchParams();
+  if (searchBase) params.set("search_base", searchBase);
+  if (staleDays) params.set("stale_days", String(staleDays));
+  const query = params.toString();
+  const response = await fetch(`/api/ad/audit${query ? `?${query}` : ""}`, { method: "POST" });
+  return parseJson(response);
+}
+
 export async function fetchJobHistory(limit = 50) {
   const response = await fetch(`/api/jobs?limit=${limit}`);
   return parseJson(response);

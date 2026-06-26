@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     ad_bind_user: str = Field(default="", alias="AD_BIND_USER")
     ad_bind_password: str = Field(default="", alias="AD_BIND_PASSWORD")
+    azure_tenant_id: str = Field(default="", alias="AZURE_TENANT_ID")
+    azure_client_id: str = Field(default="", alias="AZURE_CLIENT_ID")
+    azure_client_secret: str = Field(default="", alias="AZURE_CLIENT_SECRET")
 
 
 def load_yaml_config(path: str | Path = "config.yaml") -> dict[str, Any]:

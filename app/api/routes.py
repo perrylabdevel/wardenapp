@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field
 from app.ad.sync import SyncPolicyType
 from app.audit.logger import AuditLogger
 from app.config import load_yaml_config, project_root
+from app.services.ad_audit_service import AdAuditService
 from app.services.import_service import ImportService, dicts_to_planned_users
+from app.services.remediation_service import RemediationService
 from app.transform.argos_parser import parse_argos_csv
 from app.transform.planner import SuffixStrategy
 
@@ -19,6 +21,20 @@ router = APIRouter(prefix="/api")
 
 def get_service() -> ImportService:
     return ImportService()
+
+
+def get_audit_service() -> AdAuditService:
+    return AdAuditService()
+
+
+def get_remediation_service() -> RemediationService:
+    return RemediationService()
+
+
+class RemediationRequest(BaseModel):
+    actions: list[dict[str, Any]]
+    dry_run: bool = True
+    target_ou: str = ""
 
 
 def _job_response(job) -> dict[str, Any]:
@@ -93,6 +109,64 @@ def adsync_run(policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA)
         return get_service().run_adsync(policy_type)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/audit")
+def run_ad_audit(
+    search_base: str | None = Query(default=None),
+    stale_days: int | None = Query(default=None, ge=30, le=3650),
+) -> dict[str, Any]:
+    try:
+        job = get_audit_service().run_audit(search_base=search_base, stale_days=stale_days)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/compare")
+async def compare_argos_ad(
+    files: list[UploadFile] = File(...),
+    search_base: str | None = Query(default=None),
+    user_type: str = Query(default="student"),
+) -> dict[str, Any]:
+    all_rows = []
+    source_files: list[str] = []
+    parse_issues = []
+
+    for upload in files:
+        content = await upload.read()
+        source_name = upload.filename or "upload.csv"
+        source_files.append(source_name)
+        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
+        all_rows.extend(rows)
+        parse_issues.extend([issue.__dict__ for issue in issues])
+
+    if parse_issues:
+        raise HTTPException(status_code=400, detail={"issues": parse_issues})
+
+    try:
+        job = get_audit_service().run_compare(
+            all_rows,
+            source_files=source_files,
+            search_base=search_base,
+            user_type=user_type,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/remediate")
+def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
+    try:
+        job = get_remediation_service().execute(
+            request.actions,
+            dry_run=request.dry_run,
+            target_ou=request.target_ou,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.post("/upload")

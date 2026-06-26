@@ -1,6 +1,7 @@
 ad:
   domain: mvsu.edu
-  base_dn: DC=mvsu,DC=edu
+  # Default LDAP search root; also used for AD audit/compare when ad_audit.search_base is omitted.
+  base_dn: OU=TEMP,DC=mvsu,DC=edu
   servers:
     - host: MVSU-DC6.mvsu.edu
       ip: 10.0.0.6
@@ -60,6 +61,16 @@ server:
 paths:
   uploads: data/uploads
   audit: data/audit
+
+ad_audit:
+  # search_base: optional; defaults to ad.base_dn above
+  stale_days: 365
+  exclude_machine_accounts: true
+  disabled_ou: "OU=DISABLED,DC=mvsu,DC=edu"
+  exclude_stale_for_disabled: true
+  include_cloud_sign_in: true
+  exclude_ous:
+    - "OU=DISABLED,DC=mvsu,DC=edu"
 
 reports:
   # CSV files written alongside JSON for every preview/import run:

@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any
+
+from app.ad.client import ADClient, build_ad_config
+from app.ad.user_record import parse_cn_from_dn
+from app.audit.logger import AuditLogger, ImportJob
+from app.config import get_settings, load_yaml_config, project_root
+
+
+class RemediationAction(str, Enum):
+    MOVE_OU = "MOVE_OU"
+    DISABLE = "DISABLE"
+
+
+class RemediationService:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        self.config = load_yaml_config(project_root() / "config.yaml")
+        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+
+    def _ad_client(self) -> ADClient:
+        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
+            raise ValueError(
+                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
+            )
+        ad_config = build_ad_config(self.config)
+        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+
+    def execute(
+        self,
+        actions: list[dict[str, Any]],
+        *,
+        dry_run: bool,
+        target_ou: str = "",
+    ) -> ImportJob:
+        self.reload_config()
+        audit_cfg = self.config.get("ad_audit", {})
+        default_target = target_ou or self.config.get("ous", {}).get("student", "")
+        disabled_ou = (audit_cfg.get("disabled_ou") or "OU=DISABLED,DC=mvsu,DC=edu").strip()
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="ad_remediate",
+            target_ou=default_target,
+        )
+
+        with self._ad_client() as client:
+            for item in actions:
+                action = RemediationAction(item.get("action", ""))
+                user_dn = (item.get("distinguished_name") or "").strip()
+                move_target = item.get("target_ou") or default_target
+                if action == RemediationAction.DISABLE:
+                    move_target = disabled_ou
+                row = {
+                    "action": action.value,
+                    "distinguished_name": user_dn,
+                    "display_name": item.get("display_name", ""),
+                    "extension_attribute3": item.get("extension_attribute3", ""),
+                    "sam_account_name": item.get("sam_account_name", ""),
+                    "mail": item.get("mail", ""),
+                    "target_ou": move_target,
+                    "category": item.get("category", ""),
+                }
+
+                if not user_dn:
+                    row["status"] = "FAILED"
+                    row["details"] = "distinguished_name is required"
+                    row["messages"] = [row["details"]]
+                    self.audit.append_event(job, row)
+                    continue
+
+                try:
+                    if dry_run:
+                        if action == RemediationAction.MOVE_OU:
+                            detail = f"Would move to {row['target_ou']}"
+                        elif action == RemediationAction.DISABLE:
+                            detail = f"Would disable account and move to {disabled_ou}"
+                        else:
+                            raise ValueError(f"Unsupported action: {action.value}")
+                        row["status"] = f"DRY_{action.value}"
+                        row["details"] = detail
+                        row["messages"] = [detail]
+                    elif action == RemediationAction.MOVE_OU:
+                        client.move_user_to_ou(user_dn, row["target_ou"])
+                        row["status"] = "MOVED"
+                        row["details"] = f"Moved to {row['target_ou']}"
+                        row["messages"] = [row["details"]]
+                    elif action == RemediationAction.DISABLE:
+                        client.disable_user_account(user_dn)
+                        final_dn = client.move_user_to_ou(
+                            user_dn,
+                            disabled_ou,
+                            rename_on_collision=True,
+                            display_name=row.get("display_name", ""),
+                            sam_account_name=row.get("sam_account_name", ""),
+                            extension_attribute3=row.get("extension_attribute3", ""),
+                        )
+                        row["status"] = "DISABLED"
+                        if final_dn.casefold() != user_dn.casefold():
+                            row["details"] = (
+                                f"Account disabled and moved to {disabled_ou} "
+                                f"(renamed to {parse_cn_from_dn(final_dn)})"
+                            )
+                        else:
+                            row["details"] = f"Account disabled and moved to {disabled_ou}"
+                        row["messages"] = [row["details"]]
+                        row["distinguished_name"] = final_dn
+                    else:
+                        raise ValueError(f"Unsupported action: {action.value}")
+                except Exception as exc:
+                    row["status"] = "FAILED"
+                    row["details"] = str(exc)
+                    row["messages"] = [str(exc)]
+
+                self.audit.append_event(job, row)
+
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job

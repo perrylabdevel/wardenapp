@@ -4,33 +4,39 @@
  */
 
 import {
+  compareCsvToAd,
   discoverOus,
   fetchAdSyncStatus,
   fetchConfig,
   fetchJob,
   fetchJobHistory,
   previewImport,
+  runAdAudit,
   runImport,
+  runRemediation,
   testConnection,
   triggerAdSync,
-} from "./api.js?v=5";
+} from "./api.js?v=9";
 import {
   $,
+  applyAuditFilters,
   applyFilters,
-  countStatuses,
+  bindAuditSelectionHandlers,
+  configureAuditPanel,
+  displayAuditJobResult,
   displayJobResult,
   getRowsForImport,
+  getSelectedAuditRows,
   renderJobHistory,
-  renderReportLinks,
-  renderRows,
-  renderSummary,
   setAdStatus,
   setAdSyncStatus,
   setDebugOutput,
+  setWorkspace,
   showToast,
   updateFileList,
+  updateAuditSelectionCount,
   withLoading,
-} from "./ui.js?v=5";
+} from "./ui.js?v=9";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -47,6 +53,7 @@ function getFiles() {
 async function loadConfig() {
   const data = await fetchConfig();
   configuredOus = data.ous || configuredOus;
+  configureAuditPanel(data);
   updateTargetOuDisplay();
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && data.adsync?.auto_sync_after_import !== undefined) {
@@ -95,12 +102,84 @@ async function refreshJobHistory() {
 async function loadJobById(jobId) {
   const data = await fetchJob(jobId);
   activeJobId = jobId;
-  displayJobResult(data);
-  if (data.planned_rows) {
-    lastPreview = data;
+  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
+    displayAuditJobResult(data);
+  } else {
+    setWorkspace("import");
+    displayJobResult(data);
+    if (data.planned_rows) {
+      lastPreview = data;
+    }
   }
   await refreshJobHistory();
   showToast(`Loaded report ${jobId.slice(0, 8)}…`, "info");
+}
+
+async function handleAdCompare(button) {
+  await withLoading(button, async () => {
+    const input = $("compare-csv-files");
+    if (!input?.files?.length) throw new Error("Select an Argos CSV file to compare.");
+    const searchBase = $("audit-search-base")?.value.trim() || undefined;
+    const data = await compareCsvToAd({
+      files: input.files,
+      searchBase,
+      userType: $("user-type")?.value || "student",
+    });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    await refreshJobHistory();
+    showToast(`CSV compare complete — ${data.summary?.CSV_ROWS ?? 0} rows`, "success");
+  });
+}
+
+function buildRemediationActions(action) {
+  return getSelectedAuditRows().map((row) => ({
+    action,
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name,
+    extension_attribute3: row.extension_attribute3,
+    sam_account_name: row.sam_account_name,
+    mail: row.mail,
+    category: row.category,
+  }));
+}
+
+async function handleRemediation(action, dryRun, button) {
+  const selected = getSelectedAuditRows();
+  if (!selected.length) throw new Error("Select at least one audit row with a distinguished name.");
+  if (!dryRun && !window.confirm(`Apply ${action} to ${selected.length} selected account(s)?`)) return;
+
+  await withLoading(button, async () => {
+    const targetOu = $("remediate-target-ou")?.value.trim() || "";
+    const actions = buildRemediationActions(action);
+    if (actions.length !== selected.length) {
+      throw new Error("Selection deduplication mismatch — refresh and try again.");
+    }
+    const data = await runRemediation({
+      actions,
+      dryRun,
+      targetOu,
+    });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    await refreshJobHistory();
+    showToast(
+      dryRun ? `Dry-run ${action} complete for ${selected.length} row(s)` : `${action} applied to ${selected.length} row(s)`,
+      dryRun ? "info" : "success",
+    );
+  });
+}
+
+async function handleAdAudit(button) {
+  await withLoading(button, async () => {
+    const searchBase = $("audit-search-base")?.value.trim() || undefined;
+    const staleDays = Number($("audit-stale-days")?.value || 365);
+    const data = await runAdAudit({ searchBase, staleDays });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    await refreshJobHistory();
+    showToast(`AD audit complete — ${data.summary?.USERS_SCANNED ?? 0} users scanned`, "success");
+  });
 }
 
 async function checkAdConnection({ quiet = false } = {}) {
@@ -302,6 +381,36 @@ function wireEvents() {
   $("search-filter").addEventListener("input", applyFilters);
   $("filter-review")?.addEventListener("change", applyFilters);
 
+  $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
+  $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
+  $("audit-run-btn")?.addEventListener("click", (e) => {
+    handleAdAudit(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+  $("audit-category-filter")?.addEventListener("change", applyAuditFilters);
+  $("audit-search-filter")?.addEventListener("input", applyAuditFilters);
+  $("compare-run-btn")?.addEventListener("click", (e) => {
+    handleAdCompare(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+  $("remediate-move-dry-btn")?.addEventListener("click", (e) => {
+    handleRemediation("MOVE_OU", true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("remediate-move-btn")?.addEventListener("click", (e) => {
+    handleRemediation("MOVE_OU", false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("remediate-disable-dry-btn")?.addEventListener("click", (e) => {
+    handleRemediation("DISABLE", true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("remediate-disable-btn")?.addEventListener("click", (e) => {
+    handleRemediation("DISABLE", false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  bindAuditSelectionHandlers();
+
   $("refresh-history").addEventListener("click", () => {
     refreshJobHistory().catch((err) => showToast(String(err), "error"));
   });
@@ -310,6 +419,7 @@ function wireEvents() {
 async function init() {
   setupDropZone();
   wireEvents();
+  setWorkspace("import");
 
   try {
     await loadConfig();

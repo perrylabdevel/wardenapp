@@ -307,8 +307,33 @@
   text-decoration: none;
 }
 
-.history-item-link:hover {
+.workspace-tab-active {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.12);
   color: #7dd3fc;
+}
+
+.summary-badge.status-DUPLICATE_EXT3,
+.summary-badge.status-DUPLICATE_MAIL,
+.summary-badge.status-DUPLICATE_UPN,
+.summary-badge.status-DUPLICATE_SAM {
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+.summary-badge.status-STALE {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.summary-badge.status-MISSING_EXT3 {
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.35);
+}
+
+.summary-badge.status-OU_SUMMARY {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
 }
 
 .reconcile-input {
@@ -341,3 +366,25 @@
 .status-NEEDS_REVIEW { color: #fbbf24; }
 .status-UPDATED,
 .status-LINKED { color: #4ade80; }
+
+.summary-badge.status-CSV_MATCH {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.summary-badge.status-CSV_MISSING_AD,
+.summary-badge.status-CSV_DUPLICATE_ID_IN_AD {
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+.summary-badge.status-CSV_MAIL_OTHER_ID,
+.summary-badge.status-CSV_ID_MAIL_MISMATCH {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.summary-badge.status-AD_ONLY {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.35);
+}

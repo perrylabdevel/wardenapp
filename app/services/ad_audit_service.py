@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+from typing import Any
+
+from app.ad.audit_analyze import analyze_users
+from app.ad.compare_analyze import compare_argos_to_ad
+from app.ad.client import ADClient, build_ad_config
+from app.ad.user_record import ADUserRecord, filter_excluded_ous
+from app.audit.logger import AuditLogger, ImportJob
+from app.azure.graph_client import GraphSignInClient
+from app.config import get_settings, load_yaml_config, project_root
+from app.transform.argos_parser import ArgosRow
+
+
+class AdAuditService:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        self.config = load_yaml_config(project_root() / "config.yaml")
+        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+
+    def get_config_summary(self) -> dict[str, Any]:
+        adsync = self.config.get("adsync", {})
+        audit_cfg = self.config.get("ad_audit", {})
+        base_dn = (self.config.get("ad", {}).get("base_dn") or "").strip()
+        return {
+            "search_base": (audit_cfg.get("search_base") or base_dn).strip(),
+            "stale_days": audit_cfg.get("stale_days", 365),
+            "exclude_machine_accounts": audit_cfg.get("exclude_machine_accounts", True),
+            "include_cloud_sign_in": audit_cfg.get("include_cloud_sign_in", True),
+            "graph_configured": self._graph_client() is not None,
+            "disabled_ou": audit_cfg.get("disabled_ou", ""),
+            "exclude_ous": audit_cfg.get("exclude_ous", []),
+        }
+
+    def _graph_client(self) -> GraphSignInClient | None:
+        settings = self.settings
+        if not all([settings.azure_tenant_id, settings.azure_client_id, settings.azure_client_secret]):
+            return None
+        try:
+            return GraphSignInClient(
+                settings.azure_tenant_id,
+                settings.azure_client_id,
+                settings.azure_client_secret,
+            )
+        except ValueError:
+            return None
+
+    def _load_cloud_sign_in(self, audit_cfg: dict[str, Any]) -> tuple[dict[str, datetime], list[dict[str, str]]]:
+        issues: list[dict[str, str]] = []
+        if not audit_cfg.get("include_cloud_sign_in", True):
+            return {}, issues
+
+        client = self._graph_client()
+        if client is None:
+            issues.append(
+                {
+                    "code": "M365_SIGNIN_SKIPPED",
+                    "message": (
+                        "M365 sign-in check skipped — set AZURE_TENANT_ID, "
+                        "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env"
+                    ),
+                }
+            )
+            return {}, issues
+
+        try:
+            snapshot = client.fetch_sign_in_by_identity()
+        except Exception as exc:
+            issues.append(
+                {
+                    "code": "M365_SIGNIN_FAILED",
+                    "message": f"M365 sign-in check failed: {exc}",
+                }
+            )
+            return {}, issues
+
+        issues.append(
+            {
+                "code": "M365_SIGNIN_LOADED",
+                "message": (
+                    f"Loaded M365 sign-in activity for {snapshot.users_seen} Entra users "
+                    f"({len(snapshot.by_identity)} identity keys)"
+                ),
+            }
+        )
+        return snapshot.by_identity, issues
+
+    def _ad_client(self) -> ADClient:
+        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
+            raise ValueError(
+                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
+            )
+        ad_config = build_ad_config(self.config)
+        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+
+    def _filter_scanned_users(self, users: list[ADUserRecord]) -> tuple[list[ADUserRecord], int]:
+        exclude_ous = self.config.get("ad_audit", {}).get("exclude_ous", [])
+        filtered = filter_excluded_ous(users, exclude_ous)
+        return filtered, len(users) - len(filtered)
+
+    def run_audit(
+        self,
+        *,
+        search_base: str | None = None,
+        stale_days: int | None = None,
+    ) -> ImportJob:
+        self.reload_config()
+        audit_cfg = self.config.get("ad_audit", {})
+        resolved_base = (search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]).strip()
+        resolved_stale_days = stale_days if stale_days is not None else int(audit_cfg.get("stale_days", 365))
+        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
+
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="ad_audit",
+            target_ou=resolved_base,
+        )
+
+        with self._ad_client() as client:
+            raw_users = client.scan_users(
+                resolved_base,
+                exclude_machine_accounts=exclude_machine_accounts,
+            )
+            users, excluded_count = self._filter_scanned_users(raw_users)
+
+        cloud_sign_in_by_identity, cloud_issues = self._load_cloud_sign_in(audit_cfg)
+
+        findings, summary = analyze_users(
+            users,
+            stale_days=resolved_stale_days,
+            disabled_ou=audit_cfg.get("disabled_ou", ""),
+            exclude_stale_for_disabled=bool(audit_cfg.get("exclude_stale_for_disabled", True)),
+            cloud_sign_in_by_identity=cloud_sign_in_by_identity or None,
+        )
+        summary["USERS_SCANNED"] = len(users)
+        if excluded_count:
+            summary["USERS_EXCLUDED"] = excluded_count
+        if cloud_sign_in_by_identity:
+            summary["M365_IDENTITIES_LOADED"] = len(cloud_sign_in_by_identity)
+
+        job.rows = findings
+        job.summary = summary
+        scan_message = (
+            f"Scanned {len(users)} user accounts under {resolved_base} "
+            f"(stale threshold {resolved_stale_days} days)"
+        )
+        if excluded_count:
+            exclude_ous = audit_cfg.get("exclude_ous", [])
+            scan_message += f"; excluded {excluded_count} accounts in {len(exclude_ous)} OU(s)"
+        if cloud_sign_in_by_identity:
+            scan_message += "; M365 sign-in data included in stale checks"
+        job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *cloud_issues]
+        self.audit.save_job(job)
+        return job
+
+    def run_compare(
+        self,
+        csv_rows: list[ArgosRow],
+        *,
+        source_files: list[str],
+        search_base: str | None = None,
+        user_type: str = "student",
+    ) -> ImportJob:
+        self.reload_config()
+        audit_cfg = self.config.get("ad_audit", {})
+        resolved_base = (search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]).strip()
+        domain = self.config["domains"][user_type]
+        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
+
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=source_files,
+            run_type="ad_compare",
+            target_ou=resolved_base,
+        )
+
+        with self._ad_client() as client:
+            raw_users = client.scan_users(
+                resolved_base,
+                exclude_machine_accounts=exclude_machine_accounts,
+            )
+            users, _excluded_count = self._filter_scanned_users(raw_users)
+
+        findings, summary = compare_argos_to_ad(csv_rows, users, domain=domain)
+        job.rows = findings
+        job.summary = summary
+        job.issues = [
+            {
+                "code": "COMPARE_COMPLETE",
+                "message": (
+                    f"Compared {len(csv_rows)} CSV rows against {len(users)} AD accounts under {resolved_base}"
+                ),
+            }
+        ]
+        self.audit.save_job(job)
+        return job

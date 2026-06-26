@@ -311,9 +311,256 @@ export function updateFileList(files) {
     .join(", ");
 }
 
+const AUDIT_CATEGORY_COLORS = {
+  DUPLICATE_EXT3: "text-rose-400",
+  DUPLICATE_MAIL: "text-rose-400",
+  DUPLICATE_UPN: "text-rose-400",
+  DUPLICATE_SAM: "text-rose-400",
+  STALE: "text-amber-400",
+  MISSING_EXT3: "text-orange-400",
+  DISABLED: "text-slate-400",
+  OU_SUMMARY: "text-sky-400",
+  CSV_MATCH: "text-emerald-400",
+  CSV_MISSING_AD: "text-rose-400",
+  CSV_MAIL_OTHER_ID: "text-amber-400",
+  CSV_ID_MAIL_MISMATCH: "text-amber-400",
+  CSV_DUPLICATE_ID_IN_AD: "text-rose-300",
+  AD_ONLY: "text-violet-400",
+};
+
+let auditRows = [];
+let selectedAuditDns = new Set();
+
+function getAuditFilterState() {
+  return {
+    category: $("audit-category-filter")?.value ?? "",
+    search: $("audit-search-filter")?.value.trim().toLowerCase() ?? "",
+  };
+}
+
+function rowMatchesAuditFilter(row, { category, search }) {
+  const rowCategory = row.category || row.status || "";
+  if (category && rowCategory !== category) return false;
+  if (!search) return true;
+  const haystack = [
+    rowCategory,
+    row.extension_attribute3,
+    row.display_name,
+    row.sam_account_name,
+    row.mail,
+    row.user_principal_name,
+    row.target_ou,
+    row.details,
+    row.duplicate_key,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(search);
+}
+
+export function getFilteredAuditRows() {
+  const filters = getAuditFilterState();
+  return auditRows.filter((row) => rowMatchesAuditFilter(row, filters));
+}
+
+export function getSelectedAuditRows() {
+  const seen = new Set();
+  const selected = [];
+  for (const row of auditRows) {
+    const dn = row.distinguished_name;
+    if (!dn || !selectedAuditDns.has(dn) || seen.has(dn)) continue;
+    seen.add(dn);
+    selected.push(row);
+  }
+  return selected;
+}
+
+function syncAuditSelectAllCheckbox() {
+  const header = $("audit-select-all");
+  if (!header) return;
+  const selectable = getFilteredAuditRows().filter((row) => row.distinguished_name);
+  if (!selectable.length) {
+    header.checked = false;
+    header.indeterminate = false;
+    return;
+  }
+  const selectedCount = selectable.filter((row) => selectedAuditDns.has(row.distinguished_name)).length;
+  header.checked = selectedCount === selectable.length;
+  header.indeterminate = selectedCount > 0 && selectedCount < selectable.length;
+}
+
+export function updateAuditSelectionCount() {
+  const el = $("audit-selection-count");
+  if (!el) return;
+  const filtered = getFilteredAuditRows().filter((row) => row.distinguished_name);
+  const selected = getSelectedAuditRows().length;
+  el.textContent = `${selected} account(s) selected (${filtered.length} visible with DN)`;
+}
+
+export function setWorkspace(workspace) {
+  const importEl = $("workspace-import");
+  const auditEl = $("workspace-audit");
+  const subtitle = $("app-subtitle");
+  for (const btn of document.querySelectorAll(".workspace-tab")) {
+    btn.classList.toggle("workspace-tab-active", btn.dataset.workspace === workspace);
+  }
+  importEl?.classList.toggle("hidden", workspace !== "import");
+  importEl?.classList.toggle("flex", workspace === "import");
+  auditEl?.classList.toggle("hidden", workspace !== "audit");
+  auditEl?.classList.toggle("flex", workspace === "audit");
+  if (subtitle) {
+    subtitle.textContent =
+      workspace === "audit"
+        ? "Read-only AD scan — duplicates, stale accounts, OU inventory"
+        : "Upload Argos CSV → preview → import to Active Directory";
+  }
+}
+
+export function configureAuditPanel(config) {
+  const auditCfg = config?.ad_audit || {};
+  const searchBase = $("audit-search-base");
+  const staleDays = $("audit-stale-days");
+  const remediateOu = $("remediate-target-ou");
+  if (searchBase) searchBase.value = auditCfg.search_base || config?.ad?.base_dn || "";
+  if (staleDays && auditCfg.stale_days) staleDays.value = String(auditCfg.stale_days);
+  if (remediateOu) remediateOu.value = config?.ous?.student || "";
+}
+
+export function renderAuditSummary(summary) {
+  const el = $("audit-summary");
+  if (!el) return;
+  el.innerHTML = "";
+  const skip = new Set(["USERS_SCANNED"]);
+  const entries = Object.entries(summary || {}).filter(([key]) => !skip.has(key));
+  const scanned = summary?.USERS_SCANNED;
+  if (scanned !== undefined) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge";
+    badge.textContent = `${scanned} scanned`;
+    el.appendChild(badge);
+  }
+  for (const [key, value] of entries.sort((a, b) => b[1] - a[1])) {
+    const badge = document.createElement("span");
+    badge.className = `summary-badge status-${key}`;
+    badge.textContent = `${value} ${key.replace(/_/g, " ")}`;
+    el.appendChild(badge);
+  }
+}
+
+function updateAuditCategoryFilter(rows) {
+  const select = $("audit-category-filter");
+  if (!select) return;
+  const current = select.value;
+  const categories = [...new Set(rows.map((row) => row.category || row.status).filter(Boolean))].sort();
+  select.innerHTML = '<option value="">All categories</option>';
+  for (const category of categories) {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = category.replace(/_/g, " ");
+    select.appendChild(option);
+  }
+  if (categories.includes(current)) select.value = current;
+}
+
+export function applyAuditFilters() {
+  const category = $("audit-category-filter")?.value ?? "";
+  const search = $("audit-search-filter")?.value.trim().toLowerCase() ?? "";
+  const tbody = document.querySelector("#audit-table tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+
+  const filtered = auditRows.filter((row) => rowMatchesAuditFilter(row, { category, search }));
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="px-3 py-8 text-center text-slate-500">${
+      auditRows.length ? "No findings match the current filters." : "No audit results yet."
+    }</td></tr>`;
+    return;
+  }
+
+  for (const row of filtered) {
+    const category = row.category || row.status || "";
+    const tr = document.createElement("tr");
+    tr.className = "hover:bg-slate-800/40";
+    const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
+    const mail = row.mail || row.user_principal_name || "";
+    const dn = row.distinguished_name || "";
+    const checked = dn && selectedAuditDns.has(dn) ? " checked" : "";
+    const checkbox = dn
+      ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-dn="${escapeAttr(dn)}"${checked} />`
+      : "";
+    tr.innerHTML = `
+      <td class="px-2 py-2">${checkbox}</td>
+      <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
+      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.extension_attribute3 || "")}</td>
+      <td class="px-2 py-2">${escapeHtml(row.display_name || "")}</td>
+      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
+      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
+      <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
+      <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.details || "")}</td>
+    `;
+    tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
+      const value = event.target.dataset.dn;
+      if (!value) return;
+      if (event.target.checked) selectedAuditDns.add(value);
+      else selectedAuditDns.delete(value);
+      syncAuditSelectAllCheckbox();
+      updateAuditSelectionCount();
+    });
+    tbody.appendChild(tr);
+  }
+  syncAuditSelectAllCheckbox();
+  updateAuditSelectionCount();
+}
+
+export function bindAuditSelectionHandlers() {
+  $("audit-select-all")?.addEventListener("change", (event) => {
+    const checked = event.target.checked;
+    for (const row of getFilteredAuditRows()) {
+      if (row.distinguished_name) {
+        if (checked) selectedAuditDns.add(row.distinguished_name);
+        else selectedAuditDns.delete(row.distinguished_name);
+      }
+    }
+    applyAuditFilters();
+  });
+}
+
+export function renderAuditResults(data) {
+  auditRows = data.rows || [];
+  selectedAuditDns = new Set();
+  renderAuditSummary(data.summary || countStatuses(auditRows));
+  updateAuditCategoryFilter(auditRows);
+  applyAuditFilters();
+  renderAuditReportLinks(data);
+  setDebugOutput(data);
+}
+
+function renderAuditReportLinks(data) {
+  const el = $("audit-report-links");
+  if (!el) return;
+  el.innerHTML = "";
+  const urls = data.report_urls || {};
+  for (const [key, url] of Object.entries(urls)) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.className = "report-link";
+    link.textContent = key.replace("_csv", "");
+    link.setAttribute("download", "");
+    el.appendChild(link);
+  }
+}
+
+export function displayAuditJobResult(data) {
+  setWorkspace("audit");
+  renderAuditResults(data);
+}
+
 export function countStatuses(rows) {
   return rows.reduce((acc, row) => {
-    acc[row.status] = (acc[row.status] || 0) + 1;
+    const key = row.category || row.status || "UNKNOWN";
+    acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
 }
@@ -344,6 +591,9 @@ function formatJobSummary(summary) {
 }
 
 function runTypeLabel(job) {
+  if (job.run_type === "ad_audit") return "AD audit";
+  if (job.run_type === "ad_compare") return "CSV compare";
+  if (job.run_type === "ad_remediate") return "Remediation";
   if (job.run_type === "preview") return "Preview";
   if (job.dry_run) return "Dry run";
   return "Live import";
@@ -363,7 +613,14 @@ export function renderJobHistory(jobs, { activeJobId = "", onSelect } = {}) {
     const item = document.createElement("article");
     item.className = `history-item${job.job_id === activeJobId ? " history-item-active" : ""}`;
 
-    const files = (job.source_files || []).join(", ") || "—";
+    const files =
+      job.run_type === "ad_audit"
+        ? job.target_ou || "AD scan"
+        : job.run_type === "ad_compare"
+          ? (job.source_files || []).join(", ") || "CSV compare"
+          : job.run_type === "ad_remediate"
+            ? job.target_ou || "Remediation"
+            : (job.source_files || []).join(", ") || "—";
     const headline = document.createElement("button");
     headline.type = "button";
     headline.className = "history-item-main w-full text-left";

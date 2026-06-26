@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
 from app.ad.client import ADClient, build_ad_config
@@ -22,11 +23,17 @@ class ImportService:
         self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
 
     def get_config_summary(self) -> dict[str, Any]:
+        ad_cfg = self.config.get("ad", {})
+        audit_cfg = self.config.get("ad_audit", {})
         adsync = self.config.get("adsync", {})
+        base_dn = (ad_cfg.get("base_dn") or "").strip()
         return {
             "domains": self.config.get("domains", {}),
             "ous": self.config.get("ous", {}),
             "defaults": self.config.get("defaults", {}),
+            "ad": {
+                "base_dn": base_dn,
+            },
             "adsync": {
                 "enabled": adsync.get("enabled", False),
                 "host": adsync.get("host", ""),
@@ -35,6 +42,19 @@ class ImportService:
                 "current_host": current_host(),
                 "default_policy": adsync.get("default_policy", "delta"),
                 "auto_sync_after_import": adsync.get("auto_sync_after_import", False),
+            },
+            "ad_audit": {
+                "search_base": (audit_cfg.get("search_base") or base_dn).strip(),
+                "stale_days": self.config.get("ad_audit", {}).get("stale_days", 365),
+                "exclude_machine_accounts": self.config.get("ad_audit", {}).get("exclude_machine_accounts", True),
+                "include_cloud_sign_in": self.config.get("ad_audit", {}).get("include_cloud_sign_in", True),
+                "graph_configured": bool(
+                    self.settings.azure_tenant_id
+                    and self.settings.azure_client_id
+                    and self.settings.azure_client_secret
+                ),
+                "disabled_ou": self.config.get("ad_audit", {}).get("disabled_ou", ""),
+                "exclude_ous": self.config.get("ad_audit", {}).get("exclude_ous", []),
             },
         }
 
@@ -135,6 +155,10 @@ class ImportService:
         import_cfg = self.config["import"]
         ms_np_allow_dialin = import_cfg.get("ms_np_allow_dialin", True)
 
+        name_groups: dict[tuple[str, str], list[ArgosRow]] = defaultdict(list)
+        for row in unique_rows:
+            name_groups[(row.fname.strip().lower(), row.lname.strip().lower())].append(row)
+
         with self._ad_client() as client:
             for row in unique_rows:
                 user = plan_user_reconcile(
@@ -150,6 +174,13 @@ class ImportService:
                     suffix_strategy=suffix_strategy,
                     ms_np_allow_dialin=ms_np_allow_dialin,
                 )
+                peers = name_groups[(row.fname.strip().lower(), row.lname.strip().lower())]
+                if len(peers) > 1:
+                    peer_ids = ", ".join(sorted({peer.student_id for peer in peers}))
+                    user.flags.append("DUPLICATE_NAME_IN_CSV")
+                    user.messages.append(
+                        f"Duplicate name in CSV ({len(peers)} rows) — compare IDs: {peer_ids}"
+                    )
                 planned.append(user.to_dict())
 
         return planned, issues

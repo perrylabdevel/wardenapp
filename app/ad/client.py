@@ -5,8 +5,23 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPAttributeError, LDAPException, LDAPOperationResult
+from ldap3.core.exceptions import (
+    LDAPAttributeError,
+    LDAPEntryAlreadyExistsResult,
+    LDAPException,
+    LDAPOperationResult,
+)
 from ldap3.protocol.rfc4512 import AttributeTypeInfo
+
+from app.ad.user_record import (
+    ADUserRecord,
+    build_unique_cn_candidates,
+    is_account_enabled,
+    ou_from_dn,
+    parse_cn_from_dn,
+    parse_last_logon,
+    parse_when_created,
+)
 
 
 @dataclass
@@ -237,6 +252,86 @@ class ADClient:
                 return item["dn"]
         return None
 
+    USER_SCAN_ATTRS = [
+        "distinguishedName",
+        "sAMAccountName",
+        "userPrincipalName",
+        "mail",
+        "extensionAttribute3",
+        "extensionAttribute9",
+        "givenName",
+        "sn",
+        "displayName",
+        "lastLogonTimestamp",
+        "userAccountControl",
+        "whenCreated",
+    ]
+
+    @staticmethod
+    def _entry_attr(entry: Any, name: str) -> str:
+        if not hasattr(entry, name):
+            return ""
+        value = getattr(entry, name).value
+        if value is None:
+            return ""
+        if isinstance(value, list):
+            return str(value[0]) if value else ""
+        return str(value)
+
+    def scan_users(
+        self,
+        search_base: str,
+        *,
+        exclude_machine_accounts: bool = True,
+        paged_size: int = 500,
+    ) -> list[ADUserRecord]:
+        if exclude_machine_accounts:
+            search_filter = "(&(objectCategory=person)(objectClass=user)(!(sAMAccountName=*$)))"
+        else:
+            search_filter = "(&(objectCategory=person)(objectClass=user))"
+
+        records: list[ADUserRecord] = []
+        entry_generator = self.connection.extend.standard.paged_search(
+            search_base=search_base,
+            search_filter=search_filter,
+            search_scope="SUBTREE",
+            attributes=self.USER_SCAN_ATTRS,
+            paged_size=paged_size,
+            generator=True,
+        )
+        for entry in entry_generator:
+            if entry.get("type") != "searchResEntry":
+                continue
+            raw = entry.get("attributes", {})
+            dn = str(entry.get("dn", ""))
+
+            def attr(name: str) -> str:
+                value = raw.get(name)
+                if value is None:
+                    return ""
+                if isinstance(value, list):
+                    return str(value[0]) if value else ""
+                return str(value)
+
+            records.append(
+                ADUserRecord(
+                    dn=dn,
+                    ou=ou_from_dn(dn),
+                    sam_account_name=attr("sAMAccountName"),
+                    user_principal_name=attr("userPrincipalName"),
+                    mail=attr("mail"),
+                    extension_attribute3=attr("extensionAttribute3"),
+                    extension_attribute9=attr("extensionAttribute9"),
+                    given_name=attr("givenName"),
+                    surname=attr("sn"),
+                    display_name=attr("displayName"),
+                    enabled=is_account_enabled(raw.get("userAccountControl")),
+                    last_logon=parse_last_logon(raw.get("lastLogonTimestamp")),
+                    when_created=parse_when_created(raw.get("whenCreated")),
+                )
+            )
+        return records
+
     def create_user(
         self,
         *,
@@ -341,6 +436,73 @@ class ADClient:
         if not changes:
             return
         self._modify(user_dn, changes, step="update user")
+
+    def move_user_to_ou(
+        self,
+        user_dn: str,
+        target_ou: str,
+        *,
+        rename_on_collision: bool = False,
+        display_name: str = "",
+        sam_account_name: str = "",
+        extension_attribute3: str = "",
+    ) -> str:
+        target_ou = target_ou.strip()
+        if not target_ou:
+            raise ValueError("target_ou is required for move")
+        if user_dn.lower().endswith(f",{target_ou.lower()}"):
+            return user_dn
+
+        relative_dn = user_dn.split(",", 1)[0]
+        if self._try_move_user(user_dn, relative_dn, target_ou):
+            return f"{relative_dn},{target_ou}"
+
+        if not rename_on_collision:
+            raise RuntimeError(self._format_ldap_error("move user"))
+
+        current_cn = parse_cn_from_dn(user_dn)
+        for cn_value in build_unique_cn_candidates(
+            display_name=display_name,
+            sam_account_name=sam_account_name,
+            extension_attribute3=extension_attribute3,
+            current_cn=current_cn,
+        ):
+            new_relative_dn = f"CN={self._escape_rdn(cn_value)}"
+            if self._try_move_user(user_dn, new_relative_dn, target_ou):
+                return f"{new_relative_dn},{target_ou}"
+
+        raise RuntimeError("move user: unable to find a unique name in target OU")
+
+    def _try_move_user(self, user_dn: str, relative_dn: str, target_ou: str) -> bool:
+        try:
+            if self.connection.modify_dn(user_dn, relative_dn, new_superior=target_ou):
+                return True
+            if self._is_entry_exists_error():
+                return False
+            raise RuntimeError(self._format_ldap_error("move user"))
+        except LDAPEntryAlreadyExistsResult:
+            return False
+        except LDAPOperationResult as exc:
+            if self._is_entry_exists_error(exc):
+                return False
+            raise RuntimeError(f"move user: {exc}") from exc
+
+    def _is_entry_exists_error(self, exc: LDAPOperationResult | None = None) -> bool:
+        if isinstance(exc, LDAPEntryAlreadyExistsResult):
+            return True
+        result = getattr(exc, "result", None) if exc is not None else self.connection.result
+        result = result or {}
+        if result.get("result") == 68:
+            return True
+        description = (result.get("description") or "").strip().casefold()
+        return description in {"entryalreadyexists", "already exists"}
+
+    def disable_user_account(self, user_dn: str) -> None:
+        self._modify(
+            user_dn,
+            {"userAccountControl": [(MODIFY_REPLACE, [514])]},
+            step="disable account",
+        )
 
     def supports_usage_location(self) -> bool:
         if self._supports_usage_location is not None:

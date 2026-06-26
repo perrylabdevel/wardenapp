@@ -46,6 +46,26 @@ SUMMARY_COLUMNS = [
     "count",
 ]
 
+AD_AUDIT_COLUMNS = [
+    "status",
+    "action",
+    "category",
+    "duplicate_key",
+    "duplicate_count",
+    "extension_attribute3",
+    "display_name",
+    "sam_account_name",
+    "mail",
+    "user_principal_name",
+    "target_ou",
+    "distinguished_name",
+    "enabled",
+    "last_logon",
+    "days_since_logon",
+    "when_created",
+    "details",
+]
+
 
 def _join_list(value: Any) -> str:
     if not value:
@@ -78,6 +98,34 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
         "source_file": str(row.get("source_file", "")),
         "line_number": str(row.get("line_number", "")),
     }
+
+
+def write_ad_audit_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=AD_AUDIT_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {
+                    "status": str(row.get("status", "")),
+                    "action": str(row.get("action", "")),
+                    "category": str(row.get("category", row.get("status", ""))),
+                    "duplicate_key": str(row.get("duplicate_key", "")),
+                    "duplicate_count": str(row.get("duplicate_count", "")),
+                    "extension_attribute3": str(row.get("extension_attribute3", "")),
+                    "display_name": str(row.get("display_name", "")),
+                    "sam_account_name": str(row.get("sam_account_name", "")),
+                    "mail": str(row.get("mail", "")),
+                    "user_principal_name": str(row.get("user_principal_name", "")),
+                    "target_ou": str(row.get("target_ou", "")),
+                    "distinguished_name": str(row.get("distinguished_name", "")),
+                    "enabled": str(row.get("enabled", "")),
+                    "last_logon": str(row.get("last_logon", "")),
+                    "days_since_logon": str(row.get("days_since_logon", "")),
+                    "when_created": str(row.get("when_created", "")),
+                    "details": str(row.get("details", "")),
+                }
+            )
 
 
 def write_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
