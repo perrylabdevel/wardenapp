@@ -1,7 +1,7 @@
 ad:
   domain: mvsu.edu
-  # Default LDAP search root; also used for AD audit/compare when ad_audit.search_base is omitted.
-  base_dn: OU=TEMP,DC=mvsu,DC=edu
+  # Domain root for import/reconcile LDAP lookups (must stay at DC=…, not a sub-OU).
+  base_dn: DC=mvsu,DC=edu
   servers:
     - host: MVSU-DC6.mvsu.edu
       ip: 10.0.0.6
@@ -63,7 +63,7 @@ paths:
   audit: data/audit
 
 ad_audit:
-  # search_base: optional; defaults to ad.base_dn above
+  search_base: "OU=TEMP,DC=mvsu,DC=edu"
   stale_days: 365
   exclude_machine_accounts: true
   disabled_ou: "OU=DISABLED,DC=mvsu,DC=edu"
