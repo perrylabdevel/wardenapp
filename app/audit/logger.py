@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import gzip
 import json
+import os
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -8,6 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from app.audit.csv_report import write_ad_audit_results_csv, write_issues_csv, write_results_csv, write_summary_csv
+
+# Process-wide cache of the assembled history list, keyed by the index file path.
+# Value is (index_mtime, sorted_items). Invalidated when the index file changes.
+_LIST_CACHE: dict[str, tuple[float | None, list[dict[str, Any]]]] = {}
+_LIST_CACHE_LOCK = threading.Lock()
+
+INDEX_FILENAME = "_index.json"
 
 
 @dataclass
@@ -49,10 +59,37 @@ class ImportJob:
         return paths
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def build_audit_logger(config: dict[str, Any], root: Path) -> "AuditLogger":
+    """Construct an AuditLogger with retention pulled from config['reports']."""
+    reports = config.get("reports", {}) or {}
+    return AuditLogger(
+        root / config["paths"]["audit"],
+        retention_max_jobs=reports.get("retention_max_jobs"),
+        retention_max_age_days=reports.get("retention_max_age_days"),
+    )
+
+
 class AuditLogger:
-    def __init__(self, audit_dir: Path) -> None:
+    def __init__(
+        self,
+        audit_dir: Path,
+        *,
+        retention_max_jobs: int | None = None,
+        retention_max_age_days: int | None = None,
+    ) -> None:
         self.audit_dir = audit_dir
         self.audit_dir.mkdir(parents=True, exist_ok=True)
+        self.retention_max_jobs = retention_max_jobs
+        self.retention_max_age_days = retention_max_age_days
+
+    # ---------- creation ----------
 
     def create_job(
         self,
@@ -71,14 +108,46 @@ class AuditLogger:
             target_ou=target_ou,
         )
 
+    # ---------- paths ----------
+
+    def _json_path(self, job_id: str) -> Path:
+        return self.audit_dir / f"{job_id}.json"
+
+    def _rows_path(self, job_id: str) -> Path:
+        return self.audit_dir / f"{job_id}-rows.json.gz"
+
+    def _index_path(self) -> Path:
+        return self.audit_dir / INDEX_FILENAME
+
+    # ---------- save / load ----------
+
+    def _meta_payload(self, job: ImportJob) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Split a job into a small metadata payload (no rows) and its rows."""
+        payload = job.to_payload()
+        rows = payload.pop("rows", []) or []
+        payload["row_count"] = len(rows)
+        payload["issue_count"] = len(payload.get("issues", []) or [])
+        payload["rows_external"] = len(rows) > 0
+        return payload, rows
+
     def save_job(self, job: ImportJob) -> dict[str, Path]:
-        json_path = self.audit_dir / f"{job.job_id}.json"
+        json_path = self._json_path(job.job_id)
+        rows_path = self._rows_path(job.job_id)
         results_csv = self.audit_dir / f"{job.job_id}-results.csv"
         summary_csv = self.audit_dir / f"{job.job_id}-summary.csv"
         issues_csv = self.audit_dir / f"{job.job_id}-issues.csv"
 
-        with json_path.open("w", encoding="utf-8") as handle:
-            json.dump(job.to_payload(), handle, indent=2)
+        meta, rows = self._meta_payload(job)
+        _atomic_write_text(json_path, json.dumps(meta, indent=2))
+
+        # Rows live in a gzip sidecar so the history list never has to read them.
+        if rows:
+            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{os.getpid()}")
+            with gzip.open(tmp, "wt", encoding="utf-8") as handle:
+                json.dump(rows, handle)
+            os.replace(tmp, rows_path)
+        elif rows_path.exists():
+            rows_path.unlink()
 
         write_summary_csv(summary_csv, job.to_payload())
         if job.run_type in {"ad_audit", "ad_compare", "ad_remediate"}:
@@ -93,14 +162,30 @@ class AuditLogger:
         if job.issues:
             write_issues_csv(issues_csv, job.issues)
             paths["issues_csv"] = issues_csv
+
+        self._upsert_index(self._list_item_from_meta(meta))
+        self._enforce_retention()
         return paths
 
+    def _load_rows(self, job_id: str) -> list[dict[str, Any]]:
+        rows_path = self._rows_path(job_id)
+        if not rows_path.exists():
+            return []
+        try:
+            with gzip.open(rows_path, "rt", encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return []
+
     def load_job(self, job_id: str) -> ImportJob | None:
-        json_path = self.audit_dir / f"{job_id}.json"
+        json_path = self._json_path(job_id)
         if not json_path.exists():
             return None
         with json_path.open(encoding="utf-8") as handle:
             payload = json.load(handle)
+        rows = payload.get("rows") or []
+        if not rows and payload.get("rows_external"):
+            rows = self._load_rows(job_id)
         return ImportJob(
             job_id=payload["job_id"],
             created_at=payload["created_at"],
@@ -108,11 +193,13 @@ class AuditLogger:
             run_type=payload.get("run_type", "import"),
             source_files=payload.get("source_files", []),
             summary=payload.get("summary", {}),
-            rows=payload.get("rows", []),
+            rows=rows,
             issues=payload.get("issues", []),
             target_ou=payload.get("target_ou", ""),
             adsync=payload.get("adsync"),
         )
+
+    # ---------- mutation helpers ----------
 
     def append_event(self, job: ImportJob, event: dict[str, Any]) -> None:
         event = {"timestamp": datetime.now(timezone.utc).isoformat(), **event}
@@ -131,35 +218,30 @@ class AuditLogger:
         return counts
 
     def report_file_path(self, job_id: str, report_name: str) -> Path | None:
-        job = self.load_job(job_id)
-        if job is None:
-            return None
-        filename = job.report_paths().get(report_name)
+        mapping = {
+            "results_csv": f"{job_id}-results.csv",
+            "summary_csv": f"{job_id}-summary.csv",
+            "issues_csv": f"{job_id}-issues.csv",
+        }
+        filename = mapping.get(report_name)
         if not filename:
             return None
         path = self.audit_dir / filename
         return path if path.exists() else None
 
-    def list_jobs(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        entries: list[tuple[float, dict[str, Any]]] = []
-        for path in self.audit_dir.glob("*.json"):
-            try:
-                with path.open(encoding="utf-8") as handle:
-                    payload = json.load(handle)
-            except (OSError, json.JSONDecodeError):
-                continue
-            if not payload.get("job_id"):
-                continue
-            entries.append((path.stat().st_mtime, self._job_list_item(payload)))
-        entries.sort(key=lambda item: item[0], reverse=True)
-        return [item for _, item in entries[:limit]]
+    # ---------- history list (index-backed) ----------
 
     @staticmethod
-    def _job_list_item(payload: dict[str, Any]) -> dict[str, Any]:
+    def _list_item_from_meta(payload: dict[str, Any]) -> dict[str, Any]:
         job_id = payload["job_id"]
-        issues = payload.get("issues", [])
+        row_count = payload.get("row_count")
+        if row_count is None:
+            row_count = len(payload.get("rows", []) or [])
+        issue_count = payload.get("issue_count")
+        if issue_count is None:
+            issue_count = len(payload.get("issues", []) or [])
         report_keys = ["results_csv", "summary_csv"]
-        if issues:
+        if issue_count:
             report_keys.append("issues_csv")
         return {
             "job_id": job_id,
@@ -169,9 +251,134 @@ class AuditLogger:
             "source_files": payload.get("source_files", []),
             "target_ou": payload.get("target_ou", ""),
             "summary": payload.get("summary", {}),
-            "row_count": len(payload.get("rows", [])),
-            "issue_count": len(issues),
+            "row_count": row_count,
+            "issue_count": issue_count,
             "report_urls": {
                 key: f"/api/jobs/{job_id}/report/{key.replace('_csv', '')}" for key in report_keys
             },
         }
+
+    def _read_index(self) -> dict[str, dict[str, Any]] | None:
+        path = self._index_path()
+        if not path.exists():
+            return None
+        try:
+            with path.open(encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return None
+        jobs = data.get("jobs")
+        return jobs if isinstance(jobs, dict) else None
+
+    def _write_index(self, jobs: dict[str, dict[str, Any]]) -> None:
+        _atomic_write_text(self._index_path(), json.dumps({"version": 1, "jobs": jobs}))
+        # Invalidate the list cache immediately — filesystem mtime resolution can
+        # be too coarse to detect rapid successive writes.
+        with _LIST_CACHE_LOCK:
+            _LIST_CACHE.pop(str(self._index_path()), None)
+
+    def rebuild_index(self) -> dict[str, dict[str, Any]]:
+        """Reconstruct the index from job JSON files. Self-healing fallback."""
+        jobs: dict[str, dict[str, Any]] = {}
+        for path in self.audit_dir.glob("*.json"):
+            if path.name == INDEX_FILENAME:
+                continue
+            try:
+                with path.open(encoding="utf-8") as handle:
+                    payload = json.load(handle)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not payload.get("job_id"):
+                continue
+            jobs[payload["job_id"]] = self._list_item_from_meta(payload)
+        self._write_index(jobs)
+        return jobs
+
+    def _upsert_index(self, item: dict[str, Any]) -> None:
+        jobs = self._read_index()
+        if jobs is None:
+            jobs = self.rebuild_index()
+        jobs[item["job_id"]] = item
+        self._write_index(jobs)
+
+    def index_mtime(self) -> float:
+        try:
+            return self._index_path().stat().st_mtime
+        except FileNotFoundError:
+            return 0.0
+
+    def _sorted_items(self) -> list[dict[str, Any]]:
+        path = str(self._index_path())
+        try:
+            mtime: float | None = self._index_path().stat().st_mtime
+        except FileNotFoundError:
+            mtime = None
+
+        with _LIST_CACHE_LOCK:
+            cached = _LIST_CACHE.get(path)
+            if cached and mtime is not None and cached[0] == mtime:
+                return cached[1]
+
+        jobs = self._read_index()
+        if jobs is None:
+            jobs = self.rebuild_index()
+            try:
+                mtime = self._index_path().stat().st_mtime
+            except FileNotFoundError:
+                mtime = None
+
+        items = sorted(jobs.values(), key=lambda item: item.get("created_at", ""), reverse=True)
+        with _LIST_CACHE_LOCK:
+            _LIST_CACHE[path] = (mtime, items)
+        return items
+
+    def list_jobs(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        return self._sorted_items()[:limit]
+
+    # ---------- retention ----------
+
+    def _delete_job_files(self, job_id: str) -> None:
+        for suffix in (
+            ".json",
+            "-rows.json.gz",
+            "-results.csv",
+            "-summary.csv",
+            "-issues.csv",
+        ):
+            candidate = self.audit_dir / f"{job_id}{suffix}"
+            if candidate.exists():
+                try:
+                    candidate.unlink()
+                except OSError:
+                    pass
+
+    def _enforce_retention(self) -> None:
+        if not self.retention_max_jobs and not self.retention_max_age_days:
+            return
+        jobs = self._read_index()
+        if jobs is None:
+            return
+        items = sorted(jobs.values(), key=lambda item: item.get("created_at", ""), reverse=True)
+
+        doomed: list[str] = []
+        if self.retention_max_jobs and len(items) > self.retention_max_jobs:
+            for item in items[self.retention_max_jobs:]:
+                doomed.append(item["job_id"])
+
+        if self.retention_max_age_days:
+            cutoff = datetime.now(timezone.utc).timestamp() - self.retention_max_age_days * 86400
+            for item in items:
+                created = item.get("created_at", "")
+                try:
+                    ts = datetime.fromisoformat(created).timestamp()
+                except ValueError:
+                    continue
+                if ts < cutoff and item["job_id"] not in doomed:
+                    doomed.append(item["job_id"])
+
+        if not doomed:
+            return
+        for job_id in doomed:
+            self._delete_job_files(job_id)
+            jobs.pop(job_id, None)
+        self._write_index(jobs)

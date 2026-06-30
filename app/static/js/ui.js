@@ -223,63 +223,94 @@ export function applyFilters() {
 
   if (!filtered.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="9" class="px-3 py-8 text-center text-slate-500">${
+    const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
+    tr.innerHTML = `<td colspan="9" class="px-3 py-12 text-center text-slate-500">${icon}${
       allRows.length ? "No rows match the current filters." : "No results yet."
     }</td>`;
     tbody.appendChild(tr);
     return;
   }
 
-  for (const row of filtered) {
+  renderRowsChunked(tbody, filtered, buildResultRow, 9);
+}
+
+const RENDER_CHUNK = 200;
+
+// Append rows in chunks so very large result sets don't freeze the UI building
+// thousands of DOM nodes at once. A "show more" control reveals the next chunk.
+function renderRowsChunked(tbody, items, buildRow, colspan, start = 0) {
+  const end = Math.min(start + RENDER_CHUNK, items.length);
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i += 1) {
+    frag.appendChild(buildRow(items[i]));
+  }
+  tbody.appendChild(frag);
+  if (end < items.length) {
+    const remaining = items.length - end;
+    const next = Math.min(RENDER_CHUNK, remaining);
     const tr = document.createElement("tr");
-    tr.className = row.status === "NEEDS_REVIEW" ? "hover:bg-slate-800/40 bg-amber-950/10" : "hover:bg-slate-800/40";
-    const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
-    const ad = row.ad_existing || {};
-    const adLabel = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "—";
-    const messages = (row.messages || []).join("; ");
-    const action = row.action || row.suggested_action || "CREATE";
-
-    tr.innerHTML = `
-      <td class="px-2 py-1">
-        <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
-      </td>
-      <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}</td>
-      <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
-      <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
-      <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
-      <td class="px-2 py-1"><input data-field="sam_account_name" class="reconcile-input font-mono" value="${escapeAttr(row.sam_account_name || "")}" /></td>
-      <td class="px-2 py-1"><input data-field="mail" class="reconcile-input" value="${escapeAttr(row.mail || row.user_principal_name || "")}" /></td>
-      <td class="px-2 py-2 text-xs text-slate-500" title="${escapeAttr(JSON.stringify(ad))}">${escapeHtml(adLabel)}</td>
-      <td class="px-2 py-2 text-center">
-        ${
-          messages
-            ? `<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">▸</button>`
-            : ""
-        }
-      </td>
-    `;
-
-    bindRowEditor(tr, row);
-
-    if (messages) {
-      const expandBtn = tr.querySelector(".row-expand");
-      expandBtn.addEventListener("click", () => {
-        const detail = tr.nextElementSibling;
-        if (detail?.classList.contains("row-detail")) {
-          detail.remove();
-          expandBtn.textContent = "▸";
-          return;
-        }
-        const detailTr = document.createElement("tr");
-        detailTr.className = "row-detail bg-slate-950/60";
-        detailTr.innerHTML = `<td colspan="9" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(messages)}</td>`;
-        tr.after(detailTr);
-        expandBtn.textContent = "▾";
-      });
-    }
-
+    tr.className = "load-more-row";
+    tr.innerHTML = `<td colspan="${colspan}" class="px-3 py-3 text-center">
+      <button type="button" class="btn btn-secondary load-more-btn">Show ${next} more</button>
+      <span class="ml-2 text-xs text-slate-500">${end} of ${items.length} shown</span>
+    </td>`;
+    tr.querySelector(".load-more-btn").addEventListener("click", () => {
+      tr.remove();
+      renderRowsChunked(tbody, items, buildRow, colspan, end);
+    });
     tbody.appendChild(tr);
   }
+}
+
+function buildResultRow(row) {
+  const tr = document.createElement("tr");
+  tr.className = row.status === "NEEDS_REVIEW" ? "hover:bg-slate-800/40 bg-amber-950/10" : "hover:bg-slate-800/40";
+  const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
+  const ad = row.ad_existing || {};
+  const adLabel = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "—";
+  const messages = (row.messages || []).join("; ");
+  const action = row.action || row.suggested_action || "CREATE";
+
+  tr.innerHTML = `
+    <td class="px-2 py-1">
+      <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
+    </td>
+    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}</td>
+    <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
+    <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
+    <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
+    <td class="px-2 py-1"><input data-field="sam_account_name" class="reconcile-input font-mono" value="${escapeAttr(row.sam_account_name || "")}" /></td>
+    <td class="px-2 py-1"><input data-field="mail" class="reconcile-input" value="${escapeAttr(row.mail || row.user_principal_name || "")}" /></td>
+    <td class="px-2 py-2 text-xs text-slate-500" title="${escapeAttr(JSON.stringify(ad))}">${escapeHtml(adLabel)}</td>
+    <td class="px-2 py-2 text-center">
+      ${
+        messages
+          ? `<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">▸</button>`
+          : ""
+      }
+    </td>
+  `;
+
+  bindRowEditor(tr, row);
+
+  if (messages) {
+    const expandBtn = tr.querySelector(".row-expand");
+    expandBtn.addEventListener("click", () => {
+      const detail = tr.nextElementSibling;
+      if (detail?.classList.contains("row-detail")) {
+        detail.remove();
+        expandBtn.textContent = "▸";
+        return;
+      }
+      const detailTr = document.createElement("tr");
+      detailTr.className = "row-detail bg-slate-950/60";
+      detailTr.innerHTML = `<td colspan="9" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(messages)}</td>`;
+      tr.after(detailTr);
+      expandBtn.textContent = "▾";
+    });
+  }
+
+  return tr;
 }
 
 function actionOptions(selected) {
@@ -300,10 +331,11 @@ function escapeAttr(value) {
   return escapeHtml(value).replace(/'/g, "&#39;");
 }
 
-export function updateFileList(files) {
-  const el = $("file-list");
+export function updateFileList(files, targetId = "file-list", emptyText = "No files selected") {
+  const el = $(targetId);
+  if (!el) return;
   if (!files?.length) {
-    el.textContent = "No files selected";
+    el.textContent = emptyText;
     return;
   }
   el.textContent = Array.from(files)
@@ -473,45 +505,48 @@ export function applyAuditFilters() {
   const filtered = auditRows.filter((row) => rowMatchesAuditFilter(row, { category, search }));
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="px-3 py-8 text-center text-slate-500">${
+    const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="px-3 py-12 text-center text-slate-500">${icon}${
       auditRows.length ? "No findings match the current filters." : "No audit results yet."
     }</td></tr>`;
     return;
   }
 
-  for (const row of filtered) {
-    const category = row.category || row.status || "";
-    const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40";
-    const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
-    const mail = row.mail || row.user_principal_name || "";
-    const dn = row.distinguished_name || "";
-    const checked = dn && selectedAuditDns.has(dn) ? " checked" : "";
-    const checkbox = dn
-      ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-dn="${escapeAttr(dn)}"${checked} />`
-      : "";
-    tr.innerHTML = `
-      <td class="px-2 py-2">${checkbox}</td>
-      <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.extension_attribute3 || "")}</td>
-      <td class="px-2 py-2">${escapeHtml(row.display_name || "")}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
-      <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
-      <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.details || "")}</td>
-    `;
-    tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
-      const value = event.target.dataset.dn;
-      if (!value) return;
-      if (event.target.checked) selectedAuditDns.add(value);
-      else selectedAuditDns.delete(value);
-      syncAuditSelectAllCheckbox();
-      updateAuditSelectionCount();
-    });
-    tbody.appendChild(tr);
-  }
+  renderRowsChunked(tbody, filtered, buildAuditRow, 8);
   syncAuditSelectAllCheckbox();
   updateAuditSelectionCount();
+}
+
+function buildAuditRow(row) {
+  const category = row.category || row.status || "";
+  const tr = document.createElement("tr");
+  tr.className = "hover:bg-slate-800/40";
+  const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
+  const mail = row.mail || row.user_principal_name || "";
+  const dn = row.distinguished_name || "";
+  const checked = dn && selectedAuditDns.has(dn) ? " checked" : "";
+  const checkbox = dn
+    ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-dn="${escapeAttr(dn)}"${checked} />`
+    : "";
+  tr.innerHTML = `
+    <td class="px-2 py-2">${checkbox}</td>
+    <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
+    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.extension_attribute3 || "")}</td>
+    <td class="px-2 py-2">${escapeHtml(row.display_name || "")}</td>
+    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
+    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
+    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
+    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.details || "")}</td>
+  `;
+  tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
+    const value = event.target.dataset.dn;
+    if (!value) return;
+    if (event.target.checked) selectedAuditDns.add(value);
+    else selectedAuditDns.delete(value);
+    syncAuditSelectAllCheckbox();
+    updateAuditSelectionCount();
+  });
+  return tr;
 }
 
 export function bindAuditSelectionHandlers() {

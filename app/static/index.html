@@ -17,7 +17,7 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
 
@@ -25,10 +25,19 @@
   <div class="flex h-full flex-col">
 
     <!-- Top bar -->
-    <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/80 px-4 py-3 backdrop-blur">
-      <div class="min-w-0">
-        <h1 class="text-lg font-semibold tracking-tight">Argos AD Importer</h1>
-        <p id="app-subtitle" class="truncate text-xs text-slate-400">Upload Argos CSV → preview → import to Active Directory</p>
+    <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800/80 bg-slate-950/60 px-4 py-3 backdrop-blur">
+      <div class="flex min-w-0 items-center gap-3">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V5a2 2 0 0 1 2-2h2" /><path d="M4 17v2a2 2 0 0 0 2 2h2" />
+            <path d="M16 3h2a2 2 0 0 1 2 2v2" /><path d="M16 21h2a2 2 0 0 0 2-2v-2" />
+            <circle cx="12" cy="10" r="2.4" /><path d="M8 17c.6-2 2.2-3 4-3s3.4 1 4 3" />
+          </svg>
+        </span>
+        <div class="min-w-0">
+          <h1 class="text-lg font-semibold tracking-tight">Argos AD Importer</h1>
+          <p id="app-subtitle" class="truncate text-xs text-slate-400">Upload Argos CSV → preview → import to Active Directory</p>
+        </div>
       </div>
       <div id="status-bar" class="flex shrink-0 flex-wrap items-center justify-end gap-2">
         <span id="ad-status-pill" class="status-pill status-pill-unknown" title="Active Directory">AD: checking…</span>
@@ -39,33 +48,57 @@
     <div class="flex min-h-0 flex-1">
 
       <!-- Sidebar: infrastructure actions -->
-      <aside class="flex min-h-0 w-56 shrink-0 flex-col gap-3 border-r border-slate-800 bg-slate-900/50 p-3 lg:w-64">
+      <aside class="flex min-h-0 w-56 shrink-0 flex-col gap-4 border-r border-slate-800/80 bg-slate-950/30 p-3 lg:w-64">
         <div>
-          <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace</h2>
+          <h2 class="section-label mb-2">Workspace</h2>
           <div class="flex flex-col gap-1.5">
-            <button type="button" id="tab-import" class="btn btn-secondary workspace-tab workspace-tab-active" data-workspace="import">Import</button>
-            <button type="button" id="tab-audit" class="btn btn-secondary workspace-tab" data-workspace="audit">AD Audit</button>
+            <button type="button" id="tab-import" class="btn btn-secondary workspace-tab workspace-tab-active" data-workspace="import">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Import
+            </button>
+            <button type="button" id="tab-audit" class="btn btn-secondary workspace-tab" data-workspace="audit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              AD Audit
+            </button>
           </div>
         </div>
         <div>
-          <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Directory</h2>
+          <h2 class="section-label mb-2">Directory</h2>
           <div class="flex flex-col gap-1.5">
-            <button type="button" id="test-connection" class="btn btn-secondary" data-action="test-connection">Test connection</button>
-            <button type="button" id="discover-ous" class="btn btn-secondary" data-action="discover-ous">Discover OUs</button>
+            <button type="button" id="test-connection" class="btn btn-secondary" data-action="test-connection">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+              Test connection
+            </button>
+            <button type="button" id="discover-ous" class="btn btn-secondary" data-action="discover-ous">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><path d="M3 7h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              Discover OUs
+            </button>
           </div>
         </div>
         <div>
-          <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Azure AD Connect</h2>
+          <h2 class="section-label mb-2">Azure AD Connect</h2>
           <div class="flex flex-col gap-1.5">
-            <button type="button" id="adsync-status" class="btn btn-secondary" data-action="adsync-status">Sync status</button>
-            <button type="button" id="adsync-delta" class="btn btn-secondary" data-action="adsync-delta">Force delta sync</button>
-            <button type="button" id="adsync-initial" class="btn btn-secondary" data-action="adsync-initial">Force full sync</button>
+            <button type="button" id="adsync-status" class="btn btn-secondary" data-action="adsync-status">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+              Sync status
+            </button>
+            <button type="button" id="adsync-delta" class="btn btn-secondary" data-action="adsync-delta">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              Force delta sync
+            </button>
+            <button type="button" id="adsync-initial" class="btn btn-secondary" data-action="adsync-initial">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              Force full sync
+            </button>
           </div>
         </div>
         <div class="flex min-h-0 flex-1 flex-col">
           <div class="mb-2 flex items-center justify-between gap-2">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Report history</h2>
-            <button type="button" id="refresh-history" class="text-[11px] font-medium text-sky-400 hover:text-sky-300">Refresh</button>
+            <h2 class="section-label">Report history</h2>
+            <button type="button" id="refresh-history" class="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 transition-colors hover:text-sky-300">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              Refresh
+            </button>
           </div>
           <div id="job-history" class="history-list min-h-0 flex-1 overflow-y-auto rounded-md border border-slate-800 bg-slate-950/40 p-1.5">
             <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
@@ -79,18 +112,20 @@
       <!-- Main workspace -->
       <main class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 lg:p-4">
 
-        <div id="workspace-import" class="flex min-h-0 flex-1 flex-col gap-3">
+        <div id="workspace-import" class="flex min-h-0 flex-1 flex-col">
+        <div id="import-config" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
         <!-- Import panel: compact grid -->
-        <section class="shrink-0 rounded-lg border border-slate-800 bg-slate-900/60 p-3 lg:p-4">
+        <section class="panel shrink-0 p-3 lg:p-4">
           <form id="import-form" class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
             <div class="lg:col-span-2 xl:col-span-3">
               <label class="field-label" for="csv-files">Argos CSV files</label>
               <div id="drop-zone" class="drop-zone">
                 <input id="csv-files" type="file" accept=".csv" multiple required class="sr-only" />
+                <svg class="drop-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 <p class="text-sm text-slate-300">
                   <span class="font-medium text-sky-400">Click to browse</span> or drag files here
                 </p>
-                <p id="file-list" class="mt-1 truncate text-xs text-slate-500">No files selected</p>
+                <p id="file-list" class="mt-1 max-w-full truncate text-xs text-slate-500">No files selected</p>
               </div>
             </div>
 
@@ -119,15 +154,29 @@
             </div>
 
             <div class="flex flex-wrap gap-2 lg:col-span-2 xl:col-span-3">
-              <button type="button" id="preview-btn" class="btn btn-primary" data-action="preview">Preview</button>
-              <button type="button" id="dry-run-btn" class="btn btn-primary" data-action="dry-run">Dry run</button>
-              <button type="button" id="import-btn" class="btn btn-danger" data-action="import">Live import</button>
+              <button type="button" id="preview-btn" class="btn btn-primary" data-action="preview">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                Preview
+              </button>
+              <button type="button" id="dry-run-btn" class="btn btn-secondary" data-action="dry-run">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                Dry run
+              </button>
+              <button type="button" id="import-btn" class="btn btn-danger" data-action="import">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                Live import
+              </button>
             </div>
           </form>
         </section>
+        </div>
+
+        <div id="results-resizer" class="pane-resizer" role="separator" aria-orientation="horizontal" aria-label="Drag to resize results" title="Drag to resize" tabindex="0">
+          <span class="pane-resizer-grip"></span>
+        </div>
 
         <!-- Results toolbar -->
-        <section class="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-900/60">
+        <section id="results-panel" class="panel flex min-h-0 flex-col" style="height: 55vh; min-height: 200px;">
           <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
             <h2 class="mr-2 text-sm font-semibold text-slate-200">Results</h2>
             <div id="summary" class="flex flex-wrap gap-1.5"></div>
@@ -161,8 +210,9 @@
               </thead>
               <tbody class="divide-y divide-slate-800/80">
                 <tr id="empty-state">
-                  <td colspan="9" class="px-3 py-12 text-center text-slate-500">
-                    Upload a CSV and run <span class="text-sky-400">Preview</span> to see planned changes here.
+                  <td colspan="9" class="px-3 py-14 text-center text-slate-500">
+                    <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+                    Upload a CSV and run <span class="font-medium text-sky-400">Preview</span> to see planned changes here.
                   </td>
                 </tr>
               </tbody>
@@ -179,8 +229,9 @@
         </section>
         </div>
 
-        <div id="workspace-audit" class="hidden min-h-0 flex-1 flex-col gap-3">
-          <section class="shrink-0 rounded-lg border border-slate-800 bg-slate-900/60 p-3 lg:p-4">
+        <div id="workspace-audit" class="hidden min-h-0 flex-1 flex-col">
+          <div id="audit-config" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+          <section class="panel shrink-0 p-3 lg:p-4">
             <h2 class="mb-3 text-sm font-semibold text-slate-200">Read-only AD audit</h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               Scan Active Directory for duplicate student IDs, mail/UPN collisions, stale accounts (AD + M365 sign-in when configured), missing IDs, and OU inventory.
@@ -197,28 +248,44 @@
               </div>
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
-              <button type="button" id="audit-run-btn" class="btn btn-primary" data-action="audit-run">Run AD audit scan</button>
+              <button type="button" id="audit-run-btn" class="btn btn-primary" data-action="audit-run">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                Run AD audit scan
+              </button>
             </div>
           </section>
 
-          <section class="shrink-0 rounded-lg border border-slate-800 bg-slate-900/60 p-3 lg:p-4">
+          <section class="panel shrink-0 p-3 lg:p-4">
             <h2 class="mb-2 text-sm font-semibold text-slate-200">Compare Argos CSV to AD</h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               Cross-reference an Argos export against the AD scan scope — find rows missing in AD, mail/ID mismatches, and AD-only accounts.
             </p>
-            <div class="grid gap-3 lg:grid-cols-2">
+            <div class="grid gap-3">
               <div>
                 <label class="field-label" for="compare-csv-files">Argos CSV</label>
-                <input id="compare-csv-files" type="file" accept=".csv" class="field-input text-xs" />
+                <div id="compare-drop-zone" class="drop-zone">
+                  <input id="compare-csv-files" type="file" accept=".csv" class="sr-only" />
+                  <svg class="drop-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <p class="text-sm text-slate-300">
+                    <span class="font-medium text-sky-400">Click to browse</span> or drag a file here
+                  </p>
+                  <p id="compare-file-list" class="mt-1 max-w-full truncate text-xs text-slate-500">No file selected</p>
+                </div>
               </div>
-              <div class="flex items-end">
-                <button type="button" id="compare-run-btn" class="btn btn-primary" data-action="compare-run">Compare CSV to AD</button>
+              <div class="flex">
+                <button type="button" id="compare-run-btn" class="btn btn-primary" data-action="compare-run">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+                  Compare CSV to AD
+                </button>
               </div>
             </div>
           </section>
 
-          <section class="shrink-0 rounded-lg border border-amber-900/40 bg-amber-950/20 p-3 lg:p-4">
-            <h2 class="mb-2 text-sm font-semibold text-amber-200">Remediation (selected rows)</h2>
+          <section class="panel panel-warn shrink-0 p-3 lg:p-4">
+            <h2 class="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              Remediation (selected rows)
+            </h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               Select audit rows with a distinguished name, then dry-run or apply move/disable actions. Always dry-run first.
             </p>
@@ -236,8 +303,13 @@
               </div>
             </div>
           </section>
+          </div>
 
-          <section class="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-900/60">
+          <div id="audit-resizer" class="pane-resizer" role="separator" aria-orientation="horizontal" aria-label="Drag to resize audit findings" title="Drag to resize" tabindex="0">
+            <span class="pane-resizer-grip"></span>
+          </div>
+
+          <section id="audit-findings-panel" class="panel flex min-h-0 flex-col" style="height: 42vh; min-height: 180px;">
             <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
               <h2 class="mr-2 text-sm font-semibold text-slate-200">Audit findings</h2>
               <div id="audit-summary" class="flex flex-wrap gap-1.5"></div>
@@ -267,7 +339,8 @@
                 </thead>
                 <tbody class="divide-y divide-slate-800/80">
                   <tr id="audit-empty-state">
-                    <td colspan="8" class="px-3 py-12 text-center text-slate-500">
+                    <td colspan="8" class="px-3 py-14 text-center text-slate-500">
+                      <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                       Run an audit scan to see duplicate IDs, stale accounts, and OU counts here.
                     </td>
                   </tr>
@@ -283,6 +356,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=11"></script>
+  <script type="module" src="/static/js/app.js?v=16"></script>
 </body>
 </html>

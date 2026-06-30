@@ -1,15 +1,33 @@
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.ad.audit_analyze import analyze_users
 from app.ad.compare_analyze import compare_argos_to_ad
 from app.ad.client import ADClient, build_ad_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
-from app.audit.logger import AuditLogger, ImportJob
+from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.argos_parser import ArgosRow
+
+# Process-wide TTL caches so an audit followed by a compare (or a repeat audit)
+# reuses one expensive AD scan / Graph fetch instead of redoing them.
+_SCAN_CACHE: dict[tuple[str, bool], tuple[float, list[ADUserRecord]]] = {}
+_SCAN_LOCK = threading.Lock()
+_GRAPH_CACHE: dict[str, tuple[float, tuple[dict[str, Any], list[dict[str, str]]]]] = {}
+_GRAPH_LOCK = threading.Lock()
+
+
+def clear_caches() -> None:
+    """Drop cached AD scans and Graph snapshots (used by tests)."""
+    with _SCAN_LOCK:
+        _SCAN_CACHE.clear()
+    with _GRAPH_LOCK:
+        _GRAPH_CACHE.clear()
 
 
 class AdAuditService:
@@ -19,7 +37,7 @@ class AdAuditService:
 
     def reload_config(self) -> None:
         self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+        self.audit = build_audit_logger(self.config, project_root())
 
     def get_config_summary(self) -> dict[str, Any]:
         adsync = self.config.get("adsync", {})
@@ -101,6 +119,43 @@ class AdAuditService:
         filtered = filter_excluded_ous(users, exclude_ous)
         return filtered, len(users) - len(filtered)
 
+    def _scan_users_cached(
+        self, search_base: str, exclude_machine_accounts: bool, ttl: int
+    ) -> list[ADUserRecord]:
+        key = (search_base, exclude_machine_accounts)
+        now = time.monotonic()
+        if ttl > 0:
+            with _SCAN_LOCK:
+                hit = _SCAN_CACHE.get(key)
+                if hit and hit[0] > now:
+                    return hit[1]
+        with self._ad_client() as client:
+            users = client.scan_users(search_base, exclude_machine_accounts=exclude_machine_accounts)
+        if ttl > 0:
+            with _SCAN_LOCK:
+                _SCAN_CACHE[key] = (now + ttl, users)
+        return users
+
+    def _load_cloud_sign_in_cached(
+        self, audit_cfg: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, str]]]:
+        if not audit_cfg.get("include_cloud_sign_in", True):
+            return self._load_cloud_sign_in(audit_cfg)
+        ttl = int(audit_cfg.get("graph_cache_seconds", 1800))
+        key = (self.settings.azure_tenant_id or "default").strip().lower()
+        now = time.monotonic()
+        if ttl > 0:
+            with _GRAPH_LOCK:
+                hit = _GRAPH_CACHE.get(key)
+                if hit and hit[0] > now:
+                    return hit[1]
+        result = self._load_cloud_sign_in(audit_cfg)
+        # Only cache a successful load so transient failures aren't pinned for the TTL.
+        if ttl > 0 and result[0]:
+            with _GRAPH_LOCK:
+                _GRAPH_CACHE[key] = (now + ttl, result)
+        return result
+
     def run_audit(
         self,
         *,
@@ -120,14 +175,18 @@ class AdAuditService:
             target_ou=resolved_base,
         )
 
-        with self._ad_client() as client:
-            raw_users = client.scan_users(
-                resolved_base,
-                exclude_machine_accounts=exclude_machine_accounts,
+        scan_ttl = int(audit_cfg.get("scan_cache_seconds", 600))
+        # The LDAP scan and the Graph sign-in fetch are independent — run them
+        # concurrently so a large audit isn't the sum of both latencies.
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            scan_future = executor.submit(
+                self._scan_users_cached, resolved_base, exclude_machine_accounts, scan_ttl
             )
-            users, excluded_count = self._filter_scanned_users(raw_users)
+            cloud_future = executor.submit(self._load_cloud_sign_in_cached, audit_cfg)
+            raw_users = scan_future.result()
+            cloud_sign_in_by_identity, cloud_issues = cloud_future.result()
 
-        cloud_sign_in_by_identity, cloud_issues = self._load_cloud_sign_in(audit_cfg)
+        users, excluded_count = self._filter_scanned_users(raw_users)
 
         findings, summary = analyze_users(
             users,
@@ -178,12 +237,9 @@ class AdAuditService:
             target_ou=resolved_base,
         )
 
-        with self._ad_client() as client:
-            raw_users = client.scan_users(
-                resolved_base,
-                exclude_machine_accounts=exclude_machine_accounts,
-            )
-            users, _excluded_count = self._filter_scanned_users(raw_users)
+        scan_ttl = int(audit_cfg.get("scan_cache_seconds", 600))
+        raw_users = self._scan_users_cached(resolved_base, exclude_machine_accounts, scan_ttl)
+        users, _excluded_count = self._filter_scanned_users(raw_users)
 
         findings, summary = compare_argos_to_ad(csv_rows, users, domain=domain)
         job.rows = findings

@@ -1,0 +1,15 @@
+# Normalize line endings: store LF in the repo, check out native on each OS.
+# This stops the whole-tree CRLF/LF churn that made every file look modified.
+* text=auto
+
+# Keep shell scripts LF even on Windows checkouts.
+*.sh text eol=lf
+
+# Treat common binaries as binary (never normalize).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.xlsx binary

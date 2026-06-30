@@ -40,6 +40,15 @@ def create_app() -> FastAPI:
     application.include_router(router)
     application.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    @application.middleware("http")
+    async def cache_static_assets(request, call_next):
+        response = await call_next(request)
+        # Static assets are cache-busted via ?v= query strings, so they can be
+        # cached aggressively. The index page sets its own no-cache header.
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
     @application.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
         html_path = static_dir / "index.html"

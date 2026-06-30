@@ -5,7 +5,7 @@ from typing import Any
 
 from app.ad.client import ADClient, build_ad_config
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
-from app.audit.logger import AuditLogger, ImportJob
+from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
 from app.transform.names import build_password
@@ -20,7 +20,7 @@ class ImportService:
 
     def reload_config(self) -> None:
         self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+        self.audit = build_audit_logger(self.config, project_root())
 
     def get_config_summary(self) -> dict[str, Any]:
         ad_cfg = self.config.get("ad", {})

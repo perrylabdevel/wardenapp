@@ -283,7 +283,7 @@ class ADClient:
         search_base: str,
         *,
         exclude_machine_accounts: bool = True,
-        paged_size: int = 500,
+        paged_size: int = 1000,
     ) -> list[ADUserRecord]:
         if exclude_machine_accounts:
             search_filter = "(&(objectCategory=person)(objectClass=user)(!(sAMAccountName=*$)))"

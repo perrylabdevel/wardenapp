@@ -36,11 +36,21 @@ import {
   updateFileList,
   updateAuditSelectionCount,
   withLoading,
-} from "./ui.js?v=9";
+} from "./ui.js?v=12";
+import { initResizers } from "./resize.js?v=2";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
 let activeJobId = "";
+let jobHistory = [];
+
+function debounce(fn, ms = 180) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
 
 function getFiles() {
   const input = $("csv-files");
@@ -89,14 +99,41 @@ function updateTargetOuDisplay() {
   el.title = targetOu;
 }
 
-async function refreshJobHistory() {
-  const data = await fetchJobHistory();
-  renderJobHistory(data.jobs || [], {
+function historyOptions() {
+  return {
     activeJobId,
     onSelect: (jobId) => {
       loadJobById(jobId).catch((err) => showToast(String(err), "error"));
     },
-  });
+  };
+}
+
+function renderHistory() {
+  renderJobHistory(jobHistory, historyOptions());
+}
+
+async function refreshJobHistory() {
+  const data = await fetchJobHistory();
+  jobHistory = data.jobs || [];
+  renderHistory();
+}
+
+// Prepend a just-created job to the sidebar without refetching the whole list.
+function recordJob(data) {
+  if (!data || !data.job_id) return;
+  const item = {
+    job_id: data.job_id,
+    created_at: data.created_at,
+    run_type: data.run_type,
+    dry_run: data.dry_run,
+    source_files: data.source_files || [],
+    target_ou: data.target_ou || "",
+    summary: data.summary || {},
+    report_urls: data.report_urls || {},
+  };
+  jobHistory = [item, ...jobHistory.filter((job) => job.job_id !== item.job_id)];
+  activeJobId = data.job_id;
+  renderHistory();
 }
 
 async function loadJobById(jobId) {
@@ -111,7 +148,7 @@ async function loadJobById(jobId) {
       lastPreview = data;
     }
   }
-  await refreshJobHistory();
+  renderHistory();
   showToast(`Loaded report ${jobId.slice(0, 8)}…`, "info");
 }
 
@@ -127,7 +164,7 @@ async function handleAdCompare(button) {
     });
     activeJobId = data.job_id;
     displayAuditJobResult(data);
-    await refreshJobHistory();
+    recordJob(data);
     showToast(`CSV compare complete — ${data.summary?.CSV_ROWS ?? 0} rows`, "success");
   });
 }
@@ -162,7 +199,7 @@ async function handleRemediation(action, dryRun, button) {
     });
     activeJobId = data.job_id;
     displayAuditJobResult(data);
-    await refreshJobHistory();
+    recordJob(data);
     showToast(
       dryRun ? `Dry-run ${action} complete for ${selected.length} row(s)` : `${action} applied to ${selected.length} row(s)`,
       dryRun ? "info" : "success",
@@ -177,7 +214,7 @@ async function handleAdAudit(button) {
     const data = await runAdAudit({ searchBase, staleDays });
     activeJobId = data.job_id;
     displayAuditJobResult(data);
-    await refreshJobHistory();
+    recordJob(data);
     showToast(`AD audit complete — ${data.summary?.USERS_SCANNED ?? 0} users scanned`, "success");
   });
 }
@@ -255,7 +292,7 @@ async function handlePreview(button) {
     const rows = data.planned_rows || data.rows || [];
     activeJobId = data.job_id || "";
     displayJobResult(data);
-    await refreshJobHistory();
+    recordJob(data);
 
     const total = rows.length;
     showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}`, "success");
@@ -280,7 +317,7 @@ async function handleImport(dryRun, button) {
 
     activeJobId = data.job_id || "";
     displayJobResult(data);
-    await refreshJobHistory();
+    recordJob(data);
 
     const created = data.summary?.CREATED || 0;
     const failed = data.summary?.FAILED || 0;
@@ -294,9 +331,10 @@ async function handleImport(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Importing…" });
 }
 
-function setupDropZone() {
-  const zone = $("drop-zone");
-  const input = $("csv-files");
+function setupDropZone(zoneId, inputId, listId, emptyText) {
+  const zone = $(zoneId);
+  const input = $(inputId);
+  if (!zone || !input) return;
 
   zone.addEventListener("click", () => input.click());
   zone.addEventListener("dragover", (e) => {
@@ -309,10 +347,10 @@ function setupDropZone() {
     zone.classList.remove("drop-zone-active");
     if (e.dataTransfer.files.length) {
       input.files = e.dataTransfer.files;
-      updateFileList(input.files);
+      updateFileList(input.files, listId, emptyText);
     }
   });
-  input.addEventListener("change", () => updateFileList(input.files));
+  input.addEventListener("change", () => updateFileList(input.files, listId, emptyText));
 }
 
 function wireEvents() {
@@ -378,7 +416,7 @@ function wireEvents() {
   });
 
   $("status-filter").addEventListener("change", applyFilters);
-  $("search-filter").addEventListener("input", applyFilters);
+  $("search-filter").addEventListener("input", debounce(applyFilters));
   $("filter-review")?.addEventListener("change", applyFilters);
 
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
@@ -390,7 +428,7 @@ function wireEvents() {
     });
   });
   $("audit-category-filter")?.addEventListener("change", applyAuditFilters);
-  $("audit-search-filter")?.addEventListener("input", applyAuditFilters);
+  $("audit-search-filter")?.addEventListener("input", debounce(applyAuditFilters));
   $("compare-run-btn")?.addEventListener("click", (e) => {
     handleAdCompare(e.currentTarget).catch((err) => {
       showToast(String(err), "error");
@@ -417,8 +455,10 @@ function wireEvents() {
 }
 
 async function init() {
-  setupDropZone();
+  setupDropZone("drop-zone", "csv-files", "file-list", "No files selected");
+  setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected");
   wireEvents();
+  initResizers();
   setWorkspace("import");
 
   try {

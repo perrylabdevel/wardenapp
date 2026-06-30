@@ -63,15 +63,24 @@ paths:
   audit: data/audit
 
 ad_audit:
-  search_base: "OU=TEMP,DC=mvsu,DC=edu"
+  search_base: "DC=mvsu,DC=edu"
   stale_days: 365
   exclude_machine_accounts: true
   disabled_ou: "OU=DISABLED,DC=mvsu,DC=edu"
   exclude_stale_for_disabled: true
   include_cloud_sign_in: true
+  # Performance: reuse a recent AD scan / Graph sign-in snapshot instead of
+  # re-querying on every audit or compare. Set to 0 to disable caching.
+  scan_cache_seconds: 600
+  graph_cache_seconds: 1800
   exclude_ous:
     - "OU=DISABLED,DC=mvsu,DC=edu"
 
 reports:
   # CSV files written alongside JSON for every preview/import run:
   # {job_id}-results.csv, {job_id}-summary.csv, {job_id}-issues.csv (if any)
+  # Result rows are stored in a gzip sidecar ({job_id}-rows.json.gz); a small
+  # _index.json keeps the history list fast regardless of corpus size.
+  # Retention: keep at most this many jobs (oldest pruned). Omit/0 to keep all.
+  retention_max_jobs: 200
+  # retention_max_age_days: 365

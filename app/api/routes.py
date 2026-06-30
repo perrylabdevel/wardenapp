@@ -3,12 +3,12 @@ from __future__ import annotations
 import io
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.ad.sync import SyncPolicyType
-from app.audit.logger import AuditLogger
+from app.audit.logger import AuditLogger, build_audit_logger
 from app.config import load_yaml_config, project_root
 from app.services.ad_audit_service import AdAuditService
 from app.services.import_service import ImportService, dicts_to_planned_users
@@ -58,7 +58,7 @@ def _job_response(job) -> dict[str, Any]:
 
 
 def _get_audit() -> AuditLogger:
-    return AuditLogger(project_root() / load_yaml_config(project_root() / "config.yaml")["paths"]["audit"])
+    return build_audit_logger(load_yaml_config(project_root() / "config.yaml"), project_root())
 
 
 class ImportRequest(BaseModel):
@@ -276,9 +276,19 @@ def import_users(request: ImportRequest) -> dict[str, Any]:
 
 
 @router.get("/jobs")
-def list_jobs(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
-    jobs = _get_audit().list_jobs(limit=limit)
-    return {"jobs": jobs, "count": len(jobs)}
+def list_jobs(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> Response:
+    audit = _get_audit()
+    etag = f'W/"{audit.index_mtime():.0f}-{limit}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+    jobs = audit.list_jobs(limit=limit)
+    return JSONResponse(
+        {"jobs": jobs, "count": len(jobs)},
+        headers={"ETag": etag, "Cache-Control": "no-cache"},
+    )
 
 
 @router.get("/jobs/{job_id}")
