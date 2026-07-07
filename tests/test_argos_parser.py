@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import io
+
+from app.transform.argos_parser import CsvFormat, detect_csv_format, parse_argos_csv
+from app.transform.names import institutional_email
+
+
+STAFF_CSV = """\
+"ID","LAST_NAME","FIRST_NAME","JOB_TITLE","DEPARTMENT","EMAIL_ADDRESS","EXT","LDP","SALT","UCID"
+201646050,Azeem,"Zahir ","Associate Professor Graduate","Mass Communication",zahir.azeem@mvsu.edu,zazeem,,VQFPKHU5,0A1B2C3D9DFE14A3E0534B96010AF140
+201542660,Applewood,"Janelle ","Reading Instructor","Developmental Studies Program",janelle.applewood@example.com,japplewo,,00TESTID,0A1B2C3DAD5B14A3E0534B96010AF140
+202243694,Armstrong,"Keith Trimble",Driver,"Mass Transit",,karmstr9,,2Z9GQMXE,E3DB2A1D50F756F9E0533281010A0F8B
+"""
+
+STUDENT_CSV = """\
+"TERM","ID","L4","FNAME","MI","LNAME","SCHOOL","UCID"
+202710,202542109,7654,Adriana,J,Gates,adriana.gates@mvsu.edu,30A04EE50B6B0F5FE0633281010A7A11
+"""
+
+
+def test_detect_staff_csv_format() -> None:
+    assert detect_csv_format(["ID", "FIRST_NAME", "LAST_NAME", "UCID"]) == CsvFormat.STAFF
+
+
+def test_detect_student_csv_format() -> None:
+    assert detect_csv_format(["TERM", "ID", "FNAME", "LNAME", "UCID"]) == CsvFormat.STUDENT
+
+
+def test_parse_staff_csv_maps_columns_and_institutional_email() -> None:
+    rows, issues = parse_argos_csv(io.StringIO(STAFF_CSV), "emails.csv")
+    assert issues == []
+    assert len(rows) == 3
+
+    zahir = rows[0]
+    assert zahir.csv_format == "staff"
+    assert zahir.student_id == "201646050"
+    assert zahir.fname == "Zahir"
+    assert zahir.lname == "Azeem"
+    assert zahir.school_email == "zahir.azeem@mvsu.edu"
+
+    janelle = rows[1]
+    assert janelle.school_email == ""
+    assert janelle.raw["EMAIL_ADDRESS"] == "janelle.applewood@example.com"
+
+    keith = rows[2]
+    assert keith.school_email == ""
+    assert keith.fname == "Keith Trimble"
+
+
+def test_parse_student_csv_still_works() -> None:
+    rows, issues = parse_argos_csv(io.StringIO(STUDENT_CSV), "students.csv")
+    assert issues == []
+    assert len(rows) == 1
+    assert rows[0].csv_format == "student"
+    assert rows[0].school_email == "adriana.gates@mvsu.edu"
+
+
+def test_institutional_email_filters_personal_domains() -> None:
+    assert institutional_email("name@mvsu.edu", "mvsu.edu") == "name@mvsu.edu"
+    assert institutional_email("name@gmail.com", "mvsu.edu") == ""
+    assert institutional_email("name", "mvsu.edu") == "name@mvsu.edu"

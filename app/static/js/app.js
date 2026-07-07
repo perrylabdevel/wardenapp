@@ -35,8 +35,9 @@ import {
   showToast,
   updateFileList,
   updateAuditSelectionCount,
+  updatePersonIdLabels,
   withLoading,
-} from "./ui.js?v=12";
+} from "./ui.js?v=13";
 import { initResizers } from "./resize.js?v=2";
 
 let lastPreview = null;
@@ -65,6 +66,7 @@ async function loadConfig() {
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
   updateTargetOuDisplay();
+  updatePersonIdLabels($("user-type")?.value || "student");
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && data.adsync?.auto_sync_after_import !== undefined) {
     adsyncCheckbox.checked = Boolean(data.adsync.auto_sync_after_import);
@@ -157,11 +159,13 @@ async function handleAdCompare(button) {
     const input = $("compare-csv-files");
     if (!input?.files?.length) throw new Error("Select an Argos CSV file to compare.");
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
+    const userType = $("user-type")?.value || "student";
     const data = await compareCsvToAd({
       files: input.files,
       searchBase,
-      userType: $("user-type")?.value || "student",
+      userType,
     });
+    updatePersonIdLabels(userType);
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
@@ -391,6 +395,7 @@ function wireEvents() {
 
   $("user-type").addEventListener("change", () => {
     updateTargetOuDisplay();
+    updatePersonIdLabels($("user-type").value);
     lastPreview = null;
   });
 

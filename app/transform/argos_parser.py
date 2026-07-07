@@ -3,10 +3,22 @@ from __future__ import annotations
 import csv
 import io
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import BinaryIO, TextIO
 
+from app.transform.names import institutional_email
 
-REQUIRED_COLUMNS = ("ID", "FNAME", "LNAME", "UCID")
+
+class CsvFormat(str, Enum):
+    STUDENT = "student"
+    STAFF = "staff"
+
+
+STUDENT_REQUIRED_COLUMNS = ("ID", "FNAME", "LNAME", "UCID")
+STAFF_REQUIRED_COLUMNS = ("ID", "FIRST_NAME", "LAST_NAME", "UCID")
+
+# Backward-compatible alias used by older imports/tests.
+REQUIRED_COLUMNS = STUDENT_REQUIRED_COLUMNS
 
 
 @dataclass
@@ -19,6 +31,7 @@ class ArgosRow:
     lname: str
     ucid: str
     school_email: str = ""
+    csv_format: str = CsvFormat.STUDENT.value
     raw: dict[str, str] = field(default_factory=dict)
 
 
@@ -32,12 +45,28 @@ class ParseIssue:
 
 
 def _open_text(handle: BinaryIO | TextIO) -> TextIO:
-    if isinstance(handle, io.TextIOWrapper):
-        return handle
+    if isinstance(handle, io.TextIOBase):
+        return handle  # type: ignore[return-value]
     return io.TextIOWrapper(handle, encoding="utf-8-sig", newline="")
 
 
-def parse_argos_csv(handle: BinaryIO | TextIO, source_file: str) -> tuple[list[ArgosRow], list[ParseIssue]]:
+def detect_csv_format(fieldnames: list[str] | None) -> CsvFormat | None:
+    if not fieldnames:
+        return None
+    columns = {name.strip().upper() for name in fieldnames if name}
+    if all(col in columns for col in STUDENT_REQUIRED_COLUMNS):
+        return CsvFormat.STUDENT
+    if all(col in columns for col in STAFF_REQUIRED_COLUMNS):
+        return CsvFormat.STAFF
+    return None
+
+
+def parse_argos_csv(
+    handle: BinaryIO | TextIO,
+    source_file: str,
+    *,
+    email_domain: str = "mvsu.edu",
+) -> tuple[list[ArgosRow], list[ParseIssue]]:
     rows: list[ArgosRow] = []
     issues: list[ParseIssue] = []
 
@@ -47,23 +76,36 @@ def parse_argos_csv(handle: BinaryIO | TextIO, source_file: str) -> tuple[list[A
         issues.append(ParseIssue(source_file, 0, "EMPTY_FILE", "CSV has no header row"))
         return rows, issues
 
-    missing = [col for col in REQUIRED_COLUMNS if col not in reader.fieldnames]
-    if missing:
+    csv_format = detect_csv_format(reader.fieldnames)
+    if csv_format is None:
         issues.append(
             ParseIssue(
                 source_file,
                 1,
                 "MISSING_COLUMNS",
-                f"Missing required columns: {', '.join(missing)}",
+                "Unrecognized CSV format. Expected student columns "
+                f"({', '.join(STUDENT_REQUIRED_COLUMNS)}) or staff columns "
+                f"({', '.join(STAFF_REQUIRED_COLUMNS)}).",
             )
         )
         return rows, issues
 
     for line_number, raw in enumerate(reader, start=2):
-        student_id = (raw.get("ID") or "").strip()
-        fname = (raw.get("FNAME") or "").strip()
-        lname = (raw.get("LNAME") or "").strip()
-        ucid = (raw.get("UCID") or "").strip()
+        normalized_raw = {key: (value or "").strip() for key, value in raw.items()}
+        student_id = (normalized_raw.get("ID") or "").strip()
+
+        if csv_format == CsvFormat.STUDENT:
+            fname = (normalized_raw.get("FNAME") or "").strip()
+            lname = (normalized_raw.get("LNAME") or "").strip()
+            term = (normalized_raw.get("TERM") or "").strip()
+            assigned_email = (normalized_raw.get("SCHOOL") or "").strip()
+        else:
+            fname = (normalized_raw.get("FIRST_NAME") or "").strip()
+            lname = (normalized_raw.get("LAST_NAME") or "").strip()
+            term = ""
+            assigned_email = (normalized_raw.get("EMAIL_ADDRESS") or "").strip()
+
+        ucid = (normalized_raw.get("UCID") or "").strip()
 
         if not student_id:
             issues.append(ParseIssue(source_file, line_number, "MISSING_ID", "Row is missing ID", student_id))
@@ -84,13 +126,14 @@ def parse_argos_csv(handle: BinaryIO | TextIO, source_file: str) -> tuple[list[A
             ArgosRow(
                 source_file=source_file,
                 line_number=line_number,
-                term=(raw.get("TERM") or "").strip(),
+                term=term,
                 student_id=student_id,
                 fname=fname,
                 lname=lname,
                 ucid=ucid,
-                school_email=(raw.get("SCHOOL") or "").strip(),
-                raw={key: (value or "").strip() for key, value in raw.items()},
+                school_email=institutional_email(assigned_email, email_domain),
+                csv_format=csv_format.value,
+                raw=normalized_raw,
             )
         )
 
@@ -109,7 +152,7 @@ def dedupe_rows(rows: list[ArgosRow]) -> tuple[list[ArgosRow], list[ParseIssue]]
                     row.source_file,
                     row.line_number,
                     "DUPLICATE_IN_FILE",
-                    "Duplicate student ID in uploaded batch",
+                    "Duplicate ID in uploaded batch",
                     row.student_id,
                 )
             )

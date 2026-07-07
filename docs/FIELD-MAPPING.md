@@ -2,7 +2,9 @@
 
 ## Source file format
 
-Argos export columns used by the importer:
+The importer auto-detects **student** vs **staff** CSV layouts from the header row.
+
+### Student export (Argos enrollment)
 
 | Column | Required | Example | Notes |
 |--------|----------|---------|-------|
@@ -14,7 +16,20 @@ Argos export columns used by the importer:
 | `TERM` | no | `202710` | Parsed but not written to AD in v1 |
 | `EXT` | no | `lhale1` | **Not used** — app derives `sAMAccountName` as `firstname.lastname` |
 
-Other Argos columns (address, phone, email in `SCHOOL`/`WORK1`) are ignored in v1.
+### Staff export (`emails.csv` style)
+
+| Column | Required | Example | Notes |
+|--------|----------|---------|-------|
+| `ID` | yes | `201646050` | Employee ID → `extensionAttribute3` |
+| `FIRST_NAME` | yes | `Zahir` | Maps to `givenName` |
+| `LAST_NAME` | yes | `Azeem` | Maps to `sn` |
+| `UCID` | yes | `0A1B2C3D...` | → `extensionAttribute9` |
+| `EMAIL_ADDRESS` | no | `zahir.azeem@mvsu.edu` | Same role as student `SCHOOL` when `@mvsu.edu` |
+| `JOB_TITLE`, `DEPARTMENT`, `EXT`, `LDP`, `SALT` | no | | Parsed into `raw` but not written to AD in v1 |
+
+Personal/non-`@mvsu.edu` values in `EMAIL_ADDRESS` are ignored; the importer derives `firstname.lastname@mvsu.edu` instead.
+
+Other Argos columns are ignored in v1.
 
 ## Generated AD attributes
 

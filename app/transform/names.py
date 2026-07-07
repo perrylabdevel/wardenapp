@@ -71,6 +71,15 @@ def normalize_school_email(value: str, domain: str) -> str:
     return email
 
 
+def institutional_email(value: str, domain: str) -> str:
+    """Return the email only when it belongs to the configured institutional domain."""
+    email = normalize_school_email(value, domain) if value.strip() else ""
+    if not email:
+        return ""
+    domain_suffix = f"@{domain.strip().lower().lstrip('@')}"
+    return email if email.endswith(domain_suffix) else ""
+
+
 def sam_from_email(email: str, *, max_length: int = 20) -> str:
     local, _, _ = email.partition("@")
     local = re.sub(r"[^a-z0-9.]", "", local.lower()).strip(".")

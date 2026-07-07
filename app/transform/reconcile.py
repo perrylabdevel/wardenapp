@@ -10,6 +10,7 @@ from app.transform.names import (
     build_sam_account_base,
     compound_name_flags,
     display_name,
+    institutional_email,
     normalize_school_email,
     sam_from_email,
     truncate_for_suffix,
@@ -22,6 +23,13 @@ class RowAction(str, Enum):
     SKIP = "SKIP"
     UPDATE = "UPDATE"
     LINK = "LINK"
+
+
+def default_action(suggested: RowAction) -> RowAction:
+    """Mutable AD writes require an explicit operator choice — never default to UPDATE/LINK."""
+    if suggested in {RowAction.UPDATE, RowAction.LINK}:
+        return RowAction.SKIP
+    return suggested
 
 
 def _user_summary_to_dict(user: ADUserSummary | None) -> dict[str, str] | None:
@@ -44,6 +52,10 @@ def _normalize_id(value: str) -> str:
     return (value or "").strip().upper()
 
 
+def _assigned_email_label(row: ArgosRow) -> str:
+    return "EMAIL_ADDRESS" if row.csv_format == "staff" else "SCHOOL"
+
+
 def _resolve_identity(
     row: ArgosRow,
     *,
@@ -52,13 +64,17 @@ def _resolve_identity(
 ) -> tuple[str, str, list[str], list[str]]:
     flags: list[str] = []
     messages: list[str] = []
+    email_column = _assigned_email_label(row)
+    raw_assigned = (row.raw.get("EMAIL_ADDRESS") or row.raw.get("SCHOOL") or "").strip()
 
     if row.school_email:
         email = normalize_school_email(row.school_email, domain)
         flags.append("USES_SCHOOL_EMAIL")
-        messages.append(f"Using assigned email from CSV (SCHOOL): {email}")
+        messages.append(f"Using assigned email from CSV ({email_column}): {email}")
         base_sam = sam_from_email(email, max_length=sam_max_length)
     else:
+        if raw_assigned and not institutional_email(raw_assigned, domain):
+            messages.append(f"Ignoring non-institutional {email_column}: {raw_assigned}")
         compound = compound_name_flags(row.fname, row.lname)
         flags.extend(compound)
         base_sam = build_sam_account_base(row.fname, row.lname)
@@ -94,10 +110,10 @@ def _suggest_action_and_status(
         flags.append("ID_EXISTS_IN_AD")
         ad_id = _normalize_id(ad_by_id.extension_attribute3)
         if ad_id == argos_id:
-            messages.append("Student ID already exists in Active Directory")
+            messages.append("ID already exists in Active Directory")
             return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
         messages.append(
-            f"Student ID exists in AD with different identifier ({ad_by_id.extension_attribute3})"
+            f"ID exists in AD with different identifier ({ad_by_id.extension_attribute3})"
         )
         return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
 
@@ -108,14 +124,14 @@ def _suggest_action_and_status(
             flags.append("ID_MISMATCH")
             messages.append(
                 f"Mail/UPN {target_email} belongs to AD user with ID {ad_by_mail.extension_attribute3}; "
-                f"Argos ID is {row.student_id} — review UPDATE vs SKIP"
+                f"Argos ID is {row.student_id} — suggested UPDATE (default action is SKIP)"
             )
             return RowAction.UPDATE, RowStatus.NEEDS_REVIEW, flags, messages
         if ad_id == argos_id:
-            messages.append("Mail/UPN already assigned to this student ID in AD")
+            messages.append("Mail/UPN already assigned to this ID in AD — suggested LINK (default action is SKIP)")
             return RowAction.LINK, RowStatus.NEEDS_REVIEW, flags, messages
         messages.append(
-            f"Mail/UPN {target_email} exists in AD without a student ID — review UPDATE or SKIP"
+            f"Mail/UPN {target_email} exists in AD without a matching ID — suggested UPDATE (default action is SKIP)"
         )
         return RowAction.UPDATE, RowStatus.NEEDS_REVIEW, flags, messages
 
@@ -151,6 +167,10 @@ def plan_user_reconcile(
     password = build_password(row.student_id, row.fname, row.lname)
     flags: list[str] = []
     messages: list[str] = []
+
+    if not row.ucid.strip():
+        flags.append("MISSING_UCID")
+        messages.append("UCID missing in CSV — extensionAttribute9 will not be set in AD")
 
     ad_by_id = client.find_user_by_student_id(row.student_id)
 
@@ -205,7 +225,7 @@ def plan_user_reconcile(
     )
     flags.extend(reconcile_flags)
     messages.extend(reconcile_messages)
-    action = suggested_action
+    action = default_action(suggested_action)
 
     ad_existing = _pick_ad_match(ad_by_id, ad_by_mail, ad_by_sam)
 

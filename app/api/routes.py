@@ -31,6 +31,27 @@ def get_remediation_service() -> RemediationService:
     return RemediationService()
 
 
+def _email_domain_for_user_type(user_type: str) -> str:
+    config = load_yaml_config(project_root() / "config.yaml")
+    domains = config.get("domains", {})
+    return domains.get(user_type) or domains.get("student") or "mvsu.edu"
+
+
+async def _read_and_parse_csv(
+    upload: UploadFile,
+    *,
+    user_type: str = "student",
+) -> tuple[list, list, str]:
+    content = await upload.read()
+    source_name = upload.filename or "upload.csv"
+    rows, issues = parse_argos_csv(
+        io.BytesIO(content),
+        source_name,
+        email_domain=_email_domain_for_user_type(user_type),
+    )
+    return rows, issues, source_name
+
+
 class RemediationRequest(BaseModel):
     actions: list[dict[str, Any]]
     dry_run: bool = True
@@ -134,10 +155,8 @@ async def compare_argos_ad(
     parse_issues = []
 
     for upload in files:
-        content = await upload.read()
-        source_name = upload.filename or "upload.csv"
+        rows, issues, source_name = await _read_and_parse_csv(upload, user_type=user_type)
         source_files.append(source_name)
-        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
         all_rows.extend(rows)
         parse_issues.extend([issue.__dict__ for issue in issues])
 
@@ -170,22 +189,24 @@ def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
 
 
 @router.post("/upload")
-async def upload_csv(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+async def upload_csv(
+    files: list[UploadFile] = File(...),
+    user_type: str = Query(default="student"),
+) -> dict[str, Any]:
     all_rows = []
     all_issues = []
     source_files: list[str] = []
 
     for upload in files:
-        content = await upload.read()
-        source_name = upload.filename or "upload.csv"
+        rows, issues, source_name = await _read_and_parse_csv(upload, user_type=user_type)
         source_files.append(source_name)
-        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
         all_rows.extend(rows)
         all_issues.extend([issue.__dict__ for issue in issues])
 
     return {
         "source_files": source_files,
         "row_count": len(all_rows),
+        "csv_format": all_rows[0].csv_format if all_rows else None,
         "rows": [
             {
                 "source_file": row.source_file,
@@ -194,6 +215,8 @@ async def upload_csv(files: list[UploadFile] = File(...)) -> dict[str, Any]:
                 "fname": row.fname,
                 "lname": row.lname,
                 "ucid": row.ucid,
+                "school_email": row.school_email,
+                "csv_format": row.csv_format,
             }
             for row in all_rows
         ],
@@ -213,10 +236,8 @@ async def preview(
     source_files: list[str] = []
 
     for upload in files:
-        content = await upload.read()
-        source_name = upload.filename or "upload.csv"
+        rows, issues, source_name = await _read_and_parse_csv(upload, user_type=user_type)
         source_files.append(source_name)
-        rows, issues = parse_argos_csv(io.BytesIO(content), source_name)
         all_rows.extend(rows)
         parse_issues.extend([issue.__dict__ for issue in issues])
 

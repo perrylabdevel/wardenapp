@@ -19,6 +19,30 @@ const STATUS_COLORS = {
 
 const ROW_ACTIONS = ["CREATE", "SKIP", "UPDATE", "LINK"];
 
+function personIdLabel(userType = "student") {
+  return userType === "staff" ? "Staff ID" : "Student ID";
+}
+
+function initialRowAction(row) {
+  if (row.action) return row.action;
+  const suggested = row.suggested_action || "CREATE";
+  if (suggested === "UPDATE" || suggested === "LINK") return "SKIP";
+  return suggested;
+}
+
+export function updatePersonIdLabels(userType = "student") {
+  const label = personIdLabel(userType);
+  const resultsHeader = $("results-id-header");
+  const auditHeader = $("audit-id-header");
+  const searchFilter = $("search-filter");
+  if (resultsHeader) resultsHeader.textContent = label;
+  if (auditHeader) auditHeader.textContent = label;
+  if (searchFilter) {
+    searchFilter.placeholder = `Search ${userType === "staff" ? "staff" : "student"} ID or name…`;
+    searchFilter.setAttribute("aria-label", `Search ${label.toLowerCase()} or name`);
+  }
+}
+
 export function $(id) {
   return document.getElementById(id);
 }
@@ -159,7 +183,8 @@ export function getRowsForImport() {
 export function renderRows(rows) {
   allRows = (rows || []).map((row) => ({
     ...row,
-    action: row.action || row.suggested_action || "CREATE",
+    action: initialRowAction(row),
+    suggested_action: row.suggested_action || row.action || "CREATE",
     given_name: row.given_name || "",
     surname: row.surname || "",
   }));
@@ -224,14 +249,14 @@ export function applyFilters() {
   if (!filtered.length) {
     const tr = document.createElement("tr");
     const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
-    tr.innerHTML = `<td colspan="9" class="px-3 py-12 text-center text-slate-500">${icon}${
+    tr.innerHTML = `<td colspan="10" class="px-3 py-12 text-center text-slate-500">${icon}${
       allRows.length ? "No rows match the current filters." : "No results yet."
     }</td>`;
     tbody.appendChild(tr);
     return;
   }
 
-  renderRowsChunked(tbody, filtered, buildResultRow, 9);
+  renderRowsChunked(tbody, filtered, buildResultRow, 10);
 }
 
 const RENDER_CHUNK = 200;
@@ -269,12 +294,18 @@ function buildResultRow(row) {
   const ad = row.ad_existing || {};
   const adLabel = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "—";
   const messages = (row.messages || []).join("; ");
-  const action = row.action || row.suggested_action || "CREATE";
+  const action = row.action || initialRowAction(row);
+  const suggested = row.suggested_action || action;
+  const suggestedClass =
+    suggested !== action && (suggested === "UPDATE" || suggested === "LINK")
+      ? "text-amber-400 font-medium"
+      : "text-slate-500";
 
   tr.innerHTML = `
     <td class="px-2 py-1">
       <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
     </td>
+    <td class="px-2 py-2 text-xs ${suggestedClass}">${escapeHtml(suggested)}</td>
     <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}</td>
     <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
     <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
@@ -304,7 +335,7 @@ function buildResultRow(row) {
       }
       const detailTr = document.createElement("tr");
       detailTr.className = "row-detail bg-slate-950/60";
-      detailTr.innerHTML = `<td colspan="9" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(messages)}</td>`;
+      detailTr.innerHTML = `<td colspan="10" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(messages)}</td>`;
       tr.after(detailTr);
       expandBtn.textContent = "▾";
     });
@@ -602,6 +633,12 @@ export function countStatuses(rows) {
 
 export function displayJobResult(data) {
   const rows = data.rows || data.planned_rows || [];
+  const userType =
+    data.user_type ||
+    rows.find((row) => row.user_type)?.user_type ||
+    $("user-type")?.value ||
+    "student";
+  updatePersonIdLabels(userType);
   renderRows(rows);
   renderSummary(data.summary || countStatuses(rows));
   renderReportLinks(data);

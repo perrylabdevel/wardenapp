@@ -13,7 +13,7 @@ Cross-platform web application for importing Argos CSV student exports into on-p
 
 ## Features
 
-- Upload one or more Argos CSV files
+- Upload one or more Argos CSV files (student enrollment export or staff `emails.csv` format)
 - Transform rows into AD attributes (`sAMAccountName`, `userPrincipalName`, `mail`, extension attributes, password)
 - Query AD for duplicate student IDs, account names, and email addresses
 - Configurable `sAMAccountName` suffix strategies

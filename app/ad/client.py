@@ -24,6 +24,41 @@ from app.ad.user_record import (
 )
 
 
+def build_create_user_attributes(
+    *,
+    cn: str,
+    sam_account_name: str,
+    user_principal_name: str,
+    given_name: str,
+    surname: str,
+    display_name: str,
+    mail: str,
+    extension_attribute1: str,
+    extension_attribute3: str,
+    extension_attribute9: str,
+    user_account_control: int,
+) -> dict[str, Any]:
+    attributes: dict[str, Any] = {
+        "objectClass": ["top", "person", "organizationalPerson", "user"],
+        "cn": cn,
+        "sAMAccountName": sam_account_name,
+        "userPrincipalName": user_principal_name,
+        "givenName": given_name,
+        "sn": surname,
+        "displayName": display_name,
+        "name": display_name,
+        "mail": mail,
+        "userAccountControl": user_account_control,
+    }
+    if extension_attribute1:
+        attributes["extensionAttribute1"] = extension_attribute1
+    if extension_attribute3:
+        attributes["extensionAttribute3"] = extension_attribute3
+    if extension_attribute9:
+        attributes["extensionAttribute9"] = extension_attribute9
+    return attributes
+
+
 @dataclass
 class ADServerConfig:
     host: str
@@ -357,21 +392,19 @@ class ADClient:
         # AD requires the account to be disabled before setting unicodePwd.
         user_account_control = 514
 
-        attributes = {
-            "objectClass": ["top", "person", "organizationalPerson", "user"],
-            "cn": cn,
-            "sAMAccountName": sam_account_name,
-            "userPrincipalName": user_principal_name,
-            "givenName": given_name,
-            "sn": surname,
-            "displayName": display_name,
-            "name": display_name,
-            "mail": mail,
-            "extensionAttribute1": extension_attribute1,
-            "extensionAttribute3": extension_attribute3,
-            "extensionAttribute9": extension_attribute9,
-            "userAccountControl": user_account_control,
-        }
+        attributes = build_create_user_attributes(
+            cn=cn,
+            sam_account_name=sam_account_name,
+            user_principal_name=user_principal_name,
+            given_name=given_name,
+            surname=surname,
+            display_name=display_name,
+            mail=mail,
+            extension_attribute1=extension_attribute1,
+            extension_attribute3=extension_attribute3,
+            extension_attribute9=extension_attribute9,
+            user_account_control=user_account_control,
+        )
 
         if not self.connection.add(user_dn, attributes=attributes):
             raise RuntimeError(self._format_ldap_error("create user"))
