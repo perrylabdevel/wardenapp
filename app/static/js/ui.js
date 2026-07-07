@@ -68,16 +68,19 @@ export function showToast(message, type = "info", durationMs = 4500) {
 
 export async function withLoading(button, asyncFn, { loadingLabel } = {}) {
   if (!button || button.disabled) return;
-  const original = button.textContent;
+  // Snapshot markup (not textContent) so SVG icons survive the label swap.
+  const originalHtml = button.innerHTML;
   button.disabled = true;
   button.classList.add("btn-loading");
+  button.setAttribute("aria-busy", "true");
   if (loadingLabel) button.textContent = loadingLabel;
   try {
     return await asyncFn();
   } finally {
     button.disabled = false;
     button.classList.remove("btn-loading");
-    button.textContent = original;
+    button.removeAttribute("aria-busy");
+    if (loadingLabel) button.innerHTML = originalHtml;
   }
 }
 
@@ -464,6 +467,7 @@ export function updateAuditSelectionCount() {
 export function setWorkspace(workspace) {
   const importEl = $("workspace-import");
   const auditEl = $("workspace-audit");
+  const settingsEl = $("workspace-settings");
   const subtitle = $("app-subtitle");
   for (const btn of document.querySelectorAll(".workspace-tab")) {
     btn.classList.toggle("workspace-tab-active", btn.dataset.workspace === workspace);
@@ -472,11 +476,15 @@ export function setWorkspace(workspace) {
   importEl?.classList.toggle("flex", workspace === "import");
   auditEl?.classList.toggle("hidden", workspace !== "audit");
   auditEl?.classList.toggle("flex", workspace === "audit");
+  settingsEl?.classList.toggle("hidden", workspace !== "settings");
+  settingsEl?.classList.toggle("flex", workspace === "settings");
   if (subtitle) {
-    subtitle.textContent =
-      workspace === "audit"
-        ? "Read-only AD scan — duplicates, stale accounts, OU inventory"
-        : "Upload Argos CSV → preview → import to Active Directory";
+    const subtitles = {
+      audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
+      settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
+      import: "Upload Argos CSV → preview → import to Active Directory",
+    };
+    subtitle.textContent = subtitles[workspace] || subtitles.import;
   }
 }
 
@@ -488,6 +496,63 @@ export function configureAuditPanel(config) {
   if (searchBase) searchBase.value = auditCfg.search_base || config?.ad?.base_dn || "";
   if (staleDays && auditCfg.stale_days) staleDays.value = String(auditCfg.stale_days);
   if (remediateOu) remediateOu.value = config?.ous?.student || "";
+}
+
+function _readSettingControl(control) {
+  const path = control.dataset.setting;
+  const type = control.dataset.settingType;
+  if (!path) return null;
+  if (type === "bool") return control.checked;
+  if (type === "int") {
+    const raw = control.value.trim();
+    if (!raw) return null;
+    return Number.parseInt(raw, 10);
+  }
+  return control.value;
+}
+
+function _writeSettingControl(control, value) {
+  const type = control.dataset.settingType;
+  if (type === "bool") {
+    control.checked = Boolean(value);
+    return;
+  }
+  if (value === null || value === undefined) {
+    control.value = "";
+    return;
+  }
+  control.value = String(value);
+}
+
+export function populateSettingsForm(settings) {
+  const form = $("settings-form");
+  if (!form || !settings) return;
+  for (const control of form.querySelectorAll("[data-setting]")) {
+    const path = control.dataset.setting;
+    if (path in settings) _writeSettingControl(control, settings[path]);
+  }
+}
+
+export function collectSettingsUpdates() {
+  const form = $("settings-form");
+  if (!form) return {};
+  const updates = {};
+  for (const control of form.querySelectorAll("[data-setting]")) {
+    const path = control.dataset.setting;
+    updates[path] = _readSettingControl(control);
+  }
+  return updates;
+}
+
+export function applySuggestedOusToSettingsForm(suggestedOus = {}) {
+  if (suggestedOus.student) {
+    const student = document.querySelector('[data-setting="ous.student"]');
+    if (student) student.value = suggestedOus.student;
+  }
+  if (suggestedOus.staff) {
+    const staff = document.querySelector('[data-setting="ous.staff"]');
+    if (staff) staff.value = suggestedOus.staff;
+  }
 }
 
 export function renderAuditSummary(summary) {

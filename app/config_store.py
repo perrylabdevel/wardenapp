@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from app.config import load_yaml_config, project_root
+
+# Keys operators may change from the Settings UI. Secrets and server bind options
+# stay in .env / manual config.yaml edits.
+EDITABLE_PATHS: frozenset[str] = frozenset(
+    {
+        "domains.student",
+        "domains.staff",
+        "ous.student",
+        "ous.staff",
+        "defaults.usage_location",
+        "defaults.extension_attribute1.student",
+        "defaults.extension_attribute1.staff",
+        "sam_account.max_length",
+        "sam_account.suffix_reserve",
+        "sam_account.default_suffix_strategy",
+        "import.account_enabled",
+        "import.force_password_change",
+        "import.ms_np_allow_dialin",
+        "import.allow_mixed_batch",
+        "import.default_batch_mode",
+        "adsync.enabled",
+        "adsync.host",
+        "adsync.execution",
+        "adsync.winrm_host",
+        "adsync.require_local_host",
+        "adsync.default_policy",
+        "adsync.auto_sync_after_import",
+        "adsync.timeout_seconds",
+        "ad_audit.search_base",
+        "ad_audit.stale_days",
+        "ad_audit.exclude_machine_accounts",
+        "ad_audit.disabled_ou",
+        "ad_audit.exclude_stale_for_disabled",
+        "ad_audit.include_cloud_sign_in",
+        "ad_audit.scan_cache_seconds",
+        "ad_audit.graph_cache_seconds",
+        "reports.retention_max_jobs",
+        "reports.retention_max_age_days",
+    }
+)
+
+_PATH_DEFAULTS: dict[str, Any] = {
+    "domains.student": "mvsu.edu",
+    "domains.staff": "mvsu.edu",
+    "defaults.usage_location": "US",
+    "sam_account.max_length": 20,
+    "sam_account.suffix_reserve": 3,
+    "sam_account.default_suffix_strategy": "numeric",
+    "import.account_enabled": True,
+    "import.force_password_change": False,
+    "import.ms_np_allow_dialin": True,
+    "import.allow_mixed_batch": False,
+    "import.default_batch_mode": "strict",
+    "adsync.enabled": False,
+    "adsync.default_policy": "delta",
+    "adsync.auto_sync_after_import": False,
+    "adsync.timeout_seconds": 300,
+    "ad_audit.stale_days": 365,
+    "ad_audit.exclude_machine_accounts": True,
+    "ad_audit.include_cloud_sign_in": True,
+    "ad_audit.scan_cache_seconds": 600,
+    "ad_audit.graph_cache_seconds": 1800,
+}
+
+_BOOL_PATHS = frozenset(
+    {
+        "import.account_enabled",
+        "import.force_password_change",
+        "import.ms_np_allow_dialin",
+        "import.allow_mixed_batch",
+        "adsync.enabled",
+        "adsync.require_local_host",
+        "adsync.auto_sync_after_import",
+        "ad_audit.exclude_machine_accounts",
+        "ad_audit.exclude_stale_for_disabled",
+        "ad_audit.include_cloud_sign_in",
+    }
+)
+
+
+def config_path() -> Path:
+    return project_root() / "config.yaml"
+
+
+def _get_path(data: dict[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _PATH_DEFAULTS.get(dotted)
+        node = node[part]
+    return node
+
+
+def _set_path(data: dict[str, Any], dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    node = data
+    for part in parts[:-1]:
+        child = node.setdefault(part, {})
+        if not isinstance(child, dict):
+            raise ValueError(f"Cannot set {dotted}: parent is not a mapping")
+        node = child
+    node[parts[-1]] = value
+
+
+def get_editable_settings(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Flatten editable config paths for the Settings UI."""
+    cfg = config if config is not None else load_yaml_config(config_path())
+    return {path: _get_path(cfg, path) for path in sorted(EDITABLE_PATHS)}
+
+
+def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Merge allowed updates into a config copy. Returns list of paths changed."""
+    unknown = sorted(set(updates) - set(EDITABLE_PATHS))
+    if unknown:
+        raise ValueError(f"Unsupported settings: {', '.join(unknown)}")
+
+    changed: list[str] = []
+    merged = copy.deepcopy(config)
+    for path, value in updates.items():
+        if value is None or value == "":
+            continue
+        if path == "import.default_batch_mode" and value not in {"strict", "mixed"}:
+            raise ValueError("import.default_batch_mode must be 'strict' or 'mixed'")
+        if path == "adsync.default_policy" and value not in {"delta", "initial"}:
+            raise ValueError("adsync.default_policy must be 'delta' or 'initial'")
+        if path == "sam_account.default_suffix_strategy" and value not in {"numeric", "id_suffix"}:
+            raise ValueError("sam_account.default_suffix_strategy must be 'numeric' or 'id_suffix'")
+        if path in {
+            "sam_account.max_length",
+            "sam_account.suffix_reserve",
+            "ad_audit.stale_days",
+            "ad_audit.scan_cache_seconds",
+            "ad_audit.graph_cache_seconds",
+            "adsync.timeout_seconds",
+            "reports.retention_max_jobs",
+            "reports.retention_max_age_days",
+        }:
+            value = int(value)
+            if value < 0:
+                raise ValueError(f"{path} must be >= 0")
+        if path in _BOOL_PATHS:
+            value = bool(value)
+
+        current = _get_path(merged, path)
+        if current != value:
+            _set_path(merged, path, value)
+            changed.append(path)
+
+    return merged, changed
+
+
+def save_yaml_config(config: dict[str, Any], path: Path | None = None) -> None:
+    target = path or config_path()
+    text = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
+    tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, target)

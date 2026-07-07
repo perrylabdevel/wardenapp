@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import Any
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.ad.sync import SyncPolicyType
 from app.audit.logger import AuditLogger, build_audit_logger
 from app.config import load_yaml_config, project_root
+from app.config_store import EDITABLE_PATHS
 from app.services.ad_audit_service import AdAuditService
 from app.services.import_service import ImportService, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
@@ -90,6 +92,10 @@ class ImportRequest(BaseModel):
     adsync_policy: SyncPolicyType | None = None
 
 
+class SettingsUpdateRequest(BaseModel):
+    updates: dict[str, Any]
+
+
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -98,6 +104,22 @@ def health() -> dict[str, str]:
 @router.get("/config")
 def get_config() -> dict[str, Any]:
     return get_service().get_config_summary()
+
+
+@router.get("/config/settings")
+def get_config_settings() -> dict[str, Any]:
+    return {
+        "settings": get_service().get_settings_form(),
+        "editable_paths": sorted(EDITABLE_PATHS),
+    }
+
+
+@router.put("/config/settings")
+def update_config_settings(request: SettingsUpdateRequest) -> dict[str, Any]:
+    try:
+        return get_service().update_settings(request.updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/ad/test-connection")
@@ -164,7 +186,9 @@ async def compare_argos_ad(
         raise HTTPException(status_code=400, detail={"issues": parse_issues})
 
     try:
-        job = get_audit_service().run_compare(
+        # LDAP scan is blocking — keep it off the event loop.
+        job = await asyncio.to_thread(
+            get_audit_service().run_compare,
             all_rows,
             source_files=source_files,
             search_base=search_base,
@@ -241,7 +265,7 @@ async def preview(
         all_rows.extend(rows)
         parse_issues.extend([issue.__dict__ for issue in issues])
 
-    try:
+    def _run_preview():
         service = get_service()
         planned, dedupe_issues = service.preview_rows(
             all_rows,
@@ -257,6 +281,11 @@ async def preview(
             source_files=source_files,
             target_ou=resolved_ou,
         )
+        return planned, resolved_ou, job
+
+    try:
+        # Per-row LDAP lookups are blocking — keep them off the event loop.
+        planned, resolved_ou, job = await asyncio.to_thread(_run_preview)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -19,6 +19,20 @@ export async function fetchConfig() {
   return parseJson(response);
 }
 
+export async function fetchConfigSettings() {
+  const response = await fetch("/api/config/settings");
+  return parseJson(response);
+}
+
+export async function saveConfigSettings(updates) {
+  const response = await fetch("/api/config/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ updates }),
+  });
+  return parseJson(response);
+}
+
 export async function testConnection() {
   const response = await fetch("/api/ad/test-connection");
   return parseJson(response);

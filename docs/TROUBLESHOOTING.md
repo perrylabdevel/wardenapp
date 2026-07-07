@@ -60,15 +60,17 @@ With `execution: local`, sync only runs on MVSU-AZURE. Set `execution: winrm` an
 
 Expected. Rows with existing `extensionAttribute3` are **skipped** and reported as `DUPLICATE_ID`.
 
-## Row skipped as DUPLICATE_MAIL
+## Row flagged NEEDS_REVIEW / MAIL_EXISTS_IN_AD
 
-Expected when `firstname.lastname@mvsu.edu` (or the assigned `SCHOOL` email) already exists in AD for another account. The importer does **not** create suffixed emails (`name1@mvsu.edu`).
+Expected when `firstname.lastname@mvsu.edu` (or the assigned `SCHOOL`/`EMAIL_ADDRESS` email) already exists in AD. The row's **suggested action** may be UPDATE or LINK, but the **default action is SKIP** — the operator must explicitly pick UPDATE/LINK in the preview table before a live import will touch the existing account. The importer does **not** create suffixed emails (`name1@mvsu.edu`).
+
+(`DUPLICATE_MAIL` as a status only comes from the legacy planner; the app uses reconcile mode.)
 
 ## SCHOOL column vs Active Directory
 
 The Argos `SCHOOL` column holds the **assigned** `@mvsu.edu` address. That does not mean the AD account exists yet. The importer checks AD:
 
-- Student ID or mail/UPN already in AD → skip
+- Student ID or mail/UPN already in AD → skipped by default (flagged for review, see above)
 - `SCHOOL` filled but account missing in AD → create using that email (Carlos Mendez scenario)
 - `SCHOOL` empty and account missing → create with derived `firstname.lastname@mvsu.edu`
 

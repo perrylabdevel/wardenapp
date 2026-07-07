@@ -7,6 +7,7 @@ from app.ad.client import ADClient, build_ad_config
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
+from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
@@ -31,6 +32,14 @@ class ImportService:
             "domains": self.config.get("domains", {}),
             "ous": self.config.get("ous", {}),
             "defaults": self.config.get("defaults", {}),
+            "sam_account": self.config.get("sam_account", {}),
+            "import": {
+                "account_enabled": self.config.get("import", {}).get("account_enabled", True),
+                "force_password_change": self.config.get("import", {}).get("force_password_change", False),
+                "ms_np_allow_dialin": self.config.get("import", {}).get("ms_np_allow_dialin", True),
+                "allow_mixed_batch": self.config.get("import", {}).get("allow_mixed_batch", False),
+                "default_batch_mode": self.config.get("import", {}).get("default_batch_mode", "strict"),
+            },
             "ad": {
                 "base_dn": base_dn,
             },
@@ -56,6 +65,22 @@ class ImportService:
                 "disabled_ou": self.config.get("ad_audit", {}).get("disabled_ou", ""),
                 "exclude_ous": self.config.get("ad_audit", {}).get("exclude_ous", []),
             },
+        }
+
+    def get_settings_form(self) -> dict[str, Any]:
+        self.reload_config()
+        return get_editable_settings(self.config)
+
+    def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        self.reload_config()
+        merged, changed = apply_editable_updates(self.config, updates)
+        if changed:
+            save_yaml_config(merged)
+        self.reload_config()
+        return {
+            "changed": changed,
+            "settings": get_editable_settings(self.config),
+            "summary": self.get_config_summary(),
         }
 
     def _adsync_settings(self) -> dict[str, Any]:
@@ -326,7 +351,8 @@ class ImportService:
 def dicts_to_planned_users(rows: list[dict[str, Any]]) -> list[PlannedUser]:
     planned: list[PlannedUser] = []
     for row in rows:
-        password = row.get("password") or build_password(row["student_id"], row["given_name"], row["surname"])
+        # Always regenerate server-side — never trust a password from the client payload.
+        password = build_password(row["student_id"], row["given_name"], row["surname"])
         planned.append(
             PlannedUser(
                 source_file=row["source_file"],

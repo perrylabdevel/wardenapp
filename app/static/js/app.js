@@ -8,25 +8,30 @@ import {
   discoverOus,
   fetchAdSyncStatus,
   fetchConfig,
+  fetchConfigSettings,
   fetchJob,
   fetchJobHistory,
   previewImport,
   runAdAudit,
   runImport,
   runRemediation,
+  saveConfigSettings,
   testConnection,
   triggerAdSync,
-} from "./api.js?v=9";
+} from "./api.js?v=10";
 import {
   $,
   applyAuditFilters,
   applyFilters,
+  applySuggestedOusToSettingsForm,
   bindAuditSelectionHandlers,
+  collectSettingsUpdates,
   configureAuditPanel,
   displayAuditJobResult,
   displayJobResult,
   getRowsForImport,
   getSelectedAuditRows,
+  populateSettingsForm,
   renderJobHistory,
   setAdStatus,
   setAdSyncStatus,
@@ -37,11 +42,12 @@ import {
   updateAuditSelectionCount,
   updatePersonIdLabels,
   withLoading,
-} from "./ui.js?v=13";
+} from "./ui.js?v=15";
 import { initResizers } from "./resize.js?v=2";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
+let appConfig = null;
 let activeJobId = "";
 let jobHistory = [];
 
@@ -63,6 +69,7 @@ function getFiles() {
 
 async function loadConfig() {
   const data = await fetchConfig();
+  appConfig = data;
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
   updateTargetOuDisplay();
@@ -70,6 +77,28 @@ async function loadConfig() {
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && data.adsync?.auto_sync_after_import !== undefined) {
     adsyncCheckbox.checked = Boolean(data.adsync.auto_sync_after_import);
+  }
+  const suffixSelect = $("suffix-strategy");
+  const defaultSuffix = data.sam_account?.default_suffix_strategy;
+  if (suffixSelect && defaultSuffix) {
+    suffixSelect.value = defaultSuffix;
+  }
+}
+
+async function loadSettingsForm() {
+  const data = await fetchConfigSettings();
+  populateSettingsForm(data.settings || {});
+}
+
+function applyConfigSummary(summary) {
+  if (!summary) return;
+  appConfig = summary;
+  configuredOus = summary.ous || configuredOus;
+  configureAuditPanel(summary);
+  updateTargetOuDisplay();
+  const adsyncCheckbox = $("run-adsync");
+  if (adsyncCheckbox && summary.adsync?.auto_sync_after_import !== undefined) {
+    adsyncCheckbox.checked = Boolean(summary.adsync.auto_sync_after_import);
   }
 }
 
@@ -248,10 +277,11 @@ async function handleDiscoverOus(button) {
     const data = await discoverOus();
     if (data.suggested_ous) {
       configuredOus = { ...configuredOus, ...data.suggested_ous };
+      applySuggestedOusToSettingsForm(data.suggested_ous);
     }
     updateTargetOuDisplay();
     const count = (data.organizational_units || []).length;
-    showToast(`Found ${count} organizational unit${count === 1 ? "" : "s"}`, "success");
+    showToast(`Found ${count} OU${count === 1 ? "" : "s"} — review in Settings to save`, "success");
     setDebugOutput(data);
   }, { loadingLabel: "Discovering…" });
 }
@@ -335,10 +365,81 @@ async function handleImport(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Importing…" });
 }
 
-function setupDropZone(zoneId, inputId, listId, emptyText) {
+// Mirrors detect_csv_format() in app/transform/argos_parser.py.
+const STUDENT_COLUMNS = ["ID", "FNAME", "LNAME", "UCID"];
+const STAFF_COLUMNS = ["ID", "FIRST_NAME", "LAST_NAME", "UCID"];
+
+async function detectCsvUserType(file) {
+  const chunk = await file.slice(0, 4096).text();
+  const firstLine = chunk.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] || "";
+  const columns = firstLine
+    .split(",")
+    .map((col) => col.trim().replace(/^"|"$/g, "").toUpperCase());
+  const hasAll = (required) => required.every((name) => columns.includes(name));
+  if (hasAll(STUDENT_COLUMNS)) return "student";
+  if (hasAll(STAFF_COLUMNS)) return "staff";
+  return null;
+}
+
+async function autoDetectUserType(files) {
+  if (!files?.length) {
+    updateMixedBatchWarning(files);
+    return;
+  }
+  let detected = null;
+  try {
+    detected = await detectCsvUserType(files[0]);
+  } catch {
+    updateMixedBatchWarning(files);
+    return;
+  }
+  if (detected) {
+    const select = $("user-type");
+    if (select && select.value !== detected) {
+      select.value = detected;
+      updateTargetOuDisplay();
+      updatePersonIdLabels(detected);
+      lastPreview = null;
+      showToast(
+        `Detected ${detected} CSV format — user type set to ${detected === "staff" ? "Staff" : "Student"}`,
+        "info",
+      );
+    }
+  }
+  updateMixedBatchWarning(files);
+}
+
+async function updateMixedBatchWarning(files) {
+  const warning = $("mixed-batch-warning");
+  if (!warning) return;
+  if (!files?.length) {
+    warning.classList.add("hidden");
+    warning.textContent = "";
+    return;
+  }
+  const formats = await Promise.all([...files].map((file) => detectCsvUserType(file)));
+  const unique = [...new Set(formats.filter(Boolean))];
+  if (unique.length <= 1) {
+    warning.classList.add("hidden");
+    warning.textContent = "";
+    return;
+  }
+  const allowMixed = Boolean(appConfig?.import?.allow_mixed_batch);
+  warning.classList.remove("hidden");
+  warning.textContent = allowMixed
+    ? "Mixed student and staff CSV formats detected. Full mixed-batch import is not implemented yet — upload one format per batch for now."
+    : "This upload mixes student and staff CSV formats. Remove files or upload separately. Enable mixed batch in Settings when available.";
+}
+
+function setupDropZone(zoneId, inputId, listId, emptyText, onFiles) {
   const zone = $(zoneId);
   const input = $(inputId);
   if (!zone || !input) return;
+
+  const handleFiles = () => {
+    updateFileList(input.files, listId, emptyText);
+    if (onFiles) onFiles(input.files);
+  };
 
   zone.addEventListener("click", () => input.click());
   zone.addEventListener("dragover", (e) => {
@@ -351,10 +452,10 @@ function setupDropZone(zoneId, inputId, listId, emptyText) {
     zone.classList.remove("drop-zone-active");
     if (e.dataTransfer.files.length) {
       input.files = e.dataTransfer.files;
-      updateFileList(input.files, listId, emptyText);
+      handleFiles();
     }
   });
-  input.addEventListener("change", () => updateFileList(input.files, listId, emptyText));
+  input.addEventListener("change", handleFiles);
 }
 
 function wireEvents() {
@@ -426,6 +527,32 @@ function wireEvents() {
 
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
+  $("tab-settings")?.addEventListener("click", () => {
+    setWorkspace("settings");
+    loadSettingsForm().catch((err) => showToast(String(err), "error"));
+  });
+  $("settings-reload-btn")?.addEventListener("click", () => {
+    loadSettingsForm()
+      .then(() => showToast("Settings reloaded from disk", "info"))
+      .catch((err) => showToast(String(err), "error"));
+  });
+  $("settings-save-btn")?.addEventListener("click", (e) => {
+    withLoading(e.currentTarget, async () => {
+      const updates = collectSettingsUpdates();
+      const data = await saveConfigSettings(updates);
+      populateSettingsForm(data.settings || {});
+      applyConfigSummary(data.summary);
+      const count = (data.changed || []).length;
+      showToast(
+        count ? `Saved ${count} setting${count === 1 ? "" : "s"} to config.yaml` : "No changes to save",
+        count ? "success" : "info",
+      );
+      setDebugOutput(data);
+    }, { loadingLabel: "Saving…" }).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
   $("audit-run-btn")?.addEventListener("click", (e) => {
     handleAdAudit(e.currentTarget).catch((err) => {
       showToast(String(err), "error");
@@ -460,8 +587,8 @@ function wireEvents() {
 }
 
 async function init() {
-  setupDropZone("drop-zone", "csv-files", "file-list", "No files selected");
-  setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected");
+  setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
+  setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();
   initResizers();
   setWorkspace("import");

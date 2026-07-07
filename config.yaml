@@ -37,6 +37,9 @@ import:
   account_enabled: true
   force_password_change: false
   ms_np_allow_dialin: true
+  # Future: mixed student + staff CSVs in one upload — see docs/FUTURE-MIXED-BATCH.md
+  allow_mixed_batch: false
+  default_batch_mode: strict
 
 adsync:
   enabled: true

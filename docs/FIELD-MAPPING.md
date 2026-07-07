@@ -41,6 +41,13 @@ Other Argos columns are ignored in v1.
 | `sAMAccountName` | `firstname.lastname` (lowercase, sanitized, ≤20 chars) |
 | `userPrincipalName` | `{sAMAccountName local part}@{domain}` |
 | `mail` | same as UPN |
+| `extensionAttribute1` | `Student` (or `Staff` from config) |
+| `extensionAttribute3` | `ID` |
+| `extensionAttribute9` | `UCID` (omitted when blank) |
+| `unicodePwd` | `{ID}@{F}{L}` uppercase initials |
+| `c` | `US` (country code; `usageLocation` not in forest schema) |
+| `msNPAllowDialin` | `TRUE` |
+| `userAccountControl` | `512` (enabled) after password set |
 
 ### Compound names (two first or two last names)
 
@@ -53,13 +60,6 @@ When `FNAME` or `LNAME` contains multiple words (e.g. `Mary Jane`, `Smith Jones`
 | Password initials | First letter of first given + first letter of last surname | `@MJ` |
 
 Preview flags: `COMPOUND_FIRST_NAME`, `COMPOUND_LAST_NAME` when applicable.
-| `extensionAttribute1` | `Student` (or `Staff` from config) |
-| `extensionAttribute3` | `ID` |
-| `extensionAttribute9` | `UCID` |
-| `unicodePwd` | `{ID}@{F}{L}` uppercase initials |
-| `c` | `US` (country code; `usageLocation` not in forest schema) |
-| `msNPAllowDialin` | `TRUE` |
-| `userAccountControl` | `512` (enabled) after password set |
 
 ## Email domain
 

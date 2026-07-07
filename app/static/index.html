@@ -17,7 +17,7 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
 
@@ -59,6 +59,10 @@
             <button type="button" id="tab-audit" class="btn btn-secondary workspace-tab" data-workspace="audit">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               AD Audit
+            </button>
+            <button type="button" id="tab-settings" class="btn btn-secondary workspace-tab" data-workspace="settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Settings
             </button>
           </div>
         </div>
@@ -125,8 +129,9 @@
                 <p class="text-sm text-slate-300">
                   <span class="font-medium text-sky-400">Click to browse</span> or drag files here
                 </p>
-                <p id="file-list" class="mt-1 max-w-full truncate text-xs text-slate-500">No files selected</p>
-              </div>
+              <p id="file-list" class="mt-1 max-w-full truncate text-xs text-slate-500">No files selected</p>
+              <p id="mixed-batch-warning" class="mt-2 hidden rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200" role="status"></p>
+            </div>
             </div>
 
             <div>
@@ -351,12 +356,204 @@
           </section>
         </div>
 
+        <div id="workspace-settings" class="hidden min-h-0 flex-1 flex-col overflow-y-auto">
+          <section class="panel shrink-0 p-3 lg:p-4">
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-200">Application settings</h2>
+                <p class="mt-1 text-xs text-slate-400">Changes are saved to <code class="text-sky-400/90">config.yaml</code>. AD bind credentials stay in <code class="text-sky-400/90">.env</code>. Inline YAML comments may be removed on save.</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="settings-reload-btn" class="btn btn-secondary">Reload</button>
+                <button type="button" id="settings-save-btn" class="btn btn-primary">Save settings</button>
+              </div>
+            </div>
+
+            <form id="settings-form" class="grid gap-4 lg:grid-cols-2">
+              <fieldset class="settings-group lg:col-span-2">
+                <legend class="settings-legend">Target OUs &amp; domains</legend>
+                <div class="grid gap-3 lg:grid-cols-2">
+                  <div>
+                    <label class="field-label" for="setting-ous-student">Student target OU</label>
+                    <input id="setting-ous-student" type="text" class="field-input font-mono text-xs" data-setting="ous.student" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-ous-staff">Staff target OU</label>
+                    <input id="setting-ous-staff" type="text" class="field-input font-mono text-xs" data-setting="ous.staff" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-domains-student">Student email domain</label>
+                    <input id="setting-domains-student" type="text" class="field-input" data-setting="domains.student" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-domains-staff">Staff email domain</label>
+                    <input id="setting-domains-staff" type="text" class="field-input" data-setting="domains.staff" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-extattr-student">extensionAttribute1 (student)</label>
+                    <input id="setting-extattr-student" type="text" class="field-input" data-setting="defaults.extension_attribute1.student" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-extattr-staff">extensionAttribute1 (staff)</label>
+                    <input id="setting-extattr-staff" type="text" class="field-input" data-setting="defaults.extension_attribute1.staff" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-usage-location">Country / usage location</label>
+                    <input id="setting-usage-location" type="text" class="field-input" data-setting="defaults.usage_location" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Import defaults</legend>
+                <div class="grid gap-3">
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.account_enabled" data-setting-type="bool" />
+                    Enable accounts on create
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.force_password_change" data-setting-type="bool" />
+                    Force password change at first logon
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.ms_np_allow_dialin" data-setting-type="bool" />
+                    msNPAllowDialin on create
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-sam-max">sAMAccountName max length</label>
+                    <input id="setting-sam-max" type="number" min="8" max="20" class="field-input" data-setting="sam_account.max_length" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-sam-reserve">Suffix reserve chars</label>
+                    <input id="setting-sam-reserve" type="number" min="1" max="5" class="field-input" data-setting="sam_account.suffix_reserve" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-suffix-strategy">Default suffix strategy</label>
+                    <select id="setting-suffix-strategy" class="field-input" data-setting="sam_account.default_suffix_strategy">
+                      <option value="numeric">Numeric (1, 2, 3)</option>
+                      <option value="id_suffix">ID suffix, then numeric</option>
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Azure AD Connect</legend>
+                <div class="grid gap-3">
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="adsync.enabled" data-setting-type="bool" />
+                    AD sync enabled
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="adsync.auto_sync_after_import" data-setting-type="bool" />
+                    Auto-sync after live import
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-adsync-host">Sync host</label>
+                    <input id="setting-adsync-host" type="text" class="field-input" data-setting="adsync.host" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-adsync-execution">Execution mode</label>
+                    <select id="setting-adsync-execution" class="field-input" data-setting="adsync.execution">
+                      <option value="local">local</option>
+                      <option value="winrm">winrm</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-adsync-winrm">WinRM host</label>
+                    <input id="setting-adsync-winrm" type="text" class="field-input" data-setting="adsync.winrm_host" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-adsync-policy">Default policy</label>
+                    <select id="setting-adsync-policy" class="field-input" data-setting="adsync.default_policy">
+                      <option value="delta">delta</option>
+                      <option value="initial">initial</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-adsync-timeout">Timeout (seconds)</label>
+                    <input id="setting-adsync-timeout" type="number" min="30" class="field-input" data-setting="adsync.timeout_seconds" data-setting-type="int" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group lg:col-span-2">
+                <legend class="settings-legend">AD audit</legend>
+                <div class="grid gap-3 lg:grid-cols-2">
+                  <div class="lg:col-span-2">
+                    <label class="field-label" for="setting-audit-search">Search base</label>
+                    <input id="setting-audit-search" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.search_base" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-audit-stale">Stale threshold (days)</label>
+                    <input id="setting-audit-stale" type="number" min="30" class="field-input" data-setting="ad_audit.stale_days" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-audit-disabled-ou">Disabled accounts OU</label>
+                    <input id="setting-audit-disabled-ou" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.disabled_ou" />
+                  </div>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.exclude_machine_accounts" data-setting-type="bool" />
+                    Exclude machine accounts
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.include_cloud_sign_in" data-setting-type="bool" />
+                    Include M365 sign-in data
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-scan-cache">AD scan cache (seconds)</label>
+                    <input id="setting-scan-cache" type="number" min="0" class="field-input" data-setting="ad_audit.scan_cache_seconds" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-graph-cache">Graph cache (seconds)</label>
+                    <input id="setting-graph-cache" type="number" min="0" class="field-input" data-setting="ad_audit.graph_cache_seconds" data-setting-type="int" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Report retention</legend>
+                <div class="grid gap-3">
+                  <div>
+                    <label class="field-label" for="setting-retention-jobs">Max jobs kept</label>
+                    <input id="setting-retention-jobs" type="number" min="0" class="field-input" data-setting="reports.retention_max_jobs" data-setting-type="int" />
+                    <p class="mt-1 text-[11px] text-slate-500">0 = keep all jobs</p>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-retention-age">Max age (days)</label>
+                    <input id="setting-retention-age" type="number" min="0" class="field-input" data-setting="reports.retention_max_age_days" data-setting-type="int" placeholder="optional" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group panel-warn">
+                <legend class="settings-legend text-amber-200">Future — mixed batch</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Allow student and staff CSVs in one upload (planned). See
+                  <a href="/docs/FUTURE-MIXED-BATCH.md" class="text-sky-400 hover:text-sky-300" target="_blank" rel="noopener">docs/FUTURE-MIXED-BATCH.md</a>.
+                </p>
+                <label class="mb-3 flex items-center gap-2 text-sm text-slate-300">
+                  <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.allow_mixed_batch" data-setting-type="bool" />
+                  Allow mixed student/staff uploads (not fully implemented)
+                </label>
+                <div>
+                  <label class="field-label" for="setting-batch-mode">Default batch mode</label>
+                  <select id="setting-batch-mode" class="field-input" data-setting="import.default_batch_mode">
+                    <option value="strict">strict — reject mixed formats</option>
+                    <option value="mixed">mixed — route by file format</option>
+                  </select>
+                </div>
+              </fieldset>
+            </form>
+          </section>
+        </div>
+
       </main>
     </div>
   </div>
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=17"></script>
+  <script type="module" src="/static/js/app.js?v=20"></script>
 </body>
 </html>

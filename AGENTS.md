@@ -42,16 +42,24 @@ scripts/retry_import.py   CLI retry loop for batch imports
 | `FNAME.LNAME@{domain}` | `userPrincipalName`, `mail` | domain from `config.yaml` (`mvsu.edu` default) |
 | `US` | country / location | see AD quirks below |
 
-### Collision handling
+### Collision handling (reconcile mode — `plan_user_reconcile`)
 
-| Condition | Action |
-|-----------|--------|
-| `extensionAttribute3` exists in AD | **Skip**, flag `DUPLICATE_ID` |
-| `mail` / `userPrincipalName` already in AD | **Skip**, flag `DUPLICATE_MAIL` |
-| `SCHOOL` populated, not in AD | **Create** using that email; flag `USES_SCHOOL_EMAIL` |
-| `SCHOOL` empty, not in AD | **Create** with derived `firstname.lastname@domain` |
-| `sAMAccountName` taken (derived name only) | **Suffix** SAM; flag `SAM_SUFFIXED` |
-| Re-import same file | Safe — IDs skipped, not duplicated |
+Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever suggestions — the default `action` is **SKIP** so mutable AD writes require an explicit operator choice in the UI.
+
+| Condition | Suggested | Default action / status |
+|-----------|-----------|-------------------------|
+| `extensionAttribute3` matches Argos ID | SKIP | **SKIP**, status `DUPLICATE_ID` |
+| `extensionAttribute3` found but identifier differs | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `ID_EXISTS_IN_AD` |
+| `mail`/UPN in AD with a different ID | UPDATE | **SKIP**, status `NEEDS_REVIEW`, flags `MAIL_EXISTS_IN_AD`, `ID_MISMATCH` |
+| `mail`/UPN in AD with the same ID | LINK | **SKIP**, status `NEEDS_REVIEW`, flag `MAIL_EXISTS_IN_AD` |
+| `mail`/UPN in AD without any ID | UPDATE | **SKIP**, status `NEEDS_REVIEW`, flag `MAIL_EXISTS_IN_AD` |
+| `SCHOOL`/`EMAIL_ADDRESS` populated, not in AD | CREATE | **CREATE** using that email; flag `USES_SCHOOL_EMAIL` |
+| Assigned email empty (or non-institutional), not in AD | CREATE | **CREATE** with derived `firstname.lastname@domain` |
+| `sAMAccountName` taken (derived name) | CREATE | **CREATE** with suffixed SAM; flag `SAM_SUFFIXED` |
+| `sAMAccountName` taken (assigned email is fixed) | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `SAM_EXISTS_IN_AD` |
+| Re-import same file | — | Safe — IDs skipped, not duplicated |
+
+`DUPLICATE_MAIL` status only exists in the legacy planner (`plan_user` in `app/transform/planner.py`, kept for tests); the live app uses the reconcile flow above.
 
 ### Import defaults
 
@@ -62,7 +70,7 @@ scripts/retry_import.py   CLI retry loop for batch imports
 
 ## AD / LDAP quirks (learned in production)
 
-1. **Password on live import:** Preview API does **not** return passwords. `dicts_to_planned_users()` must regenerate via `build_password()` — empty password causes `WILL_NOT_PERFORM`.
+1. **Password on live import:** Passwords never leave the server — `PlannedUser.to_dict()` excludes `password`, so API responses and audit sidecars contain none. `dicts_to_planned_users()` always regenerates via `build_password()` (never trusts the client payload) — empty password causes `WILL_NOT_PERFORM`.
 2. **`usageLocation`:** Not in this forest's AD schema. App sets **`c=US`** instead. Do not fail import trying to write `usageLocation` unless schema is extended.
 3. **LDAPS required** for `unicodePwd`. Connection prefers port 636.
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
@@ -97,11 +105,13 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 ## API quick reference
 
 - `GET /api/health`, `/api/config`
+- `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
+- `POST /api/ad/audit` (full AD scan), `POST /api/ad/compare` (CSV vs AD), `POST /api/ad/remediate` (move/disable)
 - `POST /api/preview` (multipart CSV + query params)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
-- `GET /api/jobs/{job_id}`
+- `GET /api/jobs`, `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/report/{type}`
 
 ## When editing code
 
@@ -120,6 +130,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 ## More docs
 
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
+- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — planned mixed student/staff upload behavior
+- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production notes
 - [README.md](README.md) — operator setup

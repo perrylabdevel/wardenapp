@@ -5,7 +5,7 @@ from typing import Any
 
 from app.ad.client import ADClient, build_ad_config
 from app.ad.user_record import parse_cn_from_dn
-from app.audit.logger import AuditLogger, ImportJob
+from app.audit.logger import ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
 
 
@@ -21,7 +21,7 @@ class RemediationService:
 
     def reload_config(self) -> None:
         self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = AuditLogger(project_root() / self.config["paths"]["audit"])
+        self.audit = build_audit_logger(self.config, project_root())
 
     def _ad_client(self) -> ADClient:
         if not self.settings.ad_bind_user or not self.settings.ad_bind_password:

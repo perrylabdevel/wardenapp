@@ -63,6 +63,9 @@ class PlannedUser:
     ad_existing: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        # Intentionally excludes `password`: planned-row dicts flow into API
+        # responses and audit sidecars. Live import regenerates the password
+        # server-side in dicts_to_planned_users().
         return {
             "source_file": self.source_file,
             "line_number": self.line_number,
@@ -74,7 +77,6 @@ class PlannedUser:
             "sam_account_name": self.sam_account_name,
             "user_principal_name": self.user_principal_name,
             "mail": self.mail,
-            "password": self.password,
             "extension_attribute1": self.extension_attribute1,
             "extension_attribute3": self.extension_attribute3,
             "extension_attribute9": self.extension_attribute9,

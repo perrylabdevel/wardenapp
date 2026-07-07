@@ -39,6 +39,9 @@ def create_app() -> FastAPI:
     application = FastAPI(title="Argos AD Importer", version="0.1.0", lifespan=lifespan)
     application.include_router(router)
     application.mount("/static", StaticFiles(directory=static_dir), name="static")
+    docs_dir = project_root() / "docs"
+    if docs_dir.is_dir():
+        application.mount("/docs", StaticFiles(directory=docs_dir), name="docs")
 
     @application.middleware("http")
     async def cache_static_assets(request, call_next):
