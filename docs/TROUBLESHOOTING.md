@@ -95,3 +95,45 @@ cat data/audit/<job_id>.json
 ```
 
 Successful batch example: job `044e99dd-dae3-48ac-957a-b7e63d92182d` — 9× `CREATED`.
+
+## User editor: Find user returns no matches
+
+**Symptom:** Account appears in a cloud alias scan (`data/stale_onmicrosoft_scan.json`) or Entra portal but not in User editor search.
+
+**Cause:** Find user searches **on-prem AD only** (LDAP). Cloud-only or AD-deleted accounts still in Entra will not appear.
+
+**Check:** In Entra, note `onPremisesDistinguishedName`. If LDAP lookup on that DN returns `noSuchObject`, the AD object is gone.
+
+**Workaround:** Use accounts that exist in AD for editor testing. Batch cloud remediation (planned — [FUTURE-CLOUD-ALIAS-AUDIT.md](FUTURE-CLOUD-ALIAS-AUDIT.md)) will target cloud identity without requiring AD.
+
+## User editor: on-prem "Needs attention" but M365 portal looks fine
+
+**Expected in hybrid.** The on-prem checker reads LDAP `proxyAddresses`; the portal shows Entra/EXO aliases. They can differ — e.g. only `x500:` on-prem while cloud has correct SMTP aliases.
+
+Use **Check cloud** in the User editor. If cloud is healthy, on-prem heal is **optional** (aligns AD with Entra for sync hygiene, not urgent for routing).
+
+## User editor: Fix cloud alias — UnAuthorized / role not supported
+
+| Error | Fix |
+|-------|-----|
+| `UnAuthorized` on `Connect-ExchangeOnline` | Grant **Exchange.ManageAsApp** (application) + admin consent on the app registration |
+| `role assigned to application ... isn't supported` | Assign **Exchange Recipient Administrator** to the app's service principal in Entra → Roles and administrators |
+| Certificate errors | Upload public `.cer` to app registration; grant bind account read on private key in `certlm.msc` |
+
+See [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth).
+
+## User editor: cloud check shows drift after successful fix
+
+**Symptom:** M365 admin portal shows the correct `@mvsu.onmicrosoft.com` alias, but **Check cloud** still flags stale Graph values.
+
+**Cause:** After `Set-Mailbox`, **Exchange Online** (mailbox `EmailAddresses`) updates immediately — this is what the portal shows and what Canvas uses. **Entra Graph** `user.proxyAddresses` can lag until the next sync cycle.
+
+**Fix (implemented):** When `user_editor.exo.execution` is `winrm` or `local`, cloud check also reads the live EXO mailbox and treats it as authoritative when Graph is stale. Message: *"Exchange Online mailbox aliases are correct. Entra Graph proxyAddresses still shows stale values…"*
+
+No further cloud action needed when EXO verifies healthy.
+
+Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` in `.env`. App needs `User.Read.All` and `Directory.Read.All` (application permissions, admin consent).
+
+## User editor: apostrophe names (O'Brien, A'Kayla)
+
+LDAP search handles apostrophes when the account **exists in AD**. Search by UPN (`alyssa.smith@mvsu.edu`) is most reliable.

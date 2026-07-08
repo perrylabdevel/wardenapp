@@ -89,3 +89,191 @@ class GraphSignInClient:
                 url = payload.get("@odata.nextLink")
 
         return GraphSignInSnapshot(by_identity=lookup, users_seen=users_seen)
+
+
+CLOUD_USER_SELECT = (
+    "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
+    "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation"
+)
+DELETED_USER_SELECT = (
+    "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime"
+)
+
+
+def _escape_odata(value: str) -> str:
+    return value.replace("'", "''")
+
+
+class GraphDirectoryClient:
+    """Read-only Entra ID lookups for user editor cloud checks."""
+
+    def __init__(self, tenant_id: str, client_id: str, client_secret: str) -> None:
+        self.tenant_id = tenant_id.strip()
+        self.client_id = client_id.strip()
+        self.client_secret = client_secret.strip()
+        if not all([self.tenant_id, self.client_id, self.client_secret]):
+            raise ValueError("Azure Graph credentials are incomplete")
+
+    def _access_token(self) -> str:
+        app = msal.ConfidentialClientApplication(
+            self.client_id,
+            authority=f"https://login.microsoftonline.com/{self.tenant_id}",
+            client_credential=self.client_secret,
+        )
+        result = app.acquire_token_for_client(scopes=GRAPH_SCOPES)
+        token = result.get("access_token")
+        if not token:
+            error = result.get("error_description") or result.get("error") or "unknown error"
+            raise RuntimeError(f"Microsoft Graph authentication failed: {error}")
+        return token
+
+    def _get(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        url = path if path.startswith("http") else f"{GRAPH_ROOT}{path}"
+        with httpx.Client(timeout=60.0) as client:
+            response = client.get(url, headers=headers, params=params or {})
+            if response.status_code == 404:
+                return {}
+            response.raise_for_status()
+            return response.json()
+
+    def get_user_by_identity(self, *, upn: str = "", mail: str = "") -> dict[str, Any] | None:
+        for value in (upn, mail):
+            text = value.strip()
+            if not text:
+                continue
+            escaped = _escape_odata(text)
+            payload = self._get(
+                "/users",
+                {
+                    "$filter": f"userPrincipalName eq '{escaped}' or mail eq '{escaped}'",
+                    "$select": CLOUD_USER_SELECT,
+                    "$top": "5",
+                },
+            )
+            users = payload.get("value", [])
+            if users:
+                return users[0]
+        return None
+
+    def find_deleted_users(
+        self,
+        *,
+        mail: str = "",
+        upn: str = "",
+        proxy_addresses: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        for value in (mail, upn):
+            text = value.strip()
+            if not text:
+                continue
+            escaped = _escape_odata(text)
+            clauses.append(f"mail eq '{escaped}'")
+            clauses.append(f"userPrincipalName eq '{escaped}'")
+        for address in proxy_addresses or []:
+            text = address.strip()
+            if not text:
+                continue
+            escaped = _escape_odata(text)
+            clauses.append(f"proxyAddresses/any(p:p eq '{escaped}')")
+        if not clauses:
+            return []
+
+        payload = self._get(
+            "/directory/deletedItems/microsoft.graph.user",
+            {
+                "$filter": " or ".join(clauses),
+                "$select": DELETED_USER_SELECT,
+                "$top": "25",
+            },
+        )
+        return list(payload.get("value", []))
+
+    def get_deleted_user(self, object_id: str) -> dict[str, Any] | None:
+        payload = self._get(
+            f"/directory/deletedItems/{object_id.strip()}",
+            {"$select": DELETED_USER_SELECT},
+        )
+        return payload or None
+
+    def delete_deleted_item(self, object_id: str) -> None:
+        """Permanently purge a deleted directory object. Irreversible."""
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"{GRAPH_ROOT}/directory/deletedItems/{object_id.strip()}"
+        with httpx.Client(timeout=60.0) as client:
+            response = client.delete(url, headers=headers)
+            response.raise_for_status()
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        url = path if path.startswith("http") else f"{GRAPH_ROOT}{path}"
+        with httpx.Client(timeout=60.0) as client:
+            response = client.request(method, url, headers=headers, json=json_body, params=params or {})
+            if response.status_code == 404:
+                return {}
+            if response.status_code >= 400:
+                detail = self._graph_error_detail(response)
+                raise RuntimeError(detail)
+            if not response.content:
+                return {}
+            return response.json()
+
+    def _graph_error_detail(self, response: httpx.Response) -> str:
+        try:
+            payload = response.json()
+            err = payload.get("error", {})
+            message = err.get("message") or response.text
+            code = err.get("code")
+            return f"{code}: {message}" if code else str(message)
+        except Exception:
+            return response.text or f"HTTP {response.status_code}"
+
+    def list_subscribed_skus(self) -> list[dict[str, Any]]:
+        payload = self._request("GET", "/subscribedSkus")
+        return list(payload.get("value", []))
+
+    def wait_for_user_by_upn(self, upn: str, timeout_seconds: float, poll_seconds: float) -> dict[str, Any] | None:
+        import time
+
+        deadline = time.monotonic() + max(timeout_seconds, 0)
+        interval = max(poll_seconds, 1)
+        while True:
+            user = self.get_user_by_identity(upn=upn)
+            if user and user.get("id"):
+                return user
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(interval)
+
+    def set_usage_location(self, user_id: str, usage_location: str) -> None:
+        self._request(
+            "PATCH",
+            f"/users/{user_id.strip()}",
+            json_body={"usageLocation": usage_location.strip().upper()},
+        )
+
+    def get_license_details(self, user_id: str) -> list[dict[str, Any]]:
+        payload = self._request("GET", f"/users/{user_id.strip()}/licenseDetails")
+        return list(payload.get("value", []))
+
+    def assign_license(self, user_id: str, *, add_sku_ids: list[str], remove_sku_ids: list[str] | None = None) -> dict[str, Any]:
+        add_licenses = [{"skuId": sku_id, "disabledPlans": []} for sku_id in add_sku_ids]
+        return self._request(
+            "POST",
+            f"/users/{user_id.strip()}/assignLicense",
+            json_body={
+                "addLicenses": add_licenses,
+                "removeLicenses": list(remove_sku_ids or []),
+            },
+        )

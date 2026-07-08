@@ -137,23 +137,23 @@ class AdAuditService:
         return users
 
     def _load_cloud_sign_in_cached(
-        self, audit_cfg: dict[str, Any]
+        self, audit_cfg: dict[str, Any], ttl: int | None = None
     ) -> tuple[dict[str, Any], list[dict[str, str]]]:
         if not audit_cfg.get("include_cloud_sign_in", True):
             return self._load_cloud_sign_in(audit_cfg)
-        ttl = int(audit_cfg.get("graph_cache_seconds", 1800))
+        resolved_ttl = int(audit_cfg.get("graph_cache_seconds", 1800)) if ttl is None else ttl
         key = (self.settings.azure_tenant_id or "default").strip().lower()
         now = time.monotonic()
-        if ttl > 0:
+        if resolved_ttl > 0:
             with _GRAPH_LOCK:
                 hit = _GRAPH_CACHE.get(key)
                 if hit and hit[0] > now:
                     return hit[1]
         result = self._load_cloud_sign_in(audit_cfg)
         # Only cache a successful load so transient failures aren't pinned for the TTL.
-        if ttl > 0 and result[0]:
+        if resolved_ttl > 0 and result[0]:
             with _GRAPH_LOCK:
-                _GRAPH_CACHE[key] = (now + ttl, result)
+                _GRAPH_CACHE[key] = (now + resolved_ttl, result)
         return result
 
     def run_audit(
@@ -161,6 +161,7 @@ class AdAuditService:
         *,
         search_base: str | None = None,
         stale_days: int | None = None,
+        refresh: bool = False,
     ) -> ImportJob:
         self.reload_config()
         audit_cfg = self.config.get("ad_audit", {})
@@ -175,14 +176,17 @@ class AdAuditService:
             target_ou=resolved_base,
         )
 
-        scan_ttl = int(audit_cfg.get("scan_cache_seconds", 600))
+        scan_ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
+        graph_ttl = 0 if refresh else int(audit_cfg.get("graph_cache_seconds", 1800))
         # The LDAP scan and the Graph sign-in fetch are independent — run them
         # concurrently so a large audit isn't the sum of both latencies.
         with ThreadPoolExecutor(max_workers=2) as executor:
             scan_future = executor.submit(
                 self._scan_users_cached, resolved_base, exclude_machine_accounts, scan_ttl
             )
-            cloud_future = executor.submit(self._load_cloud_sign_in_cached, audit_cfg)
+            cloud_future = executor.submit(
+                self._load_cloud_sign_in_cached, audit_cfg, graph_ttl
+            )
             raw_users = scan_future.result()
             cloud_sign_in_by_identity, cloud_issues = cloud_future.result()
 
@@ -212,6 +216,8 @@ class AdAuditService:
             scan_message += f"; excluded {excluded_count} accounts in {len(exclude_ous)} OU(s)"
         if cloud_sign_in_by_identity:
             scan_message += "; M365 sign-in data included in stale checks"
+        if refresh:
+            scan_message += "; fresh LDAP + Graph pull (cache bypassed)"
         job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *cloud_issues]
         self.audit.save_job(job)
         return job
@@ -223,6 +229,7 @@ class AdAuditService:
         source_files: list[str],
         search_base: str | None = None,
         user_type: str = "student",
+        refresh: bool = False,
     ) -> ImportJob:
         self.reload_config()
         audit_cfg = self.config.get("ad_audit", {})
@@ -237,18 +244,20 @@ class AdAuditService:
             target_ou=resolved_base,
         )
 
-        scan_ttl = int(audit_cfg.get("scan_cache_seconds", 600))
+        scan_ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
         raw_users = self._scan_users_cached(resolved_base, exclude_machine_accounts, scan_ttl)
         users, _excluded_count = self._filter_scanned_users(raw_users)
 
         findings, summary = compare_argos_to_ad(csv_rows, users, domain=domain)
         job.rows = findings
         job.summary = summary
+        compare_note = "fresh LDAP scan (cache bypassed)" if refresh else "LDAP scan may use cache"
         job.issues = [
             {
                 "code": "COMPARE_COMPLETE",
                 "message": (
-                    f"Compared {len(csv_rows)} CSV rows against {len(users)} AD accounts under {resolved_base}"
+                    f"Compared {len(csv_rows)} CSV rows against {len(users)} AD accounts under {resolved_base}; "
+                    f"{compare_note}"
                 ),
             }
         ]

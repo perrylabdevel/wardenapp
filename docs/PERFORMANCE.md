@@ -1,5 +1,9 @@
 # Performance & caching plan
 
+> **Status (2026-07-08):** P0-1 partially addressed — `AuditLogger` maintains `data/audit/_index.json`
+> and stores row payloads in `{job_id}-rows.json.gz` so `/api/jobs` no longer parses every full JSON.
+> Remaining items below may still apply; re-measure before implementing.
+
 Goal: fix the slowdowns Alex is seeing — report history getting slower as it
 grows, and large root-OU audits being slow — plus the related bottlenecks found
 while investigating. Findings below are grounded in the current code and the

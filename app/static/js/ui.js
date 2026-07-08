@@ -168,6 +168,34 @@ export function renderReportLinks(data) {
   }
 }
 
+export function updateAssignLicensesButton(data) {
+  const button = $("assign-licenses-btn");
+  if (!button) return;
+  const createdCount =
+    data?.summary?.CREATED ??
+    (data?.rows || []).filter((row) => row.status === "CREATED").length;
+  const show =
+    data?.run_type === "import" &&
+    !data?.dry_run &&
+    Number(createdCount) > 0;
+  button.classList.toggle("hidden", !show);
+  button.dataset.jobId = show ? data.job_id : "";
+  const licensing = data?.licensing?.summary;
+  if (licensing && show) {
+    const assigned = Number(licensing.ASSIGNED || 0) + Number(licensing.ALREADY_ASSIGNED || 0);
+    const failed = Number(licensing.FAILED || 0);
+    if (failed === 0 && assigned > 0) {
+      button.textContent = `M365 licensed (${assigned})`;
+    } else if (failed > 0) {
+      button.textContent = `Assign M365 licenses (${failed} failed)`;
+    } else {
+      button.textContent = "Assign M365 licenses";
+    }
+  } else {
+    button.textContent = "Assign M365 licenses";
+  }
+}
+
 let allRows = [];
 
 function rowKey(row) {
@@ -467,6 +495,7 @@ export function updateAuditSelectionCount() {
 export function setWorkspace(workspace) {
   const importEl = $("workspace-import");
   const auditEl = $("workspace-audit");
+  const userEditorEl = $("workspace-user-editor");
   const settingsEl = $("workspace-settings");
   const subtitle = $("app-subtitle");
   for (const btn of document.querySelectorAll(".workspace-tab")) {
@@ -476,12 +505,15 @@ export function setWorkspace(workspace) {
   importEl?.classList.toggle("flex", workspace === "import");
   auditEl?.classList.toggle("hidden", workspace !== "audit");
   auditEl?.classList.toggle("flex", workspace === "audit");
+  userEditorEl?.classList.toggle("hidden", workspace !== "user-editor");
+  userEditorEl?.classList.toggle("flex", workspace === "user-editor");
   settingsEl?.classList.toggle("hidden", workspace !== "settings");
   settingsEl?.classList.toggle("flex", workspace === "settings");
   if (subtitle) {
     const subtitles = {
       audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
+      "user-editor": "Look up one AD user — edit attributes, heal proxy addresses, rename",
       import: "Upload Argos CSV → preview → import to Active Directory",
     };
     subtitle.textContent = subtitles[workspace] || subtitles.import;
@@ -493,9 +525,18 @@ export function configureAuditPanel(config) {
   const searchBase = $("audit-search-base");
   const staleDays = $("audit-stale-days");
   const remediateOu = $("remediate-target-ou");
+  const cacheHint = $("audit-cache-hint");
   if (searchBase) searchBase.value = auditCfg.search_base || config?.ad?.base_dn || "";
   if (staleDays && auditCfg.stale_days) staleDays.value = String(auditCfg.stale_days);
   if (remediateOu) remediateOu.value = config?.ous?.student || "";
+  if (cacheHint) {
+    const scanSec = Number(auditCfg.scan_cache_seconds ?? 600);
+    const graphSec = Number(auditCfg.graph_cache_seconds ?? 1800);
+    cacheHint.textContent =
+      scanSec > 0 || graphSec > 0
+        ? `(default: AD ${scanSec}s, Graph ${graphSec}s)`
+        : "(caching disabled)";
+  }
 }
 
 function _readSettingControl(control) {
@@ -707,6 +748,7 @@ export function displayJobResult(data) {
   renderRows(rows);
   renderSummary(data.summary || countStatuses(rows));
   renderReportLinks(data);
+  updateAssignLicensesButton(data);
   setDebugOutput(data);
 }
 

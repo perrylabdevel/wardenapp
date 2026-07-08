@@ -14,14 +14,16 @@ Cross-platform **Python/FastAPI** web app that imports **Argos CSV** student exp
 app/
   main.py              FastAPI entry, static UI
   api/routes.py        REST endpoints
-  ad/client.py         LDAP/LDAPS user create, discovery, lookups
+  ad/client.py         LDAP/LDAPS user create, discovery, lookups, user editor
   ad/sync.py           Azure AD Connect sync (PowerShell, Windows only)
-  transform/           Argos CSV parse, name rules, collision planning
-  services/import_service.py   Orchestrates preview + import
+  ad/exo.py            Exchange Online script execution (WinRM)
+  azure/graph_client.py  Graph sign-in + directory lookups
+  transform/           Argos CSV parse, name rules, proxy/exo planning
+  services/            import, audit, remediation, user_editor
   audit/logger.py      Per-job JSON + CSV reports in data/audit/
-  static/              Web UI (upload, preview, import, sync buttons)
-config.yaml            Non-secret settings (DCs, OUs, domains, adsync)
-.env                   AD_BIND_USER, AD_BIND_PASSWORD (never commit)
+  static/              Web UI (import, audit, user editor, settings)
+config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor)
+.env                   AD_BIND_*, AZURE_* (never commit)
 scripts/retry_import.py   CLI retry loop for batch imports
 ```
 
@@ -67,6 +69,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 - `msNPAllowDialin = True` on every created user
 - Target OU for students: `OU=process,OU=MVSU Students,DC=mvsu,DC=edu`
 - Target OU for staff: `OU=process,OU=MVSU Employees,DC=mvsu,DC=edu`
+- **M365 licensing** (when `licensing.enabled: true`): after live import + AD sync, assign **Office A1 Students** (student) or **Office A1 Faculty** (staff) via Graph with **usage location United States** (`US`). Requires `Organization.Read.All` + `LicenseAssignment.ReadWrite.All` (+ `User.ReadWrite.All` to set usage location).
 
 ## AD / LDAP quirks (learned in production)
 
@@ -108,10 +111,12 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
-- `POST /api/ad/audit` (full AD scan), `POST /api/ad/compare` (CSV vs AD), `POST /api/ad/remediate` (move/disable)
+- `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses scan/Graph cache), `POST /api/ad/compare` (CSV vs AD; `?refresh=true` bypasses scan cache), `POST /api/ad/remediate` (move/disable)
+- `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `POST /api/ad/users/remove-deleted-object`
 - `POST /api/preview` (multipart CSV + query params)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
 - `GET /api/jobs`, `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/report/{type}`
+- `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
 
 ## When editing code
 
@@ -121,17 +126,22 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 
-## Status (as of initial build)
+## Status (as of 2026-07-08)
 
-- v0.1 working: Argos import, preview, dry-run, live import, audit, OU discovery, AD sync hooks
-- Successfully imported 9 students from `fall_2026_students.csv` (job `044e99dd-dae3-48ac-957a-b7e63d92182d`)
-- v2 candidates: auth, email reports, staff workflow, deploy as Windows service on MVSU-AZURE
+- **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM
+- **AD Audit:** hygiene scan, CSV compare, remediation, optional M365 sign-in (Graph)
+- **Settings UI:** operator-editable `config.yaml` fields
+- **User editor:** lookup, edit, on-prem proxy heal, rename, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
+- **Live verified:** import batch job `044e99dd`; cloud alias fix A'Kayla Smith job `df5a26dc` (2026-07-08)
+- **Planned:** batch cloud alias audit ([FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md)), name lookup, mixed-batch uploads
 
 ## More docs
 
+- [docs/USER-EDITOR.md](docs/USER-EDITOR.md) — user editor operator guide (implemented)
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
 - [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — planned mixed student/staff upload behavior
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
+- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — planned batch onmicrosoft-alias report + remediation in AD Audit
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production notes
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
 - [README.md](README.md) — operator setup

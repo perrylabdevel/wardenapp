@@ -1,34 +1,54 @@
 # Argos AD Importer
 
-Cross-platform web application for importing Argos CSV student exports into on-premises Active Directory.
+Cross-platform web application for importing Argos CSV exports into on-premises Active Directory (hybrid with Azure AD Connect / Entra ID).
 
 **Documentation**
 
 | Doc | Audience |
 |-----|----------|
 | [AGENTS.md](AGENTS.md) | AI agents — start here in a new chat |
+| [docs/USER-EDITOR.md](docs/USER-EDITOR.md) | Single-user edit, proxy heal, cloud alias fix |
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Argos → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production notes |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
 
 ## Features
 
-- Upload one or more Argos CSV files (student enrollment export or staff `emails.csv` format)
-- Transform rows into AD attributes (`sAMAccountName`, `userPrincipalName`, `mail`, extension attributes, password)
-- Query AD for duplicate student IDs, account names, and email addresses
-- Configurable `sAMAccountName` suffix strategies
-- Dry-run and live import modes
-- **Read-only AD audit scan** — duplicate IDs/mail/UPN/SAM, stale accounts, missing extAttr3, OU inventory
-- **Argos CSV vs AD compare** — match, missing, mail/ID mismatch, AD-only accounts
-- **Remediation dry-run / live** — move selected accounts to process OU, disable accounts
-- Audit log per import job
-- AD discovery endpoint for OU selection
+### Import
+
+- Upload Argos CSV (student or staff `emails.csv` format)
+- Preview with reconcile mode (CREATE / SKIP / explicit UPDATE-LINK choices)
+- Dry-run and live import; optional delta sync after import
+- Password `{ID}@{FInitial}{LInitial}` generated server-side only
+
+### AD Audit
+
+- Read-only hygiene scan (duplicate IDs/mail, stale accounts, OU inventory)
+- Argos CSV vs AD compare
+- Remediation dry-run / live (move to process OU, disable)
+- Optional M365 sign-in enrichment (Graph)
+
+### User editor
+
+- Find user by ID, SAM, mail/UPN, display name
+- Edit attributes with dry-run / live
+- On-prem proxy heal (preserves `x500`/`sip`; MOERA checked cloud-side)
+- Guided rename (identity + CN + proxy heal)
+- **Cloud check** — Entra alias drift vs on-prem
+- **Fix cloud alias** — stale `@mvsu.onmicrosoft.com` via Exchange Online (Canvas routing)
+- Deleted Entra object purge (opt-in, confirmed)
+
+### Settings
+
+- Edit `config.yaml` fields from the UI (OUs, domains, audit thresholds, etc.)
 
 ## Requirements
 
 - Python 3.11+
 - Network access to domain controllers (LDAPS recommended)
-- Service account with rights to create users in the target OU and set passwords
+- Service account with rights to create users in target OUs and set passwords
+- Optional: Azure app registration for Graph (audit sign-in, user editor cloud check)
+- Optional: EXO app-only certificate on MVSU-AZURE for unattended cloud alias fix
 
 ## Setup
 
@@ -45,96 +65,76 @@ Edit `.env`:
 ```env
 AD_BIND_USER=svc-warden@mvsu.edu
 AD_BIND_PASSWORD=your-password
+
+# Optional — cloud check, audit M365 sign-in, deleted-object scan
+AZURE_TENANT_ID=
+AZURE_CLIENT_ID=
+AZURE_CLIENT_SECRET=
 ```
 
-Edit `config.yaml`:
-
-- Confirm DC list (`MVSU-DC6.mvsu.edu`, etc.)
-- Set `ous.student` and `ous.staff` after running discovery
+Edit `config.yaml` — DC list, `ous.student` / `ous.staff`, `user_editor.exo` for cloud alias fix.
 
 ## Run
 
 ```bash
 python -m app.main          # start (auto-stops a previous instance on the same port)
 python -m app.main stop     # stop cleanly
-python -m app.main status   # check if running
+python -m app.main status    # check if running
 ```
 
 Open http://127.0.0.1:8080
 
-If port 8080 is held by another application, change `server.port` in `config.yaml`.
+## API (summary)
 
-## API
+| Area | Endpoints |
+|------|-----------|
+| Health / config | `GET /api/health`, `/api/config`, `/api/config/settings` |
+| Import | `POST /api/preview`, `POST /api/import` |
+| AD audit | `POST /api/ad/audit`, `/api/ad/compare`, `/api/ad/remediate` |
+| AD sync | `GET /api/ad/sync/status`, `POST /api/ad/sync` |
+| User editor | `GET /api/ad/users/search`, `/detail`; `PUT /edit`; `POST /heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object` |
+| Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/report/{type}` |
 
-- `GET /api/health`
-- `GET /api/ad/test-connection`
-- `GET /api/ad/discover`
-- `GET /api/ad/sync/status`
-- `POST /api/ad/sync?policy_type=delta|initial`
-- `POST /api/ad/audit` — read-only AD hygiene scan (optional `search_base`, `stale_days`)
-- `POST /api/ad/compare` — cross-reference Argos CSV against AD (multipart CSV upload)
-- `POST /api/ad/remediate` — move/disable selected accounts (`dry_run` defaults to true)
-- `POST /api/preview`
-- `POST /api/import`
-- `GET /api/jobs/{job_id}`
-- `GET /api/jobs/{job_id}/report/{results|summary|issues}` — download CSV
+Full list in [AGENTS.md](AGENTS.md).
 
-Every preview, dry-run, and live import writes CSV reports to `data/audit/`:
-
-- `{job_id}-results.csv` — one row per student
-- `{job_id}-summary.csv` — status counts
-- `{job_id}-issues.csv` — parse/dedupe issues (when present)
-
-## Domain Controllers
-
-Configured defaults:
-
-- `MVSU-DC6.mvsu.edu` (`10.0.0.6`)
-- `mvsu-dc9.mvsu.edu` (`10.0.0.9`)
-- `MVSU-DC3.mvsu.edu` (`10.0.1.3`)
-
-The client tries LDAPS (636) first, then LDAP (389).
+Audit CSV/JSON per job in `data/audit/`.
 
 ## Azure AD Connect sync
 
-Sync runs on **MVSU-AZURE** (where the `ADSync` module is installed). From other machines (e.g. AN1-IT-TECH), use **WinRM** remoting:
-
-```yaml
-adsync:
-  execution: winrm          # local | winrm
-  winrm_host: MVSU-AZURE.mvsu.edu
-  require_local_host: false
-```
-
-Uses **AD_BIND_USER** and **AD_BIND_PASSWORD** from `.env` via WinRM `-Credential` (password passed through subprocess env, not the command line). Required on **non-domain-joined** machines.
+Sync runs on **MVSU-AZURE**. From other machines, use WinRM:
 
 ```yaml
 adsync:
   execution: winrm
   winrm_host: MVSU-AZURE.mvsu.edu
-  winrm_authentication: Negotiate   # try CredSSP or Basic if off-domain fails
-  winrm_use_ssl: false              # set true with HTTPS WinRM (port 5986)
+  require_local_host: false
 ```
 
-**Off-domain client setup** (run once on your PC as admin):
+Uses `AD_BIND_USER` / `AD_BIND_PASSWORD` from `.env`. Off-domain clients:
 
 ```powershell
 Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'MVSU-AZURE.mvsu.edu' -Concatenate -Force
 ```
 
-**Test:**
+Details: [DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-```powershell
-$sec = ConvertTo-SecureString $env:AD_BIND_PASSWORD -AsPlainText -Force
-$cred = New-Object PSCredential($env:AD_BIND_USER, $sec)
-Invoke-Command -ComputerName MVSU-AZURE.mvsu.edu -Credential $cred -Authentication Negotiate -ScriptBlock {
-  Import-Module ADSync; Get-ADSyncScheduler
-}
-```
+## Domain Controllers
+
+- `MVSU-DC6.mvsu.edu` (`10.0.0.6`)
+- `mvsu-dc9.mvsu.edu` (`10.0.0.9`)
+- `MVSU-DC3.mvsu.edu` (`10.0.1.3`)
+
+LDAPS (636) preferred, LDAP (389) fallback.
 
 ## Safety
 
-- Bind to `127.0.0.1` by default
-- Use dry-run before live imports
-- Duplicate student IDs (`extensionAttribute3`) are skipped and reported
-- Email/account suffixes are flagged for review
+- Bind `127.0.0.1` by default
+- Dry-run before live import and user-editor mutations
+- Duplicate `extensionAttribute3` skipped on import
+- Audit logs contain PII — protect `data/audit/`
+
+## Planned features
+
+- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft alias scan/remediation in AD Audit
+- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
+- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads

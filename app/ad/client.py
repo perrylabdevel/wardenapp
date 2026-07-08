@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ssl
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -96,9 +97,22 @@ USER_LOOKUP_ATTRS = [
     "mail",
     "extensionAttribute3",
     "extensionAttribute9",
+    "extensionAttribute1",
     "givenName",
     "sn",
     "displayName",
+]
+
+USER_DETAIL_ATTRS = [
+    *USER_LOOKUP_ATTRS,
+    "proxyAddresses",
+    "whenCreated",
+    "whenChanged",
+    "userAccountControl",
+    "objectGUID",
+    "c",
+    "msNPAllowDialin",
+    "lastLogonTimestamp",
 ]
 
 
@@ -235,6 +249,146 @@ class ADClient:
         escaped = self._escape(mail)
         entry = self.search_one(f"(&(objectClass=user)(|(userPrincipalName={escaped})(mail={escaped})))")
         return self._entry_to_summary(entry) if entry else None
+
+    def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
+        text = query.strip()
+        if not text:
+            return []
+        escaped = self._escape(text)
+        clauses = [
+            f"(extensionAttribute3={escaped})",
+            f"(sAMAccountName={escaped})",
+            f"(mail={escaped})",
+            f"(userPrincipalName={escaped})",
+        ]
+        if "@" in text:
+            clauses.append(f"(proxyAddresses=smtp:{escaped})")
+            clauses.append(f"(proxyAddresses=SMTP:{escaped})")
+        else:
+            clauses.append(f"(displayName=*{escaped}*)")
+            clauses.append(f"(cn=*{escaped}*)")
+        search_filter = f"(&(&(objectCategory=person)(objectClass=user)(!(sAMAccountName=*$)))(|{''.join(clauses)}))"
+        self.connection.search(
+            search_base=self.config.base_dn,
+            search_filter=search_filter,
+            search_scope="SUBTREE",
+            attributes=USER_LOOKUP_ATTRS + ["objectGUID", "userAccountControl"],
+            size_limit=limit,
+        )
+        results: list[dict[str, Any]] = []
+        for entry in self.connection.entries:
+            results.append(self._entry_to_detail_dict(entry))
+        return results
+
+    def get_user_detail(self, user_dn: str) -> dict[str, Any]:
+        self.connection.search(
+            search_base=user_dn,
+            search_filter="(objectClass=user)",
+            search_scope="BASE",
+            attributes=USER_DETAIL_ATTRS,
+        )
+        if not self.connection.entries:
+            raise ValueError(f"User not found: {user_dn}")
+        return self._entry_to_detail_dict(self.connection.entries[0])
+
+    def get_proxy_addresses(self, user_dn: str) -> list[str]:
+        detail = self.get_user_detail(user_dn)
+        return list(detail.get("proxy_addresses") or [])
+
+    def set_proxy_addresses(self, user_dn: str, addresses: list[str]) -> None:
+        self._modify(
+            user_dn,
+            {"proxyAddresses": [(MODIFY_REPLACE, addresses)]},
+            step="set proxyAddresses",
+        )
+
+    def rename_user_cn(self, user_dn: str, new_cn: str) -> str:
+        if "," not in user_dn:
+            raise ValueError("Invalid distinguished name")
+        parent = user_dn.split(",", 1)[1]
+        new_rdn = f"CN={self._escape_rdn(new_cn)}"
+        if not self.connection.modify_dn(user_dn, new_rdn):
+            raise RuntimeError(self._format_ldap_error("rename user"))
+        return f"{new_rdn},{parent}"
+
+    def update_user_attributes(self, user_dn: str, changes: dict[str, Any]) -> None:
+        """Apply MODIFY_REPLACE for allowed LDAP attribute keys."""
+        if not changes:
+            return
+        ldap_changes: dict[str, list[tuple[int, list[Any]]]] = {}
+        for key, value in changes.items():
+            if value is None:
+                continue
+            if key == "msNPAllowDialin":
+                ldap_changes[key] = [(MODIFY_REPLACE, [bool(value)])]
+            else:
+                ldap_changes[key] = [(MODIFY_REPLACE, [value])]
+        self._modify(user_dn, ldap_changes, step="update user attributes")
+
+    @staticmethod
+    def format_object_guid(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, uuid.UUID):
+            return str(value)
+        if isinstance(value, bytes) and len(value) == 16:
+            return str(uuid.UUID(bytes_le=value))
+        if isinstance(value, str):
+            return value.strip("{}").lower()
+        return str(value)
+
+    def _entry_to_detail_dict(self, entry: Any) -> dict[str, Any]:
+        raw_attrs = {}
+        for name in USER_DETAIL_ATTRS:
+            if hasattr(entry, name):
+                raw_attrs[name] = getattr(entry, name).value
+
+        uac = raw_attrs.get("userAccountControl")
+        if isinstance(uac, list):
+            uac = uac[0] if uac else 0
+        try:
+            uac_int = int(uac) if uac is not None else 0
+        except (TypeError, ValueError):
+            uac_int = 0
+
+        proxy_raw = raw_attrs.get("proxyAddresses") or []
+        if isinstance(proxy_raw, str):
+            proxy_list = [proxy_raw]
+        elif isinstance(proxy_raw, list):
+            proxy_list = [str(item) for item in proxy_raw]
+        else:
+            proxy_list = []
+
+        dn = str(entry.entry_dn)
+        return {
+            "distinguished_name": dn,
+            "object_guid": self.format_object_guid(raw_attrs.get("objectGUID")),
+            "ou": ou_from_dn(dn),
+            "sam_account_name": self._scalar(raw_attrs.get("sAMAccountName")),
+            "user_principal_name": self._scalar(raw_attrs.get("userPrincipalName")),
+            "mail": self._scalar(raw_attrs.get("mail")),
+            "given_name": self._scalar(raw_attrs.get("givenName")),
+            "surname": self._scalar(raw_attrs.get("sn")),
+            "display_name": self._scalar(raw_attrs.get("displayName")),
+            "extension_attribute1": self._scalar(raw_attrs.get("extensionAttribute1")),
+            "extension_attribute3": self._scalar(raw_attrs.get("extensionAttribute3")),
+            "extension_attribute9": self._scalar(raw_attrs.get("extensionAttribute9")),
+            "country": self._scalar(raw_attrs.get("c")),
+            "ms_np_allow_dialin": bool(raw_attrs.get("msNPAllowDialin")),
+            "enabled": is_account_enabled(uac_int),
+            "when_created": self._scalar(raw_attrs.get("whenCreated")),
+            "when_changed": self._scalar(raw_attrs.get("whenChanged")),
+            "last_logon": str(parse_last_logon(raw_attrs.get("lastLogonTimestamp")) or ""),
+            "proxy_addresses": proxy_list,
+        }
+
+    @staticmethod
+    def _scalar(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, list):
+            return str(value[0]) if value else ""
+        return str(value)
 
     def student_id_exists(self, student_id: str) -> bool:
         return self.find_user_by_student_id(student_id) is not None

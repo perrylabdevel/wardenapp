@@ -6,6 +6,8 @@ from typing import Any
 from app.ad.client import ADClient, build_ad_config
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
+from app.azure.graph_client import GraphDirectoryClient
+from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
@@ -27,6 +29,7 @@ class ImportService:
         ad_cfg = self.config.get("ad", {})
         audit_cfg = self.config.get("ad_audit", {})
         adsync = self.config.get("adsync", {})
+        licensing = self.config.get("licensing", {})
         base_dn = (ad_cfg.get("base_dn") or "").strip()
         return {
             "domains": self.config.get("domains", {}),
@@ -64,6 +67,17 @@ class ImportService:
                 ),
                 "disabled_ou": self.config.get("ad_audit", {}).get("disabled_ou", ""),
                 "exclude_ous": self.config.get("ad_audit", {}).get("exclude_ous", []),
+            },
+            "licensing": {
+                "enabled": licensing.get("enabled", False),
+                "usage_location_label": licensing.get("usage_location_label", "United States"),
+                "student_sku": (licensing.get("student", {}) or {}).get("sku_name", "Office A1 Students"),
+                "staff_sku": (licensing.get("staff", {}) or {}).get("sku_name", "Office A1 Faculty"),
+                "graph_configured": bool(
+                    self.settings.azure_tenant_id
+                    and self.settings.azure_client_id
+                    and self.settings.azure_client_secret
+                ),
             },
         }
 
@@ -210,6 +224,120 @@ class ImportService:
 
         return planned, issues
 
+    def _graph_client(self) -> GraphDirectoryClient | None:
+        if not (
+            self.settings.azure_tenant_id
+            and self.settings.azure_client_id
+            and self.settings.azure_client_secret
+        ):
+            return None
+        try:
+            return GraphDirectoryClient(
+                self.settings.azure_tenant_id,
+                self.settings.azure_client_id,
+                self.settings.azure_client_secret,
+            )
+        except ValueError:
+            return None
+
+    def _licensing_config(self) -> dict[str, Any]:
+        return self.config.get("licensing", {}) or {}
+
+    def assign_licenses_for_job(self, job: ImportJob, *, after_sync: bool = False) -> dict[str, Any]:
+        """Assign M365 licenses to newly created accounts after Entra sync."""
+        self.reload_config()
+        license_cfg = self._licensing_config()
+        if not license_cfg.get("enabled", False):
+            return {"status": "skipped", "message": "Licensing disabled in config.yaml"}
+
+        graph = self._graph_client()
+        if graph is None:
+            return {
+                "status": "failed",
+                "message": (
+                    "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                    "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET to assign licenses."
+                ),
+            }
+
+        created_rows = [row for row in job.rows if row.get("status") == "CREATED"]
+        if not created_rows:
+            return {"status": "skipped", "message": "No newly created accounts to license"}
+
+        try:
+            subscribed_skus = graph.list_subscribed_skus()
+        except Exception as exc:
+            return {"status": "failed", "message": f"Could not read tenant SKUs: {exc}"}
+
+        initial_wait = float(license_cfg.get("after_sync_wait_seconds", 20)) if after_sync else 0.0
+        usage_label = str(license_cfg.get("usage_location_label") or "United States")
+        results: list[dict[str, Any]] = []
+        summary = {"ASSIGNED": 0, "ALREADY_ASSIGNED": 0, "FAILED": 0}
+
+        for index, row in enumerate(created_rows):
+            upn = str(row.get("user_principal_name") or row.get("mail") or "").strip()
+            user_type = str(row.get("user_type") or "student").strip().lower()
+            license_label = license_label_for_user_type(user_type, license_cfg)
+            if not upn:
+                result = {"status": "FAILED", "message": "Missing user principal name for license assignment"}
+            else:
+                try:
+                    result = assign_license_for_user(
+                        graph,
+                        upn=upn,
+                        user_type=user_type,
+                        license_cfg=license_cfg,
+                        subscribed_skus=subscribed_skus,
+                        wait_for_user=graph.wait_for_user_by_upn,
+                        initial_wait_seconds=initial_wait if index == 0 else 0,
+                    )
+                except Exception as exc:
+                    result = {"status": "FAILED", "message": str(exc)}
+
+            summary[result["status"]] = summary.get(result["status"], 0) + 1
+            row.setdefault("messages", [])
+            if result["status"] in {"ASSIGNED", "ALREADY_ASSIGNED"}:
+                row["license_status"] = result["status"]
+                row["messages"].append(result["message"])
+            else:
+                row["license_status"] = "FAILED"
+                row["messages"].append(
+                    result.get("message")
+                    or f"Failed to assign {license_label} ({usage_label})"
+                )
+            results.append(
+                {
+                    "student_id": row.get("student_id"),
+                    "user_principal_name": upn,
+                    "user_type": user_type,
+                    "license": license_label,
+                    **result,
+                }
+            )
+
+        job.summary["LICENSE_ASSIGNED"] = summary.get("ASSIGNED", 0)
+        job.summary["LICENSE_ALREADY_ASSIGNED"] = summary.get("ALREADY_ASSIGNED", 0)
+        job.summary["LICENSE_FAILED"] = summary.get("FAILED", 0)
+        status = "completed"
+        if summary.get("FAILED"):
+            status = "partial" if summary.get("ASSIGNED") or summary.get("ALREADY_ASSIGNED") else "failed"
+        return {"status": status, "results": results, "summary": summary}
+
+    def annotate_dry_run_licenses(self, job: ImportJob) -> None:
+        license_cfg = self._licensing_config()
+        if not license_cfg.get("enabled", False):
+            return
+        usage_label = str(license_cfg.get("usage_location_label") or "United States")
+        for row in job.rows:
+            if row.get("status") != "DRY_CREATE":
+                continue
+            user_type = str(row.get("user_type") or "student").strip().lower()
+            license_label = license_label_for_user_type(user_type, license_cfg)
+            row.setdefault("messages", [])
+            row["messages"].append(
+                f"Would assign {license_label} with usage location {usage_label} after Entra sync"
+            )
+
     def execute_import(
         self,
         planned_users: list[PlannedUser],
@@ -233,6 +361,7 @@ class ImportService:
                 payload = user.to_dict()
                 payload["status"] = f"DRY_{user.action}"
                 self.audit.append_event(job, payload)
+            self.annotate_dry_run_licenses(job)
             job.adsync = adsync_result
             self.audit.summarize(job)
             self.audit.save_job(job)

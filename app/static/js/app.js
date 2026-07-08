@@ -4,6 +4,7 @@
  */
 
 import {
+  assignJobLicenses,
   compareCsvToAd,
   discoverOus,
   fetchAdSyncStatus,
@@ -18,7 +19,7 @@ import {
   saveConfigSettings,
   testConnection,
   triggerAdSync,
-} from "./api.js?v=10";
+} from "./api.js?v=14";
 import {
   $,
   applyAuditFilters,
@@ -40,10 +41,12 @@ import {
   showToast,
   updateFileList,
   updateAuditSelectionCount,
+  updateAssignLicensesButton,
   updatePersonIdLabels,
   withLoading,
-} from "./ui.js?v=15";
+} from "./ui.js?v=17";
 import { initResizers } from "./resize.js?v=2";
+import { wireUserEditor } from "./user-editor.js?v=4";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -189,10 +192,12 @@ async function handleAdCompare(button) {
     if (!input?.files?.length) throw new Error("Select an Argos CSV file to compare.");
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const userType = $("user-type")?.value || "student";
+    const refresh = Boolean($("audit-refresh-cache")?.checked);
     const data = await compareCsvToAd({
       files: input.files,
       searchBase,
       userType,
+      refresh,
     });
     updatePersonIdLabels(userType);
     activeJobId = data.job_id;
@@ -244,7 +249,8 @@ async function handleAdAudit(button) {
   await withLoading(button, async () => {
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const staleDays = Number($("audit-stale-days")?.value || 365);
-    const data = await runAdAudit({ searchBase, staleDays });
+    const refresh = Boolean($("audit-refresh-cache")?.checked);
+    const data = await runAdAudit({ searchBase, staleDays, refresh });
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
@@ -363,6 +369,33 @@ async function handleImport(dryRun, button) {
       showToast(`Import complete — ${created} account${created === 1 ? "" : "s"} created`, "success");
     }
   }, { loadingLabel: dryRun ? "Dry running…" : "Importing…" });
+}
+
+async function handleAssignLicenses(button) {
+  const jobId = button?.dataset?.jobId || activeJobId;
+  if (!jobId) throw new Error("No import job loaded");
+  if (!window.confirm("Assign Office A1 M365 licenses for CREATED accounts in this job?")) {
+    return;
+  }
+
+  await withLoading(
+    button,
+    async () => {
+      const data = await assignJobLicenses(jobId);
+      activeJobId = data.job_id || jobId;
+      displayJobResult(data);
+      recordJob(data);
+      const summary = data.licensing?.summary || {};
+      const assigned = Number(summary.ASSIGNED || 0) + Number(summary.ALREADY_ASSIGNED || 0);
+      const failed = Number(summary.FAILED || 0);
+      if (failed) {
+        showToast(`Licenses: ${assigned} ok, ${failed} failed`, "warning");
+      } else {
+        showToast(`M365 licenses applied — ${assigned} account(s)`, "success");
+      }
+    },
+    { loadingLabel: "Assigning licenses…" },
+  );
 }
 
 // Mirrors detect_csv_format() in app/transform/argos_parser.py.
@@ -521,12 +554,20 @@ function wireEvents() {
     });
   });
 
+  $("assign-licenses-btn")?.addEventListener("click", (e) => {
+    handleAssignLicenses(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+
   $("status-filter").addEventListener("change", applyFilters);
   $("search-filter").addEventListener("input", debounce(applyFilters));
   $("filter-review")?.addEventListener("change", applyFilters);
 
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
+  $("tab-user-editor")?.addEventListener("click", () => setWorkspace("user-editor"));
   $("tab-settings")?.addEventListener("click", () => {
     setWorkspace("settings");
     loadSettingsForm().catch((err) => showToast(String(err), "error"));
@@ -590,6 +631,7 @@ async function init() {
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();
+  wireUserEditor();
   initResizers();
   setWorkspace("import");
 

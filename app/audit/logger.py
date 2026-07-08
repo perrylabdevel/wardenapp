@@ -32,6 +32,7 @@ class ImportJob:
     issues: list[dict[str, Any]] = field(default_factory=list)
     target_ou: str = ""
     adsync: dict[str, Any] | None = None
+    licensing: dict[str, Any] | None = None
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class ImportJob:
             "rows": self.rows,
             "issues": self.issues,
             "adsync": self.adsync,
+            "licensing": self.licensing,
             "reports": self.report_paths(),
         }
 
@@ -197,6 +199,7 @@ class AuditLogger:
             issues=payload.get("issues", []),
             target_ou=payload.get("target_ou", ""),
             adsync=payload.get("adsync"),
+            licensing=payload.get("licensing"),
         )
 
     # ---------- mutation helpers ----------

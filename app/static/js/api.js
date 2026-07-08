@@ -89,13 +89,14 @@ export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync })
   return parseJson(response);
 }
 
-export async function compareCsvToAd({ files, searchBase, userType }) {
+export async function compareCsvToAd({ files, searchBase, userType, refresh = false }) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
   }
   const params = new URLSearchParams({ user_type: userType || "student" });
   if (searchBase) params.set("search_base", searchBase);
+  if (refresh) params.set("refresh", "true");
   const response = await fetch(`/api/ad/compare?${params.toString()}`, {
     method: "POST",
     body: formData,
@@ -116,10 +117,11 @@ export async function runRemediation({ actions, dryRun, targetOu }) {
   return parseJson(response);
 }
 
-export async function runAdAudit({ searchBase, staleDays }) {
+export async function runAdAudit({ searchBase, staleDays, refresh = false }) {
   const params = new URLSearchParams();
   if (searchBase) params.set("search_base", searchBase);
   if (staleDays) params.set("stale_days", String(staleDays));
+  if (refresh) params.set("refresh", "true");
   const query = params.toString();
   const response = await fetch(`/api/ad/audit${query ? `?${query}` : ""}`, { method: "POST" });
   return parseJson(response);
@@ -132,5 +134,103 @@ export async function fetchJobHistory(limit = 50) {
 
 export async function fetchJob(jobId) {
   const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+  return parseJson(response);
+}
+
+export async function assignJobLicenses(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/assign-licenses`, {
+    method: "POST",
+  });
+  return parseJson(response);
+}
+
+export async function searchAdUsers(query) {
+  const params = new URLSearchParams({ q: query });
+  const response = await fetch(`/api/ad/users/search?${params.toString()}`);
+  return parseJson(response);
+}
+
+export async function fetchAdUserDetail(dn) {
+  const params = new URLSearchParams({ dn });
+  const response = await fetch(`/api/ad/users/detail?${params.toString()}`);
+  return parseJson(response);
+}
+
+export async function editAdUser({ distinguishedName, updates, dryRun }) {
+  const response = await fetch("/api/ad/users/edit", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      updates,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function healAdUserProxies({ distinguishedName, dryRun, keepAliases, runAdsync }) {
+  const response = await fetch("/api/ad/users/heal-proxies", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      dry_run: dryRun,
+      keep_aliases: keepAliases,
+      run_adsync: runAdsync,
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function renameAdUser({
+  distinguishedName,
+  givenName,
+  surname,
+  dryRun,
+  healProxies,
+  keepAliases,
+  runAdsync,
+}) {
+  const response = await fetch("/api/ad/users/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      given_name: givenName,
+      surname: surname,
+      dry_run: dryRun,
+      heal_proxies: healProxies,
+      keep_aliases: keepAliases,
+      run_adsync: runAdsync,
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function cloudCheckAdUser({ distinguishedName }) {
+  const response = await fetch("/api/ad/users/cloud-check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ distinguished_name: distinguishedName }),
+  });
+  return parseJson(response);
+}
+
+export async function fixCloudAlias({ distinguishedName, dryRun }) {
+  const response = await fetch("/api/ad/users/fix-cloud-alias", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ distinguished_name: distinguishedName, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
+export async function removeDeletedObject({ objectId, dryRun }) {
+  const response = await fetch("/api/ad/users/remove-deleted-object", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ object_id: objectId, dry_run: dryRun }),
+  });
   return parseJson(response);
 }

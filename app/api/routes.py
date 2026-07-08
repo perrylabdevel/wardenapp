@@ -15,6 +15,7 @@ from app.config_store import EDITABLE_PATHS
 from app.services.ad_audit_service import AdAuditService
 from app.services.import_service import ImportService, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
+from app.services.user_editor_service import UserEditorService
 from app.transform.argos_parser import parse_argos_csv
 from app.transform.planner import SuffixStrategy
 
@@ -31,6 +32,10 @@ def get_audit_service() -> AdAuditService:
 
 def get_remediation_service() -> RemediationService:
     return RemediationService()
+
+
+def get_user_editor_service() -> UserEditorService:
+    return UserEditorService()
 
 
 def _email_domain_for_user_type(user_type: str) -> str:
@@ -73,6 +78,7 @@ def _job_response(job) -> dict[str, Any]:
         "rows": job.rows,
         "issues": job.issues,
         "adsync": job.adsync,
+        "licensing": job.licensing,
         "reports": reports,
         "report_urls": {
             key: f"/api/jobs/{job.job_id}/report/{key.replace('_csv', '')}" for key in reports
@@ -94,6 +100,43 @@ class ImportRequest(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     updates: dict[str, Any]
+
+
+class UserEditRequest(BaseModel):
+    distinguished_name: str
+    updates: dict[str, Any]
+    dry_run: bool = True
+
+
+class UserHealRequest(BaseModel):
+    distinguished_name: str
+    dry_run: bool = True
+    keep_aliases: list[str] = Field(default_factory=list)
+    run_adsync: bool = False
+
+
+class UserRenameRequest(BaseModel):
+    distinguished_name: str
+    given_name: str
+    surname: str
+    dry_run: bool = True
+    heal_proxies: bool = True
+    keep_aliases: list[str] = Field(default_factory=list)
+    run_adsync: bool = False
+
+
+class UserCloudCheckRequest(BaseModel):
+    distinguished_name: str
+
+
+class UserCloudFixRequest(BaseModel):
+    distinguished_name: str
+    dry_run: bool = True
+
+
+class DeletedObjectRemovalRequest(BaseModel):
+    object_id: str
+    dry_run: bool = True
 
 
 @router.get("/health")
@@ -120,6 +163,126 @@ def update_config_settings(request: SettingsUpdateRequest) -> dict[str, Any]:
         return get_service().update_settings(request.updates)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ad/users/search")
+async def search_ad_users(
+    q: str = Query(..., min_length=1),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    try:
+        matches = await asyncio.to_thread(get_user_editor_service().search_users, q, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"matches": matches, "count": len(matches)}
+
+
+@router.get("/ad/users/detail")
+async def get_ad_user_detail(dn: str = Query(..., min_length=3)) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(get_user_editor_service().get_user, dn)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.put("/ad/users/edit")
+async def edit_ad_user(request: UserEditRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().edit_user,
+            request.distinguished_name,
+            request.updates,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/heal-proxies")
+async def heal_ad_user_proxies(request: UserHealRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().heal_proxies,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+            keep_aliases=request.keep_aliases,
+            run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/rename")
+async def rename_ad_user(request: UserRenameRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().rename_user,
+            request.distinguished_name,
+            given_name=request.given_name,
+            surname=request.surname,
+            dry_run=request.dry_run,
+            heal_proxies=request.heal_proxies,
+            keep_aliases=request.keep_aliases,
+            run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/cloud-check")
+async def cloud_check_ad_user(request: UserCloudCheckRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_user_editor_service().cloud_check,
+            request.distinguished_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/users/fix-cloud-alias")
+async def fix_cloud_alias(request: UserCloudFixRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().fix_cloud_alias,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/remove-deleted-object")
+async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().remove_deleted_object,
+            request.object_id,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.get("/ad/test-connection")
@@ -158,9 +321,14 @@ def adsync_run(policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA)
 def run_ad_audit(
     search_base: str | None = Query(default=None),
     stale_days: int | None = Query(default=None, ge=30, le=3650),
+    refresh: bool = Query(default=False, description="Bypass AD scan and Graph caches for a fresh pull"),
 ) -> dict[str, Any]:
     try:
-        job = get_audit_service().run_audit(search_base=search_base, stale_days=stale_days)
+        job = get_audit_service().run_audit(
+            search_base=search_base,
+            stale_days=stale_days,
+            refresh=refresh,
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)
@@ -171,6 +339,7 @@ async def compare_argos_ad(
     files: list[UploadFile] = File(...),
     search_base: str | None = Query(default=None),
     user_type: str = Query(default="student"),
+    refresh: bool = Query(default=False, description="Bypass AD scan cache for a fresh LDAP pull"),
 ) -> dict[str, Any]:
     all_rows = []
     source_files: list[str] = []
@@ -193,6 +362,7 @@ async def compare_argos_ad(
             source_files=source_files,
             search_base=search_base,
             user_type=user_type,
+            refresh=refresh,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -322,7 +492,17 @@ def import_users(request: ImportRequest) -> dict[str, Any]:
         job.adsync = adsync_result
         service.audit.save_job(job)
 
-    return _job_response(job)
+    license_result = None
+    if not request.dry_run:
+        license_result = service.assign_licenses_for_job(job, after_sync=bool(adsync_result))
+        if license_result.get("status") != "skipped":
+            job.licensing = license_result
+            service.audit.save_job(job)
+
+    response = _job_response(job)
+    if license_result:
+        response["licensing"] = license_result
+    return response
 
 
 @router.get("/jobs")
@@ -347,6 +527,34 @@ def get_job(job_id: str) -> JSONResponse:
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(_job_response(job))
+
+
+@router.post("/jobs/{job_id}/assign-licenses")
+def assign_job_licenses(job_id: str) -> dict[str, Any]:
+    audit = _get_audit()
+    job = audit.load_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.run_type != "import":
+        raise HTTPException(status_code=400, detail="License assignment is only available for import jobs")
+    if job.dry_run:
+        raise HTTPException(status_code=400, detail="Dry-run jobs have no accounts to license")
+
+    created_count = sum(1 for row in job.rows if row.get("status") == "CREATED")
+    if created_count == 0:
+        raise HTTPException(status_code=400, detail="No CREATED accounts in this job to license")
+
+    service = get_service()
+    try:
+        license_result = service.assign_licenses_for_job(job, after_sync=False)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    job.licensing = license_result
+    audit.save_job(job)
+    response = _job_response(job)
+    response["licensing"] = license_result
+    return response
 
 
 @router.get("/jobs/{job_id}/report/{report_type}")

@@ -44,6 +44,16 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "ad_audit.include_cloud_sign_in",
         "ad_audit.scan_cache_seconds",
         "ad_audit.graph_cache_seconds",
+        "licensing.enabled",
+        "licensing.usage_location",
+        "licensing.usage_location_label",
+        "licensing.after_sync_wait_seconds",
+        "licensing.cloud_user_timeout_seconds",
+        "licensing.cloud_user_poll_seconds",
+        "licensing.student.sku_name",
+        "licensing.student.sku_id",
+        "licensing.staff.sku_name",
+        "licensing.staff.sku_id",
         "reports.retention_max_jobs",
         "reports.retention_max_age_days",
     }
@@ -70,6 +80,12 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "ad_audit.include_cloud_sign_in": True,
     "ad_audit.scan_cache_seconds": 600,
     "ad_audit.graph_cache_seconds": 1800,
+    "licensing.enabled": False,
+    "licensing.usage_location": "US",
+    "licensing.usage_location_label": "United States",
+    "licensing.after_sync_wait_seconds": 20,
+    "licensing.cloud_user_timeout_seconds": 180,
+    "licensing.cloud_user_poll_seconds": 15,
 }
 
 _BOOL_PATHS = frozenset(
@@ -84,6 +100,7 @@ _BOOL_PATHS = frozenset(
         "ad_audit.exclude_machine_accounts",
         "ad_audit.exclude_stale_for_disabled",
         "ad_audit.include_cloud_sign_in",
+        "licensing.enabled",
     }
 )
 
@@ -142,6 +159,9 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             "ad_audit.scan_cache_seconds",
             "ad_audit.graph_cache_seconds",
             "adsync.timeout_seconds",
+            "licensing.after_sync_wait_seconds",
+            "licensing.cloud_user_timeout_seconds",
+            "licensing.cloud_user_poll_seconds",
             "reports.retention_max_jobs",
             "reports.retention_max_age_days",
         }:
