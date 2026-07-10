@@ -111,16 +111,21 @@ class GraphDirectoryClient:
         self.tenant_id = tenant_id.strip()
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
+        self._msal_app: msal.ConfidentialClientApplication | None = None
         if not all([self.tenant_id, self.client_id, self.client_secret]):
             raise ValueError("Azure Graph credentials are incomplete")
 
+    def _msal_application(self) -> msal.ConfidentialClientApplication:
+        if self._msal_app is None:
+            self._msal_app = msal.ConfidentialClientApplication(
+                self.client_id,
+                authority=f"https://login.microsoftonline.com/{self.tenant_id}",
+                client_credential=self.client_secret,
+            )
+        return self._msal_app
+
     def _access_token(self) -> str:
-        app = msal.ConfidentialClientApplication(
-            self.client_id,
-            authority=f"https://login.microsoftonline.com/{self.tenant_id}",
-            client_credential=self.client_secret,
-        )
-        result = app.acquire_token_for_client(scopes=GRAPH_SCOPES)
+        result = self._msal_application().acquire_token_for_client(scopes=GRAPH_SCOPES)
         token = result.get("access_token")
         if not token:
             error = result.get("error_description") or result.get("error") or "unknown error"
@@ -277,3 +282,54 @@ class GraphDirectoryClient:
                 "removeLicenses": list(remove_sku_ids or []),
             },
         )
+
+    def get_user_by_id(self, object_id: str) -> dict[str, Any] | None:
+        payload = self._get(
+            f"/users/{object_id.strip()}",
+            {"$select": CLOUD_USER_SELECT},
+        )
+        return payload or None
+
+    def iter_all_users(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Page through all Entra users with one token and one HTTP connection."""
+        users: list[dict[str, Any]] = []
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        params: dict[str, str] | None = {"$select": CLOUD_USER_SELECT, "$top": str(page_size)}
+        url: str | None = f"{GRAPH_ROOT}/users"
+        with httpx.Client(timeout=60.0) as client:
+            while url:
+                response = client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    detail = self._graph_error_detail(response)
+                    raise RuntimeError(detail)
+                payload = response.json()
+                users.extend(payload.get("value", []))
+                url = payload.get("@odata.nextLink")
+                params = None
+        return users
+
+    def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
+        text = query.strip()
+        if not text:
+            return []
+        escaped = _escape_odata(text)
+        clauses = [
+            f"startswith(userPrincipalName,'{escaped}')",
+            f"startswith(mail,'{escaped}')",
+            f"startswith(displayName,'{escaped}')",
+            f"startswith(givenName,'{escaped}')",
+            f"startswith(surname,'{escaped}')",
+        ]
+        if "@" in text:
+            clauses.append(f"userPrincipalName eq '{escaped}'")
+            clauses.append(f"mail eq '{escaped}'")
+        payload = self._get(
+            "/users",
+            {
+                "$filter": " or ".join(clauses),
+                "$select": CLOUD_USER_SELECT,
+                "$top": str(limit),
+            },
+        )
+        return list(payload.get("value", []))

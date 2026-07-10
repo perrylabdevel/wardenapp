@@ -45,6 +45,8 @@ adsync:
   auto_sync_after_import: true
   powershell_path: powershell.exe
   timeout_seconds: 300
+  wait_for_completion_seconds: 600
+  wait_poll_seconds: 10
 server:
   host: 127.0.0.1
   port: 8080
@@ -64,11 +66,19 @@ ad_audit:
   graph_cache_seconds: 1800
   exclude_ous:
   - OU=DISABLED,DC=mvsu,DC=edu
+  cloud_alias:
+    enabled: true
+    include_disabled: false
+    exo_precheck: true
+    exo_precheck_scan: false
+    batch_max: 200
+    stop_after_failures: 5
 user_editor:
   enabled: true
   onmicrosoft_domain: mvsu.onmicrosoft.com
   allow_rename: true
   allow_proxy_heal: true
+  allow_create: true
   cloud_check_enabled: true
   allow_deleted_object_removal: false
   exo:
@@ -104,7 +114,7 @@ licensing:
   usage_location_settle_seconds: 3
   student:
     sku_name: Office A1 Students
-    sku_id: ""
+    sku_id: ''
   staff:
     sku_name: Office A1 Faculty
-    sku_id: ""
+    sku_id: ''

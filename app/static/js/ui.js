@@ -66,6 +66,126 @@ export function showToast(message, type = "info", durationMs = 4500) {
   }, durationMs);
 }
 
+export function setLoadingLabel(button, loadingLabel) {
+  if (button && loadingLabel) button.textContent = loadingLabel;
+}
+
+const ACTIVITY_PHASE_META = {
+  pending: { icon: "○", className: "text-slate-500" },
+  active: { icon: "◉", className: "text-sky-400" },
+  done: { icon: "✓", className: "text-emerald-400" },
+  error: { icon: "✗", className: "text-rose-400" },
+  skipped: { icon: "—", className: "text-slate-500" },
+};
+
+let activityPhaseTimer = null;
+
+function formatActivityTime(date = new Date()) {
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+/** Shared activity pane — top of main workspace, all tabs. */
+export function resetActivityPane(title, phases) {
+  const panel = $("activity-pane");
+  const list = $("activity-pane-phases");
+  const log = $("activity-pane-log");
+  const titleEl = $("activity-pane-title");
+  if (!panel || !list) return;
+  stopActivityPhaseTimer();
+  if (titleEl) titleEl.textContent = title || "Activity";
+  if (log) {
+    log.innerHTML = "";
+    log.classList.add("hidden");
+  }
+  panel.classList.remove("hidden");
+  list.innerHTML = "";
+  for (const phase of phases) {
+    const li = document.createElement("li");
+    li.id = `activity-phase-${phase.id}`;
+    li.className = "flex flex-col gap-0.5 rounded border border-slate-800/80 bg-slate-950/30 px-2 py-1.5 text-xs";
+    li.dataset.state = "pending";
+    li.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="activity-phase-icon text-slate-500">○</span>
+        <span class="activity-phase-label font-medium text-slate-300">${phase.label}</span>
+        <span class="activity-phase-time ml-auto font-mono text-[10px] text-slate-500"></span>
+      </div>
+      <p class="activity-phase-detail pl-5 text-slate-500"></p>
+    `;
+    list.appendChild(li);
+  }
+}
+
+export function setActivityPhase(id, state, detail = "") {
+  const row = $(`activity-phase-${id}`);
+  if (!row) return;
+  const meta = ACTIVITY_PHASE_META[state] || ACTIVITY_PHASE_META.pending;
+  row.dataset.state = state;
+  const icon = row.querySelector(".activity-phase-icon");
+  const timeEl = row.querySelector(".activity-phase-time");
+  const detailEl = row.querySelector(".activity-phase-detail");
+  if (icon) {
+    icon.textContent = meta.icon;
+    icon.className = `activity-phase-icon ${meta.className}`;
+  }
+  if (timeEl && (state === "active" || state === "done" || state === "error")) {
+    if (!timeEl.textContent) timeEl.textContent = formatActivityTime();
+  }
+  if (detailEl) detailEl.textContent = detail || "";
+  if (state !== "active") {
+    stopActivityPhaseTimer();
+  }
+}
+
+export function appendActivityLog(message, { level = "info" } = {}) {
+  const log = $("activity-pane-log");
+  if (!log || !message) return;
+  log.classList.remove("hidden");
+  const li = document.createElement("li");
+  const colors = { info: "text-slate-400", success: "text-emerald-400", warning: "text-amber-400", error: "text-rose-400" };
+  li.className = colors[level] || colors.info;
+  li.textContent = `${formatActivityTime()} — ${message}`;
+  log.appendChild(li);
+  log.scrollTop = log.scrollHeight;
+}
+
+export function startActivityPhaseTimer(phaseId, detailPrefix) {
+  stopActivityPhaseTimer();
+  const started = Date.now();
+  activityPhaseTimer = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - started) / 1000);
+    setActivityPhase(phaseId, "active", `${detailPrefix} — elapsed ${elapsed}s`);
+  }, 1000);
+  return stopActivityPhaseTimer;
+}
+
+export function stopActivityPhaseTimer() {
+  if (activityPhaseTimer) {
+    clearInterval(activityPhaseTimer);
+    activityPhaseTimer = null;
+  }
+}
+
+export function hideActivityPane() {
+  stopActivityPhaseTimer();
+  $("activity-pane")?.classList.add("hidden");
+}
+
+/** @deprecated use resetActivityPane */
+export function resetImportProgress(phases) {
+  resetActivityPane("Live import", phases);
+}
+
+/** @deprecated use setActivityPhase */
+export function setImportPhase(id, state, detail = "") {
+  setActivityPhase(id, state, detail);
+}
+
+/** @deprecated use hideActivityPane */
+export function hideImportProgress() {
+  hideActivityPane();
+}
+
 export async function withLoading(button, asyncFn, { loadingLabel } = {}) {
   if (!button || button.disabled) return;
   // Snapshot markup (not textContent) so SVG icons survive the label swap.
@@ -209,6 +329,48 @@ function findRowIndex(row) {
 
 export function getRowsForImport() {
   return allRows.map((row) => ({ ...row }));
+}
+
+function rowImportAction(row) {
+  return row.action || initialRowAction(row);
+}
+
+/** Rows the operator chose to import — excludes SKIP (e.g. DUPLICATE_ID). */
+export function getActionableRowsForImport() {
+  return allRows
+    .filter((row) => rowImportAction(row) !== "SKIP")
+    .map((row) => ({ ...row }));
+}
+
+export function summarizeImportRows() {
+  const actionable = getActionableRowsForImport();
+  const create = actionable.filter((row) => rowImportAction(row) === "CREATE").length;
+  const update = actionable.filter((row) => rowImportAction(row) === "UPDATE").length;
+  const link = actionable.filter((row) => rowImportAction(row) === "LINK").length;
+  return {
+    total: allRows.length,
+    actionable: actionable.length,
+    create,
+    update,
+    link,
+    skipped: allRows.length - actionable.length,
+  };
+}
+
+const IMPORT_SUMMARY_LABELS = {
+  CREATED: "created",
+  UPDATED: "updated",
+  FAILED: "failed",
+  SKIPPED: "skipped",
+  DUPLICATE_ID: "duplicate",
+};
+
+export function formatImportResultSummary(summary) {
+  if (!summary || typeof summary !== "object") return "no changes";
+  const parts = Object.entries(summary)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([key, count]) => `${count} ${IMPORT_SUMMARY_LABELS[key] || key.toLowerCase()}`);
+  return parts.length ? parts.join(", ") : "no changes";
 }
 
 export function renderRows(rows) {
@@ -419,11 +581,26 @@ const AUDIT_CATEGORY_COLORS = {
   CSV_MAIL_OTHER_ID: "text-amber-400",
   CSV_ID_MAIL_MISMATCH: "text-amber-400",
   CSV_DUPLICATE_ID_IN_AD: "text-rose-300",
-  AD_ONLY: "text-violet-400",
+  MISSPELLING: "text-rose-400",
+  NAME_ORDER: "text-amber-400",
+  DOMAIN_GLUED: "text-violet-400",
+  STALE_ONMICROSOFT: "text-rose-300",
+  GRAPH_LAG: "text-emerald-400",
 };
 
 let auditRows = [];
-let selectedAuditDns = new Set();
+let selectedAuditKeys = new Set();
+
+function auditRowKey(row) {
+  return row.audit_row_key || row.distinguished_name || row.cloud_id || row.user_principal_name || "";
+}
+
+function isAuditRowSelectable(row) {
+  if (!auditRowKey(row)) return false;
+  if (row.category === "GRAPH_LAG" || row.status === "GRAPH_LAG") return false;
+  if (row.actionable === false) return false;
+  return true;
+}
 
 function getAuditFilterState() {
   return {
@@ -462,9 +639,9 @@ export function getSelectedAuditRows() {
   const seen = new Set();
   const selected = [];
   for (const row of auditRows) {
-    const dn = row.distinguished_name;
-    if (!dn || !selectedAuditDns.has(dn) || seen.has(dn)) continue;
-    seen.add(dn);
+    const key = auditRowKey(row);
+    if (!key || !selectedAuditKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
     selected.push(row);
   }
   return selected;
@@ -473,23 +650,24 @@ export function getSelectedAuditRows() {
 function syncAuditSelectAllCheckbox() {
   const header = $("audit-select-all");
   if (!header) return;
-  const selectable = getFilteredAuditRows().filter((row) => row.distinguished_name);
+  const selectable = getFilteredAuditRows().filter(isAuditRowSelectable);
   if (!selectable.length) {
     header.checked = false;
     header.indeterminate = false;
     return;
   }
-  const selectedCount = selectable.filter((row) => selectedAuditDns.has(row.distinguished_name)).length;
+  const selectedCount = selectable.filter((row) => selectedAuditKeys.has(auditRowKey(row))).length;
   header.checked = selectedCount === selectable.length;
   header.indeterminate = selectedCount > 0 && selectedCount < selectable.length;
 }
 
 export function updateAuditSelectionCount() {
   const el = $("audit-selection-count");
-  if (!el) return;
-  const filtered = getFilteredAuditRows().filter((row) => row.distinguished_name);
+  const cloudEl = $("cloud-alias-selection-count");
   const selected = getSelectedAuditRows().length;
-  el.textContent = `${selected} account(s) selected (${filtered.length} visible with DN)`;
+  const filtered = getFilteredAuditRows().filter(isAuditRowSelectable).length;
+  if (el) el.textContent = `${selected} account(s) selected (${filtered} visible with DN)`;
+  if (cloudEl) cloudEl.textContent = `${selected} mailbox(es) selected (${filtered} visible)`;
 }
 
 export function setWorkspace(workspace) {
@@ -513,7 +691,7 @@ export function setWorkspace(workspace) {
     const subtitles = {
       audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
-      "user-editor": "Look up one AD user — edit attributes, heal proxy addresses, rename",
+      "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
       import: "Upload Argos CSV → preview → import to Active Directory",
     };
     subtitle.textContent = subtitles[workspace] || subtitles.import;
@@ -526,6 +704,7 @@ export function configureAuditPanel(config) {
   const staleDays = $("audit-stale-days");
   const remediateOu = $("remediate-target-ou");
   const cacheHint = $("audit-cache-hint");
+  const cloudAliasHint = $("cloud-alias-audit-hint");
   if (searchBase) searchBase.value = auditCfg.search_base || config?.ad?.base_dn || "";
   if (staleDays && auditCfg.stale_days) staleDays.value = String(auditCfg.stale_days);
   if (remediateOu) remediateOu.value = config?.ous?.student || "";
@@ -536,6 +715,18 @@ export function configureAuditPanel(config) {
       scanSec > 0 || graphSec > 0
         ? `(default: AD ${scanSec}s, Graph ${graphSec}s)`
         : "(caching disabled)";
+  }
+  if (cloudAliasHint) {
+    const graphSec = Number(auditCfg.graph_cache_seconds ?? 1800);
+    const graphMin = graphSec >= 60 ? Math.round(graphSec / 60) : null;
+    const cacheNote =
+      graphSec > 0 && graphMin
+        ? `instant repeat runs for ${graphMin} min`
+        : graphSec > 0
+          ? `instant repeat runs for ${graphSec}s`
+          : "no Graph cache";
+    cloudAliasHint.textContent =
+      `First Entra scan takes about a minute. Leave Fresh pull unchecked for ${cacheNote}.`;
   }
 }
 
@@ -660,11 +851,12 @@ function buildAuditRow(row) {
   tr.className = "hover:bg-slate-800/40";
   const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
   const mail = row.mail || row.user_principal_name || "";
-  const dn = row.distinguished_name || "";
-  const checked = dn && selectedAuditDns.has(dn) ? " checked" : "";
-  const checkbox = dn
-    ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-dn="${escapeAttr(dn)}"${checked} />`
+  const key = auditRowKey(row);
+  const checked = key && selectedAuditKeys.has(key) ? " checked" : "";
+  const checkbox = key
+    ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-audit-key="${escapeAttr(key)}"${checked} />`
     : "";
+  const details = row.details || row.stale_alias || "";
   tr.innerHTML = `
     <td class="px-2 py-2">${checkbox}</td>
     <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
@@ -673,13 +865,13 @@ function buildAuditRow(row) {
     <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
     <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
     <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
-    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.details || "")}</td>
+    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(details)}</td>
   `;
   tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
-    const value = event.target.dataset.dn;
+    const value = event.target.dataset.auditKey;
     if (!value) return;
-    if (event.target.checked) selectedAuditDns.add(value);
-    else selectedAuditDns.delete(value);
+    if (event.target.checked) selectedAuditKeys.add(value);
+    else selectedAuditKeys.delete(value);
     syncAuditSelectAllCheckbox();
     updateAuditSelectionCount();
   });
@@ -690,10 +882,10 @@ export function bindAuditSelectionHandlers() {
   $("audit-select-all")?.addEventListener("change", (event) => {
     const checked = event.target.checked;
     for (const row of getFilteredAuditRows()) {
-      if (row.distinguished_name) {
-        if (checked) selectedAuditDns.add(row.distinguished_name);
-        else selectedAuditDns.delete(row.distinguished_name);
-      }
+      const key = auditRowKey(row);
+      if (!key) continue;
+      if (checked) selectedAuditKeys.add(key);
+      else selectedAuditKeys.delete(key);
     }
     applyAuditFilters();
   });
@@ -701,7 +893,7 @@ export function bindAuditSelectionHandlers() {
 
 export function renderAuditResults(data) {
   auditRows = data.rows || [];
-  selectedAuditDns = new Set();
+  selectedAuditKeys = new Set();
   renderAuditSummary(data.summary || countStatuses(auditRows));
   updateAuditCategoryFilter(auditRows);
   applyAuditFilters();
@@ -773,6 +965,9 @@ function runTypeLabel(job) {
   if (job.run_type === "ad_audit") return "AD audit";
   if (job.run_type === "ad_compare") return "CSV compare";
   if (job.run_type === "ad_remediate") return "Remediation";
+  if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
+  if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
+  if (job.run_type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (job.run_type === "preview") return "Preview";
   if (job.dry_run) return "Dry run";
   return "Live import";

@@ -124,3 +124,32 @@ def fetch_mailbox_email_addresses(
         adsync_config=adsync_config,
     )
     return [line.strip() for line in (result.get("output") or "").splitlines() if line.strip()]
+
+
+def fetch_mailboxes_email_addresses(
+    identities: list[str],
+    *,
+    exo_config: dict[str, Any],
+    bind_user: str = "",
+    bind_password: str = "",
+    adsync_config: dict[str, Any] | None = None,
+) -> dict[str, list[str] | str]:
+    """Read live mailbox EmailAddresses for multiple identities in one EXO session."""
+    from app.transform.exo_script import build_batch_fetch_mailbox_script, parse_batch_fetch_output
+
+    if not identities:
+        return {}
+    script = build_batch_fetch_mailbox_script(
+        identities,
+        app_id=str(exo_config.get("app_id", "")),
+        certificate_thumbprint=str(exo_config.get("certificate_thumbprint", "")),
+        organization=str(exo_config.get("organization", "")),
+    )
+    result = run_exo_script(
+        script,
+        exo_config=exo_config,
+        bind_user=bind_user,
+        bind_password=bind_password,
+        adsync_config=adsync_config,
+    )
+    return parse_batch_fetch_output(result.get("output") or "")

@@ -31,6 +31,15 @@ def test_apply_editable_updates_merges_nested_paths() -> None:
     assert "domains.staff" in changed
 
 
+def test_apply_editable_updates_cloud_alias_batch_cap() -> None:
+    merged, changed = apply_editable_updates(
+        {"ad_audit": {"cloud_alias": {"batch_max": 50, "stop_after_failures": 5}}},
+        {"ad_audit.cloud_alias.batch_max": 25},
+    )
+    assert merged["ad_audit"]["cloud_alias"]["batch_max"] == 25
+    assert "ad_audit.cloud_alias.batch_max" in changed
+
+
 def test_apply_editable_updates_rejects_unknown_keys() -> None:
     with pytest.raises(ValueError, match="Unsupported settings"):
         apply_editable_updates({}, {"ad.port": 389})

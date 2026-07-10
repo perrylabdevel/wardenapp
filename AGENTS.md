@@ -111,7 +111,9 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
-- `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses scan/Graph cache), `POST /api/ad/compare` (CSV vs AD; `?refresh=true` bypasses scan cache), `POST /api/ad/remediate` (move/disable)
+- `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (move/disable)
+- `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
+- `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `POST /api/ad/users/remove-deleted-object`
 - `POST /api/preview` (multipart CSV + query params)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
@@ -139,7 +141,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 
 - [docs/USER-EDITOR.md](docs/USER-EDITOR.md) — user editor operator guide (implemented)
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
-- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — planned mixed student/staff upload behavior
+- [docs/UI-ACTIVITY-PANE.md](docs/UI-ACTIVITY-PANE.md) — unified Activity pane (progress + messages) across workspaces
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — planned batch onmicrosoft-alias report + remediation in AD Audit
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes

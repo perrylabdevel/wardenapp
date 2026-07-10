@@ -33,3 +33,32 @@ def test_get_user_by_identity_uses_filter(mock_token, mock_client_cls) -> None:
     assert user["id"] == "abc"
     params = client.get.call_args.kwargs["params"]
     assert "userPrincipalName eq" in params["$filter"]
+
+
+@patch("app.azure.graph_client.httpx.Client")
+@patch.object(GraphDirectoryClient, "_access_token", return_value="token")
+def test_iter_all_users_reuses_one_http_client(mock_token, mock_client_cls) -> None:
+    client = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = client
+    client.get.side_effect = [
+        MagicMock(
+            status_code=200,
+            json=lambda: {
+                "value": [{"id": "1", "userPrincipalName": "a@mvsu.edu"}],
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/users?$skiptoken=page2",
+            },
+        ),
+        MagicMock(
+            status_code=200,
+            json=lambda: {
+                "value": [{"id": "2", "userPrincipalName": "b@mvsu.edu"}],
+            },
+        ),
+    ]
+    graph = GraphDirectoryClient("tenant", "client", "secret")
+    users = graph.iter_all_users()
+    assert [user["id"] for user in users] == ["1", "2"]
+    mock_token.assert_called_once()
+    mock_client_cls.assert_called_once()
+    assert client.get.call_count == 2
+    assert client.get.call_args_list[1].kwargs["params"] is None

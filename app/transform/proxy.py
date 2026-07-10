@@ -69,6 +69,32 @@ def _has_reserved_cloud_suffix(email: str) -> bool:
     return domain.endswith(RESERVED_CLOUD_SUFFIXES)  # tenant domains are always *.onmicrosoft.com
 
 
+def sanitize_moera_local(local: str) -> str:
+    """Approximate Entra MOERA sanitization for apostrophes and illegal local-part chars."""
+    import re
+
+    text = local.strip()
+    text = re.sub(r"['`\s]", "_", text)
+    text = re.sub(r"[^a-zA-Z0-9._-]", "_", text)
+    return text.casefold()
+
+
+def _identity_local_parts(mail: str, upn: str, sam: str) -> set[str]:
+    parts: set[str] = set()
+    for value in (mail, upn, sam):
+        if not value:
+            continue
+        if "@" in value:
+            parts.add(_email_local_part(value))
+        else:
+            parts.add(value.casefold())
+    return parts
+
+
+def _sanitized_identity_locals(mail: str, upn: str, sam: str) -> set[str]:
+    return {sanitize_moera_local(part) for part in _identity_local_parts(mail, upn, sam)}
+
+
 def merge_proxy_addresses(
     current: list[str],
     expected: list[str],
@@ -84,6 +110,7 @@ def merge_proxy_addresses(
     onmicrosoft values, so a correct one is harmless while a stale one is dropped.
     """
     identity_locals = _identity_local_parts(mail, upn, sam)
+    sanitized_locals = _sanitized_identity_locals(mail, upn, sam)
     merged = list(expected)
     seen = {_address_key(item) for item in merged}
     for item in current:
@@ -94,27 +121,16 @@ def merge_proxy_addresses(
         keep = is_preserved_proxy_address(normalized)
         if not keep:
             prefix, email = key
+            local = _email_local_part(email) if email else ""
             keep = (
                 prefix == "smtp"
                 and _has_reserved_cloud_suffix(email)
-                and _email_local_part(email) in identity_locals
+                and (local in identity_locals or local in sanitized_locals)
             )
         if keep:
             merged.append(normalized)
             seen.add(key)
     return merged
-
-
-def _identity_local_parts(mail: str, upn: str, sam: str) -> set[str]:
-    parts: set[str] = set()
-    for value in (mail, upn, sam):
-        if not value:
-            continue
-        if "@" in value:
-            parts.add(_email_local_part(value))
-        else:
-            parts.add(value.casefold())
-    return parts
 
 
 def expected_proxy_addresses(
@@ -164,6 +180,7 @@ def diff_proxy_addresses(
     expected_keys = {_address_key(item) for item in expected_norm}
     current_keys = {_address_key(item) for item in current_norm}
     identity_locals = _identity_local_parts(mail, upn, sam)
+    sanitized_locals = _sanitized_identity_locals(mail, upn, sam)
 
     entries: list[ProxyEntry] = []
     healthy = True
@@ -190,17 +207,24 @@ def diff_proxy_addresses(
 
         prefix, email = key
         local = _email_local_part(email) if email else ""
-        if prefix == "smtp" and _has_reserved_cloud_suffix(email) and local in identity_locals:
+        if prefix == "smtp" and _has_reserved_cloud_suffix(email) and (
+            local in identity_locals or local in sanitized_locals
+        ):
+            detail = (
+                "cloud-owned onmicrosoft alias — Entra manages this; not required on-prem"
+                if local in identity_locals
+                else "sanitized onmicrosoft alias matches Entra MOERA rules"
+            )
             entries.append(
                 ProxyEntry(
                     address=address,
                     status="kept",
-                    detail="cloud-owned onmicrosoft alias — Entra manages this; not required on-prem",
+                    detail=detail,
                 )
             )
             continue
 
-        if prefix == "smtp" and local and local not in identity_locals:
+        if prefix == "smtp" and local and local not in identity_locals and local not in sanitized_locals:
             healthy = False
             entries.append(
                 ProxyEntry(

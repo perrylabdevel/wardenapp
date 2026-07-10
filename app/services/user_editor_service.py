@@ -60,8 +60,35 @@ class UserEditorService:
         self.reload_config()
         self._editor_enabled()
         with self._ad_client() as client:
-            matches = client.search_users(query, limit=limit)
-        return [self._attach_proxy_diff(match) for match in matches]
+            ad_matches = client.search_users(query, limit=limit)
+        results = [self._attach_proxy_diff(match) for match in ad_matches]
+        seen = {
+            value.casefold()
+            for match in results
+            for value in (match.get("user_principal_name"), match.get("mail"))
+            if value
+        }
+
+        graph = self._graph_client()
+        if graph is None or len(results) >= limit:
+            return results[:limit]
+
+        for user in graph.search_users(query, limit=limit):
+            detail = self._graph_user_to_editor_detail(user)
+            keys = {
+                value.casefold()
+                for value in (detail.get("user_principal_name"), detail.get("mail"))
+                if value
+            }
+            if keys & seen:
+                continue
+            if detail.get("on_premises_sync_enabled") and not detail.get("cloud_only"):
+                continue
+            results.append(self._attach_cloud_proxy_diff(detail))
+            seen |= keys
+            if len(results) >= limit:
+                break
+        return results[:limit]
 
     def get_user(self, user_dn: str) -> dict[str, Any]:
         self.reload_config()
@@ -69,6 +96,87 @@ class UserEditorService:
         with self._ad_client() as client:
             detail = client.get_user_detail(user_dn)
         return self._attach_proxy_diff(detail)
+
+    def get_cloud_user(self, *, cloud_id: str = "", upn: str = "") -> dict[str, Any]:
+        self.reload_config()
+        self._editor_enabled()
+        graph = self._graph_client()
+        if graph is None:
+            raise ValueError(
+                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+            )
+        cloud_user = None
+        if cloud_id.strip():
+            cloud_user = graph.get_user_by_id(cloud_id.strip())
+        elif upn.strip():
+            cloud_user = graph.get_user_by_identity(upn=upn.strip())
+        if not cloud_user:
+            raise ValueError("Cloud user not found in Entra ID.")
+        return self._attach_cloud_proxy_diff(self._graph_user_to_editor_detail(cloud_user))
+
+    def _graph_user_to_editor_detail(self, user: dict[str, Any]) -> dict[str, Any]:
+        from app.transform.cloud_check import _normalize_cloud_user
+
+        normalized = _normalize_cloud_user(user)
+        synced = normalized.get("on_premises_sync_enabled")
+        proxies = normalized.get("proxy_addresses") or []
+        return {
+            "source": "cloud",
+            "cloud_only": synced is False,
+            "cloud_id": normalized.get("id", ""),
+            "distinguished_name": "",
+            "display_name": normalized.get("display_name", ""),
+            "given_name": user.get("givenName") or user.get("given_name") or "",
+            "surname": user.get("surname") or "",
+            "mail": normalized.get("mail", ""),
+            "user_principal_name": normalized.get("user_principal_name", ""),
+            "sam_account_name": "",
+            "extension_attribute1": "",
+            "extension_attribute3": "",
+            "extension_attribute9": "",
+            "country": "",
+            "ms_np_allow_dialin": False,
+            "proxy_addresses": proxies,
+            "enabled": normalized.get("account_enabled", False),
+            "on_premises_sync_enabled": synced,
+            "ou": "Entra ID (cloud-only)" if synced is False else "Entra ID",
+            "object_guid": "",
+            "when_created": "",
+            "when_changed": "",
+            "last_logon": "",
+        }
+
+    def _attach_cloud_proxy_diff(self, detail: dict[str, Any]) -> dict[str, Any]:
+        mail = detail.get("mail", "")
+        upn = detail.get("user_principal_name", "")
+        if not mail:
+            detail["proxy_diff"] = {
+                "healthy": True,
+                "current": detail.get("proxy_addresses", []),
+                "expected": [],
+                "entries": [],
+            }
+            return detail
+        try:
+            expected = expected_proxy_addresses(mail, upn, onmicrosoft_domain=self.onmicrosoft_domain)
+        except ValueError:
+            detail["proxy_diff"] = {
+                "healthy": False,
+                "current": detail.get("proxy_addresses", []),
+                "expected": [],
+                "entries": [],
+            }
+            return detail
+        diff = diff_proxy_addresses(
+            detail.get("proxy_addresses", []),
+            expected,
+            mail=mail,
+            upn=upn,
+            sam=detail.get("sam_account_name", ""),
+        )
+        detail["proxy_diff"] = diff.to_dict()
+        return detail
 
     def _attach_proxy_diff(self, detail: dict[str, Any]) -> dict[str, Any]:
         mail = detail.get("mail", "")
@@ -113,7 +221,7 @@ class UserEditorService:
         except ValueError:
             return None
 
-    def cloud_check(self, user_dn: str) -> dict[str, Any]:
+    def cloud_check(self, user_dn: str = "", *, cloud_id: str = "") -> dict[str, Any]:
         from app.transform.cloud_check import build_cloud_check_result, normalize_deleted_users
 
         self.reload_config()
@@ -121,8 +229,13 @@ class UserEditorService:
         if not self.editor_cfg.get("cloud_check_enabled", True):
             raise ValueError("Cloud check is disabled in config.yaml (user_editor.cloud_check_enabled).")
 
-        with self._ad_client() as client:
-            on_prem = self._attach_proxy_diff(client.get_user_detail(user_dn))
+        if cloud_id.strip():
+            on_prem = self.get_cloud_user(cloud_id=cloud_id)
+        elif user_dn.strip():
+            with self._ad_client() as client:
+                on_prem = self._attach_proxy_diff(client.get_user_detail(user_dn))
+        else:
+            raise ValueError("distinguished_name or cloud_id is required.")
 
         graph = self._graph_client()
         graph_configured = graph is not None
@@ -192,7 +305,7 @@ class UserEditorService:
             exo_error=exo_error,
         )
 
-    def fix_cloud_alias(self, user_dn: str, *, dry_run: bool) -> ImportJob:
+    def fix_cloud_alias(self, user_dn: str = "", *, dry_run: bool, cloud_id: str = "") -> ImportJob:
         """Repair stale onmicrosoft aliases on the cloud mailbox (Phase 3)."""
         from app.ad.exo import ExoExecutionError, run_exo_script
         from app.transform.exo_script import build_alias_fix_script, plan_cloud_alias_fix
@@ -205,8 +318,13 @@ class UserEditorService:
 
         job = self.audit.create_job(dry_run=dry_run, source_files=[], run_type="user_cloud_fix", target_ou="")
 
-        with self._ad_client() as client:
-            on_prem = client.get_user_detail(user_dn)
+        if cloud_id.strip():
+            on_prem = self.get_cloud_user(cloud_id=cloud_id)
+        elif user_dn.strip():
+            with self._ad_client() as client:
+                on_prem = client.get_user_detail(user_dn)
+        else:
+            raise ValueError("distinguished_name or cloud_id is required.")
         mail = on_prem.get("mail", "")
         upn = on_prem.get("user_principal_name", "")
         sam = on_prem.get("sam_account_name", "")
@@ -241,7 +359,9 @@ class UserEditorService:
 
         row: dict[str, Any] = {
             "action": "FIX_CLOUD_ALIAS",
-            "distinguished_name": user_dn,
+            "distinguished_name": user_dn or on_prem.get("distinguished_name", ""),
+            "cloud_id": on_prem.get("cloud_id", cloud_id),
+            "cloud_only": bool(on_prem.get("cloud_only")),
             "display_name": on_prem.get("display_name", ""),
             "extension_attribute3": on_prem.get("extension_attribute3", ""),
             "plan": plan.to_dict(),
@@ -639,4 +759,189 @@ class UserEditorService:
         job.adsync = adsync_result
         self.audit.summarize(job)
         self.audit.save_job(job)
+        return job
+
+    def _infer_user_type(self, user: dict[str, Any]) -> str:
+        ext1 = str(user.get("extension_attribute1") or "").strip().lower()
+        if ext1 == "staff":
+            return "staff"
+        if ext1 == "student":
+            return "student"
+        ou = str(user.get("ou") or "").lower()
+        ous = self.config.get("ous") or {}
+        staff_ou = str(ous.get("staff") or "").lower()
+        student_ou = str(ous.get("student") or "").lower()
+        if staff_ou and staff_ou in ou:
+            return "staff"
+        if student_ou and student_ou in ou:
+            return "student"
+        return "student"
+
+    def get_create_template(self, *, user_dn: str = "", cloud_id: str = "") -> dict[str, Any]:
+        self.reload_config()
+        self._editor_enabled()
+        if not self.editor_cfg.get("allow_create", True):
+            raise ValueError("Manual user creation is disabled in config.yaml (user_editor.allow_create).")
+
+        if cloud_id.strip():
+            user = self.get_cloud_user(cloud_id=cloud_id.strip())
+        elif user_dn.strip():
+            with self._ad_client() as client:
+                user = client.get_user_detail(user_dn.strip())
+        else:
+            raise ValueError("distinguished_name or cloud_id is required.")
+
+        user_type = self._infer_user_type(user)
+        domain = str((self.config.get("domains") or {}).get(user_type) or "mvsu.edu")
+        given = str(user.get("given_name") or "").strip()
+        surname = str(user.get("surname") or "").strip()
+        mail = str(user.get("mail") or "").strip()
+        use_school_email = False
+        if mail and given and surname:
+            derived = build_email(given, surname, domain)
+            use_school_email = mail.casefold() != derived.casefold()
+
+        defaults_cfg = (self.config.get("defaults") or {}).get("extension_attribute1") or {}
+        ous = self.config.get("ous") or {}
+        return {
+            "source": {
+                "display_name": user.get("display_name") or "",
+                "distinguished_name": user.get("distinguished_name") or "",
+                "cloud_id": user.get("cloud_id") or "",
+                "mail": mail,
+                "user_principal_name": user.get("user_principal_name") or "",
+                "extension_attribute1": user.get("extension_attribute1") or "",
+                "ou": user.get("ou") or "",
+            },
+            "defaults": {
+                "user_type": user_type,
+                "use_school_email": use_school_email,
+                "target_ou": ous.get(user_type) or user.get("ou") or "",
+                "extension_attribute1": defaults_cfg.get(user_type) or user.get("extension_attribute1") or "",
+            },
+        }
+
+    def plan_manual_create(
+        self,
+        *,
+        user_type: str,
+        given_name: str,
+        surname: str,
+        student_id: str,
+        ucid: str = "",
+        mail_override: str = "",
+    ) -> dict[str, Any]:
+        self.reload_config()
+        self._editor_enabled()
+        if not self.editor_cfg.get("allow_create", True):
+            raise ValueError("Manual user creation is disabled in config.yaml (user_editor.allow_create).")
+
+        normalized_type = user_type.strip().lower()
+        if normalized_type not in {"student", "staff"}:
+            raise ValueError("user_type must be 'student' or 'staff'.")
+
+        from app.services.import_service import ImportService
+        from app.transform.argos_parser import ArgosRow, CsvFormat
+
+        fname = given_name.strip()
+        lname = surname.strip()
+        sid = student_id.strip()
+        if not fname or not lname or not sid:
+            raise ValueError("Given name, surname, and ID are required.")
+
+        override = mail_override.strip()
+        row = ArgosRow(
+            source_file="manual",
+            line_number=1,
+            term="",
+            student_id=sid,
+            fname=fname,
+            lname=lname,
+            ucid=ucid.strip(),
+            school_email=override,
+            csv_format=CsvFormat.STUDENT.value if normalized_type == "student" else CsvFormat.STAFF.value,
+            raw={"EMAIL_ADDRESS": override} if override and normalized_type == "staff" else {"SCHOOL": override},
+        )
+
+        import_service = ImportService()
+        planned, issues = import_service.preview_rows([row], user_type=normalized_type)
+        planned_row = planned[0] if planned else {}
+        can_create = (
+            planned_row.get("action") == "CREATE"
+            and planned_row.get("status") not in {"DUPLICATE_ID", "FAILED"}
+        )
+        return {
+            "planned_row": planned_row,
+            "issues": issues,
+            "can_create": can_create,
+            "target_ou": planned_row.get("target_ou", ""),
+        }
+
+    def create_manual_user(
+        self,
+        *,
+        planned_row: dict[str, Any],
+        dry_run: bool = True,
+        run_adsync: bool = False,
+        assign_license: bool = False,
+    ) -> ImportJob:
+        self.reload_config()
+        self._editor_enabled()
+        if not self.editor_cfg.get("allow_create", True):
+            raise ValueError("Manual user creation is disabled in config.yaml (user_editor.allow_create).")
+        if not planned_row:
+            raise ValueError("planned_row is required.")
+
+        from app.services.import_service import ImportService, dicts_to_planned_users
+        from app.transform.reconcile import RowAction
+
+        if planned_row.get("action") != RowAction.CREATE.value:
+            detail = "; ".join(planned_row.get("messages") or [])
+            raise ValueError(f"Cannot create this account — collision or review required. {detail}")
+
+        if planned_row.get("status") == "DUPLICATE_ID":
+            raise ValueError("ID already exists in Active Directory.")
+
+        if planned_row.get("status") == "FAILED":
+            raise ValueError("; ".join(planned_row.get("messages") or ["Plan validation failed."]))
+
+        import_service = ImportService()
+        planned_users = dicts_to_planned_users([planned_row])
+        job = import_service.execute_import(
+            planned_users,
+            source_files=["manual"],
+            dry_run=dry_run,
+            run_type="user_create",
+        )
+
+        adsync_result = None
+        if run_adsync and not dry_run:
+            try:
+                pre_status = import_service.get_adsync_status()
+                baseline_snapshot = import_service.scheduler_snapshot(pre_status)
+                baseline = str(baseline_snapshot.get("last_success") or "").strip()
+                adsync_result = import_service.run_adsync()
+                if adsync_result.get("status") in {"started", "already_running"}:
+                    adsync_result["wait"] = import_service.wait_for_adsync_cycle_complete(
+                        baseline_success_time=baseline,
+                        baseline_snapshot=baseline_snapshot,
+                    )
+            except Exception as exc:
+                adsync_result = {"status": "failed", "message": str(exc)}
+            job.adsync = adsync_result
+            import_service.audit.save_job(job)
+
+        if assign_license and not dry_run:
+            sync_waited = (
+                adsync_result is not None
+                and adsync_result.get("wait", {}).get("status") == "completed"
+            )
+            license_result = import_service.assign_licenses_for_job(
+                job,
+                after_sync=bool(adsync_result and not sync_waited),
+            )
+            if license_result.get("status") != "skipped":
+                job.licensing = license_result
+                import_service.audit.save_job(job)
+
         return job

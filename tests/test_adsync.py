@@ -1,4 +1,8 @@
-from app.ad.sync import SyncPolicyType, _normalize_host
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.ad.sync import AdSyncError, SyncPolicyType, _normalize_host, _run_powershell
 
 
 def test_sync_policy_powershell_value() -> None:
@@ -9,3 +13,23 @@ def test_sync_policy_powershell_value() -> None:
 def test_normalize_host() -> None:
     assert _normalize_host("MVSU-AZURE.mvsu.edu") == "MVSU-AZURE"
     assert _normalize_host("mvsu-azure") == "MVSU-AZURE"
+
+
+@patch("app.ad.sync.subprocess.run")
+def test_run_powershell_uses_file_for_large_scripts(mock_run: MagicMock) -> None:
+    mock_run.return_value = MagicMock(returncode=0, stdout="OK", stderr="")
+    large_script = "Write-Output 'x'" + (" " * 30_000)
+    _run_powershell(large_script, powershell_path="powershell.exe", timeout_seconds=30)
+    args = mock_run.call_args.args[0]
+    assert "-File" in args
+    assert "-ExecutionPolicy" in args
+    assert "-Command" not in args
+
+
+@patch("app.ad.sync.subprocess.run")
+def test_run_powershell_uses_command_for_small_scripts(mock_run: MagicMock) -> None:
+    mock_run.return_value = MagicMock(returncode=0, stdout="OK", stderr="")
+    _run_powershell("Write-Output OK", powershell_path="powershell.exe", timeout_seconds=30)
+    args = mock_run.call_args.args[0]
+    assert "-Command" in args
+    assert "-File" not in args

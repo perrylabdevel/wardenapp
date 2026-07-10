@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import time
 from collections import defaultdict
 from typing import Any
 
@@ -144,6 +146,187 @@ class ImportService:
             **self._adsync_kwargs(adsync),
         )
 
+    @staticmethod
+    def parse_adsync_scheduler(status: dict[str, Any]) -> dict[str, Any]:
+        raw = status.get("scheduler") or ""
+        if isinstance(raw, dict):
+            return raw
+        try:
+            return json.loads(str(raw))
+        except (json.JSONDecodeError, TypeError):
+            return {}
+
+    @staticmethod
+    def _parse_scheduler_bool(value: Any) -> bool:
+        return str(value or "").strip().lower() in {"true", "1", "yes"}
+
+    @staticmethod
+    def scheduler_snapshot(status: dict[str, Any]) -> dict[str, str | bool]:
+        sched = ImportService.parse_adsync_scheduler(status)
+        last_success = str(sched.get("LastSuccessfulSyncCycleStartTime") or "").strip()
+        if "0001" in last_success:
+            last_success = ""
+        return {
+            "in_progress": ImportService._parse_scheduler_bool(sched.get("SyncCycleInProgress")),
+            "next_sync_utc": str(sched.get("NextSyncCycleStartTimeInUTC") or "").strip(),
+            "last_success": last_success,
+        }
+
+    @staticmethod
+    def scheduler_progress_label(snap: dict[str, str | bool]) -> str:
+        if snap.get("in_progress"):
+            return "sync cycle in progress"
+        if snap.get("next_sync_utc"):
+            return f"next cycle {snap['next_sync_utc']}"
+        if snap.get("last_success"):
+            return f"last success {snap['last_success']}"
+        return "unknown"
+
+    @staticmethod
+    def scheduler_success_time(status: dict[str, Any]) -> str:
+        return str(ImportService.scheduler_snapshot(status).get("last_success") or "").strip()
+
+    def wait_for_adsync_cycle_complete(
+        self,
+        *,
+        baseline_success_time: str = "",
+        baseline_snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Poll Azure AD Connect until the active sync cycle finishes."""
+        self.reload_config()
+        adsync = self._adsync_settings()
+        license_cfg = self._licensing_config()
+        timeout = float(
+            adsync.get("wait_for_completion_seconds")
+            or license_cfg.get("after_sync_max_wait_seconds")
+            or 600
+        )
+        poll = max(float(adsync.get("wait_poll_seconds", 10)), 5)
+        base = baseline_snapshot or {}
+        baseline_next = str(base.get("next_sync_utc") or "").strip()
+        baseline_last = (baseline_success_time or str(base.get("last_success") or "")).strip()
+        if "0001" in baseline_last:
+            baseline_last = ""
+        saw_in_progress = bool(base.get("in_progress"))
+        started = time.monotonic()
+        deadline = started + timeout
+        last_label = "unknown"
+
+        while time.monotonic() < deadline:
+            snap = self.scheduler_snapshot(self.get_adsync_status())
+            last_label = self.scheduler_progress_label(snap)
+
+            if not baseline_next and snap["next_sync_utc"]:
+                baseline_next = snap["next_sync_utc"]
+            if not baseline_last and snap["last_success"]:
+                baseline_last = snap["last_success"]
+            if snap["in_progress"]:
+                saw_in_progress = True
+
+            if saw_in_progress and not snap["in_progress"]:
+                return {
+                    "status": "completed",
+                    "message": "AD Connect sync cycle finished",
+                    "last_successful_sync": snap["last_success"] or snap["next_sync_utc"],
+                    "waited_seconds": round(time.monotonic() - started, 1),
+                    "progress": last_label,
+                }
+
+            if (
+                baseline_next
+                and snap["next_sync_utc"]
+                and snap["next_sync_utc"] != baseline_next
+                and not snap["in_progress"]
+            ):
+                return {
+                    "status": "completed",
+                    "message": f"AD Connect sync cycle finished (next cycle {snap['next_sync_utc']})",
+                    "last_successful_sync": snap["next_sync_utc"],
+                    "waited_seconds": round(time.monotonic() - started, 1),
+                    "progress": last_label,
+                }
+
+            if (
+                baseline_last
+                and snap["last_success"]
+                and snap["last_success"] != baseline_last
+            ):
+                return {
+                    "status": "completed",
+                    "message": f"AD sync cycle completed at {snap['last_success']}",
+                    "last_successful_sync": snap["last_success"],
+                    "waited_seconds": round(time.monotonic() - started, 1),
+                    "progress": last_label,
+                }
+
+            time.sleep(poll)
+
+        return {
+            "status": "timeout",
+            "message": f"Timed out after {int(timeout)}s waiting for AD Connect sync ({last_label})",
+            "last_successful_sync": baseline_last or baseline_next,
+            "waited_seconds": round(time.monotonic() - started, 1),
+            "progress": last_label,
+        }
+
+    def wait_for_created_users_in_entra(self, job: ImportJob) -> dict[str, Any]:
+        """Poll Graph until every CREATED row from an import appears in Entra."""
+        self.reload_config()
+        license_cfg = self._licensing_config()
+        created_rows = [row for row in job.rows if row.get("status") == "CREATED"]
+        upns = [
+            str(row.get("user_principal_name") or row.get("mail") or "").strip()
+            for row in created_rows
+        ]
+        upns = [upn for upn in upns if upn]
+        if not upns:
+            return {"status": "skipped", "message": "No accounts to wait for", "pending": []}
+
+        graph = self._graph_client()
+        if graph is None:
+            return {
+                "status": "failed",
+                "message": "Microsoft Graph is not configured — cannot verify Entra sync",
+                "pending": upns,
+            }
+
+        timeout = float(license_cfg.get("cloud_user_timeout_seconds", 180))
+        poll = max(float(license_cfg.get("cloud_user_poll_seconds", 15)), 5)
+        started = time.monotonic()
+        deadline = started + timeout
+        pending = set(upns)
+        found: list[str] = []
+
+        while time.monotonic() < deadline and pending:
+            for upn in list(pending):
+                user = graph.get_user_by_identity(upn=upn)
+                if user and user.get("id"):
+                    pending.discard(upn)
+                    found.append(upn)
+            if not pending:
+                break
+            time.sleep(poll)
+
+        waited = round(time.monotonic() - started, 1)
+        if pending:
+            return {
+                "status": "timeout",
+                "message": (
+                    f"{len(pending)} account(s) not found in Entra after {int(timeout)}s — "
+                    "AD sync may still be replicating"
+                ),
+                "pending": sorted(pending),
+                "found": found,
+                "waited_seconds": waited,
+            }
+        return {
+            "status": "completed",
+            "message": f"All {len(found)} account(s) visible in Entra",
+            "pending": [],
+            "found": found,
+            "waited_seconds": waited,
+        }
+
     def resolve_target_ou(self, user_type: str, override: str | None = None) -> str:
         target_ou = (override or "").strip() or self.config["ous"].get(user_type, "")
         if not target_ou:
@@ -243,12 +426,45 @@ class ImportService:
     def _licensing_config(self) -> dict[str, Any]:
         return self.config.get("licensing", {}) or {}
 
-    def assign_licenses_for_job(self, job: ImportJob, *, after_sync: bool = False) -> dict[str, Any]:
+    def assign_licenses_for_job(
+        self,
+        job: ImportJob,
+        *,
+        after_sync: bool = False,
+        sync_wait: dict[str, Any] | None = None,
+        require_sync_completed: bool = False,
+    ) -> dict[str, Any]:
         """Assign M365 licenses to newly created accounts after Entra sync."""
         self.reload_config()
         license_cfg = self._licensing_config()
         if not license_cfg.get("enabled", False):
             return {"status": "skipped", "message": "Licensing disabled in config.yaml"}
+
+        if require_sync_completed:
+            wait_status = (sync_wait or {}).get("status")
+            if wait_status != "completed":
+                return {
+                    "status": "failed",
+                    "message": (
+                        "License assignment skipped — AD Connect sync did not complete successfully. "
+                        f"Sync wait: {wait_status or 'not run'}."
+                    ),
+                    "sync_wait": sync_wait,
+                }
+
+        entra_wait = self.wait_for_created_users_in_entra(job)
+        if entra_wait.get("status") == "failed":
+            return {
+                "status": "failed",
+                "message": entra_wait.get("message", "Entra readiness check failed"),
+                "entra_wait": entra_wait,
+            }
+        if entra_wait.get("status") == "timeout":
+            return {
+                "status": "failed",
+                "message": entra_wait.get("message", "Accounts not visible in Entra in time"),
+                "entra_wait": entra_wait,
+            }
 
         graph = self._graph_client()
         if graph is None:
@@ -321,7 +537,8 @@ class ImportService:
         status = "completed"
         if summary.get("FAILED"):
             status = "partial" if summary.get("ASSIGNED") or summary.get("ALREADY_ASSIGNED") else "failed"
-        return {"status": status, "results": results, "summary": summary}
+        payload = {"status": status, "results": results, "summary": summary, "entra_wait": entra_wait}
+        return payload
 
     def annotate_dry_run_licenses(self, job: ImportJob) -> None:
         license_cfg = self._licensing_config()
@@ -345,13 +562,14 @@ class ImportService:
         source_files: list[str],
         dry_run: bool,
         adsync_result: dict[str, Any] | None = None,
+        run_type: str = "import",
     ) -> ImportJob:
         self.reload_config()
         target_ou = planned_users[0].target_ou if planned_users else ""
         job = self.audit.create_job(
             dry_run=dry_run,
             source_files=source_files,
-            run_type="import",
+            run_type=run_type,
             target_ou=target_ou,
         )
         import_cfg = self.config["import"]

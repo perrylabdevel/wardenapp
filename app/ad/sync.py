@@ -4,6 +4,7 @@ import os
 import platform
 import socket
 import subprocess
+import tempfile
 from enum import Enum
 from typing import Any
 
@@ -24,6 +25,11 @@ class SyncExecution(str, Enum):
 
 class AdSyncError(Exception):
     pass
+
+
+# Windows CreateProcess command-line limit (~32K). Large EXO batch scripts exceed this
+# when passed via -Command; subprocess then fails with a misleading FileNotFoundError.
+_CMD_LINE_SAFE_CHARS = 28_000
 
 
 def _normalize_host(name: str) -> str:
@@ -53,8 +59,11 @@ $scheduler = Get-ADSyncScheduler
 [PSCustomObject]@{
     SyncCycleEnabled = [bool]$scheduler.SyncCycleEnabled
     StagingModeEnabled = [bool]$scheduler.StagingModeEnabled
-    LastSuccessfulSyncCycleStartTime = "$($scheduler.LastSuccessfulSyncCycleStartTime)"
+    SyncCycleInProgress = [bool]$scheduler.SyncCycleInProgress
     NextSyncCycleStartTimeInUTC = "$($scheduler.NextSyncCycleStartTimeInUTC)"
+    LastSuccessfulSyncCycleStartTime = if ($scheduler.PSObject.Properties.Name -contains 'LastSuccessfulSyncCycleStartTime') {
+        "$($scheduler.LastSuccessfulSyncCycleStartTime)"
+    } else { "" }
 } | ConvertTo-Json -Compress
 """
 
@@ -85,19 +94,48 @@ def _run_powershell(
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
+    base_args = [powershell_path, "-NoProfile", "-NonInteractive"]
+    use_file = len(script) > _CMD_LINE_SAFE_CHARS
+    script_path = ""
     try:
-        return subprocess.run(
-            [powershell_path, "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
-            env=env,
-        )
+        if use_file:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".ps1", delete=False, encoding="utf-8") as handle:
+                handle.write(script)
+                script_path = handle.name
+            completed = subprocess.run(
+                [*base_args, "-ExecutionPolicy", "Bypass", "-File", script_path],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+                env=env,
+            )
+        else:
+            completed = subprocess.run(
+                [*base_args, "-Command", script],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+                env=env,
+            )
+        return completed
     except subprocess.TimeoutExpired as exc:
         raise AdSyncError(f"AD sync command timed out after {timeout_seconds} seconds.") from exc
     except FileNotFoundError as exc:
+        if len(script) > _CMD_LINE_SAFE_CHARS:
+            raise AdSyncError(
+                f"PowerShell launch failed — script is {len(script)} characters, which exceeds the "
+                f"Windows command-line limit (~32KB) when using -Command. "
+                f"Use a smaller batch or update the app to run large scripts via -File."
+            ) from exc
         raise AdSyncError(f"PowerShell not found at '{powershell_path}'.") from exc
+    finally:
+        if script_path:
+            try:
+                os.unlink(script_path)
+            except OSError:
+                pass
 
 
 def _winrm_invoke_script(

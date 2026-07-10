@@ -48,11 +48,10 @@ export async function fetchAdSyncStatus() {
   return parseJson(response);
 }
 
-export async function triggerAdSync(policyType) {
-  const response = await fetch(
-    `/api/ad/sync?policy_type=${encodeURIComponent(policyType)}`,
-    { method: "POST" },
-  );
+export async function triggerAdSync(policyType, { waitForCompletion = false } = {}) {
+  const params = new URLSearchParams({ policy_type: policyType });
+  if (waitForCompletion) params.set("wait_for_completion", "true");
+  const response = await fetch(`/api/ad/sync?${params.toString()}`, { method: "POST" });
   return parseJson(response);
 }
 
@@ -75,7 +74,7 @@ export async function previewImport({ files, userType, suffixStrategy, targetOu 
   return parseJson(response);
 }
 
-export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync }) {
+export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync, assignLicense = true }) {
   const response = await fetch("/api/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -84,6 +83,7 @@ export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync })
       source_files: sourceFiles,
       dry_run: dryRun,
       run_adsync: runAdsync,
+      assign_license: assignLicense,
     }),
   });
   return parseJson(response);
@@ -117,6 +117,23 @@ export async function runRemediation({ actions, dryRun, targetOu }) {
   return parseJson(response);
 }
 
+export async function runCloudAliasAudit({ refresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "true");
+  const query = params.toString();
+  const response = await fetch(`/api/ad/audit/cloud-alias${query ? `?${query}` : ""}`, { method: "POST" });
+  return parseJson(response);
+}
+
+export async function remediateCloudAlias({ rows, dryRun }) {
+  const response = await fetch("/api/ad/remediate/cloud-alias", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rows, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function runAdAudit({ searchBase, staleDays, refresh = false }) {
   const params = new URLSearchParams();
   if (searchBase) params.set("search_base", searchBase);
@@ -137,11 +154,122 @@ export async function fetchJob(jobId) {
   return parseJson(response);
 }
 
-export async function assignJobLicenses(jobId) {
+export async function assignJobLicenses(jobId, { syncCompleted = false, syncWait = null } = {}) {
   const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/assign-licenses`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sync_completed: syncCompleted,
+      sync_wait: syncWait,
+    }),
   });
   return parseJson(response);
+}
+
+export function parseAdSyncScheduler(status) {
+  const raw = status?.scheduler;
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+export function adSyncSchedulerSnapshot(status) {
+  const sched = parseAdSyncScheduler(status);
+  let lastSuccess = String(sched.LastSuccessfulSyncCycleStartTime || "").trim();
+  if (lastSuccess.includes("0001")) lastSuccess = "";
+  return {
+    in_progress: String(sched.SyncCycleInProgress || "").toLowerCase() === "true",
+    next_sync_utc: String(sched.NextSyncCycleStartTimeInUTC || "").trim(),
+    last_success: lastSuccess,
+  };
+}
+
+function schedulerProgressLabel(snap) {
+  if (snap.in_progress) return "sync cycle in progress";
+  if (snap.next_sync_utc) return `next cycle ${snap.next_sync_utc}`;
+  if (snap.last_success) return `last success ${snap.last_success}`;
+  return "unknown";
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Client-side AD Connect wait with periodic status ticks for the import progress UI. */
+export async function waitForAdSyncCycle(baselineSnapshot, { onTick, timeoutSeconds, pollSeconds } = {}) {
+  const timeout = timeoutSeconds ?? 600;
+  const poll = pollSeconds ?? 10;
+  const started = Date.now();
+  const deadline = started + timeout * 1000;
+  const base = baselineSnapshot || {};
+  let baselineNext = String(base.next_sync_utc || "").trim();
+  let baselineLast = String(base.last_success || "").trim();
+  if (baselineLast.includes("0001")) baselineLast = "";
+  let sawInProgress = Boolean(base.in_progress);
+  let lastLabel = "unknown";
+
+  while (Date.now() < deadline) {
+    const status = await fetchAdSyncStatus();
+    const snap = adSyncSchedulerSnapshot(status);
+    lastLabel = schedulerProgressLabel(snap);
+
+    if (!baselineNext && snap.next_sync_utc) baselineNext = snap.next_sync_utc;
+    if (!baselineLast && snap.last_success) baselineLast = snap.last_success;
+    if (snap.in_progress) sawInProgress = true;
+
+    const elapsed = Math.round((Date.now() - started) / 100) / 10;
+    onTick?.({ elapsed, progress: lastLabel, snap });
+
+    if (sawInProgress && !snap.in_progress) {
+      return {
+        status: "completed",
+        message: "AD Connect sync cycle finished",
+        last_successful_sync: snap.last_success || snap.next_sync_utc,
+        waited_seconds: elapsed,
+        progress: lastLabel,
+      };
+    }
+
+    if (
+      baselineNext
+      && snap.next_sync_utc
+      && snap.next_sync_utc !== baselineNext
+      && !snap.in_progress
+    ) {
+      return {
+        status: "completed",
+        message: `AD Connect sync cycle finished (next cycle ${snap.next_sync_utc})`,
+        last_successful_sync: snap.next_sync_utc,
+        waited_seconds: elapsed,
+        progress: lastLabel,
+      };
+    }
+
+    if (baselineLast && snap.last_success && snap.last_success !== baselineLast) {
+      return {
+        status: "completed",
+        message: `AD sync cycle completed at ${snap.last_success}`,
+        last_successful_sync: snap.last_success,
+        waited_seconds: elapsed,
+        progress: lastLabel,
+      };
+    }
+
+    await sleep(poll * 1000);
+  }
+
+  const elapsed = Math.round((Date.now() - started) / 10) / 100;
+  return {
+    status: "timeout",
+    message: `Timed out after ${timeout}s waiting for AD Connect sync (${lastLabel})`,
+    last_successful_sync: baselineLast || baselineNext,
+    waited_seconds: elapsed,
+    progress: lastLabel,
+  };
 }
 
 export async function searchAdUsers(query) {
@@ -150,8 +278,10 @@ export async function searchAdUsers(query) {
   return parseJson(response);
 }
 
-export async function fetchAdUserDetail(dn) {
-  const params = new URLSearchParams({ dn });
+export async function fetchAdUserDetail({ dn = "", cloudId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (cloudId) params.set("cloud_id", cloudId);
+  else if (dn) params.set("dn", dn);
   const response = await fetch(`/api/ad/users/detail?${params.toString()}`);
   return parseJson(response);
 }
@@ -208,20 +338,24 @@ export async function renameAdUser({
   return parseJson(response);
 }
 
-export async function cloudCheckAdUser({ distinguishedName }) {
+export async function cloudCheckAdUser({ distinguishedName = "", cloudId = "" } = {}) {
   const response = await fetch("/api/ad/users/cloud-check", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ distinguished_name: distinguishedName }),
+    body: JSON.stringify({ distinguished_name: distinguishedName, cloud_id: cloudId }),
   });
   return parseJson(response);
 }
 
-export async function fixCloudAlias({ distinguishedName, dryRun }) {
+export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ distinguished_name: distinguishedName, dry_run: dryRun }),
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      cloud_id: cloudId,
+      dry_run: dryRun,
+    }),
   });
   return parseJson(response);
 }
@@ -231,6 +365,45 @@ export async function removeDeletedObject({ objectId, dryRun }) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ object_id: objectId, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
+export async function fetchCreateTemplate({ dn = "", cloudId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (dn) params.set("dn", dn);
+  if (cloudId) params.set("cloud_id", cloudId);
+  const query = params.toString();
+  const response = await fetch(`/api/ad/users/create-template${query ? `?${query}` : ""}`);
+  return parseJson(response);
+}
+
+export async function planAdUserCreate(payload) {
+  const response = await fetch("/api/ad/users/plan-create", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      user_type: payload.userType,
+      given_name: payload.givenName,
+      surname: payload.surname,
+      student_id: payload.studentId,
+      ucid: payload.ucid || "",
+      mail_override: payload.mailOverride || "",
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicense }) {
+  const response = await fetch("/api/ad/users/create", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      planned_row: plannedRow,
+      dry_run: dryRun,
+      run_adsync: runAdsync,
+      assign_license: assignLicense,
+    }),
   });
   return parseJson(response);
 }

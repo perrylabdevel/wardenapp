@@ -21,6 +21,8 @@ from app.transform.proxy import (
     _has_reserved_cloud_suffix,
     _identity_local_parts,
     _normalize_address,
+    _sanitized_identity_locals,
+    sanitize_moera_local,
 )
 
 
@@ -64,9 +66,12 @@ def plan_cloud_alias_fix(
     if not onmicrosoft:
         raise ValueError("onmicrosoft_domain is required")
 
-    expected_alias = f"smtp:{_email_local_part(mail)}@{onmicrosoft}"
+    local = _email_local_part(mail)
+    expected_local = sanitize_moera_local(local)
+    expected_alias = f"smtp:{expected_local}@{onmicrosoft}"
     expected_key = _address_key(expected_alias)
     identity_locals = _identity_local_parts(mail, upn, sam)
+    sanitized_locals = _sanitized_identity_locals(mail, upn, sam)
 
     plan = CloudAliasPlan(identity=identity)
     have_expected = False
@@ -78,8 +83,12 @@ def plan_cloud_alias_fix(
         if _address_key(address) == expected_key:
             have_expected = True
             continue
-        if _email_local_part(email) not in identity_locals:
-            plan.remove.append(address)
+        local = _email_local_part(email)
+        if local in identity_locals or local in sanitized_locals:
+            if local in identity_locals:
+                have_expected = True
+            continue
+        plan.remove.append(address)
 
     if not have_expected:
         plan.add.append(expected_alias)
@@ -140,3 +149,168 @@ finally {{
     Disconnect-ExchangeOnline -Confirm:$false
 }}
 """
+
+
+def build_batch_alias_fix_script(
+    plans: list[CloudAliasPlan],
+    *,
+    app_id: str = "",
+    certificate_thumbprint: str = "",
+    organization: str = "",
+    stop_after_failures: int = 5,
+) -> str:
+    """One EXO session that fixes multiple mailboxes; emits ARGOS markers per mailbox."""
+    if not plans:
+        raise ValueError("At least one mailbox plan is required")
+
+    if app_id and certificate_thumbprint and organization:
+        connect = (
+            "Connect-ExchangeOnline -AppId "
+            + _ps_quote(app_id)
+            + " -CertificateThumbprint "
+            + _ps_quote(certificate_thumbprint)
+            + " -Organization "
+            + _ps_quote(organization)
+            + " -ShowBanner:$false"
+        )
+    else:
+        connect = "Connect-ExchangeOnline  # interactive sign-in"
+
+    blocks: list[str] = []
+    for plan in plans:
+        identity = _ps_quote(plan.identity)
+        add_items = ", ".join(_ps_quote(a) for a in plan.add)
+        remove_items = ", ".join(_ps_quote(r) for r in plan.remove)
+        email_parts = []
+        if plan.add:
+            email_parts.append(f"Add = @({add_items})")
+        if plan.remove:
+            email_parts.append(f"Remove = @({remove_items})")
+        email_addresses = "; ".join(email_parts)
+        blocks.append(
+            f"""Write-Output "ARGOS_MAILBOX_START:{plan.identity}"
+try {{
+    Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $true
+    Set-Mailbox -Identity {identity} -EmailAddresses @{{{email_addresses}}}
+    Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false
+    Write-Output "ARGOS_MAILBOX_OK:{plan.identity}"
+}} catch {{
+    try {{ Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false }} catch {{ }}
+    Write-Output "ARGOS_MAILBOX_FAIL:{plan.identity}:$($_.Exception.Message)"
+    $script:failCount++
+    if ($script:failCount -ge {int(stop_after_failures)}) {{
+        throw "Argos batch circuit breaker tripped after {int(stop_after_failures)} consecutive failures."
+    }}
+}}"""
+        )
+
+    loop = "\n".join(blocks)
+    return f"""$ErrorActionPreference = 'Stop'
+Import-Module ExchangeOnlineManagement
+$script:failCount = 0
+{connect}
+try {{
+{loop}
+}}
+finally {{
+    Disconnect-ExchangeOnline -Confirm:$false
+}}
+"""
+
+
+def parse_batch_alias_output(output: str) -> dict[str, str]:
+    """Map mailbox identity -> OK or error message from batch script markers."""
+    results: dict[str, str] = {}
+    for line in (output or "").splitlines():
+        text = line.strip()
+        if text.startswith("ARGOS_MAILBOX_OK:"):
+            identity = text.split(":", 1)[1].strip()
+            results[identity] = "OK"
+        elif text.startswith("ARGOS_MAILBOX_FAIL:"):
+            _, _, rest = text.partition("ARGOS_MAILBOX_FAIL:")
+            identity, _, message = rest.partition(":")
+            results[identity.strip()] = message.strip() or "failed"
+    return results
+
+
+def build_batch_fetch_mailbox_script(
+    identities: list[str],
+    *,
+    app_id: str = "",
+    certificate_thumbprint: str = "",
+    organization: str = "",
+) -> str:
+    """One EXO session that reads EmailAddresses for multiple mailboxes."""
+    if not identities:
+        raise ValueError("At least one mailbox identity is required")
+
+    if app_id and certificate_thumbprint and organization:
+        connect = (
+            "Connect-ExchangeOnline -AppId "
+            + _ps_quote(app_id)
+            + " -CertificateThumbprint "
+            + _ps_quote(certificate_thumbprint)
+            + " -Organization "
+            + _ps_quote(organization)
+            + " -ShowBanner:$false"
+        )
+    else:
+        connect = "Connect-ExchangeOnline  # interactive sign-in"
+
+    blocks: list[str] = []
+    for identity in identities:
+        identity_q = _ps_quote(identity)
+        blocks.append(
+            f"""Write-Output "ARGOS_MAILBOX_START:{identity}"
+try {{
+    $mbx = Get-Mailbox -Identity {identity_q}
+    foreach ($addr in $mbx.EmailAddresses) {{
+        Write-Output "ARGOS_PROXY:{identity}:$addr"
+    }}
+    Write-Output "ARGOS_MAILBOX_OK:{identity}"
+}} catch {{
+    Write-Output "ARGOS_MAILBOX_FAIL:{identity}:$($_.Exception.Message)"
+}}"""
+        )
+
+    loop = "\n".join(blocks)
+    return f"""$ErrorActionPreference = 'Stop'
+Import-Module ExchangeOnlineManagement
+{connect}
+try {{
+{loop}
+}}
+finally {{
+    Disconnect-ExchangeOnline -Confirm:$false
+}}
+"""
+
+
+def parse_batch_fetch_output(output: str) -> dict[str, list[str] | str]:
+    """Map mailbox identity -> proxy list, or an error string when the fetch failed."""
+    results: dict[str, list[str] | str] = {}
+    for line in (output or "").splitlines():
+        text = line.strip()
+        if text.startswith("ARGOS_MAILBOX_START:"):
+            identity = text.split(":", 1)[1].strip()
+            if identity:
+                results[identity] = []
+            continue
+        if text.startswith("ARGOS_PROXY:"):
+            _, _, rest = text.partition("ARGOS_PROXY:")
+            identity, _, address = rest.partition(":")
+            identity = identity.strip()
+            address = address.strip()
+            bucket = results.get(identity)
+            if identity and address and isinstance(bucket, list):
+                bucket.append(address)
+            continue
+        if text.startswith("ARGOS_MAILBOX_OK:"):
+            continue
+        if text.startswith("ARGOS_MAILBOX_FAIL:"):
+            _, _, rest = text.partition("ARGOS_MAILBOX_FAIL:")
+            identity, _, message = rest.partition(":")
+            identity = identity.strip()
+            if identity:
+                results[identity] = message.strip() or "failed"
+    return results

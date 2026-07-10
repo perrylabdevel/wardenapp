@@ -13,6 +13,7 @@ from app.audit.logger import AuditLogger, build_audit_logger
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.services.ad_audit_service import AdAuditService
+from app.services.cloud_alias_service import CloudAliasService
 from app.services.import_service import ImportService, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
 from app.services.user_editor_service import UserEditorService
@@ -36,6 +37,10 @@ def get_remediation_service() -> RemediationService:
 
 def get_user_editor_service() -> UserEditorService:
     return UserEditorService()
+
+
+def get_cloud_alias_service() -> CloudAliasService:
+    return CloudAliasService()
 
 
 def _email_domain_for_user_type(user_type: str) -> str:
@@ -95,7 +100,28 @@ class ImportRequest(BaseModel):
     source_files: list[str] = Field(default_factory=list)
     dry_run: bool = True
     run_adsync: bool = False
+    assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
+
+
+def should_run_adsync_on_import(
+    *,
+    dry_run: bool,
+    run_adsync: bool,
+    assign_license: bool,
+    auto_sync_after_import: bool,
+) -> bool:
+    """Gate server-side sync on POST /import.
+
+    Staged live import step 1 sends run_adsync=false and assign_license=false so the
+    client can run sync + licensing with progress UI. auto_sync_after_import must not
+    override an explicit staged create-only request.
+    """
+    if dry_run:
+        return False
+    if run_adsync:
+        return True
+    return bool(assign_license and auto_sync_after_import)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -126,17 +152,51 @@ class UserRenameRequest(BaseModel):
 
 
 class UserCloudCheckRequest(BaseModel):
-    distinguished_name: str
+    distinguished_name: str = ""
+    cloud_id: str = ""
 
 
 class UserCloudFixRequest(BaseModel):
-    distinguished_name: str
+    distinguished_name: str = ""
+    cloud_id: str = ""
+    dry_run: bool = True
+
+
+class CloudAliasRemediationRequest(BaseModel):
+    rows: list[dict[str, Any]]
     dry_run: bool = True
 
 
 class DeletedObjectRemovalRequest(BaseModel):
     object_id: str
     dry_run: bool = True
+
+
+class UserPlanCreateRequest(BaseModel):
+    user_type: str = "student"
+    given_name: str
+    surname: str
+    student_id: str
+    ucid: str = ""
+    mail_override: str = ""
+
+
+class UserCreateRequest(BaseModel):
+    planned_row: dict[str, Any]
+    dry_run: bool = True
+    run_adsync: bool = False
+    assign_license: bool = False
+
+
+class AssignLicensesRequest(BaseModel):
+    sync_completed: bool = False
+    sync_wait: dict[str, Any] | None = None
+
+
+class AdSyncWaitRequest(BaseModel):
+    baseline_success_time: str = ""
+    baseline_snapshot: dict[str, Any] | None = None
+    timeout_seconds: float | None = None
 
 
 @router.get("/health")
@@ -180,9 +240,16 @@ async def search_ad_users(
 
 
 @router.get("/ad/users/detail")
-async def get_ad_user_detail(dn: str = Query(..., min_length=3)) -> dict[str, Any]:
+async def get_ad_user_detail(
+    dn: str | None = Query(default=None),
+    cloud_id: str | None = Query(default=None),
+) -> dict[str, Any]:
     try:
-        return await asyncio.to_thread(get_user_editor_service().get_user, dn)
+        if cloud_id:
+            return await asyncio.to_thread(get_user_editor_service().get_cloud_user, cloud_id=cloud_id)
+        if dn:
+            return await asyncio.to_thread(get_user_editor_service().get_user, dn)
+        raise ValueError("Provide dn or cloud_id")
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -248,6 +315,7 @@ async def cloud_check_ad_user(request: UserCloudCheckRequest) -> dict[str, Any]:
         return await asyncio.to_thread(
             get_user_editor_service().cloud_check,
             request.distinguished_name,
+            cloud_id=request.cloud_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -262,6 +330,7 @@ async def fix_cloud_alias(request: UserCloudFixRequest) -> dict[str, Any]:
             get_user_editor_service().fix_cloud_alias,
             request.distinguished_name,
             dry_run=request.dry_run,
+            cloud_id=request.cloud_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -283,6 +352,62 @@ async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[st
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)
+
+
+@router.get("/ad/users/create-template")
+async def get_ad_user_create_template(
+    dn: str = Query(default=""),
+    cloud_id: str = Query(default=""),
+) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_user_editor_service().get_create_template,
+            user_dn=dn,
+            cloud_id=cloud_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/users/plan-create")
+async def plan_ad_user_create(request: UserPlanCreateRequest) -> dict[str, Any]:
+    try:
+        result = await asyncio.to_thread(
+            get_user_editor_service().plan_manual_create,
+            user_type=request.user_type,
+            given_name=request.given_name,
+            surname=request.surname,
+            student_id=request.student_id,
+            ucid=request.ucid,
+            mail_override=request.mail_override,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return result
+
+
+@router.post("/ad/users/create")
+async def create_ad_user(request: UserCreateRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().create_manual_user,
+            planned_row=request.planned_row,
+            dry_run=request.dry_run,
+            run_adsync=request.run_adsync,
+            assign_license=request.assign_license,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    response = _job_response(job)
+    if job.licensing:
+        response["licensing"] = job.licensing
+    return response
 
 
 @router.get("/ad/test-connection")
@@ -310,9 +435,37 @@ def adsync_status() -> dict[str, Any]:
 
 
 @router.post("/ad/sync")
-def adsync_run(policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA)) -> dict[str, Any]:
+def adsync_run(
+    policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA),
+    wait_for_completion: bool = Query(default=False),
+) -> dict[str, Any]:
+    service = get_service()
     try:
-        return get_service().run_adsync(policy_type)
+        pre_status = service.get_adsync_status()
+        baseline_snapshot = service.scheduler_snapshot(pre_status)
+        baseline = str(baseline_snapshot.get("last_success") or "").strip()
+        result = service.run_adsync(policy_type)
+        result["baseline_success_time"] = baseline
+        result["baseline_snapshot"] = baseline_snapshot
+        if wait_for_completion and result.get("status") in {"started", "already_running"}:
+            result["wait"] = service.wait_for_adsync_cycle_complete(
+                baseline_success_time=baseline,
+                baseline_snapshot=baseline_snapshot,
+            )
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/sync/wait")
+async def adsync_wait(request: AdSyncWaitRequest) -> dict[str, Any]:
+    service = get_service()
+    try:
+        return await asyncio.to_thread(
+            service.wait_for_adsync_cycle_complete,
+            baseline_success_time=request.baseline_success_time,
+            baseline_snapshot=request.baseline_snapshot,
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -329,6 +482,32 @@ def run_ad_audit(
             stale_days=stale_days,
             refresh=refresh,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/audit/cloud-alias")
+async def run_cloud_alias_audit(
+    refresh: bool = Query(default=False, description="Bypass Graph user-list cache for a fresh tenant scan"),
+) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(get_cloud_alias_service().run_audit, refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/remediate/cloud-alias")
+async def remediate_cloud_alias(request: CloudAliasRemediationRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_cloud_alias_service().remediate,
+            request.rows,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)
@@ -466,11 +645,12 @@ async def preview(
 
 
 @router.post("/import")
-def import_users(request: ImportRequest) -> dict[str, Any]:
+async def import_users(request: ImportRequest) -> dict[str, Any]:
     planned_users = dicts_to_planned_users(request.planned_rows)
     service = get_service()
     try:
-        job = service.execute_import(
+        job = await asyncio.to_thread(
+            service.execute_import,
             planned_users,
             source_files=request.source_files,
             dry_run=request.dry_run,
@@ -479,12 +659,25 @@ def import_users(request: ImportRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     adsync_result = None
-    should_sync = request.run_adsync or (
-        not request.dry_run and service.config.get("adsync", {}).get("auto_sync_after_import", False)
+    should_sync = should_run_adsync_on_import(
+        dry_run=request.dry_run,
+        run_adsync=request.run_adsync,
+        assign_license=request.assign_license,
+        auto_sync_after_import=bool(
+            service.config.get("adsync", {}).get("auto_sync_after_import", False)
+        ),
     )
-    if should_sync and not request.dry_run:
+    if should_sync:
         try:
+            pre_status = service.get_adsync_status()
+            baseline_snapshot = service.scheduler_snapshot(pre_status)
+            baseline = str(baseline_snapshot.get("last_success") or "").strip()
             adsync_result = service.run_adsync(request.adsync_policy)
+            if adsync_result.get("status") in {"started", "already_running"}:
+                adsync_result["wait"] = service.wait_for_adsync_cycle_complete(
+                    baseline_success_time=baseline,
+                    baseline_snapshot=baseline_snapshot,
+                )
         except Exception as exc:
             adsync_result = {"status": "failed", "message": str(exc)}
 
@@ -493,8 +686,17 @@ def import_users(request: ImportRequest) -> dict[str, Any]:
         service.audit.save_job(job)
 
     license_result = None
-    if not request.dry_run:
-        license_result = service.assign_licenses_for_job(job, after_sync=bool(adsync_result))
+    if not request.dry_run and request.assign_license:
+        sync_waited = (
+            adsync_result is not None
+            and adsync_result.get("wait", {}).get("status") == "completed"
+        )
+        license_result = service.assign_licenses_for_job(
+            job,
+            after_sync=bool(adsync_result and not sync_waited),
+            sync_wait=adsync_result.get("wait") if adsync_result else None,
+            require_sync_completed=bool(adsync_result),
+        )
         if license_result.get("status") != "skipped":
             job.licensing = license_result
             service.audit.save_job(job)
@@ -530,7 +732,8 @@ def get_job(job_id: str) -> JSONResponse:
 
 
 @router.post("/jobs/{job_id}/assign-licenses")
-def assign_job_licenses(job_id: str) -> dict[str, Any]:
+async def assign_job_licenses(job_id: str, request: AssignLicensesRequest | None = None) -> dict[str, Any]:
+    body = request or AssignLicensesRequest()
     audit = _get_audit()
     job = audit.load_job(job_id)
     if job is None:
@@ -546,7 +749,13 @@ def assign_job_licenses(job_id: str) -> dict[str, Any]:
 
     service = get_service()
     try:
-        license_result = service.assign_licenses_for_job(job, after_sync=False)
+        license_result = await asyncio.to_thread(
+            service.assign_licenses_for_job,
+            job,
+            after_sync=False,
+            sync_wait=body.sync_wait,
+            require_sync_completed=body.sync_completed,
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

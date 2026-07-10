@@ -13,13 +13,17 @@ import {
   fetchJob,
   fetchJobHistory,
   previewImport,
+  remediateCloudAlias,
+  runCloudAliasAudit,
   runAdAudit,
   runImport,
   runRemediation,
   saveConfigSettings,
   testConnection,
   triggerAdSync,
-} from "./api.js?v=14";
+  waitForAdSyncCycle,
+  adSyncSchedulerSnapshot,
+} from "./api.js?v=17";
 import {
   $,
   applyAuditFilters,
@@ -30,13 +34,21 @@ import {
   configureAuditPanel,
   displayAuditJobResult,
   displayJobResult,
+  formatImportResultSummary,
   getRowsForImport,
+  getActionableRowsForImport,
+  summarizeImportRows,
   getSelectedAuditRows,
+  appendActivityLog,
+  hideActivityPane,
   populateSettingsForm,
   renderJobHistory,
+  resetActivityPane,
   setAdStatus,
   setAdSyncStatus,
   setDebugOutput,
+  setActivityPhase,
+  startActivityPhaseTimer,
   setWorkspace,
   showToast,
   updateFileList,
@@ -44,15 +56,17 @@ import {
   updateAssignLicensesButton,
   updatePersonIdLabels,
   withLoading,
-} from "./ui.js?v=17";
+  setLoadingLabel,
+} from "./ui.js?v=23";
 import { initResizers } from "./resize.js?v=2";
-import { wireUserEditor } from "./user-editor.js?v=4";
+import { wireUserEditor } from "./user-editor.js?v=5";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
 let appConfig = null;
 let activeJobId = "";
 let jobHistory = [];
+let importActivePhase = null;
 
 function debounce(fn, ms = 180) {
   let timer = null;
@@ -80,6 +94,12 @@ async function loadConfig() {
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && data.adsync?.auto_sync_after_import !== undefined) {
     adsyncCheckbox.checked = Boolean(data.adsync.auto_sync_after_import);
+  }
+  const syncHint = $("run-adsync-hint");
+  if (syncHint) {
+    syncHint.textContent = data.licensing?.enabled
+      ? "Required for M365 licensing — live import waits for sync to finish before assigning licenses."
+      : "Runs a delta sync on MVSU-AZURE after accounts are created in AD.";
   }
   const suffixSelect = $("suffix-strategy");
   const defaultSuffix = data.sam_account?.default_suffix_strategy;
@@ -173,7 +193,8 @@ function recordJob(data) {
 async function loadJobById(jobId) {
   const data = await fetchJob(jobId);
   activeJobId = jobId;
-  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
+  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate"
+    || data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -245,6 +266,41 @@ async function handleRemediation(action, dryRun, button) {
   });
 }
 
+async function handleCloudAliasAudit(button) {
+  const refresh = Boolean($("audit-refresh-cache")?.checked);
+  await withLoading(button, async () => {
+    const data = await runCloudAliasAudit({ refresh });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+    showToast(
+      `Cloud alias audit — ${data.summary?.ACTIONABLE ?? data.summary?.STALE_ONMICROSOFT ?? 0} actionable`
+        + (data.summary?.GRAPH_LAG ? ` (${data.summary.GRAPH_LAG} Graph lag)` : ""),
+      "success",
+    );
+  }, {
+    loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud aliases…",
+  });
+}
+
+async function handleCloudAliasFix(dryRun, button) {
+  const selected = getSelectedAuditRows();
+  if (!selected.length) throw new Error("Select at least one cloud alias finding.");
+  if (!dryRun && !window.confirm(`Fix onmicrosoft aliases for ${selected.length} mailbox(es)?`)) return;
+  await withLoading(button, async () => {
+    const data = await remediateCloudAlias({ rows: selected, dryRun });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+    const fixed = data.summary?.FIXED || 0;
+    const failed = data.summary?.FAILED || 0;
+    showToast(
+      dryRun ? `Dry-run cloud fix for ${selected.length} mailbox(es)` : `Fixed ${fixed}, failed ${failed}`,
+      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
+    );
+  }, { loadingLabel: dryRun ? "Planning…" : "Fixing…" });
+}
+
 async function handleAdAudit(button) {
   await withLoading(button, async () => {
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
@@ -304,16 +360,27 @@ async function handleAdSyncStatus(button) {
 
 async function handleAdSync(policyType, button) {
   const label = policyType === "initial" ? "full" : "delta";
+  const waitForCompletion = policyType === "initial";
   if (!window.confirm(`Start Azure AD Connect ${label} sync on MVSU-AZURE?`)) {
     return;
   }
   await withLoading(button, async () => {
     setAdSyncStatus("running");
-    const data = await triggerAdSync(policyType);
+    setLoadingLabel(
+      button,
+      waitForCompletion ? "Running full sync (waiting for cycle)…" : "Starting delta sync…",
+    );
+    const data = await triggerAdSync(policyType, { waitForCompletion });
     setAdSyncStatus("ok");
-    showToast(`${label.charAt(0).toUpperCase() + label.slice(1)} sync started`, "success");
+    if (data.wait?.status === "completed") {
+      showToast(`Sync completed in ${data.wait.waited_seconds}s`, "success");
+    } else if (data.wait?.status === "timeout") {
+      showToast("Sync started but the cycle did not finish in time", "warning");
+    } else {
+      showToast(`${label.charAt(0).toUpperCase() + label.slice(1)} sync started`, "success");
+    }
     setDebugOutput(data);
-  }, { loadingLabel: "Starting…" });
+  }, { loadingLabel: waitForCompletion ? "Running full sync…" : "Starting delta sync…" });
 }
 
 async function handlePreview(button) {
@@ -347,28 +414,183 @@ async function handleImport(dryRun, button) {
     return;
   }
 
+  let wantsSync = !dryRun && Boolean($("run-adsync")?.checked);
+  const wantsLicense = !dryRun && Boolean(appConfig?.licensing?.enabled);
+  if (wantsLicense && !wantsSync) {
+    wantsSync = true;
+    const syncBox = $("run-adsync");
+    if (syncBox) syncBox.checked = true;
+  }
+  const useStaged = wantsSync || wantsLicense;
+  const syncTimeout = Number(appConfig?.adsync?.wait_for_completion_seconds ?? 600);
+  const syncPoll = Number(appConfig?.adsync?.wait_poll_seconds ?? 10);
+  const rowCounts = summarizeImportRows();
+  const importRows = getActionableRowsForImport();
+
+  if (!dryRun && rowCounts.actionable === 0) {
+    throw new Error("No rows set to import — all rows are SKIP (e.g. DUPLICATE_ID).");
+  }
+
   await withLoading(button, async () => {
-    const data = await runImport({
-      plannedRows: getRowsForImport(),
-      sourceFiles: lastPreview.source_files,
-      dryRun,
-      runAdsync: !dryRun && $("run-adsync").checked,
-    });
+    importActivePhase = null;
+    let data;
+
+    if (dryRun || !useStaged) {
+      hideActivityPane();
+      setLoadingLabel(button, dryRun ? "Dry running…" : "Importing…");
+      data = await runImport({
+        plannedRows: importRows,
+        sourceFiles: lastPreview.source_files,
+        dryRun,
+        runAdsync: wantsSync,
+        assignLicense: wantsLicense,
+      });
+    } else {
+      resetActivityPane("Live import", [
+        { id: "create", label: "1. Create accounts in AD" },
+        { id: "sync", label: "2. Azure AD Connect sync" },
+        { id: "license", label: "3. Verify Entra + assign M365 licenses" },
+      ]);
+
+      importActivePhase = "create";
+      const actionParts = [];
+      if (rowCounts.create) actionParts.push(`${rowCounts.create} create`);
+      if (rowCounts.update) actionParts.push(`${rowCounts.update} update`);
+      if (rowCounts.link) actionParts.push(`${rowCounts.link} link`);
+      const createDetail =
+        rowCounts.skipped > 0
+          ? `Importing ${actionParts.join(", ")} — ${rowCounts.skipped} duplicate(s) not sent to server`
+          : `Importing ${actionParts.join(", ")} in on-prem AD…`;
+      setActivityPhase("create", "active", createDetail);
+      startActivityPhaseTimer("create", createDetail);
+      setLoadingLabel(button, `Importing ${rowCounts.actionable} row(s)…`);
+      try {
+        data = await runImport({
+          plannedRows: importRows,
+          sourceFiles: lastPreview.source_files,
+          dryRun: false,
+          runAdsync: false,
+          assignLicense: false,
+        });
+        setActivityPhase(
+          "create",
+          "done",
+          `${formatImportResultSummary(data.summary)} — job ${data.job_id || ""}`.trim(),
+        );
+      } catch (createErr) {
+        setActivityPhase("create", "error", createErr.message || "Import failed");
+        throw createErr;
+      }
+
+      let syncWait = null;
+      if (wantsSync) {
+        importActivePhase = "sync";
+        setActivityPhase("sync", "active", "Starting delta sync on MVSU-AZURE…");
+        setLoadingLabel(button, "Starting AD sync…");
+        const preStatus = await fetchAdSyncStatus();
+        const baselineSnapshot = adSyncSchedulerSnapshot(preStatus);
+        const syncStart = await triggerAdSync("delta", { waitForCompletion: false });
+        if (syncStart.status === "failed") {
+          setActivityPhase("sync", "error", syncStart.message || "Failed to start sync");
+          data = { ...data, adsync: syncStart };
+        } else {
+          const syncWaitLabel = `Sync started — waiting for cycle (up to ${syncTimeout}s)…`;
+          setActivityPhase("sync", "active", syncWaitLabel);
+          startActivityPhaseTimer("sync", syncWaitLabel);
+          setLoadingLabel(button, "Waiting for AD sync…");
+          syncWait = await waitForAdSyncCycle(baselineSnapshot, {
+            timeoutSeconds: syncTimeout,
+            pollSeconds: syncPoll,
+            onTick: ({ elapsed, progress }) => {
+              setActivityPhase(
+                "sync",
+                "active",
+                `Elapsed ${Math.floor(elapsed)}s — ${progress}`,
+              );
+            },
+          });
+          data = { ...data, adsync: { ...syncStart, wait: syncWait } };
+          if (syncWait.status === "completed") {
+            setActivityPhase(
+              "sync",
+              "done",
+              `Completed in ${syncWait.waited_seconds}s — ${syncWait.progress || syncWait.last_successful_sync}`,
+            );
+          } else {
+            setActivityPhase("sync", "error", syncWait.message || "Sync did not finish in time");
+          }
+        }
+      } else {
+        setActivityPhase("sync", "skipped", "Sync not requested");
+      }
+
+      if (wantsLicense) {
+        importActivePhase = "license";
+        if (wantsSync && syncWait?.status !== "completed") {
+          setActivityPhase(
+            "license",
+            "skipped",
+            "Skipped — AD Connect sync must complete before licensing",
+          );
+          showToast("Import created accounts but licensing skipped — sync did not finish", "warning");
+        } else {
+          setActivityPhase(
+            "license",
+            "active",
+            "Waiting for new users in Entra, then assigning Office A1…",
+          );
+          setLoadingLabel(button, "Assigning M365 licenses…");
+          const licensed = await assignJobLicenses(data.job_id, {
+            syncCompleted: wantsSync && syncWait?.status === "completed",
+            syncWait,
+          });
+          data = {
+            ...data,
+            ...licensed,
+            licensing: licensed.licensing,
+            rows: licensed.rows ?? data.rows,
+            summary: licensed.summary ?? data.summary,
+          };
+          const entraNote = licensed.licensing?.entra_wait?.message;
+          const assigned = Number(licensed.licensing?.summary?.ASSIGNED || 0);
+          const failed = Number(licensed.licensing?.summary?.FAILED || 0);
+          if (licensed.licensing?.status === "failed" && !assigned) {
+            setActivityPhase("license", "error", licensed.licensing?.message || "License assignment failed");
+          } else {
+            const parts = [];
+            if (entraNote) parts.push(entraNote);
+            if (assigned) parts.push(`${assigned} licensed`);
+            if (failed) parts.push(`${failed} failed`);
+            setActivityPhase("license", failed ? "error" : "done", parts.join(" · ") || "Complete");
+          }
+        }
+      } else {
+        setActivityPhase("license", "skipped", "Licensing disabled in config");
+      }
+    }
 
     activeJobId = data.job_id || "";
     displayJobResult(data);
     recordJob(data);
 
-    const created = data.summary?.CREATED || 0;
     const failed = data.summary?.FAILED || 0;
+    const licenseFailed = Number(data.licensing?.summary?.FAILED || 0);
+    const licenseOk = Number(data.licensing?.summary?.ASSIGNED || 0)
+      + Number(data.licensing?.summary?.ALREADY_ASSIGNED || 0);
     if (dryRun) {
-      showToast(`Dry run complete — ${created} would be created`, "info");
-    } else if (failed) {
-      showToast(`Import finished — ${created} created, ${failed} failed`, "warning");
+      hideActivityPane();
+      showToast(`Dry run complete — ${formatImportResultSummary(data.summary)}`, "info");
+    } else if (failed || licenseFailed) {
+      const parts = [formatImportResultSummary(data.summary)];
+      if (licenseOk) parts.push(`${licenseOk} licensed`);
+      if (licenseFailed) parts.push(`${licenseFailed} license failed`);
+      showToast(`Import finished — ${parts.filter(Boolean).join(", ")}`, "warning");
     } else {
-      showToast(`Import complete — ${created} account${created === 1 ? "" : "s"} created`, "success");
+      const licenseNote = licenseOk ? `, ${licenseOk} licensed` : "";
+      showToast(`Import complete — ${formatImportResultSummary(data.summary)}${licenseNote}`, "success");
     }
-  }, { loadingLabel: dryRun ? "Dry running…" : "Importing…" });
+    importActivePhase = null;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Creating in AD…" });
 }
 
 async function handleAssignLicenses(button) {
@@ -378,16 +600,63 @@ async function handleAssignLicenses(button) {
     return;
   }
 
+  let licensePhase = "entra";
   await withLoading(
     button,
     async () => {
-      const data = await assignJobLicenses(jobId);
-      activeJobId = data.job_id || jobId;
-      displayJobResult(data);
-      recordJob(data);
+      resetActivityPane("M365 license assignment", [
+        { id: "entra", label: "1. Verify accounts in Entra" },
+        { id: "license", label: "2. Assign Office A1 licenses" },
+      ]);
+      appendActivityLog(`Job ${jobId} — waiting for CREATED accounts in Graph`, { level: "info" });
+
+      licensePhase = "entra";
+      setActivityPhase("entra", "active", "Polling Entra until CREATED mailboxes appear…");
+      const stopTick = startActivityPhaseTimer("entra", "Checking Entra");
+
+      let data;
+      try {
+        data = await assignJobLicenses(jobId);
+      } finally {
+        stopTick();
+      }
+
+      const entra = data.licensing?.entra_wait;
+      if (entra?.status === "completed") {
+        setActivityPhase("entra", "done", `${entra.message} (${entra.waited_seconds ?? "?"}s)`);
+        appendActivityLog(entra.message, { level: "success" });
+      } else if (entra?.status === "timeout" || entra?.status === "failed") {
+        setActivityPhase("entra", "error", entra.message || "Entra verification failed");
+        appendActivityLog(entra.message || "Entra verification failed", { level: "error" });
+      } else if (data.licensing?.status === "failed" && data.licensing?.message?.includes("sync")) {
+        setActivityPhase("entra", "error", data.licensing.message);
+      } else {
+        setActivityPhase("entra", "done", "Entra check complete");
+      }
+
+      licensePhase = "license";
+      setActivityPhase("license", "active", "Assigning Office A1 licenses in Graph…");
       const summary = data.licensing?.summary || {};
       const assigned = Number(summary.ASSIGNED || 0) + Number(summary.ALREADY_ASSIGNED || 0);
       const failed = Number(summary.FAILED || 0);
+      const licenseStatus = data.licensing?.status;
+
+      if (licenseStatus === "failed" && !assigned) {
+        setActivityPhase("license", "error", data.licensing?.message || "License assignment failed");
+        appendActivityLog(data.licensing?.message || "License assignment failed", { level: "error" });
+      } else {
+        const parts = [];
+        if (summary.ASSIGNED) parts.push(`${summary.ASSIGNED} assigned`);
+        if (summary.ALREADY_ASSIGNED) parts.push(`${summary.ALREADY_ASSIGNED} already licensed`);
+        if (failed) parts.push(`${failed} failed`);
+        setActivityPhase("license", failed ? "error" : "done", parts.join(" · ") || "Complete");
+        appendActivityLog(parts.join(", ") || "Licenses applied", { level: failed ? "warning" : "success" });
+      }
+
+      activeJobId = data.job_id || jobId;
+      displayJobResult(data);
+      recordJob(data);
+
       if (failed) {
         showToast(`Licenses: ${assigned} ok, ${failed} failed`, "warning");
       } else {
@@ -395,7 +664,11 @@ async function handleAssignLicenses(button) {
       }
     },
     { loadingLabel: "Assigning licenses…" },
-  );
+  ).catch((err) => {
+    setActivityPhase(licensePhase, "error", String(err));
+    appendActivityLog(String(err), { level: "error" });
+    throw err;
+  });
 }
 
 // Mirrors detect_csv_format() in app/transform/argos_parser.py.
@@ -549,6 +822,9 @@ function wireEvents() {
 
   $("import-btn").addEventListener("click", (e) => {
     handleImport(false, e.currentTarget).catch((err) => {
+      if (importActivePhase) {
+        setActivityPhase(importActivePhase, "error", String(err));
+      }
       showToast(String(err), "error");
       setDebugOutput({ error: String(err) });
     });
@@ -600,6 +876,21 @@ function wireEvents() {
       setDebugOutput({ error: String(err) });
     });
   });
+
+  $("cloud-alias-audit-btn")?.addEventListener("click", (e) => {
+    handleCloudAliasAudit(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+
+  $("cloud-alias-fix-dry-btn")?.addEventListener("click", (e) => {
+    handleCloudAliasFix(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+
+  $("cloud-alias-fix-btn")?.addEventListener("click", (e) => {
+    handleCloudAliasFix(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
   $("audit-category-filter")?.addEventListener("change", applyAuditFilters);
   $("audit-search-filter")?.addEventListener("input", debounce(applyAuditFilters));
   $("compare-run-btn")?.addEventListener("click", (e) => {
@@ -621,6 +912,8 @@ function wireEvents() {
     handleRemediation("DISABLE", false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   bindAuditSelectionHandlers();
+
+  $("activity-pane-dismiss")?.addEventListener("click", () => hideActivityPane());
 
   $("refresh-history").addEventListener("click", () => {
     refreshJobHistory().catch((err) => showToast(String(err), "error"));

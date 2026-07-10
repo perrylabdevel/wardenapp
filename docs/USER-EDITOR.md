@@ -1,6 +1,6 @@
 # User editor — operator guide
 
-Single-user lookup, attribute edit, on-prem proxy heal, rename, Entra cloud check, and Exchange Online onmicrosoft alias fix. Sidebar tab: **User editor**.
+Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem proxy heal, rename, Entra cloud check, and Exchange Online onmicrosoft alias fix. Sidebar tab: **Users**.
 
 **Why the onmicrosoft alias matters at MVSU:** downstream services (e.g. **Canvas**) key on the `@mvsu.onmicrosoft.com` alias spelling. A stale alias after a rename is a real login problem — it must be fixed in **Exchange Online**, not via LDAP.
 
@@ -17,9 +17,36 @@ Single-user lookup, attribute edit, on-prem proxy heal, rename, Entra cloud chec
 
 Search by student ID (`extensionAttribute3`), SAM, mail/UPN, display name, or proxy address.
 
-**Limitation:** search is **on-prem LDAP only**. Cloud-only or AD-deleted accounts (still in Entra) appear in batch cloud scans but **not** in Find user. Example: `Wynn, A'Tasha` — exists in Entra, AD object deleted.
+**Limitation (resolved for cloud-only):** LDAP search is primary; when no on-prem match exists, Entra is searched for **cloud-only** accounts (`onPremisesSyncEnabled = false`). Example: `Wynn, A'Tasha` — load via mail/UPN in **Users** → cloud check / fix cloud alias.
 
 Apostrophes in names work when the account exists in AD (e.g. `alyssa.smith@mvsu.edu`).
+
+## Create user
+
+Use **+ Create user** in the Users tab for a single on-prem account outside the Argos CSV import flow.
+
+1. Choose **Student** or **Staff** — sets target OU and extensionAttribute1 from `config.yaml`.
+2. Enter given name, surname, ID, optional UCID.
+3. Optionally use a fixed school/assigned email instead of derived `firstname.lastname@domain`.
+4. **Preview create** — AD collision checks (same as import reconcile).
+5. **Create in AD** — live write with confirm. Password is `{ID}@{FInitial}{LInitial}` (server-side only).
+6. Optional **Run AD sync** and **Assign M365 license** after create.
+
+Audit: `run_type: user_create`. Requires `user_editor.allow_create: true`.
+
+### Create from template
+
+On any loaded user, click **Use as template** to open the create form with:
+
+- **Student / Staff** preset from `extensionAttribute1` or OU
+- **Use school email** checkbox when the template account uses a non-derived mail address
+- Target OU shown from config (not copied from the template user's DN)
+
+Enter the **new** person's name and ID — identity fields are never copied from the template.
+
+```
+GET /api/ad/users/create-template?dn=...  or  ?cloud_id=...
+```
 
 ## Workflows
 
@@ -70,6 +97,10 @@ When cloud check finds a deleted object holding a conflicting address. Gated by 
 ```
 GET  /api/ad/users/search?q=...
 GET  /api/ad/users/detail?dn=...
+POST /api/ad/users/plan-create
+POST /api/ad/users/create
+GET  /api/ad/users/create-template
+POST /api/ad/users/create
 PUT  /api/ad/users/edit
 POST /api/ad/users/heal-proxies
 POST /api/ad/users/rename
@@ -107,6 +138,7 @@ user_editor:
 
 ## Related
 
-- [FUTURE-CLOUD-ALIAS-AUDIT.md](FUTURE-CLOUD-ALIAS-AUDIT.md) — planned batch scan/remediation for ~383 stale aliases
+- [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — planned manual AD user create in Users workspace
+- Batch stale onmicrosoft scan/fix: **AD Audit → Cloud alias audit**
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common errors
 - `app/transform/proxy.py`, `app/transform/exo_script.py` — core logic

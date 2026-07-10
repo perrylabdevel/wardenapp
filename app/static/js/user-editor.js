@@ -4,17 +4,22 @@
 
 import {
   cloudCheckAdUser,
+  createAdUser,
   editAdUser,
   fetchAdUserDetail,
+  fetchCreateTemplate,
   fixCloudAlias,
   healAdUserProxies,
+  planAdUserCreate,
   removeDeletedObject,
   renameAdUser,
   searchAdUsers,
-} from "./api.js?v=13";
-import { $, showToast, withLoading } from "./ui.js?v=16";
+} from "./api.js?v=15";
+import { $, showToast, withLoading } from "./ui.js?v=19";
 
 let currentUser = null;
+let createPlan = null;
+let createTemplate = null;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -46,13 +51,31 @@ function collectKeepAliases() {
     .map((entry) => entry.address);
 }
 
+function userRef(match) {
+  if (match?.cloud_id) return { cloudId: match.cloud_id };
+  return { dn: match.distinguished_name };
+}
+
+function currentUserRef() {
+  if (!currentUser) return {};
+  if (currentUser.cloud_id) return { cloudId: currentUser.cloud_id };
+  return { distinguishedName: currentUser.distinguished_name };
+}
+
 function populateForm(user) {
   currentUser = user;
   const detail = $("user-editor-detail");
   detail?.classList.remove("hidden");
 
+  const cloudOnly = Boolean(user.cloud_only);
+  document.querySelectorAll(".ue-onprem-only").forEach((el) => {
+    el.classList.toggle("hidden", cloudOnly);
+  });
+
   $("user-editor-title").textContent = user.display_name || user.sam_account_name || "User detail";
-  $("user-editor-subtitle").textContent = user.distinguished_name || "";
+  const subtitle = user.distinguished_name
+    || (user.cloud_id ? `Cloud-only · ${user.cloud_id}` : user.user_principal_name || "");
+  $("user-editor-subtitle").textContent = subtitle;
 
   const pill = $("user-editor-enabled-pill");
   if (pill) {
@@ -242,18 +265,23 @@ function renderMatches(matches) {
     btn.type = "button";
     btn.className = "btn btn-secondary justify-start text-left text-xs";
     btn.innerHTML = `<span class="font-medium">${escapeHtml(match.display_name || match.sam_account_name)}</span>
-      <span class="ml-2 text-slate-500">${escapeHtml(match.mail || match.extension_attribute3 || "")}</span>`;
+      <span class="ml-2 text-slate-500">${escapeHtml(match.mail || match.extension_attribute3 || "")}</span>
+      ${match.cloud_only ? '<span class="ml-2 text-sky-400">cloud-only</span>' : ""}`;
     btn.addEventListener("click", () => {
-      loadUser(match.distinguished_name).catch((err) => showToast(String(err), "error"));
+      loadUser(userRef(match)).catch((err) => showToast(String(err), "error"));
     });
     list.appendChild(btn);
   }
 }
 
-export async function loadUser(dn) {
-  const user = await fetchAdUserDetail(dn);
+export async function loadUser({ dn = "", cloudId = "" } = {}) {
+  const user = await fetchAdUserDetail({ dn, cloudId });
   populateForm(user);
   $("user-editor-matches")?.classList.add("hidden");
+  if (user.cloud_only) {
+    const cloudResult = await cloudCheckAdUser({ cloudId: user.cloud_id });
+    renderCloudCheck(cloudResult);
+  }
   return user;
 }
 
@@ -269,7 +297,7 @@ async function handleSearch(button) {
       return;
     }
     if (matches.length === 1) {
-      await loadUser(matches[0].distinguished_name);
+      await loadUser(userRef(matches[0]));
       showToast("User loaded", "success");
       return;
     }
@@ -366,11 +394,11 @@ function renderCloudFixResult(job) {
 }
 
 async function handleCloudFix(dryRun, button) {
-  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  if (!currentUser) throw new Error("Load a user first.");
   if (!dryRun && !window.confirm("Update this mailbox's onmicrosoft alias in Exchange Online?")) return;
   await withLoading(button, async () => {
     const job = await fixCloudAlias({
-      distinguishedName: currentUser.distinguished_name,
+      ...currentUserRef(),
       dryRun,
     });
     renderCloudFixResult(job);
@@ -405,16 +433,206 @@ async function handleRemoveDeleted(item, button) {
 }
 
 async function handleCloudCheck(button) {
-  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  if (!currentUser) throw new Error("Load a user first.");
   await withLoading(button, async () => {
-    const result = await cloudCheckAdUser({ distinguishedName: currentUser.distinguished_name });
+    const result = await cloudCheckAdUser(currentUserRef());
     renderCloudCheck(result);
     showToast(result.healthy ? "Cloud check: aligned" : "Cloud check: drift detected", result.healthy ? "success" : "warning");
     return result;
   }, { loadingLabel: "Checking cloud…" });
 }
 
+function selectedCreateUserType() {
+  return document.querySelector('input[name="ue-create-type"]:checked')?.value || "student";
+}
+
+function updateCreateIdLabel() {
+  const label = $("ue-create-id-label");
+  if (label) {
+    label.textContent = selectedCreateUserType() === "staff" ? "Employee ID" : "Student ID";
+  }
+}
+
+function collectCreateForm() {
+  const useOverride = Boolean($("ue-create-use-school-email")?.checked);
+  return {
+    userType: selectedCreateUserType(),
+    givenName: $("ue-create-given")?.value.trim() || "",
+    surname: $("ue-create-surname")?.value.trim() || "",
+    studentId: $("ue-create-id")?.value.trim() || "",
+    ucid: $("ue-create-ucid")?.value.trim() || "",
+    mailOverride: useOverride ? ($("ue-create-mail-override")?.value.trim() || "") : "",
+  };
+}
+
+function renderCreatePreview(result) {
+  createPlan = result;
+  const row = result.planned_row || {};
+  $("user-editor-create-preview")?.classList.remove("hidden");
+  $("ue-create-preview-status").textContent = row.status || "—";
+  $("ue-create-preview-action").textContent = row.action || "—";
+  $("ue-create-preview-display").textContent = row.display_name || "—";
+  $("ue-create-preview-sam").textContent = row.sam_account_name || "—";
+  $("ue-create-preview-mail").textContent = row.mail || row.user_principal_name || "—";
+  $("ue-create-preview-ou").textContent = result.target_ou || row.target_ou || "—";
+
+  const messagesEl = $("ue-create-preview-messages");
+  if (messagesEl) {
+    messagesEl.innerHTML = (row.messages || [])
+      .map((msg) => `<li>${escapeHtml(msg)}</li>`)
+      .join("");
+  }
+
+  const flagsEl = $("ue-create-preview-flags");
+  if (flagsEl) {
+    flagsEl.innerHTML = (row.flags || [])
+      .map((flag) => `<span class="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-amber-200">${escapeHtml(flag)}</span>`)
+      .join("");
+  }
+
+  const liveBtn = $("ue-create-live-btn");
+  if (liveBtn) liveBtn.disabled = !result.can_create;
+}
+
+function clearCreateTemplate() {
+  createTemplate = null;
+  $("ue-create-template-banner")?.classList.add("hidden");
+  const label = $("ue-create-template-label");
+  if (label) label.textContent = "—";
+}
+
+function applyCreateTemplate(template) {
+  createTemplate = template;
+  createPlan = null;
+  $("user-editor-create-preview")?.classList.add("hidden");
+  $("ue-create-live-btn") && ($("ue-create-live-btn").disabled = true);
+
+  const defaults = template?.defaults || {};
+  const source = template?.source || {};
+  const userType = defaults.user_type || "student";
+  const typeInput = document.querySelector(`input[name="ue-create-type"][value="${userType}"]`);
+  if (typeInput) typeInput.checked = true;
+  updateCreateIdLabel();
+
+  $("ue-create-given").value = "";
+  $("ue-create-surname").value = "";
+  $("ue-create-id").value = "";
+  $("ue-create-ucid").value = "";
+
+  const useSchool = Boolean(defaults.use_school_email);
+  const useSchoolEl = $("ue-create-use-school-email");
+  if (useSchoolEl) useSchoolEl.checked = useSchool;
+  $("ue-create-mail-override")?.classList.toggle("hidden", !useSchool);
+  if ($("ue-create-mail-override")) $("ue-create-mail-override").value = "";
+
+  const banner = $("ue-create-template-banner");
+  const label = $("ue-create-template-label");
+  if (banner && label) {
+    const typeLabel = userType === "staff" ? "Staff" : "Student";
+    const name = source.display_name || source.mail || source.user_principal_name || "user";
+    label.textContent = `${name} (${typeLabel})`;
+    banner.classList.remove("hidden");
+  }
+
+  setUserEditorMode("create");
+}
+
+async function handleUseAsTemplate(button) {
+  if (!currentUser) throw new Error("Load a user first.");
+  await withLoading(button, async () => {
+    const ref = currentUserRef();
+    const template = await fetchCreateTemplate({
+      dn: ref.distinguishedName || "",
+      cloudId: ref.cloudId || "",
+    });
+    applyCreateTemplate(template);
+    showToast(`Create form prefilled from ${template.source?.display_name || "template"}`, "success");
+    return template;
+  }, { loadingLabel: "Loading template…" });
+}
+
+function setUserEditorMode(mode) {
+  const findPanel = $("user-editor-find-panel");
+  const createPanel = $("user-editor-create-panel");
+  const findBtn = $("user-editor-mode-find");
+  const createBtn = $("user-editor-mode-create");
+  const isCreate = mode === "create";
+  findPanel?.classList.toggle("hidden", isCreate);
+  createPanel?.classList.toggle("hidden", !isCreate);
+  findBtn?.classList.toggle("btn-primary", !isCreate);
+  findBtn?.classList.toggle("btn-secondary", isCreate);
+  createBtn?.classList.toggle("btn-primary", isCreate);
+  createBtn?.classList.toggle("btn-secondary", !isCreate);
+}
+
+async function handleCreatePreview(button) {
+  const form = collectCreateForm();
+  if (!form.givenName || !form.surname || !form.studentId) {
+    throw new Error("Given name, surname, and ID are required.");
+  }
+  await withLoading(button, async () => {
+    const result = await planAdUserCreate(form);
+    renderCreatePreview(result);
+    showToast(
+      result.can_create ? "Preview ready — safe to create" : "Preview complete — review collisions",
+      result.can_create ? "success" : "warning",
+    );
+    return result;
+  }, { loadingLabel: "Planning…" });
+}
+
+async function handleCreateLive(button) {
+  if (!createPlan?.planned_row) throw new Error("Run Preview create first.");
+  if (!createPlan.can_create) throw new Error("Create blocked — resolve collisions shown in preview.");
+  const row = createPlan.planned_row;
+  const label = row.display_name || row.mail || row.sam_account_name;
+  if (!window.confirm(`Create AD account for ${label}?`)) return;
+
+  await withLoading(button, async () => {
+    const job = await createAdUser({
+      plannedRow: row,
+      dryRun: false,
+      runAdsync: Boolean($("ue-create-run-adsync")?.checked),
+      assignLicense: Boolean($("ue-create-assign-license")?.checked),
+    });
+    const created = job.rows?.[0];
+    const status = created?.status || job.summary?.CREATED ? "CREATED" : created?.status;
+    showToast(
+      status === "CREATED" ? `Created ${label}` : `${status || "?"} — ${(created?.messages || []).join(" ")}`,
+      status === "CREATED" ? "success" : "warning",
+    );
+    if (created?.distinguished_name) {
+      setUserEditorMode("find");
+      await loadUser({ dn: created.distinguished_name });
+    }
+    return job;
+  }, { loadingLabel: "Creating…" });
+}
+
 export function wireUserEditor() {
+  $("user-editor-mode-find")?.addEventListener("click", () => {
+    setUserEditorMode("find");
+    clearCreateTemplate();
+  });
+  $("user-editor-mode-create")?.addEventListener("click", () => {
+    setUserEditorMode("create");
+    updateCreateIdLabel();
+  });
+  $("ue-use-template-btn")?.addEventListener("click", (e) => {
+    handleUseAsTemplate(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  document.querySelectorAll('input[name="ue-create-type"]').forEach((input) => {
+    input.addEventListener("change", updateCreateIdLabel);
+  });
+  $("ue-create-use-school-email")?.addEventListener("change", (e) => {
+    $("ue-create-mail-override")?.classList.toggle("hidden", !e.target.checked);
+  });
+  $("ue-create-preview-btn")?.addEventListener("click", (e) => {
+    handleCreatePreview(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-create-live-btn")?.addEventListener("click", (e) => {
+    handleCreateLive(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
   $("user-editor-search-btn")?.addEventListener("click", (e) => {
     handleSearch(e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
