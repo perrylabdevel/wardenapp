@@ -106,12 +106,7 @@ function makeResizer({ resizerId, panelId, workspaceId, storageKey }) {
 }
 
 export function initResizers() {
-  makeResizer({
-    resizerId: "audit-resizer",
-    panelId: "audit-findings-panel",
-    workspaceId: "workspace-audit",
-    storageKey: "argos.auditFindingsHeight",
-  });
+  // AD Audit findings now fill remaining height (no drag resizer).
   makeResizer({
     resizerId: "results-resizer",
     panelId: "results-panel",

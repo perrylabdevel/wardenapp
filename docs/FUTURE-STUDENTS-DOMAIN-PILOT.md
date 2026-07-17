@@ -1,0 +1,257 @@
+# Future feature — `@students.mvsu.edu` identity pilot
+
+**Status:** planned (not implemented)  
+**Related:** `app/transform/names.py`, `app/transform/reconcile.py`, `app/services/import_service.py`, `config.yaml` (`domains`, `defaults.extension_attribute1`), [FIELD-MAPPING.md](FIELD-MAPPING.md), [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md)
+
+## Problem
+
+Today student (and staff) accounts are planned as:
+
+| Field | Current rule |
+|-------|----------------|
+| `sAMAccountName` | `firstname.lastname` (≤20, numeric suffix on collision) |
+| `mail` / `userPrincipalName` | `{sam}@mvsu.edu` (or Argos assigned `SCHOOL` / `EMAIL_ADDRESS`) |
+| `extensionAttribute1` | **Either** `Student` **or** `Staff` from `user_type` |
+
+That creates two operational pains:
+
+1. **Shared `@mvsu.edu` namespace** — students and employees collide on the same mail/UPN space; dual-role people are awkward when the same campus ID can appear as both a student and a staff account.
+2. **Single role attribute** — `extensionAttribute1` cannot express “this person is both” if MVSU ever needs one AD object (or clear tagging across two objects) for dual affiliation.
+
+IT wants to **pilot ~20 hand-picked students** on a new student identity scheme, then expand if it works. The app should expose a clear **operator toggle**: legacy scheme vs pilot scheme. Leave the toggle off for normal imports; turn it on only while testing the ~20 (and keep it until the pilot looks solid with no surprises).
+
+## Proposed student identity (pilot)
+
+| Field | Pilot rule | Example (John Smith) |
+|-------|------------|----------------------|
+| Local part | `{first_initial}{lastname}{n}` — lowercase, sanitized | `jsmith1` |
+| Increment | `n` starts at **1** on first allocation; next free integer if taken | `jsmith1`, then `jsmith2`, … |
+| Domain | `students.mvsu.edu` | `jsmith1@students.mvsu.edu` |
+| `userPrincipalName` | Assigned student identity — **always the login** | `jsmith1@students.mvsu.edu` |
+| `mail` / primary SMTP | Same as UPN — **receives email** at this address | same |
+| `sAMAccountName` | Prefer **same local part** as UPN (fits SAM ≤20 for typical names) | `jsmith1` |
+| Password | **Unchanged** — `{ID}@{FInitial}{LInitial}` | unchanged |
+| Dedup key | Still `extensionAttribute3` = Argos `ID` | unchanged |
+
+**Login vs mail (non-negotiable):** operators and students **always sign in with the assigned UPN**. Mailbox primary address matches that UPN for new pilot creates. Secondary addresses (aliases) may receive mail but are never the login.
+
+**Compound names:** keep today’s “primary” name tokens for the local part — first letter of primary given name + sanitized primary surname (last word of last name), matching password-initial / SAM token rules in `names.py`. Example: `Mary Jane Smith Jones` → base `mjones` → `mjones1@students.mvsu.edu`.
+
+**Domain string:** `students.mvsu.edu`. **Confirmed:** on-prem AD and the Entra tenant already accept either UPN (`@mvsu.edu` or `@students.mvsu.edu`). Pilot users **will receive email** at the new `@students.mvsu.edu` address (EXO/routing for that domain is assumed ready with the tenant setup).
+
+### Alignment with Argos `EXT`
+
+Student CSV already has an optional `EXT` column (e.g. `lhale1`) that the app **ignores** today and derives `firstname.lastname` instead. Pilot naming is closer to that Argos style. Open question: whether pilot should **prefer Argos `EXT` when present and unique**, or always compute `{f}{lastname}{n}` in-app (recommended for v1 — deterministic and AD-authoritative).
+
+## Dual-role attributes (`extensionAttribute1` / `2`)
+
+### Current
+
+```yaml
+defaults:
+  extension_attribute1:
+    student: Student
+    staff: Staff
+```
+
+One value per create; a dual-role person typically becomes **two** AD users (student OU + staff OU) that can still fight over `@mvsu.edu` mail.
+
+### Proposed convention
+
+| Attribute | Meaning | Pilot write |
+|-----------|---------|-------------|
+| `extensionAttribute1` | Student affiliation flag | Set to `Student` on **student** creates (pilot and legacy) |
+| `extensionAttribute2` | Staff affiliation flag | Set to `Staff` on **staff** creates; leave empty on pure students |
+| `extensionAttribute3` | Campus ID (unchanged) | Argos `ID` |
+| `extensionAttribute9` | UCID (unchanged) | Argos `UCID` |
+
+**Dual-role reality (two accounts):** student object has `ext1=Student`, staff object has `ext2=Staff` (and ideally does **not** overwrite `ext1` with Staff). Same `extensionAttribute3` may exist on both objects — reconcile and audit must treat that as **expected** when domains differ, not always as a hard error.
+
+**Dual-role on one object (out of pilot scope unless IT requires it):** allow both `ext1=Student` and `ext2=Staff` on a single DN; importer would need an explicit “link affiliation” action. Not required for the 20-user mail pilot.
+
+**Migration note:** existing staff users already have `extensionAttribute1=Staff`. A later cleanup job (or heal) can copy Staff → `extensionAttribute2` and clear/repurpose `extensionAttribute1` only after reporting. Do **not** mass-rewrite attributes in the pilot; only apply the new write rules on **new** creates / explicit pilot updates.
+
+## Pilot control — toggle (primary UX)
+
+Until the pilot is trusted, the tool must let the operator choose **per run** (or persist a default in Settings):
+
+| Toggle state | Student identity used |
+|--------------|------------------------|
+| **Off** (default) | Today’s rules: `firstname.lastname@mvsu.edu` |
+| **On** | Pilot rules: `jsmith1@students.mvsu.edu` (+ increment on collision) |
+
+Suggested placement:
+
+1. **Import workspace** — toggle near Student/Staff / dry-run, labeled e.g. **Use `@students.mvsu.edu` pilot naming**. Visible label + short helper text so it is obvious when the new scheme is active.
+2. **Users → Create** — same toggle (or inherits Settings default) so manual creates match import.
+3. **Settings** — optional persisted default (`student_identity_pilot.enabled`) so the Import toggle can start On or Off; Import can still override for one preview/import.
+
+While the toggle is **On**, optionally restrict to an **allowlist of Argos IDs** (~20 hand-picks) so a full CSV cannot accidentally create everyone on the new domain. When the toggle is **Off**, ignore the allowlist entirely.
+
+```
+[ Import options ]
+  ☐ Use students.mvsu.edu pilot naming     ← master switch
+  Allowlist (when On): 2012…, 2024…        ← optional safety net
+```
+
+### Suggested control in `config.yaml`
+
+```yaml
+student_identity_pilot:
+  enabled: false                    # Settings default for the UI toggle
+  domain: students.mvsu.edu
+  pattern: initial_lastname_number
+  number_start: 1
+  sam_matches_upn_local: true
+  # When toggle is On and this is non-empty, only these IDs get pilot naming
+  allowlist_ids: []
+  # If true and allowlist is non-empty: other student rows stay on legacy naming even with toggle On
+  allowlist_only: true
+```
+
+### Operator flow
+
+1. Leave toggle **Off** for normal production imports.  
+2. Turn toggle **On**, set allowlist to the ~20 IDs (or leave allowlist empty only if you intentionally want every student row in the file on pilot naming).  
+3. **Preview** — pilot rows show `jsmith1@students.mvsu.edu`, flag `STUDENT_IDENTITY_PILOT`; if a legacy `@mvsu.edu` account already exists for that ID → **SKIP** / `NEEDS_REVIEW` (no silent rename).  
+4. Dry-run, then live for the pilot set.  
+5. Keep the toggle available until the pilot is solid; turn it Off anytime to fall back to legacy naming for subsequent work.
+
+### What the pilot is *not*
+
+- Mass rename of existing `@mvsu.edu` students (that is **Phase 4 migration**, after pilot success).
+- Changing staff identity (`@mvsu.edu` / `firstname.lastname` stays for staff in this pilot).
+- Using an alias as login — login remains the assigned UPN only.
+
+## Later migration (existing `@mvsu.edu` → `@students.mvsu.edu`)
+
+After the pilot succeeds, a dedicated migrate path (User editor and/or batch) will convert existing student accounts. Required behavior:
+
+| Attribute | After migrate |
+|-----------|----------------|
+| `userPrincipalName` | New assigned identity, e.g. `jsmith1@students.mvsu.edu` — **login** |
+| `mail` / primary SMTP (`SMTP:`) | Same as new UPN — primary mailbox address |
+| Former `@mvsu.edu` address | Kept as a **secondary alias** (`smtp:john.smith@mvsu.edu` or whatever the old mail was) so mail to the old address still delivers |
+| Other proxies / MOERA | Preserve/heal per existing proxy rules; do not drop the old `@mvsu.edu` alias |
+
+Example:
+
+- Before: UPN/mail `john.smith@mvsu.edu`
+- After: UPN/mail `jsmith1@students.mvsu.edu`, alias `smtp:john.smith@mvsu.edu`
+- Sign-in: always `jsmith1@students.mvsu.edu` (not the alias)
+
+Pilot **new creates** do not need a `@mvsu.edu` alias unless one already existed; migration is what preserves the old address.
+
+## Collision & reconcile rules (pilot rows)
+
+| Situation | Behavior |
+|-----------|----------|
+| Base `jsmith` free → try `jsmith1` | Use `jsmith1` if SAM + UPN + mail free |
+| `jsmith1` taken | Try `jsmith2`, … until free (respect SAM max length) |
+| Same Argos ID already in AD with `@mvsu.edu` | **SKIP** / `NEEDS_REVIEW` — pilot does not auto-migrate; operator decides rename vs leave |
+| Same Argos ID already on a **staff** account | Expected dual-role; student create still allowed if student SAM/UPN free; flag `DUAL_ROLE_ID` |
+| Argos `SCHOOL` is `@mvsu.edu` but row is allowlisted | Prefer **pilot identity** over `SCHOOL` for create (flag `IGNORES_SCHOOL_FOR_PILOT`) unless config says otherwise |
+| Local part would exceed 20 chars | Truncate surname portion, keep trailing digits (same spirit as today’s suffix reserve) |
+
+LDAP uniqueness checks: search `sAMAccountName`, `mail`, `userPrincipalName` (and optionally proxyAddresses) forest-wide before allocate.
+
+## App areas to change (implementation sketch)
+
+| Area | Change |
+|------|--------|
+| Import + Users UI | Master **toggle** (pilot vs legacy); optional allowlist editor |
+| `config.yaml` + Settings | Persist toggle default + domain + allowlist |
+| Preview / import API | Accept `student_identity_pilot: true|false` (or read config) so each run is explicit |
+| `app/transform/names.py` | `build_pilot_student_local(fname, lname, n)` + length helpers |
+| `app/transform/reconcile.py` / planner | Branch: toggle On (+ allowlist rules) → pilot mail/SAM; else legacy |
+| `app/ad/client.py` | Lookup helpers for “next free `jsmith{n}`” (or batch-load prefix matches) |
+| Import preview flags | `STUDENT_IDENTITY_PILOT`, `DUAL_ROLE_ID`, etc. |
+| User editor create | Same toggle as Import |
+| Proxy / EXO / cloud check | Treat `students.mvsu.edu` as institutional primary; migration keeps old `@mvsu.edu` as `smtp:` alias; login = UPN only |
+| Migrate action (Phase 4) | Set new UPN/mail/SAM; add former `@mvsu.edu` to `proxyAddresses`; sync-aware |
+| AD / cloud audit | Optional filter “pilot domain”; dual-role ID not always a hygiene error |
+| Docs | FIELD-MAPPING, AGENTS business rules (gated behind toggle) |
+
+### Write path for extension attributes
+
+On **student** create (pilot or legacy):
+
+- `extensionAttribute1` = `Student`
+- do **not** set `extensionAttribute2` (leave unset)
+
+On **staff** create:
+
+- `extensionAttribute2` = `Staff`
+- stop writing `Staff` into `extensionAttribute1` (config change + code)
+- optionally leave `extensionAttribute1` empty on new staff, or set only if already Student from a prior process (no auto dual-tag in v1)
+
+## Phased delivery
+
+### Phase 1 — Toggle + naming engine + dry-run preview
+
+- Import/Users **toggle** (default Off) + config persistence  
+- Optional allowlist when On  
+- `build_pilot_student_local` + uniqueness loop  
+- Preview/dry-run so the ~20 can be validated with no live write  
+
+### Phase 2 — Live create while toggle On
+
+- Import + manual Users create  
+- Write `ext1=Student`; staff path writes `ext2=Staff`  
+- Audit trail flags  
+
+### Phase 3 — Dual-role + reporting
+
+- Reconcile awareness of same ID on student `@students…` + staff `@mvsu.edu`  
+- Jobs / audit badges  
+
+### Phase 4 — Migrate existing students (after pilot looks clean)
+
+- Select legacy `@mvsu.edu` students → assign new `jsmith{n}@students.mvsu.edu` UPN/mail/SAM  
+- **Add previous `@mvsu.edu` as `smtp:` alias** (required) so old mail keeps working  
+- Login remains the **new assigned UPN** only  
+- Dry-run + live; EXO/proxy heal if cloud still holds the old primary  
+- Broader rollout; eventually toggle can become the new default (or go away)  
+
+### Infrastructure (done / in scope)
+
+- On-prem + Entra already accept either UPN (`@mvsu.edu` or `@students.mvsu.edu`).
+- Pilot accounts **receive email** at `@students.mvsu.edu` (primary SMTP = UPN).
+- Migration keeps `@mvsu.edu` as an alias for delivery continuity; it is not used for login.
+
+## Safety
+
+- Toggle **Off** by default — normal imports unchanged.  
+- Optional `allowlist_only` when On — limits blast radius to the ~20.  
+- Dry-run before live for the pilot set.  
+- Do not change password formula or `extensionAttribute3` semantics.  
+- Do not delete or disable the old `@mvsu.edu` account automatically if one exists for the same ID.
+
+## Defaults if we do not get more input
+
+| Topic | Default for v1 |
+|-------|----------------|
+| Domain | `students.mvsu.edu` (accepted in AD + Entra already) |
+| Login | Always assigned UPN |
+| Primary mail | Same as UPN (pilot creates receive mail there) |
+| Post-migrate old `@mvsu.edu` | Secondary `smtp:` alias only |
+| SAM | Same as UPN local part (`jsmith1`) |
+| Argos `SCHOOL` when toggle On | Prefer pilot identity over `SCHOOL` |
+| Dual-role accounts | Treat student vs staff objects independently |
+| Existing `@mvsu.edu` student with same ID | SKIP / review during pilot; migrate path later |
+
+## Success criteria (pilot)
+
+- Operator can flip a **toggle** and preview/create `jsmith1@students.mvsu.edu`-style identities; flip it Off and behavior returns to today’s rules.  
+- With allowlist, only the ~20 are affected while toggle is On.  
+- Live create for those IDs succeeds; they can sign in and receive mail at the new UPN; AD sync + licensing still work.  
+- New staff creates write Staff on `extensionAttribute2`, not `extensionAttribute1`.  
+- Dual-role IDs do not block student pilot creates solely because a staff account shares `extensionAttribute3`.  
+- Migration (Phase 4): new UPN for login/primary mail; former `@mvsu.edu` retained as alias.  
+
+## Related
+
+- [FIELD-MAPPING.md](FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; Argos `EXT` unused today  
+- [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md) — student vs staff batch routing  
+- [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — manual create should share pilot planner  
+- [UPN-Standardization-Internal-Discussion.md](../UPN-Standardization-Internal-Discussion.md) / SOW (repo root) — broader UPN program context if present  

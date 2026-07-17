@@ -1,6 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** phase 1–2 implemented (shared pane + import + license assign + cloud delete remediation progress); remaining phases planned  
+**Status:** phase 1–2 implemented; **minimize/expand mini-bar + collapsed log + Clear when done** (2026-07-17)  
 **Related:** `app/static/js/ui.js`, `app/static/index.html` (`#activity-pane`)
 
 ## Problem
@@ -21,8 +21,8 @@ This caused confusion when preview finished quickly but live import appeared “
 
 1. **One persistent pane** at the top of the main workspace, visible on **every tab** (Import, AD Audit, Users, Settings).
 2. **Phased progress** — numbered steps with state (`pending` / `active` / `done` / `error` / `skipped`), timestamp when started, and a detail line (elapsed time, counts, server messages).
-3. **Append-only log** — short human-readable lines for milestones and errors (complements phases; survives until dismiss).
-4. **Dismiss without losing history** — optional: keep last run in session until replaced (phase 1: dismiss hides; phase 2: collapse to summary chip).
+3. **Append-only log** — short human-readable lines for milestones and errors (complements phases; survives until clear).
+4. **Minimize without losing history** — collapses to a one-line mini-bar (Expand restores phases); **Clear** only after the run completes or errors.
 5. **Single JS API** — all workspaces call the same helpers; no duplicate progress markup per tab.
 
 ## Non-goals
@@ -33,45 +33,47 @@ This caused confusion when preview finished quickly but live import appeared “
 
 ---
 
-## Layout (implemented — phase 1)
+## Layout (implemented)
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ Header (AD pill, Sync pill)                                  │
 ├──────────┬──────────────────────────────────────────────────┤
-│ Sidebar  │ ┌─ Activity pane (shared) ─────────────────────┐ │
-│          │ │ M365 license assignment          [Dismiss]   │ │
-│          │ │ ◉ 1. Verify accounts in Entra    12:52:18 PM │ │
-│          │ │     Checking Entra — elapsed 42s              │ │
-│          │ │ ○ 2. Assign Office A1 licenses               │ │
-│          │ │ 12:52:18 — Job abc… waiting for Graph         │ │
+│ Sidebar  │ ┌─ Activity mini-bar ──────────────────────────┐ │
+│          │ │ ◉ Live import — Syncing… elapsed 42s [Expand] │ │
 │          │ └──────────────────────────────────────────────┘ │
-│          │ ┌─ Workspace content (import / audit / users) ─┐ │
+│          │ (Expand → phases + Log details; Clear when done) │
+│          │ ┌─ Workspace content ──────────────────────────┐ │
 │          │ │ …                                             │ │
 │          │ └──────────────────────────────────────────────┘ │
-└──────────┴──────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────┘
 ```
 
 **DOM IDs**
 
 | Element | Purpose |
 |---------|---------|
-| `#activity-pane` | Container; `hidden` when idle |
-| `#activity-pane-title` | Run title (“Live import”, “Cloud alias audit”, …) |
+| `#activity-pane` | Container; `hidden` when idle; `.activity-pane-collapsed` = mini-bar only |
+| `#activity-mini` / `#activity-mini-status` | One-line title + current phase/detail |
+| `#activity-pane-title` | Run title (“Live import”, …) |
 | `#activity-pane-phases` | Ordered list of phase rows |
-| `#activity-pane-log` | Timestamped log lines |
-| `#activity-pane-dismiss` | Hide pane (does not cancel server work) |
+| `#activity-log-details` / `#activity-pane-log` | Collapsed-by-default log |
+| `#activity-pane-minimize` / `#activity-pane-expand` | Collapse ↔ restore |
+| `#activity-pane-clear` | Remove finished activity from UI (does not cancel work) |
 
 **JS API** (`ui.js`)
 
 | Function | Use |
 |----------|-----|
-| `resetActivityPane(title, phases)` | Start a new run; `phases = [{ id, label }]` |
-| `setActivityPhase(id, state, detail?)` | Update step state |
+| `resetActivityPane(title, phases)` | Start a new run (expanded) |
+| `setActivityPhase(id, state, detail?)` | Update step; auto-expand on error; auto-minimize ~2.5s after complete |
 | `startActivityPhaseTimer(id, prefix)` | Update detail every 1s with elapsed |
 | `stopActivityPhaseTimer()` | Clear timer when phase completes |
-| `appendActivityLog(message, { level })` | Add log line (`info` / `success` / `warning` / `error`) |
-| `hideActivityPane()` | Dismiss |
+| `appendActivityLog(message, { level })` | Add log line; opens log on warning/error |
+| `minimizeActivityPane()` / `expandActivityPane()` | Collapse to mini-bar / restore |
+| `clearActivityPane()` | Clear finished UI |
+| `hideActivityPane()` | Alias of clear — for dry-runs that never need the pane |
+| `wireActivityPane()` | Bind Minimize / Expand / Clear |
 
 Legacy aliases `resetImportProgress` / `setImportPhase` / `hideImportProgress` remain for gradual migration.
 
@@ -128,53 +130,8 @@ Shading uses `summary.STALE_THRESHOLD_DAYS`. Rows **within** the threshold are u
 
 Wire from `user-editor.js`; import shared API from `ui.js`.
 
-### Phase 4 — Infrastructure sidebar (planned)
+### Phase 4 — polish (optional)
 
-| Operation | Phases |
-|-----------|--------|
-| Force delta/full sync | Start → Wait for cycle (client poll, same as import) |
-| Test connection / Discover OUs | Single phase with result |
-
-Consider **not** opening full pane for sub-second actions — use toast only, or a one-line log entry.
-
----
-
-## Backend alignment (optional enhancements)
-
-| Enhancement | Benefit |
-|-------------|---------|
-| `POST /import` returns `phases[]` with timestamps | Replay in UI after refresh |
-| `GET /jobs/{id}/progress` | Poll long jobs without holding HTTP connection |
-| SSE `GET /api/activity/stream` | True live updates for EXO batches |
-| Structured `issues[]` with `phase` field | Map server errors to Activity step |
-
-Not required for phase 1–2; client-side phase tracking matches current REST model.
-
----
-
-## Interaction rules
-
-1. **New run replaces pane** — `resetActivityPane` clears phases and log.
-2. **Errors mark phase `error`** — do not leave `active` spinning after HTTP failure.
-3. **Toasts + Activity** — toast on completion; Activity holds detail.
-4. **Tab switches** — pane stays visible until dismiss (operator can switch to Audit while sync runs).
-5. **Concurrent runs** — disallow starting a second long run while pane has `active` phase (phase 2: disable buttons or queue).
-
----
-
-## Testing checklist
-
-- [ ] Live import 3 CREATE / 946 SKIP — create phase completes in seconds; sync shows elapsed.
-- [ ] Assign licenses on job — Entra wait shows elapsed; log lines on success/failure.
-- [ ] Dismiss hides pane; next run reopens.
-- [ ] Switch to AD Audit tab during import sync — pane still visible.
-- [ ] Failed import — create phase `error`, toast + log.
-
----
-
-## References
-
-- Import staged flow: `app/static/js/app.js` → `handleImport`
-- License assign: `handleAssignLicenses`
-- Server Entra wait: `ImportService.wait_for_created_users_in_entra`
-- Performance: [PERFORMANCE.md](PERFORMANCE.md)
+- Floating corner chip instead of top strip
+- Header pill next to AD/Sync status
+- Link mini-bar into Jobs for long cloud remediation

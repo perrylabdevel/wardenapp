@@ -391,8 +391,111 @@ body::before {
   text-decoration: none;
 }
 
+/* ---------- Activity pane (mini-bar + expandable details) ---------- */
+.activity-pane {
+  padding: 0;
+  overflow: hidden;
+}
+.activity-mini {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  min-height: 2.25rem;
+}
+.activity-mini-icon {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.activity-chrome-btn {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(100 116 139);
+  font-size: 11px;
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+}
+.activity-chrome-btn:hover {
+  color: rgb(203 213 225);
+  background: rgba(30, 41, 59, 0.6);
+}
+.activity-pane-body {
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+  padding-top: 0.5rem;
+}
+.activity-pane-collapsed .activity-pane-body {
+  display: none;
+}
+.activity-log-details summary {
+  list-style: none;
+}
+.activity-log-details summary::-webkit-details-marker {
+  display: none;
+}
+
 /* ---------- Tables ---------- */
 .table-wrap { scroll-padding-top: 2.5rem; }
+
+.jobs-sheet {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.jobs-sheet th,
+.jobs-sheet td {
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  border-right: 1px solid rgba(51, 65, 85, 0.35);
+  padding: 0.35rem 0.5rem;
+  white-space: nowrap;
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jobs-sheet th {
+  font-weight: 600;
+  color: rgb(203 213 225);
+  cursor: pointer;
+  user-select: none;
+}
+.jobs-sheet th.jobs-col-check,
+.jobs-sheet td.jobs-col-check {
+  position: sticky;
+  left: 0;
+  z-index: 11;
+  width: 2rem;
+  max-width: 2rem;
+  background: rgba(11, 17, 32, 0.98);
+  cursor: default;
+}
+.jobs-sheet th.jobs-col-frozen,
+.jobs-sheet td.jobs-col-frozen {
+  position: sticky;
+  left: 2rem;
+  z-index: 11;
+  background: rgba(11, 17, 32, 0.98);
+}
+.jobs-sheet tbody tr:hover td {
+  background: rgba(30, 41, 59, 0.55);
+}
+.jobs-sheet tbody tr.jobs-row-selected td {
+  background: rgba(14, 165, 233, 0.12);
+}
+.jobs-list-item {
+  width: 100%;
+  border-radius: 0.375rem;
+  border: 1px solid transparent;
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.jobs-list-item:hover {
+  background: rgba(30, 41, 59, 0.55);
+}
+.jobs-list-item-active {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.1);
+}
 
 table thead th {
   position: sticky;

@@ -121,7 +121,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
-- `GET /api/jobs`, `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/report/{type}`
+- `GET /api/jobs` (`limit` up to 5000, `offset`), `GET /api/jobs/stats`
+- `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
 
 ## When editing code
@@ -141,17 +142,20 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
-- **Planned:** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md))
+- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
+- **Planned:** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)), `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
 
 ## More docs
 
 - [docs/USER-EDITOR.md](docs/USER-EDITOR.md) — user editor operator guide (implemented)
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
 - [docs/UI-ACTIVITY-PANE.md](docs/UI-ACTIVITY-PANE.md) — unified Activity pane (progress + messages) across workspaces
+- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — **implemented** Jobs workspace (spreadsheet reports + actions)
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — **implemented** design doc for batch onmicrosoft-alias audit (see AD Audit workspace)
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — **implemented** design doc for manual user create (see Users workspace)
 - [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
+- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — planned `@students.mvsu.edu` / `jsmith1` identity pilot (~20 allowlisted students; ext1 Student / ext2 Staff)
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
 - [README.md](README.md) — operator setup

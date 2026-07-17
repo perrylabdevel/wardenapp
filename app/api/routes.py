@@ -5,7 +5,7 @@ import io
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.ad.sync import SyncPolicyType
@@ -784,16 +784,89 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
 @router.get("/jobs")
 def list_jobs(
     request: Request,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
 ) -> Response:
     audit = _get_audit()
-    etag = f'W/"{audit.index_mtime():.0f}-{limit}"'
+    etag = f'W/"{audit.index_mtime():.0f}-{limit}-{offset}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
-    jobs = audit.list_jobs(limit=limit)
+    jobs = audit.list_jobs(limit=limit, offset=offset)
     return JSONResponse(
-        {"jobs": jobs, "count": len(jobs)},
+        {"jobs": jobs, "count": len(jobs), "total": audit.job_count(), "offset": offset, "limit": limit},
         headers={"ETag": etag, "Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/jobs/stats")
+def job_stats() -> dict[str, Any]:
+    audit = _get_audit()
+    items = audit.list_jobs(limit=0, offset=0)
+    by_type: dict[str, int] = {}
+    with_issues = 0
+    failed = 0
+    for item in items:
+        run_type = str(item.get("run_type") or "unknown")
+        by_type[run_type] = by_type.get(run_type, 0) + 1
+        if int(item.get("issue_count") or 0) > 0:
+            with_issues += 1
+        summary = item.get("summary") or {}
+        if int(summary.get("FAILED") or 0) > 0:
+            failed += 1
+    return {
+        "total": len(items),
+        "by_type": by_type,
+        "with_issues": with_issues,
+        "with_failed": failed,
+    }
+
+
+@router.get("/jobs/{job_id}/rows")
+def get_job_rows(
+    job_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    status: str = Query(default=""),
+    q: str = Query(default=""),
+    sort: str = Query(default=""),
+    order: str = Query(default="asc"),
+) -> dict[str, Any]:
+    payload = _get_audit().query_rows(
+        job_id,
+        offset=offset,
+        limit=limit,
+        status=status,
+        q=q,
+        sort=sort,
+        order=order,
+    )
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return payload
+
+
+@router.get("/jobs/{job_id}/export")
+def export_job_rows(
+    job_id: str,
+    status: str = Query(default=""),
+    q: str = Query(default=""),
+    sort: str = Query(default=""),
+    order: str = Query(default="asc"),
+) -> StreamingResponse:
+    csv_text = _get_audit().export_rows_csv(
+        job_id,
+        status=status,
+        q=q,
+        sort=sort,
+        order=order,
+    )
+    if csv_text is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    filename = f"{job_id[:8]}-filtered.csv"
+    return StreamingResponse(
+        io.BytesIO(csv_text.encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

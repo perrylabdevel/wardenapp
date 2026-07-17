@@ -169,8 +169,17 @@ export async function runAdAudit({ searchBase, staleDays, refresh = false }) {
   return parseJson(response);
 }
 
-export async function fetchJobHistory(limit = 50) {
-  const response = await fetch(`/api/jobs?limit=${limit}`);
+export async function fetchJobHistory(limit = 50, offset = 0) {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  const response = await fetch(`/api/jobs?${params}`);
+  return parseJson(response);
+}
+
+export async function fetchJobStats() {
+  const response = await fetch("/api/jobs/stats");
   return parseJson(response);
 }
 
@@ -182,6 +191,34 @@ export async function fetchJob(jobId, { includeRows = true } = {}) {
     `/api/jobs/${encodeURIComponent(jobId)}${query ? `?${query}` : ""}`,
   );
   return parseJson(response);
+}
+
+export async function fetchJobRows(jobId, {
+  offset = 0,
+  limit = 100,
+  status = "",
+  q = "",
+  sort = "",
+  order = "asc",
+} = {}) {
+  const params = new URLSearchParams({
+    offset: String(offset),
+    limit: String(limit),
+    order,
+  });
+  if (status) params.set("status", status);
+  if (q) params.set("q", q);
+  if (sort) params.set("sort", sort);
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/rows?${params}`);
+  return parseJson(response);
+}
+
+export function jobExportUrl(jobId, { status = "", q = "", sort = "", order = "asc" } = {}) {
+  const params = new URLSearchParams({ order });
+  if (status) params.set("status", status);
+  if (q) params.set("q", q);
+  if (sort) params.set("sort", sort);
+  return `/api/jobs/${encodeURIComponent(jobId)}/export?${params}`;
 }
 
 export async function assignJobLicenses(jobId, { syncCompleted = false, syncWait = null } = {}) {

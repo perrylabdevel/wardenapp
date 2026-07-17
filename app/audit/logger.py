@@ -357,8 +357,64 @@ class AuditLogger:
             _LIST_CACHE[path] = (mtime, items)
         return items
 
-    def list_jobs(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        return self._sorted_items()[:limit]
+    def list_jobs(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+        items = self._sorted_items()
+        start = max(0, offset)
+        if limit <= 0:
+            return items[start:]
+        return items[start : start + limit]
+
+    def job_count(self) -> int:
+        return len(self._sorted_items())
+
+    def query_rows(
+        self,
+        job_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 100,
+        status: str = "",
+        q: str = "",
+        sort: str = "",
+        order: str = "asc",
+    ) -> dict[str, Any] | None:
+        from app.audit.job_rows import query_job_rows
+
+        job = self.load_job(job_id)
+        if job is None:
+            return None
+        payload = query_job_rows(
+            job.rows,
+            offset=offset,
+            limit=limit,
+            status=status,
+            q=q,
+            sort=sort,
+            order=order,
+        )
+        payload["job_id"] = job_id
+        payload["run_type"] = job.run_type
+        payload["dry_run"] = job.dry_run
+        return payload
+
+    def export_rows_csv(
+        self,
+        job_id: str,
+        *,
+        status: str = "",
+        q: str = "",
+        sort: str = "",
+        order: str = "asc",
+        columns: list[str] | None = None,
+    ) -> str | None:
+        from app.audit.job_rows import filter_job_rows, rows_to_csv, sort_job_rows
+
+        job = self.load_job(job_id)
+        if job is None:
+            return None
+        filtered = filter_job_rows(job.rows, status=status, q=q)
+        sorted_rows = sort_job_rows(filtered, sort=sort, order=order)
+        return rows_to_csv(sorted_rows, columns=columns)
 
     # ---------- retention ----------
 

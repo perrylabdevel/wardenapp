@@ -78,10 +78,94 @@ const ACTIVITY_PHASE_META = {
   skipped: { icon: "—", className: "text-slate-500" },
 };
 
+const ACTIVITY_COLLAPSE_KEY = "argos.activityCollapsed";
+
 let activityPhaseTimer = null;
+let activityAutoMinimizeTimer = null;
 
 function formatActivityTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+function activityRunState() {
+  const phases = [...document.querySelectorAll("#activity-pane-phases li")];
+  if (!phases.length) return "idle";
+  if (phases.some((row) => row.dataset.state === "active")) return "running";
+  if (phases.some((row) => row.dataset.state === "pending")) return "running";
+  if (phases.some((row) => row.dataset.state === "error")) return "error";
+  return "complete";
+}
+
+function readActivityCollapsedPref() {
+  try {
+    return sessionStorage.getItem(ACTIVITY_COLLAPSE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeActivityCollapsedPref(collapsed) {
+  try {
+    sessionStorage.setItem(ACTIVITY_COLLAPSE_KEY, collapsed ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyActivityCollapsed(collapsed) {
+  const panel = $("activity-pane");
+  const body = $("activity-pane-body");
+  if (!panel) return;
+  panel.classList.toggle("activity-pane-collapsed", collapsed);
+  // Belt-and-suspenders: Tailwind `hidden` so collapse works even if styles.css is stale-cached.
+  body?.classList.toggle("hidden", collapsed);
+  writeActivityCollapsedPref(collapsed);
+}
+
+function scheduleActivityAutoMinimize(delayMs = 1200) {
+  if (activityAutoMinimizeTimer) clearTimeout(activityAutoMinimizeTimer);
+  activityAutoMinimizeTimer = setTimeout(() => {
+    activityAutoMinimizeTimer = null;
+    if (activityRunState() === "complete") minimizeActivityPane();
+  }, delayMs);
+}
+
+function syncActivityChrome() {
+  const panel = $("activity-pane");
+  if (!panel || panel.classList.contains("hidden")) return;
+
+  const state = activityRunState();
+  const collapsed = panel.classList.contains("activity-pane-collapsed");
+  $("activity-pane-expand")?.classList.toggle("hidden", !collapsed);
+  $("activity-pane-minimize")?.classList.toggle("hidden", collapsed);
+  $("activity-pane-body")?.classList.toggle("hidden", collapsed);
+
+  const clearBtn = $("activity-pane-clear");
+  const canClear = state === "complete" || state === "error";
+  clearBtn?.classList.toggle("hidden", !canClear);
+
+  const active = document.querySelector('#activity-pane-phases li[data-state="active"]');
+  const errored = document.querySelector('#activity-pane-phases li[data-state="error"]');
+  const focus = active || errored || [...document.querySelectorAll("#activity-pane-phases li")].at(-1);
+  const label = focus?.querySelector(".activity-phase-label")?.textContent?.trim() || "";
+  const detail = focus?.querySelector(".activity-phase-detail")?.textContent?.trim() || "";
+  const iconMeta = ACTIVITY_PHASE_META[focus?.dataset?.state || "pending"] || ACTIVITY_PHASE_META.pending;
+
+  const miniIcon = $("activity-mini-icon");
+  if (miniIcon) {
+    miniIcon.textContent = iconMeta.icon;
+    miniIcon.className = `activity-mini-icon ${iconMeta.className}`;
+  }
+  const miniStatus = $("activity-mini-status");
+  if (miniStatus) {
+    if (state === "complete") miniStatus.textContent = detail || "Complete";
+    else if (state === "error") miniStatus.textContent = detail || label || "Error";
+    else miniStatus.textContent = [label, detail].filter(Boolean).join(" — ") || "Running…";
+  }
+
+  const logCount = $("activity-pane-log")?.children.length || 0;
+  const countEl = $("activity-log-count");
+  if (countEl) countEl.textContent = String(logCount);
 }
 
 function formatAuditDateTime(value) {
@@ -165,14 +249,19 @@ export function resetActivityPane(title, phases) {
   const list = $("activity-pane-phases");
   const log = $("activity-pane-log");
   const titleEl = $("activity-pane-title");
+  const logDetails = $("activity-log-details");
   if (!panel || !list) return;
   stopActivityPhaseTimer();
-  if (titleEl) titleEl.textContent = title || "Activity";
-  if (log) {
-    log.innerHTML = "";
-    log.classList.add("hidden");
+  if (activityAutoMinimizeTimer) {
+    clearTimeout(activityAutoMinimizeTimer);
+    activityAutoMinimizeTimer = null;
   }
+  if (titleEl) titleEl.textContent = title || "Activity";
+  if (log) log.innerHTML = "";
+  if (logDetails) logDetails.open = false;
   panel.classList.remove("hidden");
+  // New runs start expanded so the operator sees phases; minimize is always available.
+  applyActivityCollapsed(false);
   list.innerHTML = "";
   for (const phase of phases) {
     const li = document.createElement("li");
@@ -189,6 +278,7 @@ export function resetActivityPane(title, phases) {
     `;
     list.appendChild(li);
   }
+  syncActivityChrome();
 }
 
 export function setActivityPhase(id, state, detail = "") {
@@ -210,18 +300,35 @@ export function setActivityPhase(id, state, detail = "") {
   if (state !== "active") {
     stopActivityPhaseTimer();
   }
+  if (state === "error") {
+    expandActivityPane();
+  }
+  syncActivityChrome();
+
+  if (activityRunState() === "complete") {
+    scheduleActivityAutoMinimize(1200);
+  }
 }
 
 export function appendActivityLog(message, { level = "info" } = {}) {
   const log = $("activity-pane-log");
   if (!log || !message) return;
-  log.classList.remove("hidden");
   const li = document.createElement("li");
   const colors = { info: "text-slate-400", success: "text-emerald-400", warning: "text-amber-400", error: "text-rose-400" };
   li.className = colors[level] || colors.info;
   li.textContent = `${formatActivityTime()} — ${message}`;
   log.appendChild(li);
   log.scrollTop = log.scrollHeight;
+  if (level === "error") {
+    const details = $("activity-log-details");
+    if (details) details.open = true;
+    expandActivityPane();
+  } else if (level === "warning") {
+    const details = $("activity-log-details");
+    if (details) details.open = true;
+    // Don't cancel a pending auto-minimize for soft warnings.
+  }
+  syncActivityChrome();
 }
 
 export function startActivityPhaseTimer(phaseId, detailPrefix) {
@@ -241,9 +348,57 @@ export function stopActivityPhaseTimer() {
   }
 }
 
-export function hideActivityPane() {
+export function minimizeActivityPane() {
+  const panel = $("activity-pane");
+  if (!panel || panel.classList.contains("hidden")) return;
+  applyActivityCollapsed(true);
+  syncActivityChrome();
+}
+
+export function expandActivityPane() {
+  const panel = $("activity-pane");
+  if (!panel || panel.classList.contains("hidden")) return;
+  if (activityAutoMinimizeTimer) {
+    clearTimeout(activityAutoMinimizeTimer);
+    activityAutoMinimizeTimer = null;
+  }
+  applyActivityCollapsed(false);
+  syncActivityChrome();
+}
+
+/** Clear finished activity from the UI (does not cancel server work). */
+export function clearActivityPane() {
   stopActivityPhaseTimer();
-  $("activity-pane")?.classList.add("hidden");
+  if (activityAutoMinimizeTimer) {
+    clearTimeout(activityAutoMinimizeTimer);
+    activityAutoMinimizeTimer = null;
+  }
+  const panel = $("activity-pane");
+  const list = $("activity-pane-phases");
+  const log = $("activity-pane-log");
+  panel?.classList.add("hidden");
+  applyActivityCollapsed(false);
+  if (list) list.innerHTML = "";
+  if (log) log.innerHTML = "";
+  const logDetails = $("activity-log-details");
+  if (logDetails) logDetails.open = false;
+}
+
+/** Hide without clearing — used when a run never opened the pane (e.g. dry-run). */
+export function hideActivityPane() {
+  clearActivityPane();
+}
+
+export function wireActivityPane() {
+  $("activity-pane-minimize")?.addEventListener("click", () => minimizeActivityPane());
+  $("activity-pane-expand")?.addEventListener("click", () => expandActivityPane());
+  $("activity-pane-clear")?.addEventListener("click", () => clearActivityPane());
+  // Restore collapse preference if a previous session left the pane visible mid-reload (rare).
+  const panel = $("activity-pane");
+  if (panel && !panel.classList.contains("hidden") && readActivityCollapsedPref()) {
+    panel.classList.add("activity-pane-collapsed");
+    syncActivityChrome();
+  }
 }
 
 /** @deprecated use resetActivityPane */
@@ -626,7 +781,7 @@ function actionOptions(selected) {
   ).join("");
 }
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -674,7 +829,17 @@ const AUDIT_CATEGORY_COLORS = {
 let auditRows = [];
 let auditStaleThresholdDays = 365;
 let auditRemediationMode = "ad";
+/** Toolbar mode: ad | cloud | cloud_alias | compare */
+let auditUiMode = "ad";
+let lastAuditJobId = "";
 let selectedAuditKeys = new Set();
+
+const AUDIT_MODE_HINTS = {
+  ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
+  cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete",
+  cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
+  compare: "Argos CSV vs AD — missing accounts and ID/mail mismatches",
+};
 
 function auditRowKey(row) {
   return row.audit_row_key || row.distinguished_name || row.cloud_id || row.user_principal_name || "";
@@ -803,15 +968,81 @@ export function getSelectedAuditRowsForCloudAliasRemediation() {
   return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
 }
 
+export function setAuditUiMode(mode) {
+  if (!["ad", "cloud", "cloud_alias", "compare"].includes(mode)) return;
+  auditUiMode = mode;
+  if (mode !== "compare") {
+    auditRemediationMode = mode;
+  } else {
+    auditRemediationMode = "ad";
+  }
+  updateAuditToolbar();
+  updateAuditActionBar();
+  updateAuditSelectionCount();
+}
+
+export function getAuditUiMode() {
+  return auditUiMode;
+}
+
+function updateAuditToolbar() {
+  for (const btn of document.querySelectorAll(".audit-mode-btn")) {
+    const active = btn.dataset.auditMode === auditUiMode;
+    btn.classList.toggle("btn-primary", active);
+    btn.classList.toggle("btn-secondary", !active);
+  }
+  const hint = $("audit-mode-hint");
+  if (hint) hint.textContent = AUDIT_MODE_HINTS[auditUiMode] || "";
+
+  const scan = $("audit-controls-scan");
+  const compare = $("audit-controls-compare");
+  const isCompare = auditUiMode === "compare";
+  scan?.classList.toggle("hidden", isCompare);
+  compare?.classList.toggle("hidden", !isCompare);
+  if (compare) compare.classList.toggle("flex", isCompare);
+
+  const staleWrap = $("audit-stale-wrap");
+  staleWrap?.classList.toggle("hidden", auditUiMode === "cloud_alias" || isCompare);
+
+  $("audit-run-btn")?.classList.toggle("hidden", auditUiMode !== "ad");
+  $("cloud-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud");
+  $("cloud-alias-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud_alias");
+}
+
+function updateAuditActionBar() {
+  const bar = $("audit-action-bar");
+  const ad = $("audit-actions-ad");
+  const cloud = $("audit-actions-cloud");
+  const alias = $("audit-actions-cloud-alias");
+  const openJobs = $("audit-open-in-jobs");
+  const hasRows = auditRows.length > 0;
+  bar?.classList.toggle("hidden", !hasRows);
+  if (bar) bar.classList.toggle("flex", hasRows);
+
+  const mode = auditRemediationMode;
+  ad?.classList.toggle("hidden", mode !== "ad");
+  if (ad) ad.classList.toggle("flex", mode === "ad");
+  cloud?.classList.toggle("hidden", mode !== "cloud");
+  if (cloud) cloud.classList.toggle("flex", mode === "cloud");
+  alias?.classList.toggle("hidden", mode !== "cloud_alias");
+  if (alias) alias.classList.toggle("flex", mode === "cloud_alias");
+
+  if (openJobs) {
+    const show = Boolean(lastAuditJobId);
+    openJobs.classList.toggle("hidden", !show);
+    openJobs.href = "#";
+    openJobs.onclick = (event) => {
+      event.preventDefault();
+      if (lastAuditJobId) {
+        window.dispatchEvent(new CustomEvent("argos:open-job", { detail: { jobId: lastAuditJobId } }));
+      }
+    };
+  }
+}
+
 function updateAuditRemediationPanels() {
-  const adPanel = $("audit-remediation-ad-panel");
-  const cloudPanel = $("audit-remediation-cloud-panel");
-  const cloudAliasPanel = $("audit-remediation-cloud-alias-panel");
-  const isCloud = auditRemediationMode === "cloud";
-  const isCloudAlias = auditRemediationMode === "cloud_alias";
-  adPanel?.classList.toggle("hidden", isCloud || isCloudAlias);
-  cloudPanel?.classList.toggle("hidden", !isCloud);
-  cloudAliasPanel?.classList.toggle("hidden", !isCloudAlias);
+  updateAuditToolbar();
+  updateAuditActionBar();
 }
 
 function getAuditFilterState() {
@@ -880,28 +1111,17 @@ function syncAuditSelectAllCheckbox() {
 
 export function updateAuditSelectionCount() {
   const el = $("audit-selection-count");
-  const cloudEl = $("cloud-alias-selection-count");
-  const cloudDisableEl = $("cloud-remediation-selection-count");
   const selected = getSelectedAuditRows().length;
-  const adSelectable = getFilteredAuditRows().filter(
-    (row) => isAuditRowSelectable(row) && auditRemediationMode === "ad",
-  ).length;
-  const cloudSelectable = getFilteredAuditRows().filter(
-    (row) => isAuditRowSelectable(row) && auditRemediationMode === "cloud",
-  ).length;
-  const aliasSelectable = getFilteredAuditRows().filter(
-    (row) => isAuditRowSelectable(row) && auditRemediationMode === "cloud_alias",
-  ).length;
-  if (el) {
-    el.textContent = auditRemediationMode === "ad"
-      ? `${selected} account(s) selected (${adSelectable} visible with DN)`
-      : `${selected} account(s) selected`;
-  }
-  if (cloudEl) {
-    cloudEl.textContent = `${selected} mailbox(es) selected (${aliasSelectable} visible for alias fix)`;
-  }
-  if (cloudDisableEl) {
-    cloudDisableEl.textContent = `${selected} Entra account(s) selected (${cloudSelectable} visible for delete)`;
+  const selectable = getFilteredAuditRows().filter(isAuditRowSelectable).length;
+  if (!el) return;
+  if (auditRemediationMode === "ad") {
+    el.textContent = `${selected} selected (${selectable} actionable with DN)`;
+  } else if (auditRemediationMode === "cloud") {
+    el.textContent = `${selected} selected (${selectable} with Entra id)`;
+  } else if (auditRemediationMode === "cloud_alias") {
+    el.textContent = `${selected} selected (${selectable} alias fixes)`;
+  } else {
+    el.textContent = `${selected} selected`;
   }
 }
 
@@ -909,6 +1129,7 @@ export function setWorkspace(workspace) {
   const importEl = $("workspace-import");
   const auditEl = $("workspace-audit");
   const userEditorEl = $("workspace-user-editor");
+  const jobsEl = $("workspace-jobs");
   const settingsEl = $("workspace-settings");
   const subtitle = $("app-subtitle");
   for (const btn of document.querySelectorAll(".workspace-tab")) {
@@ -920,6 +1141,8 @@ export function setWorkspace(workspace) {
   auditEl?.classList.toggle("flex", workspace === "audit");
   userEditorEl?.classList.toggle("hidden", workspace !== "user-editor");
   userEditorEl?.classList.toggle("flex", workspace === "user-editor");
+  jobsEl?.classList.toggle("hidden", workspace !== "jobs");
+  jobsEl?.classList.toggle("flex", workspace === "jobs");
   settingsEl?.classList.toggle("hidden", workspace !== "settings");
   settingsEl?.classList.toggle("flex", workspace === "settings");
   if (subtitle) {
@@ -927,9 +1150,13 @@ export function setWorkspace(workspace) {
       audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
       "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
+      jobs: "Job history — spreadsheet reports, filters, export, and actions",
       import: "Upload Argos CSV → preview → import to Active Directory",
     };
     subtitle.textContent = subtitles[workspace] || subtitles.import;
+  }
+  if (workspace === "jobs") {
+    window.dispatchEvent(new CustomEvent("argos:workspace-jobs"));
   }
 }
 
@@ -1179,12 +1406,19 @@ export function bindAuditSelectionHandlers() {
 
 export function renderAuditResults(data) {
   auditRows = data.rows || [];
+  lastAuditJobId = data.job_id || "";
   if (data.run_type === "cloud_audit" || data.run_type === "cloud_remediate") {
     auditRemediationMode = "cloud";
+    auditUiMode = "cloud";
   } else if (data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
     auditRemediationMode = "cloud_alias";
+    auditUiMode = "cloud_alias";
+  } else if (data.run_type === "ad_compare") {
+    auditRemediationMode = "ad";
+    auditUiMode = "compare";
   } else {
     auditRemediationMode = "ad";
+    auditUiMode = "ad";
   }
   updateAuditRemediationPanels();
   const fromSummary = Number(data.summary?.STALE_THRESHOLD_DAYS);

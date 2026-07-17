@@ -42,6 +42,12 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 - **Fix cloud alias** — stale `@mvsu.onmicrosoft.com` via Exchange Online (Canvas routing)
 - Deleted Entra object purge (opt-in, confirmed)
 
+### Jobs
+
+- Full retained job history with filters
+- Spreadsheet-style report grid (sort, filter, page, select, copy TSV, export filtered CSV)
+- Actions from selection (cloud soft-delete, alias fix, AD disable, assign licenses)
+
 ### Settings
 
 - Edit `config.yaml` fields from the UI (OUs, domains, audit thresholds, etc.)
@@ -99,7 +105,7 @@ Open http://127.0.0.1:8080
 | Cloud alias | `POST /api/ad/audit/cloud-alias`, `POST /api/ad/remediate/cloud-alias` |
 | AD sync | `GET /api/ad/sync/status`, `POST /api/ad/sync` |
 | User editor | `GET /api/ad/users/search`, `/detail`, `/create-template`; `POST /plan-create`, `/create`, `/heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object`; `PUT /edit` |
-| Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/report/{type}` |
+| Jobs | `GET /api/jobs`, `/stats`, `/{id}`, `/{id}/rows`, `/{id}/export`, `/{id}/report/{type}` |
 
 Full list in [AGENTS.md](AGENTS.md).
 
@@ -144,5 +150,6 @@ LDAPS (636) preferred, LDAP (389) fallback.
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
 - [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads
 - [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — smart filter for service / non-person accounts in audits
+- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` / `jsmith1` student identity pilot
 
-**Implemented** (design docs retained for history): [FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md), [FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md)
+**Implemented** (design docs retained for history): [FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md), [FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md), [FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md)

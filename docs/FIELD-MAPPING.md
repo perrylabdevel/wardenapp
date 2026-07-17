@@ -71,7 +71,7 @@ domains:
   staff: mvsu.edu
 ```
 
-Future: `student.mvsu.edu`, `staff.mvsu.edu`.
+Future: `@students.mvsu.edu` with `jsmith1`-style locals for an allowlisted pilot — see [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
 
 ## sAMAccountName truncation example
 

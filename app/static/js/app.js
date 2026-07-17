@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=20";
+} from "./api.js?v=21";
 import {
   $,
   applyAuditFilters,
@@ -54,17 +54,21 @@ import {
   setDebugOutput,
   setActivityPhase,
   startActivityPhaseTimer,
+  minimizeActivityPane,
+  setAuditUiMode,
   setWorkspace,
   showToast,
   updateFileList,
   updateAuditSelectionCount,
   updateAssignLicensesButton,
   updatePersonIdLabels,
+  wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=33";
-import { initResizers } from "./resize.js?v=2";
+} from "./ui.js?v=37";
+import { initResizers } from "./resize.js?v=3";
 import { wireUserEditor } from "./user-editor.js?v=7";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=1";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -196,11 +200,22 @@ function recordJob(data) {
 }
 
 async function loadJobById(jobId) {
-  const data = await fetchJob(jobId);
+  const meta = await fetchJob(jobId, { includeRows: false });
   activeJobId = jobId;
-  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate"
-    || data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix"
-    || data.run_type === "cloud_audit" || data.run_type === "cloud_remediate") {
+  const rowCount = Number(meta.row_count || 0);
+  const largeOrJobsType = rowCount > 200
+    || meta.run_type === "cloud_remediate"
+    || meta.run_type === "cloud_audit"
+    || meta.run_type === "cloud_alias_audit"
+    || meta.run_type === "cloud_alias_batch_fix";
+  if (largeOrJobsType) {
+    await openJobInJobsWorkspace(jobId);
+    renderHistory();
+    showToast(`Opened job ${jobId.slice(0, 8)}… in Jobs`, "info");
+    return;
+  }
+  const data = await fetchJob(jobId);
+  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -747,6 +762,7 @@ async function handleImport(dryRun, button) {
     } else {
       const licenseNote = licenseOk ? `, ${licenseOk} licensed` : "";
       showToast(`Import complete — ${formatImportResultSummary(data.summary)}${licenseNote}`, "success");
+      minimizeActivityPane();
     }
     importActivePhase = null;
   }, { loadingLabel: dryRun ? "Dry running…" : "Creating in AD…" });
@@ -820,6 +836,7 @@ async function handleAssignLicenses(button) {
         showToast(`Licenses: ${assigned} ok, ${failed} failed`, "warning");
       } else {
         showToast(`M365 licenses applied — ${assigned} account(s)`, "success");
+        minimizeActivityPane();
       }
     },
     { loadingLabel: "Assigning licenses…" },
@@ -1003,10 +1020,23 @@ function wireEvents() {
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
   $("tab-user-editor")?.addEventListener("click", () => setWorkspace("user-editor"));
+  $("tab-jobs")?.addEventListener("click", () => setWorkspace("jobs"));
   $("tab-settings")?.addEventListener("click", () => {
     setWorkspace("settings");
     loadSettingsForm().catch((err) => showToast(String(err), "error"));
   });
+  document.querySelectorAll(".audit-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
+  });
+  wireJobsDashboard();
+  window.addEventListener("argos:workspace-jobs", () => onJobsWorkspaceShown());
+  window.addEventListener("argos:open-job", (event) => {
+    const jobId = event.detail?.jobId;
+    if (jobId) {
+      openJobInJobsWorkspace(jobId).catch((err) => showToast(String(err), "error"));
+    }
+  });
+  setAuditUiMode("ad");
   $("settings-reload-btn")?.addEventListener("click", () => {
     loadSettingsForm()
       .then(() => showToast("Settings reloaded from disk", "info"))
@@ -1087,7 +1117,7 @@ function wireEvents() {
   });
   bindAuditSelectionHandlers();
 
-  $("activity-pane-dismiss")?.addEventListener("click", () => hideActivityPane());
+  wireActivityPane();
 
   $("refresh-history").addEventListener("click", () => {
     refreshJobHistory().catch((err) => showToast(String(err), "error"));
