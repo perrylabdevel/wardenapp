@@ -169,6 +169,28 @@ class AuditLogger:
         self._enforce_retention()
         return paths
 
+    def save_job_meta(self, job: ImportJob) -> None:
+        """Persist job metadata + row sidecar without rewriting CSV exports."""
+        json_path = self._json_path(job.job_id)
+        rows_path = self._rows_path(job.job_id)
+        meta, rows = self._meta_payload(job)
+        _atomic_write_text(json_path, json.dumps(meta, indent=2))
+        if rows:
+            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{os.getpid()}")
+            with gzip.open(tmp, "wt", encoding="utf-8") as handle:
+                json.dump(rows, handle)
+            os.replace(tmp, rows_path)
+        elif rows_path.exists():
+            rows_path.unlink()
+        self._upsert_index(self._list_item_from_meta(meta))
+
+    def load_job_meta(self, job_id: str) -> dict[str, Any] | None:
+        json_path = self._json_path(job_id)
+        if not json_path.exists():
+            return None
+        with json_path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+
     def _load_rows(self, job_id: str) -> list[dict[str, Any]]:
         rows_path = self._rows_path(job_id)
         if not rows_path.exists():

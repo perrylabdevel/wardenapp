@@ -96,10 +96,9 @@ When cloud check finds a deleted object holding a conflicting address. Gated by 
 
 ```
 GET  /api/ad/users/search?q=...
-GET  /api/ad/users/detail?dn=...
-POST /api/ad/users/plan-create
-POST /api/ad/users/create
+GET  /api/ad/users/detail?dn=...&cloud_id=...
 GET  /api/ad/users/create-template
+POST /api/ad/users/plan-create
 POST /api/ad/users/create
 PUT  /api/ad/users/edit
 POST /api/ad/users/heal-proxies
@@ -138,7 +137,7 @@ user_editor:
 
 ## Related
 
-- [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — planned manual AD user create in Users workspace
+- Manual **Create user** — implemented in Users workspace (see form at bottom of tab); design history in [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md)
 - Batch stale onmicrosoft scan/fix: **AD Audit → Cloud alias audit**
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common errors
 - `app/transform/proxy.py`, `app/transform/exo_script.py` — core logic

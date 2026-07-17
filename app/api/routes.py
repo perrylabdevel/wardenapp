@@ -80,9 +80,10 @@ class RemediationRequest(BaseModel):
     target_ou: str = ""
 
 
-def _job_response(job) -> dict[str, Any]:
+def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
     reports = job.report_paths()
-    return {
+    row_count = len(job.rows)
+    payload = {
         "job_id": job.job_id,
         "created_at": job.created_at,
         "run_type": job.run_type,
@@ -90,7 +91,6 @@ def _job_response(job) -> dict[str, Any]:
         "source_files": job.source_files,
         "target_ou": job.target_ou,
         "summary": job.summary,
-        "rows": job.rows,
         "issues": job.issues,
         "adsync": job.adsync,
         "licensing": job.licensing,
@@ -98,7 +98,15 @@ def _job_response(job) -> dict[str, Any]:
         "report_urls": {
             key: f"/api/jobs/{job.job_id}/report/{key.replace('_csv', '')}" for key in reports
         },
+        "row_count": row_count,
     }
+    if include_rows:
+        payload["rows"] = job.rows
+    else:
+        payload["rows"] = []
+        payload["rows_omitted"] = row_count > 0
+        payload["rows_external"] = row_count > 0
+    return payload
 
 
 def _get_audit() -> AuditLogger:
@@ -595,15 +603,36 @@ def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
 
 
 @router.post("/ad/remediate/cloud")
-def remediate_cloud(request: CloudRemediationRequest) -> dict[str, Any]:
+async def remediate_cloud(request: CloudRemediationRequest) -> dict[str, Any]:
+    service = get_cloud_remediation_service()
     try:
-        job = get_cloud_remediation_service().execute(
-            request.actions,
-            dry_run=request.dry_run,
-        )
+        if request.dry_run:
+            job = await asyncio.to_thread(
+                service.execute,
+                request.actions,
+                dry_run=True,
+            )
+        else:
+            job = service.start_background(request.actions, dry_run=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return _job_response(job)
+    include_rows = request.dry_run and len(request.actions) <= 50
+    return _job_response(job, include_rows=include_rows)
+
+
+@router.get("/ad/remediate/cloud/status")
+async def cloud_remediation_status() -> dict[str, Any]:
+    active = get_cloud_remediation_service().active_job_id()
+    if not active:
+        return {"running": False, "job_id": ""}
+    meta = _get_audit().load_job_meta(active)
+    return {
+        "running": True,
+        "job_id": active,
+        "summary": (meta or {}).get("summary", {}),
+    }
 
 
 @router.post("/upload")
@@ -769,8 +798,21 @@ def list_jobs(
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str) -> JSONResponse:
-    job = _get_audit().load_job(job_id)
+def get_job(job_id: str, include_rows: bool = Query(default=True)) -> JSONResponse:
+    audit = _get_audit()
+    if not include_rows:
+        meta = audit.load_job_meta(job_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        report_keys = list((meta.get("reports") or {}).keys())
+        meta["report_urls"] = {
+            key: f"/api/jobs/{job_id}/report/{key.replace('_csv', '')}" for key in report_keys
+        }
+        meta.setdefault("rows", [])
+        meta["rows_omitted"] = bool(meta.get("rows_external"))
+        return JSONResponse(meta)
+
+    job = audit.load_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(_job_response(job))

@@ -23,14 +23,18 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 
 ### AD Audit
 
-- Read-only hygiene scan (duplicate IDs/mail, stale accounts, OU inventory)
+- Read-only on-prem hygiene scan (duplicate IDs/mail, stale accounts, OU inventory)
+- **Full cloud audit** — cloud-only Entra accounts (stale sign-in, duplicates, disabled)
 - Argos CSV vs AD compare
-- Remediation dry-run / live (move to process OU, disable)
+- On-prem remediation dry-run / live (move to process OU, disable → DISABLED OU)
+- **Cloud remediation** — Entra soft-delete for selected cloud audit rows (recycle bin ~30 days)
+- **Cloud alias audit** — batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix
 - Optional M365 sign-in enrichment (Graph)
 
 ### User editor
 
-- Find user by ID, SAM, mail/UPN, display name
+- Find user by ID, SAM, mail/UPN, display name (LDAP; Graph fallback for cloud-only)
+- **Create user** — manual single-account create with same rules as Argos import
 - Edit attributes with dry-run / live
 - On-prem proxy heal (preserves `x500`/`sip`; MOERA checked cloud-side)
 - Guided rename (identity + CN + proxy heal)
@@ -66,7 +70,7 @@ Edit `.env`:
 AD_BIND_USER=svc-warden@mvsu.edu
 AD_BIND_PASSWORD=your-password
 
-# Optional — cloud check, audit M365 sign-in, deleted-object scan
+# Optional — cloud check, audit M365 sign-in, cloud audit, cloud delete remediation, licensing
 AZURE_TENANT_ID=
 AZURE_CLIENT_ID=
 AZURE_CLIENT_SECRET=
@@ -88,11 +92,13 @@ Open http://127.0.0.1:8080
 
 | Area | Endpoints |
 |------|-----------|
-| Health / config | `GET /api/health`, `/api/config`, `/api/config/settings` |
-| Import | `POST /api/preview`, `POST /api/import` |
+| Health / config | `GET /api/health`, `/api/config`, `GET/PUT /api/config/settings` |
+| Import | `POST /api/preview`, `POST /api/import`, `POST /api/jobs/{id}/assign-licenses` |
 | AD audit | `POST /api/ad/audit`, `/api/ad/compare`, `/api/ad/remediate` |
+| Cloud audit | `POST /api/ad/audit/cloud`, `POST /api/ad/remediate/cloud` |
+| Cloud alias | `POST /api/ad/audit/cloud-alias`, `POST /api/ad/remediate/cloud-alias` |
 | AD sync | `GET /api/ad/sync/status`, `POST /api/ad/sync` |
-| User editor | `GET /api/ad/users/search`, `/detail`; `PUT /edit`; `POST /heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object` |
+| User editor | `GET /api/ad/users/search`, `/detail`, `/create-template`; `POST /plan-create`, `/create`, `/heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object`; `PUT /edit` |
 | Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/report/{type}` |
 
 Full list in [AGENTS.md](AGENTS.md).
@@ -135,6 +141,8 @@ LDAPS (636) preferred, LDAP (389) fallback.
 
 ## Planned features
 
-- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft alias scan/remediation in AD Audit
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
 - [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — smart filter for service / non-person accounts in audits
+
+**Implemented** (design docs retained for history): [FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md), [FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md)

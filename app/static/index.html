@@ -310,12 +310,12 @@
               Cloud remediation (selected rows)
             </h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
-              After a full cloud audit, select rows with an Entra object ID and disable in Entra ID. Hybrid-synced accounts may re-enable from on-prem — disable in AD when needed.
+              After a full cloud audit, select rows with an Entra object ID and soft-delete in Entra ID (deleted users recycle bin, ~30 days). Cloud-only accounts are the intended target; hybrid-synced users may need on-prem removal first.
             </p>
             <p class="mb-2 text-xs font-medium text-amber-200/90" id="cloud-remediation-selection-count">0 Entra account(s) selected</p>
             <div class="flex flex-wrap gap-2">
-              <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run disable in Entra</button>
-              <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live disable in Entra</button>
+              <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run delete in Entra</button>
+              <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live delete in Entra</button>
             </div>
           </section>
 
@@ -915,6 +915,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=32"></script>
+  <script type="module" src="/static/js/app.js?v=36"></script>
 </body>
 </html>

@@ -297,11 +297,16 @@ class GraphDirectoryClient:
         return payload or None
 
     def set_account_enabled(self, user_id: str, *, enabled: bool) -> None:
+        """Patch accountEnabled. Not used by cloud remediation (soft-delete via delete_user)."""
         self._request(
             "PATCH",
             f"/users/{user_id.strip()}",
             json_body={"accountEnabled": bool(enabled)},
         )
+
+    def delete_user(self, user_id: str) -> None:
+        """Soft-delete user — moves to Entra deleted users (~30 day retention)."""
+        self._request("DELETE", f"/users/{user_id.strip()}")
 
     def iter_all_users(
         self,

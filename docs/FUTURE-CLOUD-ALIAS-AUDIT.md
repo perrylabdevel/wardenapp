@@ -1,4 +1,6 @@
-# Future feature — cloud alias audit (batch onmicrosoft report + remediation)
+# Cloud alias audit — batch onmicrosoft report + remediation
+
+> **Implemented** (2026-07). Operator guide: **AD Audit → Cloud alias audit** + batch fix. This file is the original design spec.
 
 **Status:** implemented (scan + batch remediation + EXO pre-check in AD Audit; sanitize-aware matching in shared proxy logic)
 **Related:** `app/services/ad_audit_service.py`, `app/transform/exo_script.py`, `app/ad/exo.py`, [USER-EDITOR.md](USER-EDITOR.md) (single-user fix, implemented)

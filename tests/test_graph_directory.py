@@ -62,3 +62,16 @@ def test_iter_all_users_reuses_one_http_client(mock_token, mock_client_cls) -> N
     mock_client_cls.assert_called_once()
     assert client.get.call_count == 2
     assert client.get.call_args_list[1].kwargs["params"] is None
+
+
+@patch("app.azure.graph_client.httpx.Client")
+@patch.object(GraphDirectoryClient, "_access_token", return_value="token")
+def test_delete_user_soft_deletes(mock_token, mock_client_cls) -> None:
+    client = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = client
+    client.request.return_value = MagicMock(status_code=204, content=b"")
+    graph = GraphDirectoryClient("tenant", "client", "secret")
+    graph.delete_user("user-123")
+    client.request.assert_called_once()
+    assert client.request.call_args.args[0] == "DELETE"
+    assert client.request.call_args.args[1].endswith("/users/user-123")

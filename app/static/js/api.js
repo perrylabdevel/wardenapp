@@ -174,8 +174,13 @@ export async function fetchJobHistory(limit = 50) {
   return parseJson(response);
 }
 
-export async function fetchJob(jobId) {
-  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+export async function fetchJob(jobId, { includeRows = true } = {}) {
+  const params = new URLSearchParams();
+  if (!includeRows) params.set("include_rows", "false");
+  const query = params.toString();
+  const response = await fetch(
+    `/api/jobs/${encodeURIComponent(jobId)}${query ? `?${query}` : ""}`,
+  );
   return parseJson(response);
 }
 

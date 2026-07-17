@@ -1,15 +1,22 @@
 # Performance & caching plan
 
-> **Status (2026-07-08):** P0-1 partially addressed — `AuditLogger` maintains `data/audit/_index.json`
-> and stores row payloads in `{job_id}-rows.json.gz` so `/api/jobs` no longer parses every full JSON.
-> Remaining items below may still apply; re-measure before implementing.
+> **Status (2026-07-17):** **P0-1** and **P0-2** addressed — `data/audit/_index.json` + `{job_id}-rows.json.gz` sidecars; `/api/jobs` no longer parses full row payloads. **P1-4** / **P1-5** partially addressed — `scan_cache_seconds` and `graph_cache_seconds` TTLs in `config.yaml`. **P0-3** (refetch full history after every action) and **P2-6** (DOM table virtualization) remain open. Re-measure before further work.
 
 Goal: fix the slowdowns Alex is seeing — report history getting slower as it
 grows, and large root-OU audits being slow — plus the related bottlenecks found
 while investigating. Findings below are grounded in the current code and the
 live `data/audit/` directory.
 
-## What the data shows
+## Resolved (since 2026-07-08)
+
+| Item | Fix |
+|------|-----|
+| **P0-1** History list re-parses entire corpus | `_index.json` + mtime cache in `AuditLogger.list_jobs()` |
+| **P0-2** 30 MB job JSON with all rows | Metadata JSON + `{job_id}-rows.json.gz`; `GET /api/jobs/{id}?include_rows=false` for progress polls |
+| **P1-4** Uncached LDAP scan | `ad_audit.scan_cache_seconds` (default 600) |
+| **P1-5** Uncached Graph user list | `ad_audit.graph_cache_seconds` (default 1800); cloud audit has its own cache |
+
+## What the data showed (pre-fix baseline)
 
 Measured on the current working tree:
 

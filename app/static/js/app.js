@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=19";
+} from "./api.js?v=20";
 import {
   $,
   applyAuditFilters,
@@ -62,7 +62,7 @@ import {
   updatePersonIdLabels,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=31";
+} from "./ui.js?v=33";
 import { initResizers } from "./resize.js?v=2";
 import { wireUserEditor } from "./user-editor.js?v=7";
 
@@ -301,23 +301,128 @@ async function handleCloudAudit(button) {
   });
 }
 
-async function handleCloudDisable(dryRun, button) {
+function remediationPollMs(total) {
+  if (total <= 50) return 500;
+  if (total <= 500) return 1000;
+  return 2000;
+}
+
+function remediationLogStep(total) {
+  if (total <= 50) return 1;
+  if (total <= 500) return 10;
+  return 50;
+}
+
+async function waitForCloudRemediation(jobId, total, dryRun) {
+  const phaseId = "run";
+  const label = dryRun ? "Dry-run delete" : "Delete in Entra ID";
+  setActivityPhase(phaseId, "active", `0 / ${total} account(s)…`);
+  const stopTimer = startActivityPhaseTimer(phaseId, label);
+  let lastLogged = -1;
+  const logStep = remediationLogStep(total);
+
+  while (true) {
+    const meta = await fetchJob(jobId, { includeRows: false });
+    const summary = meta.summary || {};
+    const done = Number(summary.PROGRESS_DONE || 0);
+    const max = Number(summary.PROGRESS_TOTAL || total);
+    const status = String(summary.PROGRESS_STATUS || "");
+    const deleted = Number(summary.DELETED || 0);
+    const failed = Number(summary.FAILED || 0);
+    const dryCount = Number(summary.DRY_DELETE || 0);
+    const detail = dryRun
+      ? `${done} / ${max} — ${dryCount} would delete, ${failed} failed`
+      : `${done} / ${max} — ${deleted} deleted, ${failed} failed`;
+
+    setActivityPhase(phaseId, "active", detail);
+    const shouldLog =
+      done !== lastLogged
+      && (done === max || done === 0 || done % logStep === 0);
+    if (shouldLog) {
+      appendActivityLog(detail);
+      lastLogged = done;
+    }
+
+    if (status === "completed") {
+      stopTimer();
+      setActivityPhase(phaseId, "done", detail);
+      if (lastLogged !== done) {
+        appendActivityLog(detail, { level: "success" });
+      }
+      return meta;
+    }
+    if (status === "failed") {
+      stopTimer();
+      const message = meta.issues?.[0]?.message || "Cloud remediation failed";
+      setActivityPhase(phaseId, "error", message);
+      appendActivityLog(message, { level: "error" });
+      throw new Error(message);
+    }
+    await new Promise((resolve) => setTimeout(resolve, remediationPollMs(total)));
+  }
+}
+
+async function handleCloudDelete(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudRemediation();
   if (!selected.length) throw new Error("Select at least one cloud audit row with an Entra object ID.");
-  if (!dryRun && !window.confirm(`Disable ${selected.length} Entra account(s)?`)) return;
+  if (
+    !dryRun
+    && !window.confirm(
+      `Soft-delete ${selected.length} Entra account(s)? They move to Deleted users for ~30 days.`,
+    )
+  ) return;
+
+  const title = dryRun ? "Cloud delete dry-run" : "Live delete in Entra";
+  resetActivityPane(title, [
+    { id: "run", label: dryRun ? "Dry-run delete selected accounts" : "Delete selected accounts in Entra ID" },
+  ]);
+
   await withLoading(button, async () => {
-    const actions = buildCloudRemediationActions("DISABLE");
+    const actions = buildCloudRemediationActions("DELETE");
+    setActivityPhase("run", "active", `Submitting ${actions.length} account(s)…`);
+    appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} delete for ${actions.length} account(s)…`);
+
     const data = await remediateCloud({ actions, dryRun });
-    activeJobId = data.job_id;
-    displayAuditJobResult(data);
-    recordJob(data);
-    const disabled = data.summary?.DISABLED || 0;
-    const failed = data.summary?.FAILED || 0;
+    let result = data;
+    if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+      result = await waitForCloudRemediation(data.job_id, actions.length, dryRun);
+    } else if (dryRun) {
+      const summary = data.summary || {};
+      const dryCount = summary.DRY_DELETE ?? actions.length;
+      const failed = summary.FAILED ?? 0;
+      setActivityPhase(
+        "run",
+        "done",
+        `Dry-run complete — ${dryCount} would delete, ${failed} failed`,
+      );
+    }
+
+    activeJobId = result.job_id;
+    const deleted = result.summary?.DELETED || 0;
+    const failed = result.summary?.FAILED || 0;
+    const dryCount = result.summary?.DRY_DELETE || 0;
+    const includeRows = actions.length <= 50;
+    const full = includeRows ? await fetchJob(result.job_id) : result;
+    if (includeRows) {
+      displayAuditJobResult(full);
+    } else if (!dryRun) {
+      appendActivityLog(
+        `Soft-delete job ${result.job_id.slice(0, 8)}… — ${deleted} deleted, ${failed} failed. `
+        + "Accounts move to Entra Deleted users (~30 days). Re-run full cloud audit with refresh cache to update this table.",
+        { level: failed ? "warning" : "success" },
+      );
+    } else {
+      displayAuditJobResult(full);
+    }
+    recordJob(full);
     showToast(
-      dryRun ? `Dry-run disable for ${selected.length} account(s)` : `Disabled ${disabled}, failed ${failed}`,
+      dryRun
+        ? `Dry-run delete — ${dryCount} would delete, ${failed} failed`
+        : `Soft-deleted ${deleted} in Entra, ${failed} failed`
+          + (actions.length > 50 ? " — refresh cloud audit to update the list" : ""),
       failed && !dryRun ? "warning" : dryRun ? "info" : "success",
     );
-  }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
+  }, { loadingLabel: dryRun ? "Dry running…" : "Deleting in Entra…" });
 }
 
 async function handleCloudAliasAudit(button) {
@@ -946,11 +1051,11 @@ function wireEvents() {
   });
 
   $("cloud-remediate-disable-dry-btn")?.addEventListener("click", (e) => {
-    handleCloudDisable(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+    handleCloudDelete(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 
   $("cloud-remediate-disable-btn")?.addEventListener("click", (e) => {
-    handleCloudDisable(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+    handleCloudDelete(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 
   $("cloud-alias-fix-dry-btn")?.addEventListener("click", (e) => {

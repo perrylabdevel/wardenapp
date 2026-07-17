@@ -283,7 +283,15 @@ export function setDebugOutput(data) {
   const panel = $("debug-panel");
   const output = $("connection-output");
   if (!output) return;
-  output.textContent = JSON.stringify(data, null, 2);
+  let payload = data;
+  const rowCount = Array.isArray(data?.rows) ? data.rows.length : 0;
+  if (rowCount > 50) {
+    payload = {
+      ...data,
+      rows: `[${rowCount} rows omitted from debug panel — see audit table or CSV report]`,
+    };
+  }
+  output.textContent = JSON.stringify(payload, null, 2);
   if (data && panel && !panel.open) {
     panel.dataset.hasContent = "true";
   }
@@ -722,6 +730,9 @@ const AUDIT_SUMMARY_META = new Set([
   "M365_IDENTITIES_LOADED",
   "CSV_ROWS",
   "ENABLED",
+  "PROGRESS_STATUS",
+  "PROGRESS_DONE",
+  "PROGRESS_TOTAL",
 ]);
 
 const AUDIT_CATEGORIES_COMPARE = new Set([
@@ -890,7 +901,7 @@ export function updateAuditSelectionCount() {
     cloudEl.textContent = `${selected} mailbox(es) selected (${aliasSelectable} visible for alias fix)`;
   }
   if (cloudDisableEl) {
-    cloudDisableEl.textContent = `${selected} Entra account(s) selected (${cloudSelectable} visible for disable)`;
+    cloudDisableEl.textContent = `${selected} Entra account(s) selected (${cloudSelectable} visible for delete)`;
   }
 }
 

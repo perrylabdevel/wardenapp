@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -22,6 +23,8 @@ from app.server_process import (
 )
 
 static_dir = project_root() / "app" / "static"
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
 def create_app() -> FastAPI:

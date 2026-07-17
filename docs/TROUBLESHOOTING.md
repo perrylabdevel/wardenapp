@@ -98,13 +98,23 @@ Successful batch example: job `044e99dd-dae3-48ac-957a-b7e63d92182d` — 9× `CR
 
 ## User editor: Find user returns no matches
 
-**Symptom:** Account appears in a cloud alias scan (`data/stale_onmicrosoft_scan.json`) or Entra portal but not in User editor search.
+**Symptom:** Account appears in a cloud audit, cloud alias scan, or Entra portal but not in User editor search.
 
-**Cause:** Find user searches **on-prem AD only** (LDAP). Cloud-only or AD-deleted accounts still in Entra will not appear.
+**Cause:** Search tries **on-prem LDAP first**. If no match, it falls through to **Microsoft Graph** for cloud-only accounts (`onPremisesSyncEnabled != true`). Hybrid accounts with a valid on-prem DN still require LDAP.
 
-**Check:** In Entra, note `onPremisesDistinguishedName`. If LDAP lookup on that DN returns `noSuchObject`, the AD object is gone.
+**Check:** In Entra, note `onPremisesDistinguishedName`. If LDAP lookup on that DN returns `noSuchObject`, the AD object is gone — use mail/UPN search or load by `cloud_id` via detail API.
 
-**Workaround:** Use accounts that exist in AD for editor testing. Batch cloud remediation (planned — [FUTURE-CLOUD-ALIAS-AUDIT.md](FUTURE-CLOUD-ALIAS-AUDIT.md)) will target cloud identity without requiring AD.
+**Batch cloud cleanup:** Use **AD Audit → Full cloud audit** (refresh cache after deletes) and **Live delete in Entra** for soft-delete. For stale onmicrosoft aliases, use **Cloud alias audit** + batch fix. Single-account work stays in **Users** tab.
+
+## Cloud remediation: accounts still in audit table after delete
+
+**Expected.** Soft-delete removes users from the active Entra list (they appear under **Deleted users** for ~30 days). The audit table is a **cached Graph scan** until you re-run **Full cloud audit** with **refresh cache** checked.
+
+Large live delete jobs (>50 rows) keep the prior audit table visible; progress is in the Activity pane and job History (`run_type: cloud_remediate`).
+
+## Cloud remediation: Graph permission errors
+
+Live Entra soft-delete requires **`User.ReadWrite.All`** (application permission, admin consent). Read-only permissions are enough for cloud audit scan but not delete.
 
 ## User editor: on-prem "Needs attention" but M365 portal looks fine
 

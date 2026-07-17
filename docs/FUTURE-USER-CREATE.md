@@ -1,4 +1,6 @@
-# Future feature — manual AD user creation (Users workspace)
+# Manual AD user creation (Users workspace)
+
+> **Implemented** (phases 1–4). Operator guide: **Users → Create user** at bottom of tab. This file is the original design spec.
 
 **Status:** implemented (phases 1–4)  
 **Related:** [USER-EDITOR.md](USER-EDITOR.md) (rename to **Users** tab), `app/services/import_service.py` (batch Argos create), `app/ad/client.py`

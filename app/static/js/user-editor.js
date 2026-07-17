@@ -15,7 +15,7 @@ import {
   renameAdUser,
   searchAdUsers,
 } from "./api.js?v=15";
-import { $, showToast, withLoading } from "./ui.js?v=19";
+import { $, showToast, withLoading } from "./ui.js?v=32";
 
 let currentUser = null;
 let createPlan = null;

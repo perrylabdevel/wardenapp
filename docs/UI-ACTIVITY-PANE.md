@@ -1,6 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** phase 1 implemented (shared pane + import + license assign); phase 2 audit table columns + row shading done; remaining phases planned  
+**Status:** phase 1–2 implemented (shared pane + import + license assign + cloud delete remediation progress); remaining phases planned  
 **Related:** `app/static/js/ui.js`, `app/static/index.html` (`#activity-pane`)
 
 ## Problem
@@ -85,16 +85,18 @@ Legacy aliases `resetImportProgress` / `setImportPhase` / `hideImportProgress` r
 |-----------|-----------|----------------|--------|
 | **Import** | Live import (staged) | Live import | Create AD → AD Connect sync → Entra + license |
 | **Import** | Assign M365 licenses (button) | M365 license assignment | Verify Entra → Assign licenses |
+| **AD Audit** | Live Entra soft-delete (cloud remediation) | Live delete in Entra | Submit → Per-account Graph delete (polls job meta) |
 
-### Phase 2 — AD Audit & remediation (planned)
+### Phase 2 — AD Audit & remediation (partial)
 
 | Operation | Phases |
 |-----------|--------|
 | AD hygiene scan | LDAP scan → Graph sign-in (optional) → Results |
+| Full cloud audit | Entra Graph scan (cloud-only filter) → Results |
 | Cloud alias audit | Entra Graph scan → EXO pre-check (if enabled) |
 | Cloud alias batch fix | EXO session → Per-mailbox results |
 | CSV compare | Parse CSV → LDAP compare |
-| Remediation move/disable | Dry-run or live batch |
+| On-prem remediation move/disable | Dry-run or live batch |
 
 **Audit findings table — visual enhancements**
 
@@ -115,7 +117,7 @@ Shading uses `summary.STALE_THRESHOLD_DAYS`. Rows **within** the threshold are u
 - For scans with cached Graph: log “Using cached Entra list (N min)” via `appendActivityLog`.
 - Cloud alias EXO pre-check: only when `exo_precheck_scan: true`; show sub-phase with batch N of M.
 
-### Phase 3 — Users workspace (planned)
+### Phase 3 — Users workspace (partial)
 
 | Operation | Phases |
 |-----------|--------|

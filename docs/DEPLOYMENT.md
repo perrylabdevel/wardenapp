@@ -76,9 +76,11 @@ AZURE_CLIENT_SECRET=
 | Permission | Used for |
 |------------|----------|
 | `AuditLog.Read.All` | AD audit M365 sign-in staleness |
-| `User.Read.All` | User editor cloud check, mailbox proxy read |
+| `User.Read.All` | User editor cloud check, cloud audit scan, mailbox proxy read |
 | `Directory.Read.All` | Deleted-object conflict scan |
-| `User.ReadWrite.All` | Deleted-object purge only (optional) |
+| `User.ReadWrite.All` | Entra soft-delete (cloud remediation), usage location on license assign, deleted-object purge |
+| `Organization.Read.All` | M365 licensing — list subscribed SKUs |
+| `LicenseAssignment.ReadWrite.All` | M365 licensing — assign/remove licenses |
 
 ## Exchange Online app-only certificate auth
 

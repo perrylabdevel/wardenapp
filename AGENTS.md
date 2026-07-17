@@ -17,9 +17,9 @@ app/
   ad/client.py         LDAP/LDAPS user create, discovery, lookups, user editor
   ad/sync.py           Azure AD Connect sync (PowerShell, Windows only)
   ad/exo.py            Exchange Online script execution (WinRM)
-  azure/graph_client.py  Graph sign-in + directory lookups
-  transform/           Argos CSV parse, name rules, proxy/exo planning
-  services/            import, audit, remediation, user_editor
+  azure/graph_client.py  Graph directory, sign-in, licensing, soft-delete
+  transform/           Argos CSV parse, name rules, proxy/exo planning, cloud audit analyze
+  services/            import, ad_audit, cloud_audit, cloud_remediation, cloud_alias, remediation, user_editor
   audit/logger.py      Per-job JSON + CSV reports in data/audit/
   static/              Web UI (import, audit, user editor, settings)
 config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor)
@@ -111,10 +111,14 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
-- `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (move/disable)
+- `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
+- `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
+- `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
+- `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
 - `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `POST /api/ad/users/remove-deleted-object`
+- `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
 - `GET /api/jobs`, `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/report/{type}`
@@ -128,14 +132,16 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 
-## Status (as of 2026-07-08)
+## Status (as of 2026-07-17)
 
-- **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM
-- **AD Audit:** hygiene scan, CSV compare, remediation, optional M365 sign-in (Graph)
+- **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
+- **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
+- **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled); Entra **soft-delete** remediation (recycle bin ~30 days, not `accountEnabled=false`)
+- **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Settings UI:** operator-editable `config.yaml` fields
-- **User editor:** lookup, edit, on-prem proxy heal, rename, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
-- **Live verified:** import batch job `044e99dd`; cloud alias fix A'Kayla Smith job `df5a26dc` (2026-07-08)
-- **Planned:** batch cloud alias audit ([FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md)), name lookup, non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads
+- **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
+- **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
+- **Planned:** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md))
 
 ## More docs
 
@@ -143,7 +149,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
 - [docs/UI-ACTIVITY-PANE.md](docs/UI-ACTIVITY-PANE.md) — unified Activity pane (progress + messages) across workspaces
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
-- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — planned batch onmicrosoft-alias report + remediation in AD Audit
+- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — **implemented** design doc for batch onmicrosoft-alias audit (see AD Audit workspace)
+- [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — **implemented** design doc for manual user create (see Users workspace)
 - [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
