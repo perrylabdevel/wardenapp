@@ -135,6 +135,18 @@ def parse_when_created(value: object) -> datetime | None:
     return parse_last_logon(value)
 
 
+def format_pwd_last_set(value: object) -> str:
+    """Return ISO timestamp or a fixed label when password must change at logon."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, (int, float)) and int(value) == 0:
+        return "Must change at next logon"
+    if isinstance(value, datetime) and value.year <= 1601:
+        return "Must change at next logon"
+    parsed = parse_last_logon(value)
+    return parsed.isoformat() if parsed else ""
+
+
 def is_account_enabled(user_account_control: object) -> bool:
     try:
         uac = int(user_account_control)

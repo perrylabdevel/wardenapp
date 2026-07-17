@@ -82,7 +82,7 @@ def analyze_cloud_user_for_stale_alias(
         "cloud_id": cloud_id,
         "account_enabled": enabled,
         "on_premises_sync_enabled": synced,
-        "cloud_only": synced is False,
+        "cloud_only": synced is not True,
         "stale_alias": stale_text,
         "correct_alias": correct_text,
         "plan": plan.to_dict(),

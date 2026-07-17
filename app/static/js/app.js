@@ -13,8 +13,10 @@ import {
   fetchJob,
   fetchJobHistory,
   previewImport,
+  remediateCloud,
   remediateCloudAlias,
   runCloudAliasAudit,
+  runCloudAudit,
   runAdAudit,
   runImport,
   runRemediation,
@@ -23,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=17";
+} from "./api.js?v=19";
 import {
   $,
   applyAuditFilters,
@@ -39,6 +41,9 @@ import {
   getActionableRowsForImport,
   summarizeImportRows,
   getSelectedAuditRows,
+  getSelectedAuditRowsForAdRemediation,
+  getSelectedAuditRowsForCloudRemediation,
+  getSelectedAuditRowsForCloudAliasRemediation,
   appendActivityLog,
   hideActivityPane,
   populateSettingsForm,
@@ -57,9 +62,9 @@ import {
   updatePersonIdLabels,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=23";
+} from "./ui.js?v=31";
 import { initResizers } from "./resize.js?v=2";
-import { wireUserEditor } from "./user-editor.js?v=5";
+import { wireUserEditor } from "./user-editor.js?v=7";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -194,7 +199,8 @@ async function loadJobById(jobId) {
   const data = await fetchJob(jobId);
   activeJobId = jobId;
   if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate"
-    || data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
+    || data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix"
+    || data.run_type === "cloud_audit" || data.run_type === "cloud_remediate") {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -229,7 +235,7 @@ async function handleAdCompare(button) {
 }
 
 function buildRemediationActions(action) {
-  return getSelectedAuditRows().map((row) => ({
+  return getSelectedAuditRowsForAdRemediation().map((row) => ({
     action,
     distinguished_name: row.distinguished_name,
     display_name: row.display_name,
@@ -240,8 +246,21 @@ function buildRemediationActions(action) {
   }));
 }
 
+function buildCloudRemediationActions(action) {
+  return getSelectedAuditRowsForCloudRemediation().map((row) => ({
+    action,
+    cloud_id: row.cloud_id,
+    display_name: row.display_name,
+    mail: row.mail,
+    user_principal_name: row.user_principal_name,
+    category: row.category,
+    on_premises_sync_enabled: row.on_premises_sync_enabled,
+    distinguished_name: row.distinguished_name,
+  }));
+}
+
 async function handleRemediation(action, dryRun, button) {
-  const selected = getSelectedAuditRows();
+  const selected = getSelectedAuditRowsForAdRemediation();
   if (!selected.length) throw new Error("Select at least one audit row with a distinguished name.");
   if (!dryRun && !window.confirm(`Apply ${action} to ${selected.length} selected account(s)?`)) return;
 
@@ -266,6 +285,41 @@ async function handleRemediation(action, dryRun, button) {
   });
 }
 
+async function handleCloudAudit(button) {
+  const staleDays = Number($("audit-stale-days")?.value || 365);
+  const refresh = Boolean($("audit-refresh-cache")?.checked);
+  await withLoading(button, async () => {
+    const data = await runCloudAudit({ staleDays, refresh });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+    const scanned = data.summary?.USERS_SCANNED ?? 0;
+    const stale = data.summary?.STALE ?? 0;
+    showToast(`Full cloud audit — ${scanned} cloud-only users, ${stale} stale`, "success");
+  }, {
+    loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud audit…",
+  });
+}
+
+async function handleCloudDisable(dryRun, button) {
+  const selected = getSelectedAuditRowsForCloudRemediation();
+  if (!selected.length) throw new Error("Select at least one cloud audit row with an Entra object ID.");
+  if (!dryRun && !window.confirm(`Disable ${selected.length} Entra account(s)?`)) return;
+  await withLoading(button, async () => {
+    const actions = buildCloudRemediationActions("DISABLE");
+    const data = await remediateCloud({ actions, dryRun });
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+    const disabled = data.summary?.DISABLED || 0;
+    const failed = data.summary?.FAILED || 0;
+    showToast(
+      dryRun ? `Dry-run disable for ${selected.length} account(s)` : `Disabled ${disabled}, failed ${failed}`,
+      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
+    );
+  }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
+}
+
 async function handleCloudAliasAudit(button) {
   const refresh = Boolean($("audit-refresh-cache")?.checked);
   await withLoading(button, async () => {
@@ -284,7 +338,7 @@ async function handleCloudAliasAudit(button) {
 }
 
 async function handleCloudAliasFix(dryRun, button) {
-  const selected = getSelectedAuditRows();
+  const selected = getSelectedAuditRowsForCloudAliasRemediation();
   if (!selected.length) throw new Error("Select at least one cloud alias finding.");
   if (!dryRun && !window.confirm(`Fix onmicrosoft aliases for ${selected.length} mailbox(es)?`)) return;
   await withLoading(button, async () => {
@@ -882,6 +936,21 @@ function wireEvents() {
       showToast(String(err), "error");
       setDebugOutput({ error: String(err) });
     });
+  });
+
+  $("cloud-audit-btn")?.addEventListener("click", (e) => {
+    handleCloudAudit(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+
+  $("cloud-remediate-disable-dry-btn")?.addEventListener("click", (e) => {
+    handleCloudDisable(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+
+  $("cloud-remediate-disable-btn")?.addEventListener("click", (e) => {
+    handleCloudDisable(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 
   $("cloud-alias-fix-dry-btn")?.addEventListener("click", (e) => {

@@ -84,6 +84,81 @@ function formatActivityTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
+function formatAuditDateTime(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function parseAuditDayCount(daysValue) {
+  const raw = daysValue === null || daysValue === undefined ? "" : String(daysValue).trim();
+  if (raw === "") return null;
+  const days = Number(raw);
+  return Number.isFinite(days) && days >= 0 ? days : null;
+}
+
+function formatAuditDaysAgo(daysValue, dateValue) {
+  const days = parseAuditDayCount(daysValue);
+  if (days !== null) return `${days}d ago`;
+  return formatAuditDateTime(dateValue);
+}
+
+function auditRowDaysSinceCreated(row) {
+  const days = parseAuditDayCount(row.days_since_created);
+  if (days !== null) return days;
+  const raw = String(row.when_created || "").trim();
+  if (!raw) return null;
+  const created = new Date(raw);
+  if (Number.isNaN(created.getTime())) return null;
+  return Math.max(0, Math.floor((Date.now() - created.getTime()) / 86400000));
+}
+
+/** Fewest days since last AD or M365 activity; falls back to account age when no sign-in. */
+function auditRowEffectiveActivityDays(row) {
+  const candidates = [];
+  const adDays = parseAuditDayCount(row.days_since_logon);
+  const cloudDays = parseAuditDayCount(row.days_since_cloud_sign_in);
+  if (adDays !== null) candidates.push(adDays);
+  if (cloudDays !== null) candidates.push(cloudDays);
+  if (candidates.length) return Math.min(...candidates);
+  return auditRowDaysSinceCreated(row);
+}
+
+function isAuditRowRecentlyActive(row, staleDays = auditStaleThresholdDays) {
+  return auditRowStalenessLevel(row, staleDays) === null;
+}
+
+/** null = within threshold; mild | moderate | severe = past threshold. */
+function auditRowStalenessLevel(row, staleDays = auditStaleThresholdDays) {
+  const category = row.category || row.status || "";
+  if (!category || category === "OU_SUMMARY") return null;
+  const threshold = Number(staleDays);
+  if (!Number.isFinite(threshold) || threshold <= 0) return null;
+
+  const activityDays = auditRowEffectiveActivityDays(row);
+  if (activityDays === null) return null;
+  if (activityDays < threshold) return null;
+
+  const ratio = activityDays / threshold;
+  if (ratio >= 2) return "severe";
+  if (ratio >= 1.5) return "moderate";
+  return "mild";
+}
+
+const AUDIT_STALE_ROW_CLASS = {
+  mild: "audit-row-stale-mild hover:bg-amber-950/25",
+  moderate: "audit-row-stale-moderate hover:bg-orange-950/25",
+  severe: "audit-row-stale-severe hover:bg-rose-950/25",
+};
+
 /** Shared activity pane — top of main workspace, all tabs. */
 export function resetActivityPane(title, phases) {
   const panel = $("activity-pane");
@@ -589,17 +664,143 @@ const AUDIT_CATEGORY_COLORS = {
 };
 
 let auditRows = [];
+let auditStaleThresholdDays = 365;
+let auditRemediationMode = "ad";
 let selectedAuditKeys = new Set();
 
 function auditRowKey(row) {
   return row.audit_row_key || row.distinguished_name || row.cloud_id || row.user_principal_name || "";
 }
 
+const AUDIT_CATEGORIES_AD = new Set([
+  "DUPLICATE_EXT3",
+  "DUPLICATE_MAIL",
+  "DUPLICATE_UPN",
+  "DUPLICATE_SAM",
+  "STALE",
+  "MISSING_EXT3",
+  "DISABLED",
+  "OU_SUMMARY",
+  "CSV_MATCH",
+  "CSV_MISSING_AD",
+  "CSV_MAIL_OTHER_ID",
+  "CSV_ID_MAIL_MISMATCH",
+  "CSV_DUPLICATE_ID_IN_AD",
+]);
+
+const AUDIT_CATEGORIES_CLOUD = new Set([
+  "STALE",
+  "DISABLED",
+  "DUPLICATE_MAIL",
+  "DUPLICATE_UPN",
+]);
+
+const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
+  "MISSPELLING",
+  "NAME_ORDER",
+  "DOMAIN_GLUED",
+  "MIXED",
+  "STALE_ONMICROSOFT",
+  "GRAPH_LAG",
+]);
+
+const AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY = new Set([
+  "MISSPELLING",
+  "NAME_ORDER",
+  "DOMAIN_GLUED",
+  "MIXED",
+  "STALE_ONMICROSOFT",
+]);
+
+/** Summary keys that are scan metadata — never show as finding-count badges. */
+const AUDIT_SUMMARY_META = new Set([
+  "USERS_SCANNED",
+  "STALE_THRESHOLD_DAYS",
+  "USERS_EXCLUDED",
+  "USERS_SKIPPED",
+  "USERS_SYNCED_EXCLUDED",
+  "M365_IDENTITIES_LOADED",
+  "CSV_ROWS",
+  "ENABLED",
+]);
+
+const AUDIT_CATEGORIES_COMPARE = new Set([
+  "CSV_MATCH",
+  "CSV_MISSING_AD",
+  "CSV_MAIL_OTHER_ID",
+  "CSV_ID_MAIL_MISMATCH",
+  "CSV_DUPLICATE_ID_IN_AD",
+  "AD_ONLY",
+]);
+
+function auditCategoriesForMode(mode = auditRemediationMode) {
+  if (mode === "cloud") return AUDIT_CATEGORIES_CLOUD;
+  if (mode === "cloud_alias") return AUDIT_CATEGORIES_CLOUD_ALIAS;
+  return AUDIT_CATEGORIES_AD;
+}
+
+function auditSummaryBadgesForRunType(runType = "") {
+  if (runType === "cloud_audit") return AUDIT_CATEGORIES_CLOUD;
+  if (runType === "cloud_alias_audit") {
+    return new Set([...AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY, "STALE_ONMICROSOFT", "ACTIONABLE", "GRAPH_LAG"]);
+  }
+  if (runType === "ad_compare") return AUDIT_CATEGORIES_COMPARE;
+  if (runType === "ad_remediate" || runType === "cloud_remediate" || runType === "cloud_alias_batch_fix") {
+    return null;
+  }
+  return AUDIT_CATEGORIES_AD;
+}
+
+function formatAuditSummaryLabel(key) {
+  return key.replace(/_/g, " ");
+}
+
 function isAuditRowSelectable(row) {
   if (!auditRowKey(row)) return false;
-  if (row.category === "GRAPH_LAG" || row.status === "GRAPH_LAG") return false;
   if (row.actionable === false) return false;
-  return true;
+  const category = row.category || row.status || "";
+  if (category === "GRAPH_LAG" || category === "OU_SUMMARY") return false;
+
+  if (auditRemediationMode === "cloud") {
+    if (!row.cloud_id?.trim()) return false;
+    if (AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY.has(category)) return false;
+    return AUDIT_CATEGORIES_CLOUD.has(category);
+  }
+
+  if (auditRemediationMode === "cloud_alias") {
+    if (!row.cloud_id?.trim()) return false;
+    return AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY.has(category) || category === "STALE_ONMICROSOFT";
+  }
+
+  if (!row.distinguished_name?.trim()) return false;
+  if (AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY.has(category) || category === "STALE_ONMICROSOFT") return false;
+  return AUDIT_CATEGORIES_AD.has(category);
+}
+
+export function getSelectedAuditRowsForAdRemediation() {
+  if (auditRemediationMode !== "ad") return [];
+  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
+export function getSelectedAuditRowsForCloudRemediation() {
+  if (auditRemediationMode !== "cloud") return [];
+  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
+export function getSelectedAuditRowsForCloudAliasRemediation() {
+  if (auditRemediationMode !== "cloud_alias") return [];
+  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
+function updateAuditRemediationPanels() {
+  const adPanel = $("audit-remediation-ad-panel");
+  const cloudPanel = $("audit-remediation-cloud-panel");
+  const cloudAliasPanel = $("audit-remediation-cloud-alias-panel");
+  const isCloud = auditRemediationMode === "cloud";
+  const isCloudAlias = auditRemediationMode === "cloud_alias";
+  adPanel?.classList.toggle("hidden", isCloud || isCloudAlias);
+  cloudPanel?.classList.toggle("hidden", !isCloud);
+  cloudAliasPanel?.classList.toggle("hidden", !isCloudAlias);
 }
 
 function getAuditFilterState() {
@@ -621,6 +822,11 @@ function rowMatchesAuditFilter(row, { category, search }) {
     row.mail,
     row.user_principal_name,
     row.target_ou,
+    row.when_created,
+    row.last_logon,
+    row.cloud_last_sign_in,
+    row.cloud_id,
+    row.cloud_only ? "cloud-only" : "",
     row.details,
     row.duplicate_key,
   ]
@@ -664,10 +870,28 @@ function syncAuditSelectAllCheckbox() {
 export function updateAuditSelectionCount() {
   const el = $("audit-selection-count");
   const cloudEl = $("cloud-alias-selection-count");
+  const cloudDisableEl = $("cloud-remediation-selection-count");
   const selected = getSelectedAuditRows().length;
-  const filtered = getFilteredAuditRows().filter(isAuditRowSelectable).length;
-  if (el) el.textContent = `${selected} account(s) selected (${filtered} visible with DN)`;
-  if (cloudEl) cloudEl.textContent = `${selected} mailbox(es) selected (${filtered} visible)`;
+  const adSelectable = getFilteredAuditRows().filter(
+    (row) => isAuditRowSelectable(row) && auditRemediationMode === "ad",
+  ).length;
+  const cloudSelectable = getFilteredAuditRows().filter(
+    (row) => isAuditRowSelectable(row) && auditRemediationMode === "cloud",
+  ).length;
+  const aliasSelectable = getFilteredAuditRows().filter(
+    (row) => isAuditRowSelectable(row) && auditRemediationMode === "cloud_alias",
+  ).length;
+  if (el) {
+    el.textContent = auditRemediationMode === "ad"
+      ? `${selected} account(s) selected (${adSelectable} visible with DN)`
+      : `${selected} account(s) selected`;
+  }
+  if (cloudEl) {
+    cloudEl.textContent = `${selected} mailbox(es) selected (${aliasSelectable} visible for alias fix)`;
+  }
+  if (cloudDisableEl) {
+    cloudDisableEl.textContent = `${selected} Entra account(s) selected (${cloudSelectable} visible for disable)`;
+  }
 }
 
 export function setWorkspace(workspace) {
@@ -787,23 +1011,59 @@ export function applySuggestedOusToSettingsForm(suggestedOus = {}) {
   }
 }
 
-export function renderAuditSummary(summary) {
+export function renderAuditSummary(summary, { runType = "" } = {}) {
   const el = $("audit-summary");
   if (!el) return;
   el.innerHTML = "";
-  const skip = new Set(["USERS_SCANNED"]);
-  const entries = Object.entries(summary || {}).filter(([key]) => !skip.has(key));
+
   const scanned = summary?.USERS_SCANNED;
+  const threshold = summary?.STALE_THRESHOLD_DAYS;
   if (scanned !== undefined) {
     const badge = document.createElement("span");
     badge.className = "summary-badge";
-    badge.textContent = `${scanned} scanned`;
+    const thresholdNote = Number.isFinite(Number(threshold)) && Number(threshold) > 0
+      ? ` · ${threshold}d stale threshold`
+      : "";
+    badge.textContent = `${scanned} scanned${thresholdNote}`;
     el.appendChild(badge);
   }
+
+  const excluded = summary?.USERS_EXCLUDED;
+  if (excluded > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${excluded} excluded from scan`;
+    el.appendChild(badge);
+  }
+
+  const syncedExcluded = summary?.USERS_SYNCED_EXCLUDED;
+  if (syncedExcluded > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${syncedExcluded} hybrid-synced skipped`;
+    el.appendChild(badge);
+  }
+
+  const m365Loaded = summary?.M365_IDENTITIES_LOADED;
+  if (m365Loaded > 0 && runType === "ad_audit") {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${m365Loaded} M365 sign-ins loaded`;
+    el.appendChild(badge);
+  }
+
+  const badgeAllow = auditSummaryBadgesForRunType(runType);
+  const entries = Object.entries(summary || {}).filter(([key, value]) => {
+    if (AUDIT_SUMMARY_META.has(key)) return false;
+    if (typeof value !== "number" || value <= 0) return false;
+    if (badgeAllow === null) return true;
+    return badgeAllow.has(key);
+  });
+
   for (const [key, value] of entries.sort((a, b) => b[1] - a[1])) {
     const badge = document.createElement("span");
     badge.className = `summary-badge status-${key}`;
-    badge.textContent = `${value} ${key.replace(/_/g, " ")}`;
+    badge.textContent = `${value} ${formatAuditSummaryLabel(key)}`;
     el.appendChild(badge);
   }
 }
@@ -812,7 +1072,12 @@ function updateAuditCategoryFilter(rows) {
   const select = $("audit-category-filter");
   if (!select) return;
   const current = select.value;
-  const categories = [...new Set(rows.map((row) => row.category || row.status).filter(Boolean))].sort();
+  const allowed = auditCategoriesForMode();
+  const categories = [...new Set(
+    rows
+      .map((row) => row.category || row.status)
+      .filter((category) => category && allowed.has(category)),
+  )].sort();
   select.innerHTML = '<option value="">All categories</option>';
   for (const category of categories) {
     const option = document.createElement("option");
@@ -821,6 +1086,7 @@ function updateAuditCategoryFilter(rows) {
     select.appendChild(option);
   }
   if (categories.includes(current)) select.value = current;
+  else select.value = "";
 }
 
 export function applyAuditFilters() {
@@ -834,7 +1100,7 @@ export function applyAuditFilters() {
 
   if (!filtered.length) {
     const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
-    tbody.innerHTML = `<tr><td colspan="8" class="px-3 py-12 text-center text-slate-500">${icon}${
+    tbody.innerHTML = `<tr><td colspan="11" class="px-3 py-12 text-center text-slate-500">${icon}${
       auditRows.length ? "No findings match the current filters." : "No audit results yet."
     }</td></tr>`;
     return;
@@ -848,7 +1114,10 @@ export function applyAuditFilters() {
 function buildAuditRow(row) {
   const category = row.category || row.status || "";
   const tr = document.createElement("tr");
-  tr.className = "hover:bg-slate-800/40";
+  const staleLevel = auditRowStalenessLevel(row);
+  tr.className = staleLevel
+    ? AUDIT_STALE_ROW_CLASS[staleLevel]
+    : "hover:bg-slate-800/40";
   const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
   const mail = row.mail || row.user_principal_name || "";
   const key = auditRowKey(row);
@@ -857,6 +1126,9 @@ function buildAuditRow(row) {
     ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-audit-key="${escapeAttr(key)}"${checked} />`
     : "";
   const details = row.details || row.stale_alias || "";
+  const created = formatAuditDateTime(row.when_created);
+  const adLogon = formatAuditDaysAgo(row.days_since_logon, row.last_logon);
+  const m365SignIn = formatAuditDaysAgo(row.days_since_cloud_sign_in, row.cloud_last_sign_in);
   tr.innerHTML = `
     <td class="px-2 py-2">${checkbox}</td>
     <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
@@ -865,6 +1137,9 @@ function buildAuditRow(row) {
     <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
     <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
     <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
+    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.when_created || "")}">${escapeHtml(created)}</td>
+    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.last_logon || "")}">${escapeHtml(adLogon)}</td>
+    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.cloud_last_sign_in || "")}">${escapeHtml(m365SignIn)}</td>
     <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(details)}</td>
   `;
   tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
@@ -893,8 +1168,30 @@ export function bindAuditSelectionHandlers() {
 
 export function renderAuditResults(data) {
   auditRows = data.rows || [];
+  if (data.run_type === "cloud_audit" || data.run_type === "cloud_remediate") {
+    auditRemediationMode = "cloud";
+  } else if (data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
+    auditRemediationMode = "cloud_alias";
+  } else {
+    auditRemediationMode = "ad";
+  }
+  updateAuditRemediationPanels();
+  const fromSummary = Number(data.summary?.STALE_THRESHOLD_DAYS);
+  const fromInput = Number($("audit-stale-days")?.value);
+  auditStaleThresholdDays = (
+    Number.isFinite(fromSummary) && fromSummary > 0
+      ? fromSummary
+      : Number.isFinite(fromInput) && fromInput > 0
+        ? fromInput
+        : 365
+  );
+  const legend = $("audit-recent-legend");
+  if (legend) {
+    legend.classList.toggle("hidden", !auditRows.length);
+    legend.title = `Yellow = past ${auditStaleThresholdDays}d; orange = 1.5×; red = 2×+ (STALE uses same scale)`;
+  }
   selectedAuditKeys = new Set();
-  renderAuditSummary(data.summary || countStatuses(auditRows));
+  renderAuditSummary(data.summary || countStatuses(auditRows), { runType: data.run_type || "" });
   updateAuditCategoryFilter(auditRows);
   applyAuditFilters();
   renderAuditReportLinks(data);
@@ -967,6 +1264,8 @@ function runTypeLabel(job) {
   if (job.run_type === "ad_remediate") return "Remediation";
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
+  if (job.run_type === "cloud_audit") return "Full cloud audit";
+  if (job.run_type === "cloud_remediate") return "Cloud remediation";
   if (job.run_type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (job.run_type === "preview") return "Preview";
   if (job.dry_run) return "Dry run";

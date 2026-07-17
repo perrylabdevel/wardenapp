@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from app.audit.logger import ImportJob, build_audit_logger
+from app.azure.graph_client import GraphDirectoryClient
+from app.config import get_settings, load_yaml_config, project_root
+from app.transform.cloud_audit_analyze import analyze_cloud_users, graph_user_to_record
+
+_CLOUD_AUDIT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_CLOUD_AUDIT_LOCK = threading.Lock()
+
+
+def clear_cloud_audit_cache() -> None:
+    with _CLOUD_AUDIT_LOCK:
+        _CLOUD_AUDIT_CACHE.clear()
+
+
+class CloudAuditService:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        self.config = load_yaml_config(project_root() / "config.yaml")
+        self.audit = build_audit_logger(self.config, project_root())
+        audit_cfg = self.config.get("ad_audit", {}) or {}
+        self.audit_cfg = audit_cfg
+        self.cloud_cfg = audit_cfg.get("cloud_audit", {}) or {}
+        editor_cfg = self.config.get("user_editor", {}) or {}
+        self.onmicrosoft_domain = editor_cfg.get("onmicrosoft_domain", "mvsu.onmicrosoft.com")
+
+    def _graph_client(self) -> GraphDirectoryClient:
+        if not all(
+            [
+                self.settings.azure_tenant_id,
+                self.settings.azure_client_id,
+                self.settings.azure_client_secret,
+            ]
+        ):
+            raise ValueError(
+                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+            )
+        return GraphDirectoryClient(
+            self.settings.azure_tenant_id,
+            self.settings.azure_client_id,
+            self.settings.azure_client_secret,
+        )
+
+    def _load_users_cached(self, *, refresh: bool) -> list[dict[str, Any]]:
+        audit_cfg = self.audit_cfg
+        ttl = 0 if refresh else int(audit_cfg.get("graph_cache_seconds", 1800))
+        key = f"{(self.settings.azure_tenant_id or 'default').strip().lower()}:audit"
+        now = time.monotonic()
+        if ttl > 0:
+            with _CLOUD_AUDIT_LOCK:
+                hit = _CLOUD_AUDIT_CACHE.get(key)
+                if hit and hit[0] > now:
+                    return hit[1]
+        users = self._graph_client().iter_all_users_for_audit()
+        if ttl > 0:
+            with _CLOUD_AUDIT_LOCK:
+                _CLOUD_AUDIT_CACHE[key] = (now + ttl, users)
+        return users
+
+    def run_audit(
+        self,
+        *,
+        stale_days: int | None = None,
+        refresh: bool = False,
+    ) -> ImportJob:
+        self.reload_config()
+        if not self.cloud_cfg.get("enabled", True):
+            raise ValueError("Full cloud audit is disabled in config.yaml (ad_audit.cloud_audit.enabled).")
+
+        resolved_stale_days = stale_days if stale_days is not None else int(self.audit_cfg.get("stale_days", 365))
+        cloud_only = bool(self.cloud_cfg.get("cloud_only", True))
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="cloud_audit",
+            target_ou="Entra ID (cloud-only)" if cloud_only else "Entra ID",
+        )
+
+        raw_users = self._load_users_cached(refresh=refresh)
+        records = []
+        skipped = 0
+        synced_excluded = 0
+        onprem_metadata_excluded = 0
+        for raw in raw_users:
+            record = graph_user_to_record(raw)
+            if record is None:
+                skipped += 1
+                continue
+            if cloud_only:
+                if record.on_premises_sync_enabled is True:
+                    synced_excluded += 1
+                    continue
+                if record.on_premises_sync_enabled is None and record.on_premises_dn.strip():
+                    onprem_metadata_excluded += 1
+                    continue
+                if not record.cloud_only:
+                    synced_excluded += 1
+                    continue
+            records.append(record)
+
+        findings, summary = analyze_cloud_users(
+            records,
+            stale_days=resolved_stale_days,
+            disabled_ou=self.audit_cfg.get("disabled_ou", ""),
+            exclude_stale_for_disabled=bool(self.audit_cfg.get("exclude_stale_for_disabled", True)),
+            include_stale_onmicrosoft=bool(self.cloud_cfg.get("include_stale_onmicrosoft", True)),
+            onmicrosoft_domain=self.onmicrosoft_domain,
+        )
+        summary["USERS_SCANNED"] = len(records)
+        summary["STALE_THRESHOLD_DAYS"] = resolved_stale_days
+        if skipped:
+            summary["USERS_SKIPPED"] = skipped
+        if synced_excluded:
+            summary["USERS_SYNCED_EXCLUDED"] = synced_excluded
+        if onprem_metadata_excluded:
+            summary["USERS_ONPREM_METADATA_EXCLUDED"] = onprem_metadata_excluded
+
+        job.rows = findings
+        job.summary = summary
+        note = "fresh Graph pull (cache bypassed)" if refresh else "Graph user list may use cache"
+        scope = "cloud-only Entra" if cloud_only else "Entra"
+        excluded_parts: list[str] = []
+        if synced_excluded:
+            excluded_parts.append(f"{synced_excluded} hybrid-synced")
+        if onprem_metadata_excluded:
+            excluded_parts.append(
+                f"{onprem_metadata_excluded} with on-prem DN but no active sync (use AD audit)"
+            )
+        excluded_note = ""
+        if excluded_parts:
+            excluded_note = f" Excluded {'; '.join(excluded_parts)}."
+        job.issues = [
+            {
+                "code": "CLOUD_AUDIT_COMPLETE",
+                "message": (
+                    f"Scanned {len(records)} {scope} user(s) (stale threshold {resolved_stale_days} days); "
+                    f"{note}.{excluded_note}"
+                ),
+            }
+        ]
+        if skipped:
+            job.issues.append(
+                {
+                    "code": "CLOUD_AUDIT_SKIPPED",
+                    "message": f"Skipped {skipped} directory object(s) without mail/UPN.",
+                }
+            )
+        self.audit.save_job(job)
+        return job

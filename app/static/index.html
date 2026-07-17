@@ -17,7 +17,7 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/styles.css?v=14" />
 </head>
 <body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
 
@@ -280,16 +280,20 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                 Run AD audit scan
               </button>
+              <button type="button" id="cloud-audit-btn" class="btn btn-secondary" data-action="cloud-audit">
+                Full cloud audit
+              </button>
               <button type="button" id="cloud-alias-audit-btn" class="btn btn-secondary" data-action="cloud-alias-audit">
                 Cloud alias audit
               </button>
             </div>
             <p id="cloud-alias-audit-hint" class="mt-2 text-xs leading-relaxed text-slate-500">
-              First Entra scan takes about a minute. Leave Fresh pull unchecked for instant repeat runs while the Graph cache is warm.
+              <strong>Full cloud audit</strong> scans <strong>cloud-only</strong> Entra accounts (not hybrid-synced from AD) for stale sign-in, duplicates, disabled accounts, and optional onmicrosoft alias issues — uses the stale threshold above.<br />
+              <strong>Cloud alias audit</strong> only lists mailboxes with fixable stale <code>@onmicrosoft.com</code> aliases in Graph.
             </p>
           </section>
 
-          <section class="panel shrink-0 p-3 lg:p-4">
+          <section id="audit-remediation-cloud-alias-panel" class="panel shrink-0 p-3 lg:p-4 hidden">
             <h2 class="mb-2 text-sm font-semibold text-slate-200">Cloud alias remediation</h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               After a cloud alias audit, select rows and fix stale <code>@onmicrosoft.com</code> aliases in bulk via Exchange Online (batch cap in Settings).
@@ -299,6 +303,21 @@
               <button type="button" id="cloud-alias-fix-dry-btn" class="btn btn-secondary">Dry-run cloud fix</button>
               <button type="button" id="cloud-alias-fix-btn" class="btn btn-danger">Fix selected mailboxes</button>
             </div>
+          </section>
+
+          <section id="audit-remediation-cloud-panel" class="panel panel-warn shrink-0 p-3 lg:p-4 hidden">
+            <h2 class="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+              Cloud remediation (selected rows)
+            </h2>
+            <p class="mb-3 text-xs leading-relaxed text-slate-400">
+              After a full cloud audit, select rows with an Entra object ID and disable in Entra ID. Hybrid-synced accounts may re-enable from on-prem — disable in AD when needed.
+            </p>
+            <p class="mb-2 text-xs font-medium text-amber-200/90" id="cloud-remediation-selection-count">0 Entra account(s) selected</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run disable in Entra</button>
+              <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live disable in Entra</button>
+            </div>
+          </section>
 
           <section class="panel shrink-0 p-3 lg:p-4">
             <h2 class="mb-2 text-sm font-semibold text-slate-200">Compare Argos CSV to AD</h2>
@@ -326,10 +345,10 @@
             </div>
           </section>
 
-          <section class="panel panel-warn shrink-0 p-3 lg:p-4">
+          <section id="audit-remediation-ad-panel" class="panel panel-warn shrink-0 p-3 lg:p-4">
             <h2 class="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-200">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-              Remediation (selected rows)
+              AD remediation (selected rows)
             </h2>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               Select audit rows with a distinguished name, then dry-run or apply move/disable actions. Always dry-run first.
@@ -357,6 +376,11 @@
           <section id="audit-findings-panel" class="panel flex min-h-0 flex-col" style="height: 42vh; min-height: 180px;">
             <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
               <h2 class="mr-2 text-sm font-semibold text-slate-200">Audit findings</h2>
+              <span id="audit-recent-legend" class="hidden text-[10px] text-slate-400" title="Row shading by how far past the stale threshold">
+                <span class="text-amber-400/90">■</span> past threshold
+                <span class="text-orange-400/90">■</span> 1.5×
+                <span class="text-rose-400/90">■</span> 2×+
+              </span>
               <div id="audit-summary" class="flex flex-wrap gap-1.5"></div>
               <div class="ml-auto flex flex-wrap items-center gap-2">
                 <select id="audit-category-filter" class="field-input field-input-compact" aria-label="Filter by category">
@@ -379,12 +403,15 @@
                     <th class="px-2 py-2 font-semibold">SAM</th>
                     <th class="px-2 py-2 font-semibold">Mail / UPN</th>
                     <th class="px-2 py-2 font-semibold">OU</th>
+                    <th class="px-2 py-2 font-semibold">Created</th>
+                    <th class="px-2 py-2 font-semibold">AD last logon</th>
+                    <th class="px-2 py-2 font-semibold">M365 last sign-in</th>
                     <th class="px-2 py-2 font-semibold">Details</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800/80">
                   <tr id="audit-empty-state">
-                    <td colspan="8" class="px-3 py-14 text-center text-slate-500">
+                    <td colspan="11" class="px-3 py-14 text-center text-slate-500">
                       <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                       Run an audit scan to see duplicate IDs, stale accounts, and OU counts here.
                     </td>
@@ -559,7 +586,7 @@
                     <div><dt class="text-slate-500">OU</dt><dd id="ue-read-ou" class="font-mono text-slate-300">—</dd></div>
                     <div><dt class="text-slate-500">Object GUID</dt><dd id="ue-read-guid" class="font-mono text-slate-300">—</dd></div>
                     <div><dt class="text-slate-500">When created</dt><dd id="ue-read-created" class="text-slate-300">—</dd></div>
-                    <div><dt class="text-slate-500">When changed</dt><dd id="ue-read-changed" class="text-slate-300">—</dd></div>
+                    <div><dt class="text-slate-500">Password last set</dt><dd id="ue-read-password-set" class="text-slate-300">—</dd></div>
                     <div><dt class="text-slate-500">Last logon</dt><dd id="ue-read-logon" class="text-slate-300">—</dd></div>
                   </dl>
                 </div>

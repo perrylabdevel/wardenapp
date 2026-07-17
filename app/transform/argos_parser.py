@@ -44,10 +44,23 @@ class ParseIssue:
     student_id: str = ""
 
 
+def _decode_csv_bytes(data: bytes) -> str:
+    """Argos exports are usually UTF-8 but Excel on Windows often saves cp1252."""
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _open_text(handle: BinaryIO | TextIO) -> TextIO:
     if isinstance(handle, io.TextIOBase):
         return handle  # type: ignore[return-value]
-    return io.TextIOWrapper(handle, encoding="utf-8-sig", newline="")
+    raw = handle.read()
+    if isinstance(raw, str):
+        return io.StringIO(raw)
+    return io.StringIO(_decode_csv_bytes(bytes(raw)))
 
 
 def detect_csv_format(fieldnames: list[str] | None) -> CsvFormat | None:

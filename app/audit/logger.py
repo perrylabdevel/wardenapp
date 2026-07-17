@@ -152,7 +152,7 @@ class AuditLogger:
             rows_path.unlink()
 
         write_summary_csv(summary_csv, job.to_payload())
-        if job.run_type in {"ad_audit", "ad_compare", "ad_remediate"}:
+        if job.run_type in {"ad_audit", "ad_compare", "ad_remediate", "cloud_audit", "cloud_remediate"}:
             write_ad_audit_results_csv(results_csv, job.rows)
         else:
             write_results_csv(results_csv, job.rows)

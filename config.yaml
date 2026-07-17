@@ -48,7 +48,7 @@ adsync:
   wait_for_completion_seconds: 600
   wait_poll_seconds: 10
 server:
-  host: 127.0.0.1
+  host: 0.0.0.0
   port: 8080
   auto_stop_existing: true
   pid_file: data/server.pid
@@ -73,6 +73,10 @@ ad_audit:
     exo_precheck_scan: false
     batch_max: 200
     stop_after_failures: 5
+  cloud_audit:
+    enabled: true
+    cloud_only: true
+    include_stale_onmicrosoft: false
 user_editor:
   enabled: true
   onmicrosoft_domain: mvsu.onmicrosoft.com

@@ -62,6 +62,21 @@ function currentUserRef() {
   return { distinguishedName: currentUser.distinguished_name };
 }
 
+function formatPasswordLastSet(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "—";
+  if (raw === "Must change at next logon") return raw;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function populateForm(user) {
   currentUser = user;
   const detail = $("user-editor-detail");
@@ -96,7 +111,7 @@ function populateForm(user) {
   $("ue-read-ou").textContent = user.ou || "—";
   $("ue-read-guid").textContent = user.object_guid || "—";
   $("ue-read-created").textContent = user.when_created || "—";
-  $("ue-read-changed").textContent = user.when_changed || "—";
+  $("ue-read-password-set").textContent = formatPasswordLastSet(user.password_last_set);
   $("ue-read-logon").textContent = user.last_logon || "—";
 
   renderProxyDiff(user.proxy_diff);
@@ -316,7 +331,7 @@ async function handleEdit(dryRun, button) {
       dryRun,
     });
     showToast(dryRun ? "Dry-run save complete" : "Changes applied", dryRun ? "info" : "success");
-    if (!dryRun) await loadUser(currentUser.distinguished_name);
+    if (!dryRun) await loadUser(userRef(currentUser));
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Saving…" });
 }
@@ -333,7 +348,7 @@ async function handleHeal(dryRun, button) {
       runAdsync: !dryRun && runAdsync,
     });
     showToast(dryRun ? "Dry-run heal complete" : "Proxy addresses healed", dryRun ? "info" : "success");
-    if (!dryRun) await loadUser(currentUser.distinguished_name);
+    if (!dryRun) await loadUser(userRef(currentUser));
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
 }
@@ -357,7 +372,7 @@ async function handleRename(dryRun, button) {
     });
     showToast(dryRun ? "Dry-run rename complete" : "Account renamed", dryRun ? "info" : "success");
     if (!dryRun && data.rows?.[0]?.distinguished_name) {
-      await loadUser(data.rows[0].distinguished_name);
+      await loadUser(userRef(data.rows[0]));
     }
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Renaming…" });

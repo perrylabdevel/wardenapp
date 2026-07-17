@@ -14,6 +14,8 @@ from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
+from app.services.cloud_audit_service import CloudAuditService
+from app.services.cloud_remediation_service import CloudRemediationService
 from app.services.import_service import ImportService, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
 from app.services.user_editor_service import UserEditorService
@@ -41,6 +43,14 @@ def get_user_editor_service() -> UserEditorService:
 
 def get_cloud_alias_service() -> CloudAliasService:
     return CloudAliasService()
+
+
+def get_cloud_audit_service() -> CloudAuditService:
+    return CloudAuditService()
+
+
+def get_cloud_remediation_service() -> CloudRemediationService:
+    return CloudRemediationService()
 
 
 def _email_domain_for_user_type(user_type: str) -> str:
@@ -164,6 +174,11 @@ class UserCloudFixRequest(BaseModel):
 
 class CloudAliasRemediationRequest(BaseModel):
     rows: list[dict[str, Any]]
+    dry_run: bool = True
+
+
+class CloudRemediationRequest(BaseModel):
+    actions: list[dict[str, Any]]
     dry_run: bool = True
 
 
@@ -498,6 +513,24 @@ async def run_cloud_alias_audit(
     return _job_response(job)
 
 
+@router.post("/ad/audit/cloud")
+async def run_cloud_audit(
+    stale_days: int | None = Query(default=None, ge=30, le=3650),
+    refresh: bool = Query(default=False, description="Bypass Graph user-list cache for a fresh tenant scan"),
+) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_cloud_audit_service().run_audit,
+            stale_days=stale_days,
+            refresh=refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/ad/remediate/cloud-alias")
 async def remediate_cloud_alias(request: CloudAliasRemediationRequest) -> dict[str, Any]:
     try:
@@ -555,6 +588,18 @@ def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
             request.actions,
             dry_run=request.dry_run,
             target_ou=request.target_ou,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/remediate/cloud")
+def remediate_cloud(request: CloudRemediationRequest) -> dict[str, Any]:
+    try:
+        job = get_cloud_remediation_service().execute(
+            request.actions,
+            dry_run=request.dry_run,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

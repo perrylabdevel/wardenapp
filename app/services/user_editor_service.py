@@ -119,11 +119,12 @@ class UserEditorService:
         from app.transform.cloud_check import _normalize_cloud_user
 
         normalized = _normalize_cloud_user(user)
-        synced = normalized.get("on_premises_sync_enabled")
+        synced_raw = user.get("onPremisesSyncEnabled", user.get("on_premises_sync_enabled"))
+        synced = bool(synced_raw) if synced_raw is not None else None
         proxies = normalized.get("proxy_addresses") or []
         return {
             "source": "cloud",
-            "cloud_only": synced is False,
+            "cloud_only": synced is not True,
             "cloud_id": normalized.get("id", ""),
             "distinguished_name": "",
             "display_name": normalized.get("display_name", ""),
@@ -140,10 +141,11 @@ class UserEditorService:
             "proxy_addresses": proxies,
             "enabled": normalized.get("account_enabled", False),
             "on_premises_sync_enabled": synced,
-            "ou": "Entra ID (cloud-only)" if synced is False else "Entra ID",
+            "ou": "Entra ID (cloud-only)" if synced is not True else "Entra ID",
             "object_guid": "",
             "when_created": "",
             "when_changed": "",
+            "password_last_set": user.get("lastPasswordChangeDateTime") or "",
             "last_logon": "",
         }
 
@@ -471,7 +473,10 @@ class UserEditorService:
             if field == "ms_np_allow_dialin":
                 ldap_changes[ldap_key] = bool(value)
             else:
-                ldap_changes[ldap_key] = str(value).strip() if value is not None else ""
+                str_value = str(value).strip()
+                if not str_value:
+                    continue
+                ldap_changes[ldap_key] = str_value
 
         new_id = updates.get("extension_attribute3")
         if new_id:

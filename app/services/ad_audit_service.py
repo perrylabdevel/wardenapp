@@ -204,6 +204,7 @@ class AdAuditService:
             summary["USERS_EXCLUDED"] = excluded_count
         if cloud_sign_in_by_identity:
             summary["M365_IDENTITIES_LOADED"] = len(cloud_sign_in_by_identity)
+        summary["STALE_THRESHOLD_DAYS"] = resolved_stale_days
 
         job.rows = findings
         job.summary = summary

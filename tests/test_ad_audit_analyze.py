@@ -116,6 +116,19 @@ def test_missing_ext3() -> None:
     assert summary["MISSING_EXT3"] == 1
 
 
+def test_cloud_sign_in_on_all_findings() -> None:
+    old = datetime.now(timezone.utc) - timedelta(days=10)
+    cloud = datetime.now(timezone.utc) - timedelta(days=5)
+    users = [_user(mail="a@mvsu.edu", upn="a@mvsu.edu", enabled=False, last_logon=old)]
+    cloud_map = {"a@mvsu.edu": cloud}
+    findings, _summary = analyze_users(users, stale_days=365, cloud_sign_in_by_identity=cloud_map)
+    disabled = [row for row in findings if row["category"] == "DISABLED"]
+    assert len(disabled) == 1
+    assert disabled[0]["cloud_last_sign_in"] == cloud.isoformat()
+    assert disabled[0]["days_since_cloud_sign_in"] == 5
+    assert disabled[0]["last_logon"] == old.isoformat()
+
+
 def test_ou_summary() -> None:
     users = [
         _user(dn="CN=A,OU=process,DC=mvsu,DC=edu", ext3="1", mail="a@mvsu.edu", sam="a.user", ou="mvsu / process"),

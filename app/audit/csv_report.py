@@ -60,9 +60,15 @@ AD_AUDIT_COLUMNS = [
     "target_ou",
     "distinguished_name",
     "enabled",
+    "when_created",
+    "days_since_created",
     "last_logon",
     "days_since_logon",
-    "when_created",
+    "cloud_last_sign_in",
+    "days_since_cloud_sign_in",
+    "cloud_id",
+    "cloud_only",
+    "on_premises_sync_enabled",
     "details",
 ]
 
@@ -120,9 +126,15 @@ def write_ad_audit_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
                     "target_ou": str(row.get("target_ou", "")),
                     "distinguished_name": str(row.get("distinguished_name", "")),
                     "enabled": str(row.get("enabled", "")),
+                    "when_created": str(row.get("when_created", "")),
+                    "days_since_created": str(row.get("days_since_created", "")),
                     "last_logon": str(row.get("last_logon", "")),
                     "days_since_logon": str(row.get("days_since_logon", "")),
-                    "when_created": str(row.get("when_created", "")),
+                    "cloud_last_sign_in": str(row.get("cloud_last_sign_in", "")),
+                    "days_since_cloud_sign_in": str(row.get("days_since_cloud_sign_in", "")),
+                    "cloud_id": str(row.get("cloud_id", "")),
+                    "cloud_only": str(row.get("cloud_only", "")),
+                    "on_premises_sync_enabled": str(row.get("on_premises_sync_enabled", "")),
                     "details": str(row.get("details", "")),
                 }
             )

@@ -22,6 +22,7 @@ from app.ad.user_record import (
     parse_cn_from_dn,
     parse_last_logon,
     parse_when_created,
+    format_pwd_last_set,
 )
 
 
@@ -113,6 +114,7 @@ USER_DETAIL_ATTRS = [
     "c",
     "msNPAllowDialin",
     "lastLogonTimestamp",
+    "pwdLastSet",
 ]
 
 
@@ -321,6 +323,8 @@ class ADClient:
                 continue
             if key == "msNPAllowDialin":
                 ldap_changes[key] = [(MODIFY_REPLACE, [bool(value)])]
+            elif value == "":
+                continue
             else:
                 ldap_changes[key] = [(MODIFY_REPLACE, [value])]
         self._modify(user_dn, ldap_changes, step="update user attributes")
@@ -378,6 +382,7 @@ class ADClient:
             "enabled": is_account_enabled(uac_int),
             "when_created": self._scalar(raw_attrs.get("whenCreated")),
             "when_changed": self._scalar(raw_attrs.get("whenChanged")),
+            "password_last_set": format_pwd_last_set(raw_attrs.get("pwdLastSet")),
             "last_logon": str(parse_last_logon(raw_attrs.get("lastLogonTimestamp")) or ""),
             "proxy_addresses": proxy_list,
         }

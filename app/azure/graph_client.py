@@ -93,7 +93,13 @@ class GraphSignInClient:
 
 CLOUD_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
-    "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation"
+    "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation,lastPasswordChangeDateTime"
+)
+CLOUD_AUDIT_USER_SELECT = (
+    "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
+    "onPremisesSyncEnabled,onPremisesImmutableId,onPremisesDistinguishedName,"
+    "onPremisesSamAccountName,onPremisesUserPrincipalName,usageLocation,"
+    "createdDateTime,signInActivity,lastPasswordChangeDateTime"
 )
 DELETED_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime"
@@ -290,12 +296,25 @@ class GraphDirectoryClient:
         )
         return payload or None
 
-    def iter_all_users(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+    def set_account_enabled(self, user_id: str, *, enabled: bool) -> None:
+        self._request(
+            "PATCH",
+            f"/users/{user_id.strip()}",
+            json_body={"accountEnabled": bool(enabled)},
+        )
+
+    def iter_all_users(
+        self,
+        *,
+        page_size: int = 999,
+        select: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Page through all Entra users with one token and one HTTP connection."""
         users: list[dict[str, Any]] = []
         token = self._access_token()
         headers = {"Authorization": f"Bearer {token}"}
-        params: dict[str, str] | None = {"$select": CLOUD_USER_SELECT, "$top": str(page_size)}
+        resolved_select = select or CLOUD_USER_SELECT
+        params: dict[str, str] | None = {"$select": resolved_select, "$top": str(page_size)}
         url: str | None = f"{GRAPH_ROOT}/users"
         with httpx.Client(timeout=60.0) as client:
             while url:
@@ -308,6 +327,9 @@ class GraphDirectoryClient:
                 url = payload.get("@odata.nextLink")
                 params = None
         return users
+
+    def iter_all_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
 
     def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
         text = query.strip()

@@ -1,6 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** phase 1 implemented (shared pane + import + license assign); phases 2–4 planned  
+**Status:** phase 1 implemented (shared pane + import + license assign); phase 2 audit table columns + row shading done; remaining phases planned  
 **Related:** `app/static/js/ui.js`, `app/static/index.html` (`#activity-pane`)
 
 ## Problem
@@ -95,6 +95,19 @@ Legacy aliases `resetImportProgress` / `setImportPhase` / `hideImportProgress` r
 | Cloud alias batch fix | EXO session → Per-mailbox results |
 | CSV compare | Parse CSV → LDAP compare |
 | Remediation move/disable | Dry-run or live batch |
+
+**Audit findings table — visual enhancements**
+
+| Enhancement | Status | Notes |
+|-------------|--------|-------|
+| Created / AD logon / M365 sign-in columns | done | `ui.js` `buildAuditRow`, CSV export |
+| M365 sign-in on all finding types | done | `audit_analyze._finding` + Graph map |
+| **Shade rows past stale threshold** | done | Yellow / orange / red by severity; unshaded = within threshold |
+| Sort by last activity / category | planned | Header click or dropdown |
+| Stale-only quick filter | planned | Toggle “hide recently active” |
+| Row tooltips (full ISO timestamps) | partial | Date columns have `title` attributes |
+
+Shading uses `summary.STALE_THRESHOLD_DAYS`. Rows **within** the threshold are unshaded. Past threshold: **yellow** (up to 1.5×), **orange** (1.5×–2×), **red** (2×+). **OU_SUMMARY** rows are never shaded.
 
 **Implementation notes**
 

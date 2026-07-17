@@ -56,7 +56,21 @@ def test_parse_student_csv_still_works() -> None:
     assert rows[0].school_email == "adriana.gates@mvsu.edu"
 
 
-def test_institutional_email_filters_personal_domains() -> None:
+def test_parse_staff_csv_cp1252_encoding() -> None:
+    csv_bytes = STAFF_CSV.encode("cp1252")
+    rows, issues = parse_argos_csv(io.BytesIO(csv_bytes), "staff_cp1252.csv")
+    assert issues == []
+    assert len(rows) == 3
+
+
+def test_parse_staff_csv_cp1252_nonbreaking_space() -> None:
+    csv_text = (
+        '"ID","LAST_NAME","FIRST_NAME","EMAIL_ADDRESS","UCID"\n'
+        '201646050,Azeem,"Zahir\xa0","zahir.azeem@mvsu.edu",abc\n'
+    )
+    rows, issues = parse_argos_csv(io.BytesIO(csv_text.encode("cp1252")), "nbsp.csv")
+    assert issues == []
+    assert rows[0].fname == "Zahir\xa0".strip() or rows[0].fname == "Zahir"
     assert institutional_email("name@mvsu.edu", "mvsu.edu") == "name@mvsu.edu"
     assert institutional_email("name@gmail.com", "mvsu.edu") == ""
     assert institutional_email("name", "mvsu.edu") == "name@mvsu.edu"

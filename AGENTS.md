@@ -135,7 +135,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup, edit, on-prem proxy heal, rename, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Live verified:** import batch job `044e99dd`; cloud alias fix A'Kayla Smith job `df5a26dc` (2026-07-08)
-- **Planned:** batch cloud alias audit ([FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md)), name lookup, mixed-batch uploads
+- **Planned:** batch cloud alias audit ([FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md)), name lookup, non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads
 
 ## More docs
 
@@ -144,6 +144,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - [docs/UI-ACTIVITY-PANE.md](docs/UI-ACTIVITY-PANE.md) — unified Activity pane (progress + messages) across workspaces
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — planned batch onmicrosoft-alias report + remediation in AD Audit
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
 - [README.md](README.md) — operator setup

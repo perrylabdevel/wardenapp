@@ -15,7 +15,13 @@ def _finding(
     duplicate_key: str = "",
     duplicate_count: int = 0,
     details: str = "",
+    cloud_sign_in_by_identity: dict[str, datetime] | None = None,
 ) -> dict[str, Any]:
+    cloud_sign_in = (
+        lookup_cloud_sign_in(user, cloud_sign_in_by_identity)
+        if cloud_sign_in_by_identity
+        else None
+    )
     return {
         "status": category,
         "category": category,
@@ -33,9 +39,12 @@ def _finding(
         "target_ou": user.ou,
         "distinguished_name": user.dn,
         "enabled": user.enabled,
+        "when_created": user.when_created.isoformat() if user.when_created else "",
+        "days_since_created": user.days_since_created if user.days_since_created is not None else "",
         "last_logon": user.last_logon.isoformat() if user.last_logon else "",
         "days_since_logon": user.days_since_logon if user.days_since_logon is not None else "",
-        "when_created": user.when_created.isoformat() if user.when_created else "",
+        "cloud_last_sign_in": cloud_sign_in.isoformat() if cloud_sign_in else "",
+        "days_since_cloud_sign_in": days_since(cloud_sign_in) if cloud_sign_in is not None else "",
         "details": details,
         "messages": [details] if details else [],
         "flags": [f"group:{duplicate_key}"] if duplicate_key else [],
@@ -48,6 +57,7 @@ def _duplicate_findings(
     category: str,
     value_getter: Callable[[ADUserRecord], str],
     label: str,
+    cloud_sign_in_by_identity: dict[str, datetime] | None = None,
 ) -> list[dict[str, Any]]:
     groups: dict[str, list[ADUserRecord]] = defaultdict(list)
     for user in users:
@@ -69,6 +79,7 @@ def _duplicate_findings(
                     duplicate_key=display_key,
                     duplicate_count=len(members),
                     details=f"Duplicate {label} '{display_key}' shared by {len(members)} accounts",
+                    cloud_sign_in_by_identity=cloud_sign_in_by_identity,
                 )
             )
     return findings
@@ -104,6 +115,7 @@ def analyze_users(
             category="DUPLICATE_EXT3",
             value_getter=lambda user: user.extension_attribute3,
             label="extensionAttribute3",
+            cloud_sign_in_by_identity=cloud_sign_in_by_identity,
         )
     )
     findings.extend(
@@ -112,6 +124,7 @@ def analyze_users(
             category="DUPLICATE_MAIL",
             value_getter=lambda user: user.mail,
             label="mail",
+            cloud_sign_in_by_identity=cloud_sign_in_by_identity,
         )
     )
     findings.extend(
@@ -120,6 +133,7 @@ def analyze_users(
             category="DUPLICATE_UPN",
             value_getter=lambda user: user.user_principal_name,
             label="userPrincipalName",
+            cloud_sign_in_by_identity=cloud_sign_in_by_identity,
         )
     )
     findings.extend(
@@ -128,6 +142,7 @@ def analyze_users(
             category="DUPLICATE_SAM",
             value_getter=lambda user: user.sam_account_name,
             label="sAMAccountName",
+            cloud_sign_in_by_identity=cloud_sign_in_by_identity,
         )
     )
 
@@ -154,9 +169,12 @@ def analyze_users(
                 "target_ou": ou,
                 "distinguished_name": "",
                 "enabled": "",
+                "when_created": "",
+                "days_since_created": "",
                 "last_logon": "",
                 "days_since_logon": "",
-                "when_created": "",
+                "cloud_last_sign_in": "",
+                "days_since_cloud_sign_in": "",
                 "details": f"{count} user accounts in this OU",
                 "messages": [f"{count} user accounts in this OU"],
                 "flags": [],
@@ -170,6 +188,7 @@ def analyze_users(
                     category="MISSING_EXT3",
                     user=user,
                     details="Account has no extensionAttribute3 (student ID)",
+                    cloud_sign_in_by_identity=cloud_sign_in_by_identity,
                 )
             )
 
@@ -179,6 +198,7 @@ def analyze_users(
                     category="DISABLED",
                     user=user,
                     details="Account is disabled in Active Directory",
+                    cloud_sign_in_by_identity=cloud_sign_in_by_identity,
                 )
             )
 
@@ -194,16 +214,14 @@ def analyze_users(
             )
             stale_detail = stale_reason(user, stale_days=stale_days, cloud_sign_in=cloud_sign_in)
             if stale_detail:
-                finding = _finding(
-                    category="STALE",
-                    user=user,
-                    details=stale_detail,
+                findings.append(
+                    _finding(
+                        category="STALE",
+                        user=user,
+                        details=stale_detail,
+                        cloud_sign_in_by_identity=cloud_sign_in_by_identity,
+                    )
                 )
-                finding["cloud_last_sign_in"] = cloud_sign_in.isoformat() if cloud_sign_in else ""
-                finding["days_since_cloud_sign_in"] = (
-                    days_since(cloud_sign_in) if cloud_sign_in is not None else ""
-                )
-                findings.append(finding)
 
     summary: dict[str, int] = {"USERS_SCANNED": len(users)}
     for row in findings:

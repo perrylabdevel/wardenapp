@@ -3,7 +3,14 @@
  */
 
 async function parseJson(response) {
-  const data = await response.json();
+  const raw = await response.text();
+  let data;
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    const message = raw.trim() || `Request failed (${response.status})`;
+    throw new Error(response.ok ? `Invalid JSON response: ${message}` : message);
+  }
   if (!response.ok) {
     const detail =
       typeof data.detail === "string"
@@ -117,11 +124,29 @@ export async function runRemediation({ actions, dryRun, targetOu }) {
   return parseJson(response);
 }
 
+export async function remediateCloud({ actions, dryRun }) {
+  const response = await fetch("/api/ad/remediate/cloud", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actions, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function runCloudAliasAudit({ refresh = false } = {}) {
   const params = new URLSearchParams();
   if (refresh) params.set("refresh", "true");
   const query = params.toString();
   const response = await fetch(`/api/ad/audit/cloud-alias${query ? `?${query}` : ""}`, { method: "POST" });
+  return parseJson(response);
+}
+
+export async function runCloudAudit({ staleDays, refresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (staleDays) params.set("stale_days", String(staleDays));
+  if (refresh) params.set("refresh", "true");
+  const query = params.toString();
+  const response = await fetch(`/api/ad/audit/cloud${query ? `?${query}` : ""}`, { method: "POST" });
   return parseJson(response);
 }
 

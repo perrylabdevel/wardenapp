@@ -36,3 +36,17 @@ def test_filter_excluded_ous() -> None:
     filtered = filter_excluded_ous(users, [disabled])
     assert len(filtered) == 1
     assert filtered[0].sam_account_name == "test"
+
+
+def test_format_pwd_last_set() -> None:
+    from datetime import datetime, timezone
+
+    from app.ad.user_record import format_pwd_last_set
+
+    assert format_pwd_last_set(0) == "Must change at next logon"
+    assert format_pwd_last_set(datetime(1601, 1, 1, tzinfo=timezone.utc)) == "Must change at next logon"
+    assert format_pwd_last_set(None) == ""
+    ticks = 133_000_000_000_000_000
+    formatted = format_pwd_last_set(ticks)
+    assert formatted.startswith("2022-")
+    assert "T" in formatted

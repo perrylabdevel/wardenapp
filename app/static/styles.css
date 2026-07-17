@@ -406,6 +406,26 @@ table thead th {
 tbody tr { transition: background-color 0.12s ease; }
 tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s ease both; }
 
+/* Audit: accounts past the stale threshold (tiered severity) */
+#audit-table tbody tr.audit-row-stale-mild {
+  background-color: rgba(251, 191, 36, 0.1);
+}
+#audit-table tbody tr.audit-row-stale-mild:hover {
+  background-color: rgba(251, 191, 36, 0.16);
+}
+#audit-table tbody tr.audit-row-stale-moderate {
+  background-color: rgba(251, 146, 60, 0.12);
+}
+#audit-table tbody tr.audit-row-stale-moderate:hover {
+  background-color: rgba(251, 146, 60, 0.18);
+}
+#audit-table tbody tr.audit-row-stale-severe {
+  background-color: rgba(244, 63, 94, 0.12);
+}
+#audit-table tbody tr.audit-row-stale-severe:hover {
+  background-color: rgba(244, 63, 94, 0.18);
+}
+
 @keyframes row-in {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
