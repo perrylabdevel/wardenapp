@@ -10,7 +10,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=23";
+} from "./api.js?v=24";
 import {
   $,
   appendActivityLog,

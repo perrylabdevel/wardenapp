@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=23";
+} from "./api.js?v=24";
 import {
   $,
   applyAuditFilters,
@@ -67,13 +67,13 @@ import {
   setLoadingLabel,
 } from "./ui.js?v=39";
 import { initResizers } from "./resize.js?v=3";
-import { wireUserEditor } from "./user-editor.js?v=8";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=3";
+import { wireUserEditor } from "./user-editor.js?v=9";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=4";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
   wireNameLookup,
-} from "./name-lookup.js?v=1";
+} from "./name-lookup.js?v=2";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
