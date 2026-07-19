@@ -153,6 +153,16 @@ def parse_argos_csv(
     return rows, issues
 
 
+def summarize_batch_formats(rows: list[ArgosRow]) -> dict[str, list[str]]:
+    """Map csv_format -> ordered unique list of source file names."""
+    formats: dict[str, list[str]] = {}
+    for row in rows:
+        files = formats.setdefault(row.csv_format, [])
+        if row.source_file not in files:
+            files.append(row.source_file)
+    return formats
+
+
 def dedupe_rows(rows: list[ArgosRow]) -> tuple[list[ArgosRow], list[ParseIssue]]:
     seen: set[str] = set()
     unique: list[ArgosRow] = []

@@ -16,10 +16,10 @@ from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
-from app.services.import_service import ImportService, dicts_to_planned_users
+from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
 from app.services.user_editor_service import UserEditorService
-from app.transform.argos_parser import parse_argos_csv
+from app.transform.argos_parser import parse_argos_csv, summarize_batch_formats
 from app.transform.planner import SuffixStrategy
 
 router = APIRouter(prefix="/api")
@@ -66,12 +66,30 @@ async def _read_and_parse_csv(
 ) -> tuple[list, list, str]:
     content = await upload.read()
     source_name = upload.filename or "upload.csv"
-    rows, issues = parse_argos_csv(
-        io.BytesIO(content),
-        source_name,
-        email_domain=_email_domain_for_user_type(user_type),
-    )
+    domain = _email_domain_for_user_type(user_type)
+    rows, issues = parse_argos_csv(io.BytesIO(content), source_name, email_domain=domain)
+    if rows:
+        # A file whose detected format differs from the requested user_type
+        # (e.g. a staff CSV in a mixed batch) normalizes assigned emails against
+        # its own format's domain.
+        detected = rows[0].csv_format
+        detected_domain = _email_domain_for_user_type(detected)
+        if detected != user_type and detected_domain != domain:
+            rows, issues = parse_argos_csv(
+                io.BytesIO(content), source_name, email_domain=detected_domain
+            )
     return rows, issues, source_name
+
+
+def _mixed_batch_http_error(exc: MixedBatchError) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={
+            "error": "MIXED_BATCH",
+            "message": str(exc),
+            "files": exc.formats,
+        },
+    )
 
 
 class RemediationRequest(BaseModel):
@@ -597,6 +615,22 @@ async def compare_argos_ad(
     if parse_issues:
         raise HTTPException(status_code=400, detail={"issues": parse_issues})
 
+    # Compare plans against a single user_type — reject mixed-format uploads
+    # instead of silently comparing staff rows as students (or vice versa).
+    batch_formats = summarize_batch_formats(all_rows)
+    if len(batch_formats) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "MIXED_BATCH",
+                "message": (
+                    "Compare mixes student and staff CSV formats in one upload. "
+                    "Compare one format at a time."
+                ),
+                "files": batch_formats,
+            },
+        )
+
     try:
         # LDAP scan is blocking — keep it off the event loop.
         job = await asyncio.to_thread(
@@ -673,10 +707,13 @@ async def upload_csv(
         all_rows.extend(rows)
         all_issues.extend([issue.__dict__ for issue in issues])
 
+    batch_formats = summarize_batch_formats(all_rows)
     return {
         "source_files": source_files,
         "row_count": len(all_rows),
         "csv_format": all_rows[0].csv_format if all_rows else None,
+        "batch_formats": batch_formats,
+        "mixed_batch": len(batch_formats) > 1,
         "rows": [
             {
                 "source_file": row.source_file,
@@ -700,6 +737,7 @@ async def preview(
     user_type: str = Query(default="student"),
     suffix_strategy: SuffixStrategy = Query(default=SuffixStrategy.NUMERIC),
     target_ou: str | None = Query(default=None),
+    batch_mode: str | None = Query(default=None, description="strict | mixed (default from config)"),
 ) -> dict[str, Any]:
     all_rows = []
     parse_issues = []
@@ -718,8 +756,18 @@ async def preview(
             user_type=user_type,
             suffix_strategy=suffix_strategy,
             target_ou_override=target_ou,
+            batch_mode=batch_mode,
         )
-        resolved_ou = service.resolve_target_ou(user_type, target_ou)
+        effective_mode = service.resolve_batch_mode(batch_mode)
+        batch_summary = service.build_batch_summary(all_rows, batch_mode=effective_mode)
+        if batch_summary["mixed_batch"]:
+            # Each row carries its own target_ou; a single job-level OU would lie.
+            resolved_ou = "mixed"
+        else:
+            effective_type = user_type
+            if effective_mode == "mixed" and all_rows:
+                effective_type = all_rows[0].csv_format
+            resolved_ou = service.resolve_target_ou(effective_type, target_ou)
         all_issues = [*parse_issues, *dedupe_issues]
         job = service.save_preview_report(
             planned_rows=planned,
@@ -727,17 +775,20 @@ async def preview(
             source_files=source_files,
             target_ou=resolved_ou,
         )
-        return planned, resolved_ou, job
+        return planned, resolved_ou, job, batch_summary
 
     try:
         # Per-row LDAP lookups are blocking — keep them off the event loop.
-        planned, resolved_ou, job = await asyncio.to_thread(_run_preview)
+        planned, resolved_ou, job, batch_summary = await asyncio.to_thread(_run_preview)
+    except MixedBatchError as exc:
+        raise _mixed_batch_http_error(exc) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     response = _job_response(job)
     response["planned_rows"] = planned
     response["target_ou"] = resolved_ou
+    response["batch_summary"] = batch_summary
     return response
 
 

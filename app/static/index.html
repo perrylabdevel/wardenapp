@@ -1092,15 +1092,15 @@
                 </div>
               </fieldset>
 
-              <fieldset class="settings-group panel-warn">
-                <legend class="settings-legend text-amber-200">Future — mixed batch</legend>
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Mixed batch</legend>
                 <p class="mb-3 text-xs leading-relaxed text-slate-400">
-                  Allow student and staff CSVs in one upload (planned). See
+                  Allow student and staff CSVs in one upload — each row is routed to its own OU, email domain, and extensionAttribute1 by file format. See
                   <a href="/docs/FUTURE-MIXED-BATCH.md" class="text-sky-400 hover:text-sky-300" target="_blank" rel="noopener">docs/FUTURE-MIXED-BATCH.md</a>.
                 </p>
                 <label class="mb-3 flex items-center gap-2 text-sm text-slate-300">
                   <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.allow_mixed_batch" data-setting-type="bool" />
-                  Allow mixed student/staff uploads (not fully implemented)
+                  Allow mixed student/staff uploads
                 </label>
                 <div>
                   <label class="field-label" for="setting-batch-mode">Default batch mode</label>
@@ -1108,6 +1108,7 @@
                     <option value="strict">strict — reject mixed formats</option>
                     <option value="mixed">mixed — route by file format</option>
                   </select>
+                  <p class="mt-1 text-[11px] text-slate-500">Strict rejects mixed uploads at preview; mixed requires the toggle above.</p>
                 </div>
               </fieldset>
             </form>

@@ -62,7 +62,7 @@ export async function triggerAdSync(policyType, { waitForCompletion = false } = 
   return parseJson(response);
 }
 
-export async function previewImport({ files, userType, suffixStrategy, targetOu }) {
+export async function previewImport({ files, userType, suffixStrategy, targetOu, batchMode }) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
@@ -73,6 +73,9 @@ export async function previewImport({ files, userType, suffixStrategy, targetOu 
   });
   if (targetOu) {
     params.set("target_ou", targetOu);
+  }
+  if (batchMode) {
+    params.set("batch_mode", batchMode);
   }
   const response = await fetch(`/api/preview?${params.toString()}`, {
     method: "POST",

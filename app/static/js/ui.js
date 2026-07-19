@@ -611,6 +611,9 @@ export function formatImportResultSummary(summary) {
   return parts.length ? parts.join(", ") : "no changes";
 }
 
+// Mixed batches show a per-row Student/Staff badge; single-type results stay clean.
+let showUserTypeBadges = false;
+
 export function renderRows(rows) {
   allRows = (rows || []).map((row) => ({
     ...row,
@@ -619,6 +622,8 @@ export function renderRows(rows) {
     given_name: row.given_name || "",
     surname: row.surname || "",
   }));
+  showUserTypeBadges =
+    new Set(allRows.map((row) => row.user_type).filter(Boolean)).size > 1;
   applyFilters();
 }
 
@@ -669,6 +674,7 @@ export function applyFilters() {
       row.sam_account_name,
       row.mail,
       row.action,
+      row.user_type,
       (row.ad_existing || {}).extension_attribute3,
     ]
       .filter(Boolean)
@@ -737,7 +743,11 @@ function buildResultRow(row) {
       <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
     </td>
     <td class="px-2 py-2 text-xs ${suggestedClass}">${escapeHtml(suggested)}</td>
-    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}</td>
+    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}${
+      showUserTypeBadges && row.user_type
+        ? `<span class="ml-1 rounded bg-slate-700/60 px-1 py-0.5 text-[10px] uppercase tracking-wide text-slate-300">${escapeHtml(row.user_type)}</span>`
+        : ""
+    }</td>
     <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
     <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
     <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
