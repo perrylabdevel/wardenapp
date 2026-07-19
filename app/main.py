@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
@@ -54,6 +54,16 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
+
+    @application.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> FileResponse:
+        # Browsers request /favicon.ico unprompted; serve the SVG brand mark
+        # (Content-Type wins over the .ico extension) instead of a 404.
+        return FileResponse(
+            static_dir / "favicon.svg",
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @application.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
