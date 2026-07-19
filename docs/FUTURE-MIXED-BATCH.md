@@ -1,6 +1,7 @@
 # Future feature — mixed student/staff CSV batch
 
 **Status:** planned (not implemented)  
+**Tracked in:** #4  
 **Related:** `app/transform/argos_parser.py` (`detect_csv_format`), `app/services/import_service.py` (`preview_rows`), import UI user-type dropdown.
 
 ## Problem

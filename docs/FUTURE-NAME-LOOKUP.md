@@ -1,6 +1,7 @@
 # Future feature — paste name list → AD account lookup
 
 **Status:** planned (not implemented)  
+**Tracked in:** #2  
 **Related:** `app/ad/client.py` (exact lookups), `app/transform/names.py` (tokenization), `app/services/ad_audit_service.py` (AD scan cache), AD Audit workspace.
 
 ## Problem

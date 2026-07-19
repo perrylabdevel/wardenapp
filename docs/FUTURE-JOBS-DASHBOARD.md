@@ -1,6 +1,7 @@
 # Future feature — Jobs workspace (job history dashboard)
 
 **Status:** implemented (Phases 1–3 — Jobs tab, spreadsheet grid, filtered export, actions from selection; Phase 4 polish optional)  
+**Tracked in:** #5 and #6  
 **Related:** `app/audit/logger.py` (`_index.json`, row sidecars), `GET /api/jobs`, `GET /api/jobs/{id}`, sidebar `#job-history`, [PERFORMANCE.md](PERFORMANCE.md), [UI-ACTIVITY-PANE.md](UI-ACTIVITY-PANE.md)
 
 ## Problem

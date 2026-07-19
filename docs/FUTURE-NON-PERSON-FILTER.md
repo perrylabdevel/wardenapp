@@ -1,6 +1,7 @@
 # Future feature — non-person account filter (audit hygiene)
 
 **Status:** planned (not implemented)  
+**Tracked in:** #3  
 **Related:** `app/ad/audit_analyze.py`, `app/transform/cloud_audit_analyze.py`, `app/transform/names.py`, `app/ad/client.py` (`exclude_machine_accounts`), AD Audit + Full cloud audit workspaces.
 
 ## Problem
