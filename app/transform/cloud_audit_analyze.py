@@ -23,6 +23,8 @@ class CloudUserRecord:
     on_premises_dn: str
     on_premises_sam: str
     proxy_addresses: tuple[str, ...]
+    given_name: str = ""
+    surname: str = ""
 
     @property
     def cloud_only(self) -> bool:
@@ -98,6 +100,8 @@ def graph_user_to_record(user: dict[str, Any]) -> CloudUserRecord | None:
         on_premises_dn=str(user.get("onPremisesDistinguishedName") or "").strip(),
         on_premises_sam=str(user.get("onPremisesSamAccountName") or "").strip(),
         proxy_addresses=proxies,
+        given_name=str(user.get("givenName") or "").strip(),
+        surname=str(user.get("surname") or "").strip(),
     )
 
 
@@ -206,6 +210,20 @@ def _duplicate_findings(
                 )
             )
     return findings
+
+
+def non_person_finding(user: CloudUserRecord, *, reason: str, likelihood: str) -> dict[str, Any]:
+    """Report-mode row for an account excluded by the non-person filter (issue #3)."""
+    return _finding(
+        category="NON_PERSON",
+        user=user,
+        details=f"Excluded from person hygiene findings: {reason}",
+        extra={
+            "actionable": False,
+            "person_classification": likelihood,
+            "flags": [f"person:{likelihood}"],
+        },
+    )
 
 
 def analyze_cloud_users(

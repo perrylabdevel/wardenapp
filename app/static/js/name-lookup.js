@@ -11,7 +11,7 @@ import {
   setWorkspace,
   showToast,
   withLoading,
-} from "./ui.js?v=38";
+} from "./ui.js?v=39";
 
 let lookupRows = [];
 let onJobRecorded = null;

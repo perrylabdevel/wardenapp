@@ -451,6 +451,7 @@ class ADClient:
         "sAMAccountName",
         "userPrincipalName",
         "mail",
+        "extensionAttribute1",
         "extensionAttribute3",
         "extensionAttribute9",
         "givenName",
@@ -498,6 +499,7 @@ class ADClient:
             enabled=is_account_enabled(value("userAccountControl")),
             last_logon=parse_last_logon(value("lastLogonTimestamp")),
             when_created=parse_when_created(value("whenCreated")),
+            extension_attribute1=attr("extensionAttribute1"),
         )
 
     def scan_users(

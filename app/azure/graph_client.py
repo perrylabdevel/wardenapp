@@ -96,7 +96,7 @@ CLOUD_USER_SELECT = (
     "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation,lastPasswordChangeDateTime"
 )
 CLOUD_AUDIT_USER_SELECT = (
-    "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
+    "id,displayName,givenName,surname,userPrincipalName,mail,proxyAddresses,accountEnabled,"
     "onPremisesSyncEnabled,onPremisesImmutableId,onPremisesDistinguishedName,"
     "onPremisesSamAccountName,onPremisesUserPrincipalName,usageLocation,"
     "createdDateTime,signInActivity,lastPasswordChangeDateTime"

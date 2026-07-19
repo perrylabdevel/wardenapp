@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from app.ad.audit_analyze import analyze_users
+from app.ad.audit_analyze import analyze_users, non_person_finding
 from app.ad.compare_analyze import compare_argos_to_ad
 from app.ad.client import ADClient, build_ad_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
@@ -13,6 +13,7 @@ from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.argos_parser import ArgosRow
+from app.transform.person_classify import parse_non_person_config, partition_ad_users
 from app.transform.name_lookup import (
     build_ldap_candidate_filter,
     build_match_index,
@@ -59,6 +60,11 @@ class AdAuditService:
             "graph_configured": self._graph_client() is not None,
             "disabled_ou": audit_cfg.get("disabled_ou", ""),
             "exclude_ous": audit_cfg.get("exclude_ous", []),
+            "non_person": {
+                "enabled": bool((audit_cfg.get("non_person") or {}).get("enabled", False)),
+                "mode": (audit_cfg.get("non_person") or {}).get("mode", "exclude"),
+                "strict": bool((audit_cfg.get("non_person") or {}).get("strict", False)),
+            },
         }
 
     def _graph_client(self) -> GraphSignInClient | None:
@@ -200,6 +206,10 @@ class AdAuditService:
 
         users, excluded_count = self._filter_scanned_users(raw_users)
 
+        # Non-person account filter (docs/FUTURE-NON-PERSON-FILTER.md, issue #3).
+        non_person_cfg = parse_non_person_config(audit_cfg)
+        users, non_person = partition_ad_users(users, non_person_cfg)
+
         findings, summary = analyze_users(
             users,
             stale_days=resolved_stale_days,
@@ -207,9 +217,44 @@ class AdAuditService:
             exclude_stale_for_disabled=bool(audit_cfg.get("exclude_stale_for_disabled", True)),
             cloud_sign_in_by_identity=cloud_sign_in_by_identity or None,
         )
-        summary["USERS_SCANNED"] = len(users)
+        summary["USERS_SCANNED"] = len(users) + len(non_person)
         if excluded_count:
             summary["USERS_EXCLUDED"] = excluded_count
+        non_person_issues: list[dict[str, str]] = []
+        if non_person:
+            if non_person_cfg.mode == "report":
+                # One NON_PERSON row per excluded account — suppresses other
+                # hygiene categories for it (it never entered analyze_users).
+                findings.extend(
+                    non_person_finding(
+                        user,
+                        reason=classification.reason,
+                        likelihood=classification.likelihood,
+                        cloud_sign_in_by_identity=cloud_sign_in_by_identity or None,
+                    )
+                    for user, classification in non_person
+                )
+                summary["NON_PERSON"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Tagged {len(non_person)} non-person account(s) as NON_PERSON "
+                            "(person-only filter in report mode)."
+                        ),
+                    }
+                )
+            else:
+                summary["NON_PERSON_EXCLUDED"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Excluded {len(non_person)} non-person account(s) "
+                            "(person-only filter enabled)."
+                        ),
+                    }
+                )
         if cloud_sign_in_by_identity:
             summary["M365_IDENTITIES_LOADED"] = len(cloud_sign_in_by_identity)
         summary["STALE_THRESHOLD_DAYS"] = resolved_stale_days
@@ -227,7 +272,7 @@ class AdAuditService:
             scan_message += "; M365 sign-in data included in stale checks"
         if refresh:
             scan_message += "; fresh LDAP + Graph pull (cache bypassed)"
-        job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *cloud_issues]
+        job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *non_person_issues, *cloud_issues]
         self.audit.save_job(job)
         return job
 

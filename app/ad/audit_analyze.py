@@ -233,5 +233,25 @@ def analyze_users(
     return findings, summary
 
 
+def non_person_finding(
+    user: ADUserRecord,
+    *,
+    reason: str,
+    likelihood: str,
+    cloud_sign_in_by_identity: dict[str, datetime] | None = None,
+) -> dict[str, Any]:
+    """Report-mode row for an account excluded by the non-person filter (issue #3)."""
+    row = _finding(
+        category="NON_PERSON",
+        user=user,
+        details=f"Excluded from person hygiene findings: {reason}",
+        cloud_sign_in_by_identity=cloud_sign_in_by_identity,
+    )
+    row["actionable"] = False
+    row["person_classification"] = likelihood
+    row["flags"] = [f"person:{likelihood}"]
+    return row
+
+
 def records_to_dicts(users: list[ADUserRecord]) -> list[dict[str, Any]]:
     return [asdict(user) for user in users]

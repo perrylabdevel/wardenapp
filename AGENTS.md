@@ -145,7 +145,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
 - **Name lookup:** paste name list → read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest flags, CSV export, copy-for-email. See [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md).
-- **Planned:** non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)), `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
+- **Non-person filter:** shared classifier (`app/transform/person_classify.py`) keeps service/integration accounts out of AD + cloud audit findings; `ad_audit.non_person` config (exclude or report mode, strict, allow/denylists) editable in Settings; summary `NON_PERSON_EXCLUDED` or `NON_PERSON` rows. See [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md).
+- **Planned:** mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)), `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
 
 ## More docs
 
@@ -156,7 +157,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — **implemented** paste-name-list AD account check (Name lookup workspace)
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — **implemented** design doc for batch onmicrosoft-alias audit (see AD Audit workspace)
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — **implemented** design doc for manual user create (see Users workspace)
-- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — **implemented** smart filter for service / non-person accounts in AD and cloud audits (`ad_audit.non_person`)
 - [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — planned `@students.mvsu.edu` / `jsmith1` identity pilot (~20 allowlisted students; ext1 Student / ext2 Staff)
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth

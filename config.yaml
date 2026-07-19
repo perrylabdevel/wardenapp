@@ -77,6 +77,36 @@ ad_audit:
     enabled: true
     cloud_only: true
     include_stale_onmicrosoft: false
+  non_person:
+    enabled: true
+    mode: exclude
+    strict: false
+    require_ext3_for_person: false
+    treat_vendor_as_person: true
+    sam_denylist:
+    - AAD
+    - ILS_ANONYMOUS_USER
+    upn_denylist: []
+    allowlist: []
+    name_denylist_substrings:
+    - anonymous
+    - service
+    - svc
+    - scanner
+    - printer
+    - room
+    - calendar
+    - shared
+    - mailbox
+    - test
+    - sql
+    - exchange
+    - backup
+    - admin
+    vendor_ext3_prefixes:
+    - 'VENDOR:'
+    - 'SERVICE:'
+    service_ous: []
 name_lookup:
   enabled: true
   max_lines: 200

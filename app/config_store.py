@@ -48,6 +48,12 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "ad_audit.cloud_alias.stop_after_failures",
         "ad_audit.cloud_alias.exo_precheck",
         "ad_audit.cloud_alias.exo_precheck_scan",
+        "ad_audit.non_person.enabled",
+        "ad_audit.non_person.mode",
+        "ad_audit.non_person.strict",
+        "ad_audit.non_person.sam_denylist",
+        "ad_audit.non_person.allowlist",
+        "ad_audit.non_person.name_denylist_substrings",
         "licensing.enabled",
         "licensing.usage_location",
         "licensing.usage_location_label",
@@ -86,6 +92,9 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "ad_audit.graph_cache_seconds": 1800,
     "ad_audit.cloud_alias.batch_max": 50,
     "ad_audit.cloud_alias.stop_after_failures": 5,
+    "ad_audit.non_person.enabled": False,
+    "ad_audit.non_person.mode": "exclude",
+    "ad_audit.non_person.strict": False,
     "licensing.enabled": False,
     "licensing.usage_location": "US",
     "licensing.usage_location_label": "United States",
@@ -108,9 +117,30 @@ _BOOL_PATHS = frozenset(
         "ad_audit.include_cloud_sign_in",
         "ad_audit.cloud_alias.exo_precheck",
         "ad_audit.cloud_alias.exo_precheck_scan",
+        "ad_audit.non_person.enabled",
+        "ad_audit.non_person.strict",
         "licensing.enabled",
     }
 )
+
+# List-valued settings — the UI submits comma/newline separated text.
+_LIST_PATHS = frozenset(
+    {
+        "ad_audit.non_person.sam_denylist",
+        "ad_audit.non_person.allowlist",
+        "ad_audit.non_person.name_denylist_substrings",
+    }
+)
+
+
+def _coerce_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        parts = [part.strip() for chunk in value.split("\n") for part in chunk.split(",")]
+    elif isinstance(value, (list, tuple)):
+        parts = [str(item).strip() for item in value]
+    else:
+        raise ValueError("Expected a list or comma-separated text")
+    return [part for part in parts if part]
 
 
 def config_path() -> Path:
@@ -158,6 +188,10 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             raise ValueError("import.default_batch_mode must be 'strict' or 'mixed'")
         if path == "adsync.default_policy" and value not in {"delta", "initial"}:
             raise ValueError("adsync.default_policy must be 'delta' or 'initial'")
+        if path == "ad_audit.non_person.mode" and value not in {"exclude", "report"}:
+            raise ValueError("ad_audit.non_person.mode must be 'exclude' or 'report'")
+        if path in _LIST_PATHS:
+            value = _coerce_list(value)
         if path == "sam_account.default_suffix_strategy" and value not in {"numeric", "id_suffix"}:
             raise ValueError("sam_account.default_suffix_strategy must be 'numeric' or 'id_suffix'")
         if path in {

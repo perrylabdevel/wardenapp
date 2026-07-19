@@ -853,6 +853,7 @@ const AUDIT_CATEGORIES_AD = new Set([
   "STALE",
   "MISSING_EXT3",
   "DISABLED",
+  "NON_PERSON",
   "OU_SUMMARY",
   "CSV_MATCH",
   "CSV_MISSING_AD",
@@ -866,6 +867,7 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
   "DISABLED",
   "DUPLICATE_MAIL",
   "DUPLICATE_UPN",
+  "NON_PERSON",
 ]);
 
 const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
@@ -890,6 +892,7 @@ const AUDIT_SUMMARY_META = new Set([
   "USERS_SCANNED",
   "STALE_THRESHOLD_DAYS",
   "USERS_EXCLUDED",
+  "NON_PERSON_EXCLUDED",
   "USERS_SKIPPED",
   "USERS_SYNCED_EXCLUDED",
   "M365_IDENTITIES_LOADED",
@@ -1206,6 +1209,12 @@ function _readSettingControl(control) {
     if (!raw) return null;
     return Number.parseInt(raw, 10);
   }
+  if (type === "list") {
+    return control.value
+      .split(/[\n,]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
   return control.value;
 }
 
@@ -1217,6 +1226,10 @@ function _writeSettingControl(control, value) {
   }
   if (value === null || value === undefined) {
     control.value = "";
+    return;
+  }
+  if (type === "list" && Array.isArray(value)) {
+    control.value = value.join(", ");
     return;
   }
   control.value = String(value);
@@ -1275,6 +1288,14 @@ export function renderAuditSummary(summary, { runType = "" } = {}) {
     const badge = document.createElement("span");
     badge.className = "summary-badge text-slate-400";
     badge.textContent = `${excluded} excluded from scan`;
+    el.appendChild(badge);
+  }
+
+  const nonPersonExcluded = summary?.NON_PERSON_EXCLUDED;
+  if (nonPersonExcluded > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${nonPersonExcluded} non-person excluded`;
     el.appendChild(badge);
   }
 

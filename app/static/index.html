@@ -1015,6 +1015,38 @@
                       EXO pre-check during full tenant scan (slow — one Get-Mailbox per finding via WinRM)
                     </label>
                   </div>
+                  <div class="lg:col-span-2 border-t border-slate-700/60 pt-3">
+                    <label class="flex items-center gap-2 text-sm text-slate-300">
+                      <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.non_person.enabled" data-setting-type="bool" />
+                      Person accounts only (filter service / non-person accounts from AD and cloud audits)
+                    </label>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-non-person-mode">Non-person handling</label>
+                    <select id="setting-non-person-mode" class="field-input" data-setting="ad_audit.non_person.mode">
+                      <option value="exclude">Exclude silently (summary count only)</option>
+                      <option value="report">Report as NON_PERSON rows</option>
+                    </select>
+                  </div>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.non_person.strict" data-setting-type="bool" />
+                    Strict mode (pattern-only matches also excluded)
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-non-person-sam-denylist">Non-person SAM denylist</label>
+                    <input id="setting-non-person-sam-denylist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.sam_denylist" data-setting-type="list" placeholder="AAD, ILS_ANONYMOUS_USER" />
+                    <p class="mt-1 text-[11px] text-slate-500">Comma-separated sAMAccountNames always treated as service accounts</p>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-non-person-allowlist">Non-person allowlist</label>
+                    <input id="setting-non-person-allowlist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.allowlist" data-setting-type="list" placeholder="sam, upn, or cloud id" />
+                    <p class="mt-1 text-[11px] text-slate-500">SAM / UPN / mail / Entra id always kept as people</p>
+                  </div>
+                  <div class="lg:col-span-2">
+                    <label class="field-label" for="setting-non-person-name-denylist">Non-person name patterns</label>
+                    <input id="setting-non-person-name-denylist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.name_denylist_substrings" data-setting-type="list" placeholder="anonymous, service, printer, room" />
+                    <p class="mt-1 text-[11px] text-slate-500">Substrings matched against display name / SAM / mail (lowest-confidence tier)</p>
+                  </div>
                 </div>
               </fieldset>
 
@@ -1088,6 +1120,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=41"></script>
+  <script type="module" src="/static/js/app.js?v=42"></script>
 </body>
 </html>

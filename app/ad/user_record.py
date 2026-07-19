@@ -19,6 +19,9 @@ class ADUserRecord:
     enabled: bool
     last_logon: datetime | None
     when_created: datetime | None
+    # Optional Tier-0 signal for the non-person classifier (issue #3);
+    # defaulted so existing call sites and cached scans stay compatible.
+    extension_attribute1: str = ""
 
     @property
     def days_since_logon(self) -> int | None:
