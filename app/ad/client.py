@@ -36,6 +36,7 @@ def build_create_user_attributes(
     display_name: str,
     mail: str,
     extension_attribute1: str,
+    extension_attribute2: str = "",
     extension_attribute3: str,
     extension_attribute9: str,
     user_account_control: int,
@@ -54,6 +55,8 @@ def build_create_user_attributes(
     }
     if extension_attribute1:
         attributes["extensionAttribute1"] = extension_attribute1
+    if extension_attribute2:
+        attributes["extensionAttribute2"] = extension_attribute2
     if extension_attribute3:
         attributes["extensionAttribute3"] = extension_attribute3
     if extension_attribute9:
@@ -88,6 +91,8 @@ class ADUserSummary:
     given_name: str = ""
     surname: str = ""
     display_name: str = ""
+    extension_attribute1: str = ""
+    extension_attribute2: str = ""
     extension_attribute9: str = ""
 
 
@@ -236,8 +241,29 @@ class ADClient:
             given_name=entry.get("givenName", ""),
             surname=entry.get("sn", ""),
             display_name=entry.get("displayName", ""),
+            extension_attribute1=entry.get("extensionAttribute1", ""),
+            extension_attribute2=entry.get("extensionAttribute2", ""),
             extension_attribute9=entry.get("extensionAttribute9", ""),
         )
+
+    def find_free_pilot_identity(
+        self,
+        first_name: str,
+        last_name: str,
+        *,
+        domain: str,
+        number_start: int,
+        max_length: int,
+    ) -> tuple[str, str, int]:
+        from app.transform.names import build_pilot_student_email, build_pilot_student_local
+
+        for number in range(max(1, number_start), 100):
+            local = build_pilot_student_local(first_name, last_name, number, max_length=max_length)
+            email = build_pilot_student_email(first_name, last_name, number, domain, max_length=max_length)
+            if self.find_user_by_sam(local) or self.find_user_by_mail(email):
+                continue
+            return local, email, number
+        raise ValueError("Unable to find an available pilot student identity")
 
     def find_user_by_student_id(self, student_id: str) -> ADUserSummary | None:
         entry = self.search_one(f"(&(objectClass=user)(extensionAttribute3={self._escape(student_id)}))")
@@ -451,9 +477,11 @@ class ADClient:
         "sAMAccountName",
         "userPrincipalName",
         "mail",
-        "extensionAttribute3",
-        "extensionAttribute9",
-        "givenName",
+    "extensionAttribute3",
+    "extensionAttribute9",
+    "extensionAttribute1",
+    "extensionAttribute2",
+    "givenName",
         "sn",
         "displayName",
         "lastLogonTimestamp",
@@ -538,6 +566,7 @@ class ADClient:
         mail: str,
         password: str,
         extension_attribute1: str,
+        extension_attribute2: str = "",
         extension_attribute3: str,
         extension_attribute9: str,
         usage_location: str,
@@ -560,6 +589,7 @@ class ADClient:
             display_name=display_name,
             mail=mail,
             extension_attribute1=extension_attribute1,
+            extension_attribute2=extension_attribute2,
             extension_attribute3=extension_attribute3,
             extension_attribute9=extension_attribute9,
             user_account_control=user_account_control,

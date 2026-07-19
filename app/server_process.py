@@ -223,3 +223,46 @@ def server_status(config: dict) -> dict[str, str | int | bool | None]:
         "listener_command": get_process_command_line(listener_pid) if listener_pid else "",
         "running": listener_pid is not None and is_argos_importer_process(listener_pid),
     }
+
+
+def schedule_server_restart(
+    config: dict,
+    *,
+    delay_seconds: float = 1.5,
+) -> dict[str, str | int | float]:
+    """Spawn a detached supervisor that stops this instance and starts a new one."""
+    import sys
+
+    from app.config import project_root
+
+    root = project_root()
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.server_restart",
+        "--delay",
+        str(delay_seconds),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(root),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        **(
+            {
+                "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+            }
+            if platform.system() == "Windows"
+            else {"start_new_session": True}
+        ),
+    )
+    server = config.get("server", {})
+    return {
+        "supervisor_pid": proc.pid,
+        "delay_seconds": delay_seconds,
+        "host": server.get("host", "127.0.0.1"),
+        "port": int(server.get("port", 8080)),
+        "current_pid": os.getpid(),
+    }

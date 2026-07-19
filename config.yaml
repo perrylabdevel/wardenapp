@@ -23,6 +23,8 @@ defaults:
   extension_attribute1:
     student: Student
     staff: Staff
+  extension_attribute2:
+    staff: Staff
 sam_account:
   max_length: 20
   suffix_reserve: 3
@@ -107,7 +109,7 @@ user_editor:
   - country
   - ms_np_allow_dialin
 reports:
-  retention_max_jobs: 200
+  retention_max_jobs: 0
 licensing:
   enabled: true
   usage_location: US
@@ -122,3 +124,26 @@ licensing:
   staff:
     sku_name: Office A1 Faculty
     sku_id: ''
+student_identity_pilot:
+  enabled: false
+  domain: students.mvsu.edu
+  pattern: initial_lastname_number
+  number_start: 1
+  sam_matches_upn_local: true
+  allowlist_ids:
+    - V00191090
+    - V00191273
+    - "202354414"
+    - V00195688
+    - V00196042
+    - V00195682
+    - "202244443"
+    - V00195343
+    - V00195543
+    - V00191278
+    - "202342278"
+    - V00195687
+    - V00196073
+    - V00195750
+    - "202356889"
+  allowlist_only: true

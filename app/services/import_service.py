@@ -16,6 +16,8 @@ from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
+from app.transform.student_pilot import StudentPilotConfig
+from app.transform.student_pilot_migration import build_pilot_migration_proxies
 
 
 class ImportService:
@@ -81,6 +83,7 @@ class ImportService:
                     and self.settings.azure_client_secret
                 ),
             },
+            "student_identity_pilot": StudentPilotConfig.from_config(self.config).__dict__,
         }
 
     def get_settings_form(self) -> dict[str, Any]:
@@ -361,6 +364,7 @@ class ImportService:
         user_type: str = "student",
         suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC,
         target_ou_override: str | None = None,
+        student_identity_pilot: bool | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         self.reload_config()
         unique_rows, dedupe_issues = dedupe_rows(rows)
@@ -368,8 +372,17 @@ class ImportService:
         target_ou = self.resolve_target_ou(user_type, target_ou_override)
 
         sam_cfg = self.config["sam_account"]
-        ext_attr = self.config["defaults"]["extension_attribute1"][user_type]
-        usage_location = self.config["defaults"]["usage_location"]
+        defaults = self.config.get("defaults") or {}
+        ext_attr = (defaults.get("extension_attribute1") or {}).get(user_type, "")
+        ext_attr2 = (defaults.get("extension_attribute2") or {}).get(user_type, "")
+        usage_location = defaults.get("usage_location", "US")
+        pilot_cfg = StudentPilotConfig.from_config(self.config)
+        pilot_enabled = (
+            bool(student_identity_pilot)
+            if student_identity_pilot is not None
+            else pilot_cfg.enabled
+        )
+        legacy_domain = str(self.config.get("domains", {}).get("student") or "mvsu.edu")
 
         planned: list[dict[str, Any]] = []
         issues = [issue.__dict__ for issue in dedupe_issues]
@@ -391,10 +404,14 @@ class ImportService:
                     target_ou=target_ou,
                     usage_location=usage_location,
                     extension_attribute1=ext_attr,
+                    extension_attribute2=ext_attr2,
                     sam_max_length=sam_cfg["max_length"],
                     suffix_reserve=sam_cfg["suffix_reserve"],
                     suffix_strategy=suffix_strategy,
                     ms_np_allow_dialin=ms_np_allow_dialin,
+                    student_identity_pilot=pilot_enabled,
+                    pilot_config=pilot_cfg,
+                    legacy_domain=legacy_domain,
                 )
                 peers = name_groups[(row.fname.strip().lower(), row.lname.strip().lower())]
                 if len(peers) > 1:
@@ -406,6 +423,27 @@ class ImportService:
                 planned.append(user.to_dict())
 
         return planned, issues
+
+    def preview_paste_list(
+        self,
+        names_text: str,
+        *,
+        user_type: str = "student",
+        suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC,
+        target_ou_override: str | None = None,
+        student_identity_pilot: bool = True,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        from app.transform.paste_list import parse_paste_list
+
+        rows, parse_issues = parse_paste_list(names_text)
+        planned, dedupe_issues = self.preview_rows(
+            rows,
+            user_type=user_type,
+            suffix_strategy=suffix_strategy,
+            target_ou_override=target_ou_override,
+            student_identity_pilot=student_identity_pilot,
+        )
+        return planned, [*parse_issues, *dedupe_issues]
 
     def _graph_client(self) -> GraphDirectoryClient | None:
         if not (
@@ -633,6 +671,46 @@ class ImportService:
                     self.audit.append_event(job, payload)
                     continue
 
+                if action == RowAction.MIGRATE:
+                    target_dn = (user.ad_existing or {}).get("distinguished_name", "")
+                    if not target_dn:
+                        payload["status"] = RowStatus.FAILED.value
+                        payload["messages"] = [*user.messages, "MIGRATE requires ad_existing.distinguished_name"]
+                        self.audit.append_event(job, payload)
+                        continue
+                    try:
+                        old_primary = (
+                            (user.ad_existing or {}).get("mail")
+                            or (user.ad_existing or {}).get("user_principal_name")
+                            or ""
+                        ).strip()
+                        existing_proxies = client.get_proxy_addresses(target_dn)
+                        proxy_addresses = build_pilot_migration_proxies(
+                            new_email=user.mail,
+                            old_primary=old_primary,
+                            existing_proxies=existing_proxies,
+                        )
+                        client.update_user_attributes(
+                            target_dn,
+                            {
+                                "sAMAccountName": user.sam_account_name,
+                                "userPrincipalName": user.user_principal_name or user.mail,
+                                "mail": user.mail,
+                            },
+                        )
+                        client.set_proxy_addresses(target_dn, proxy_addresses)
+                        payload["status"] = RowStatus.MIGRATED.value
+                        payload["distinguished_name"] = target_dn
+                        payload["messages"] = [
+                            *user.messages,
+                            f"Migrated to pilot identity {user.mail}",
+                        ]
+                    except Exception as exc:
+                        payload["status"] = RowStatus.FAILED.value
+                        payload["messages"] = [*user.messages, str(exc)]
+                    self.audit.append_event(job, payload)
+                    continue
+
                 if user.status in {RowStatus.FAILED, RowStatus.DUPLICATE_ID}:
                     payload["status"] = RowStatus.SKIPPED.value
                     payload["messages"] = [*user.messages, "Skipped — row not eligible for create"]
@@ -650,6 +728,7 @@ class ImportService:
                         mail=user.mail,
                         password=user.password,
                         extension_attribute1=user.extension_attribute1,
+                        extension_attribute2=user.extension_attribute2,
                         extension_attribute3=user.extension_attribute3,
                         extension_attribute9=user.extension_attribute9,
                         usage_location=user.usage_location,
@@ -714,6 +793,7 @@ def dicts_to_planned_users(rows: list[dict[str, Any]]) -> list[PlannedUser]:
                 mail=row["mail"],
                 password=password,
                 extension_attribute1=row["extension_attribute1"],
+                extension_attribute2=row.get("extension_attribute2", ""),
                 extension_attribute3=row["extension_attribute3"],
                 extension_attribute9=row["extension_attribute9"],
                 usage_location=row["usage_location"],

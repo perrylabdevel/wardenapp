@@ -56,6 +56,20 @@ Common causes:
 
 With `execution: local`, sync only runs on MVSU-AZURE. Set `execution: winrm` and `winrm_host` to trigger remotely. See [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
+## AD sync: `ConvertTo-SecureString` / `Microsoft.PowerShell.Security` could not be loaded
+
+**Symptom:** WinRM sync fails on the machine running the app (e.g. AN1-IT-TECH) before `Invoke-Command` reaches MVSU-AZURE:
+
+```
+ConvertTo-SecureString : ... module 'Microsoft.PowerShell.Security' ... could not be loaded
+```
+
+**Cause:** The WinRM wrapper used `ConvertTo-SecureString` to build credentials. On some hosts (restricted module paths, certain PowerShell installs) that module fails to autoload.
+
+**Fix (implemented):** `app/ad/sync.py` builds the credential via `[System.Net.NetworkCredential]` instead, which does not depend on `Microsoft.PowerShell.Security`. Restart the app after updating.
+
+**If sync still fails:** confirm `AD_BIND_USER` / `AD_BIND_PASSWORD` in `.env`, WinRM to `winrm_host` from the app host, and that the bind account may run `Start-ADSyncSyncCycle` on MVSU-AZURE.
+
 ## Duplicate student on re-import
 
 Expected. Rows with existing `extensionAttribute3` are **skipped** and reported as `DUPLICATE_ID`.

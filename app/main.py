@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def create_app() -> FastAPI:
         ensure_data_dirs(config)
         pid_path = pid_file_path(config)
         write_pid_file(pid_path, os.getpid())
+        _app.state.started_at = time.time()
         try:
             yield
         finally:

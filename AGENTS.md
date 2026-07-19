@@ -25,6 +25,7 @@ app/
 config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor)
 .env                   AD_BIND_*, AZURE_* (never commit)
 scripts/retry_import.py   CLI retry loop for batch imports
+scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
 ```
 
 ## Business rules (do not change without user approval)
@@ -101,6 +102,7 @@ python -m app.main stop               # stop server
 python -m app.main status             # check server
 pytest -q                             # unit tests
 PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
+PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 ```
 
 Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.
@@ -125,6 +127,15 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
 
+## Development workflow
+
+Track work in **GitHub issues**; ship changes via **pull requests** into `main`. See [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md).
+
+- Open an issue for bugs, features, and ops tasks (templates in `.github/ISSUE_TEMPLATE/`)
+- Branch `feature/<name>` → PR with `Fixes #N` and a short test plan
+- Design docs stay in `docs/FUTURE-*.md`; link `Tracked in #N` once the issue exists
+- Seed backlog: `PYTHONPATH=. python scripts/create_github_issues.py --sync-labels` (requires `gh auth login`)
+
 ## When editing code
 
 - **Minimal diffs** — match existing style (FastAPI, ldap3, dataclasses).
@@ -143,7 +154,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
-- **Planned:** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)), `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
+- **Planned (GitHub issues):** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)) — see [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md)
+- **`@students.mvsu.edu` pilot:** import toggle, paste roster, allowlist, dual-role reconcile, staff ext2, migration API ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
 
 ## More docs
 
@@ -155,7 +167,8 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — **implemented** design doc for batch onmicrosoft-alias audit (see AD Audit workspace)
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — **implemented** design doc for manual user create (see Users workspace)
 - [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
-- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — planned `@students.mvsu.edu` / `jsmith1` identity pilot (~20 allowlisted students; ext1 Student / ext2 Staff)
+- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — **implemented** `@students.mvsu.edu` identity pilot (paste list, MIGRATE, dual-role)
+- [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) — issues, PRs, labels, backlog seed script
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
 - [README.md](README.md) — operator setup

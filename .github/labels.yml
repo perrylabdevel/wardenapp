@@ -1,0 +1,23 @@
+# Label definitions for scripts/create_github_issues.py --sync-labels
+# (uses `gh label create`, not `gh label sync`, for older gh versions)
+- name: bug
+  color: d73a4a
+  description: Something is broken
+- name: feature
+  color: a2eeef
+  description: New capability or enhancement
+- name: pilot
+  color: fbca04
+  description: students.mvsu.edu identity pilot
+- name: docs
+  color: 0075ca
+  description: Documentation only
+- name: ops
+  color: bfdadc
+  description: Deployment, hosts, certificates, WinRM
+- name: good first issue
+  color: 7057ff
+  description: Small, well-scoped starter task
+- name: enhancement
+  color: 84b6eb
+  description: Improvement to existing behavior

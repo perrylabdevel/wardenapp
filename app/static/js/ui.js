@@ -17,7 +17,7 @@ const STATUS_COLORS = {
   FAILED: "text-red-400",
 };
 
-const ROW_ACTIONS = ["CREATE", "SKIP", "UPDATE", "LINK"];
+const ROW_ACTIONS = ["CREATE", "MIGRATE", "SKIP", "UPDATE", "LINK"];
 
 function personIdLabel(userType = "student") {
   return userType === "staff" ? "Staff ID" : "Student ID";
@@ -583,12 +583,14 @@ export function getActionableRowsForImport() {
 export function summarizeImportRows() {
   const actionable = getActionableRowsForImport();
   const create = actionable.filter((row) => rowImportAction(row) === "CREATE").length;
+  const migrate = actionable.filter((row) => rowImportAction(row) === "MIGRATE").length;
   const update = actionable.filter((row) => rowImportAction(row) === "UPDATE").length;
   const link = actionable.filter((row) => rowImportAction(row) === "LINK").length;
   return {
     total: allRows.length,
     actionable: actionable.length,
     create,
+    migrate,
     update,
     link,
     skipped: allRows.length - actionable.length,
@@ -598,6 +600,7 @@ export function summarizeImportRows() {
 const IMPORT_SUMMARY_LABELS = {
   CREATED: "created",
   UPDATED: "updated",
+  MIGRATED: "migrated",
   FAILED: "failed",
   SKIPPED: "skipped",
   DUPLICATE_ID: "duplicate",

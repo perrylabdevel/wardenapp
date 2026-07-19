@@ -1,0 +1,58 @@
+name: Bug report
+description: Something is broken in import, AD sync, audit, or the UI
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste full import JSON or audit files with real student PII. Reference a `job_id` or redact names/IDs.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Error message, unexpected row status, or UI behavior
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Import workspace
+        2. Upload paste list with pilot toggle on
+        3. Run live import
+    validations:
+      required: false
+  - type: input
+    id: job-id
+    attributes:
+      label: Job ID (if applicable)
+      placeholder: 6fb46980-5f3a-4e30-afed-cf1ced34e188
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Import / preview
+        - AD sync / WinRM
+        - User editor
+        - AD audit
+        - Cloud audit / remediation
+        - Jobs workspace
+        - Settings / server
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host where you saw this
+      placeholder: AN1-IT-TECH, MVSU-AZURE, remote via Tailscale, etc.

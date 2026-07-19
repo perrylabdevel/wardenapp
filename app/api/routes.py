@@ -12,12 +12,14 @@ from app.ad.sync import SyncPolicyType
 from app.audit.logger import AuditLogger, build_audit_logger
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
+from app.server_process import schedule_server_restart, server_status
 from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
 from app.services.import_service import ImportService, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
+from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
 from app.transform.argos_parser import parse_argos_csv
 from app.transform.planner import SuffixStrategy
@@ -39,6 +41,10 @@ def get_remediation_service() -> RemediationService:
 
 def get_user_editor_service() -> UserEditorService:
     return UserEditorService()
+
+
+def get_student_pilot_migration_service() -> StudentPilotMigrationService:
+    return StudentPilotMigrationService()
 
 
 def get_cloud_alias_service() -> CloudAliasService:
@@ -120,6 +126,21 @@ class ImportRequest(BaseModel):
     run_adsync: bool = False
     assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
+    student_identity_pilot: bool | None = None
+
+
+class PasteListPreviewRequest(BaseModel):
+    names_text: str
+    user_type: str = "student"
+    suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC
+    target_ou: str = ""
+    student_identity_pilot: bool = True
+
+
+class MigrateStudentPilotRequest(BaseModel):
+    distinguished_name: str
+    dry_run: bool = True
+    run_adsync: bool = False
 
 
 def should_run_adsync_on_import(
@@ -202,6 +223,7 @@ class UserPlanCreateRequest(BaseModel):
     student_id: str
     ucid: str = ""
     mail_override: str = ""
+    student_identity_pilot: bool | None = None
 
 
 class UserCreateRequest(BaseModel):
@@ -223,8 +245,35 @@ class AdSyncWaitRequest(BaseModel):
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health(request: Request) -> dict[str, str | float]:
+    return {
+        "status": "ok",
+        "started_at": float(getattr(request.app.state, "started_at", 0.0)),
+    }
+
+
+@router.get("/server/status")
+def get_server_status() -> dict[str, Any]:
+    import os
+
+    config = load_yaml_config(project_root() / "config.yaml")
+    status = server_status(config)
+    status["process_pid"] = os.getpid()
+    return status
+
+
+@router.post("/server/restart")
+def restart_server(request: Request) -> dict[str, Any]:
+    config = load_yaml_config(project_root() / "config.yaml")
+    try:
+        info = schedule_server_restart(config)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not schedule restart: {exc}") from exc
+    return {
+        "status": "restarting",
+        "previous_started_at": float(getattr(request.app.state, "started_at", 0.0)),
+        **info,
+    }
 
 
 @router.get("/config")
@@ -405,6 +454,7 @@ async def plan_ad_user_create(request: UserPlanCreateRequest) -> dict[str, Any]:
             student_id=request.student_id,
             ucid=request.ucid,
             mail_override=request.mail_override,
+            student_identity_pilot=request.student_identity_pilot,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -431,6 +481,20 @@ async def create_ad_user(request: UserCreateRequest) -> dict[str, Any]:
     if job.licensing:
         response["licensing"] = job.licensing
     return response
+
+
+@router.post("/ad/users/migrate-student-pilot")
+async def migrate_student_pilot(request: MigrateStudentPilotRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_student_pilot_migration_service().execute_migration,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/ad/test-connection")
@@ -677,6 +741,7 @@ async def preview(
     user_type: str = Query(default="student"),
     suffix_strategy: SuffixStrategy = Query(default=SuffixStrategy.NUMERIC),
     target_ou: str | None = Query(default=None),
+    student_identity_pilot: bool | None = Query(default=None),
 ) -> dict[str, Any]:
     all_rows = []
     parse_issues = []
@@ -695,6 +760,7 @@ async def preview(
             user_type=user_type,
             suffix_strategy=suffix_strategy,
             target_ou_override=target_ou,
+            student_identity_pilot=student_identity_pilot,
         )
         resolved_ou = service.resolve_target_ou(user_type, target_ou)
         all_issues = [*parse_issues, *dedupe_issues]
@@ -715,6 +781,38 @@ async def preview(
     response = _job_response(job)
     response["planned_rows"] = planned
     response["target_ou"] = resolved_ou
+    return response
+
+
+@router.post("/preview/paste-list")
+async def preview_paste_list(request: PasteListPreviewRequest) -> dict[str, Any]:
+    def _run_preview():
+        service = get_service()
+        planned, all_issues = service.preview_paste_list(
+            request.names_text,
+            user_type=request.user_type,
+            suffix_strategy=request.suffix_strategy,
+            target_ou_override=request.target_ou or None,
+            student_identity_pilot=request.student_identity_pilot,
+        )
+        resolved_ou = service.resolve_target_ou(request.user_type, request.target_ou or None)
+        job = service.save_preview_report(
+            planned_rows=planned,
+            issues=all_issues,
+            source_files=["paste_list"],
+            target_ou=resolved_ou,
+        )
+        return planned, resolved_ou, job
+
+    try:
+        planned, resolved_ou, job = await asyncio.to_thread(_run_preview)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    response = _job_response(job)
+    response["planned_rows"] = planned
+    response["target_ou"] = resolved_ou
+    response["input_mode"] = "paste_list"
     return response
 
 

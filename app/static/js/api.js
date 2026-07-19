@@ -26,6 +26,36 @@ export async function fetchConfig() {
   return parseJson(response);
 }
 
+export async function fetchServerStatus() {
+  const response = await fetch("/api/server/status");
+  return parseJson(response);
+}
+
+export async function restartServer() {
+  const response = await fetch("/api/server/restart", { method: "POST" });
+  return parseJson(response);
+}
+
+export async function waitForServerRestart(previousStartedAt, { timeoutMs = 120_000, intervalMs = 500 } = {}) {
+  const target = Number(previousStartedAt) || 0;
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch("/api/health", { cache: "no-store" });
+      if (response.ok) {
+        const data = await parseJson(response);
+        if (Number(data.started_at) > target) {
+          return data;
+        }
+      }
+    } catch {
+      // Server is down while the restart supervisor stops the old process.
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  throw new Error("Server did not come back with a new process within the timeout.");
+}
+
 export async function fetchConfigSettings() {
   const response = await fetch("/api/config/settings");
   return parseJson(response);
@@ -62,7 +92,7 @@ export async function triggerAdSync(policyType, { waitForCompletion = false } = 
   return parseJson(response);
 }
 
-export async function previewImport({ files, userType, suffixStrategy, targetOu }) {
+export async function previewImport({ files, userType, suffixStrategy, targetOu, studentIdentityPilot }) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
@@ -74,9 +104,45 @@ export async function previewImport({ files, userType, suffixStrategy, targetOu 
   if (targetOu) {
     params.set("target_ou", targetOu);
   }
+  if (studentIdentityPilot !== undefined && studentIdentityPilot !== null) {
+    params.set("student_identity_pilot", studentIdentityPilot ? "true" : "false");
+  }
   const response = await fetch(`/api/preview?${params.toString()}`, {
     method: "POST",
     body: formData,
+  });
+  return parseJson(response);
+}
+
+export async function previewPasteList({
+  namesText,
+  userType,
+  suffixStrategy,
+  targetOu,
+  studentIdentityPilot = true,
+}) {
+  const response = await fetch("/api/preview/paste-list", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      names_text: namesText,
+      user_type: userType,
+      suffix_strategy: suffixStrategy,
+      target_ou: targetOu || "",
+      student_identity_pilot: studentIdentityPilot,
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function migrateStudentPilot({ distinguishedName, dryRun = true }) {
+  const response = await fetch("/api/ad/users/migrate-student-pilot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      dry_run: dryRun,
+    }),
   });
   return parseJson(response);
 }

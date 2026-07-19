@@ -11,6 +11,10 @@ PRESERVED_PROXY_PREFIXES = frozenset({"x500", "sip", "eum", "ccmail", "merge"})
 # the onmicrosoft (MOERA) alias is cloud-owned and cannot be managed from local AD.
 RESERVED_CLOUD_SUFFIXES = (".onmicrosoft.com", ".microsoftonline.com")
 
+# Student identity pilot: secondary smtp:*@mvsu.edu aliases are kept when mail/UPN moved to students domain.
+PILOT_STUDENT_DOMAIN = "students.mvsu.edu"
+PILOT_LEGACY_ALIAS_DOMAIN = "mvsu.edu"
+
 
 @dataclass
 class ProxyEntry:
@@ -54,6 +58,31 @@ def _address_key(address: str) -> tuple[str, str]:
 def _email_local_part(email: str) -> str:
     local, _, _ = email.partition("@")
     return local.casefold()
+
+
+def _email_domain(email: str) -> str:
+    return email.casefold().rpartition("@")[2]
+
+
+def _primary_identity_domain(mail: str, upn: str) -> str:
+    for value in (mail, upn):
+        text = value.strip()
+        if text and "@" in text:
+            return _email_domain(text)
+    return ""
+
+
+def is_pilot_legacy_smtp_alias(address: str, *, mail: str, upn: str) -> bool:
+    """Secondary smtp:*@mvsu.edu alias kept after @students.mvsu.edu pilot migration."""
+    text = _normalize_address(address)
+    if not text.startswith("smtp:"):
+        return False
+    _, _, email = text.partition(":")
+    if not email or "@" not in email:
+        return False
+    if _email_domain(email) != PILOT_LEGACY_ALIAS_DOMAIN:
+        return False
+    return _primary_identity_domain(mail, upn) == PILOT_STUDENT_DOMAIN
 
 
 def is_preserved_proxy_address(address: str) -> bool:
@@ -122,7 +151,7 @@ def merge_proxy_addresses(
         if not keep:
             prefix, email = key
             local = _email_local_part(email) if email else ""
-            keep = (
+            keep = is_pilot_legacy_smtp_alias(normalized, mail=mail, upn=upn) or (
                 prefix == "smtp"
                 and _has_reserved_cloud_suffix(email)
                 and (local in identity_locals or local in sanitized_locals)
@@ -220,6 +249,16 @@ def diff_proxy_addresses(
                     address=address,
                     status="kept",
                     detail=detail,
+                )
+            )
+            continue
+
+        if prefix == "smtp" and is_pilot_legacy_smtp_alias(address, mail=mail, upn=upn):
+            entries.append(
+                ProxyEntry(
+                    address=address,
+                    status="kept",
+                    detail="legacy @mvsu.edu alias preserved from pilot migration",
                 )
             )
             continue

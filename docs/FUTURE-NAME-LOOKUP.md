@@ -1,6 +1,6 @@
 # Future feature — paste name list → AD account lookup
 
-**Status:** planned (not implemented)  
+**Status:** planned (not implemented) — **Tracked in #1**
 **Related:** `app/ad/client.py` (exact lookups), `app/transform/names.py` (tokenization), `app/services/ad_audit_service.py` (AD scan cache), AD Audit workspace.
 
 ## Problem
@@ -25,7 +25,7 @@ Additional difficulty: pasted text is messy. One line may contain **one person**
 ## Non-goals (v1)
 
 - Fuzzy phonetic matching (Soundex, Levenshtein) across the whole directory.
-- Automatic account creation for `NOT_FOUND` rows.
+- Automatic account creation for `NOT_FOUND` rows — use [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md) **paste roster import** when you have `Name-{ID}` lines and want to create pilot students.
 - Parsing PDF or Word attachments (paste text only).
 - Cross-forest or Entra ID–only users with no on-prem AD object.
 
