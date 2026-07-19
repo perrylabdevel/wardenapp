@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=22";
+} from "./api.js?v=23";
 import {
   $,
   applyAuditFilters,
@@ -68,7 +68,7 @@ import {
 } from "./ui.js?v=39";
 import { initResizers } from "./resize.js?v=3";
 import { wireUserEditor } from "./user-editor.js?v=7";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=2";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=3";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,

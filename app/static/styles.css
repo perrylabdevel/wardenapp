@@ -500,6 +500,25 @@ body::before {
   border-color: rgba(56, 189, 248, 0.35);
   background: rgba(14, 165, 233, 0.1);
 }
+.jobs-running-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  border-radius: 9999px;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: rgb(252 211 77);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.15rem 0.4rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  animation: jobs-running-pulse 1.6s ease-in-out infinite;
+}
+@keyframes jobs-running-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 
 table thead th {
   position: sticky;

@@ -199,6 +199,7 @@ export async function fetchJobStats() {
   return parseJson(response);
 }
 
+
 export async function fetchJob(jobId, { includeRows = true } = {}) {
   const params = new URLSearchParams();
   if (!includeRows) params.set("include_rows", "false");

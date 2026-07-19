@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
@@ -879,6 +880,10 @@ def job_stats() -> dict[str, Any]:
     by_type: dict[str, int] = {}
     with_issues = 0
     failed = 0
+    running: list[str] = []
+    last_24h = 0
+    last_7d = 0
+    now = datetime.now(timezone.utc).timestamp()
     for item in items:
         run_type = str(item.get("run_type") or "unknown")
         by_type[run_type] = by_type.get(run_type, 0) + 1
@@ -887,11 +892,24 @@ def job_stats() -> dict[str, Any]:
         summary = item.get("summary") or {}
         if int(summary.get("FAILED") or 0) > 0:
             failed += 1
+        if str(summary.get("PROGRESS_STATUS") or "") == "running":
+            running.append(str(item.get("job_id") or ""))
+        try:
+            created_ts = datetime.fromisoformat(str(item.get("created_at") or "")).timestamp()
+        except ValueError:
+            continue
+        if now - created_ts <= 86400:
+            last_24h += 1
+        if now - created_ts <= 7 * 86400:
+            last_7d += 1
     return {
         "total": len(items),
         "by_type": by_type,
         "with_issues": with_issues,
         "with_failed": failed,
+        "running": running,
+        "last_24h": last_24h,
+        "last_7d": last_7d,
     }
 
 

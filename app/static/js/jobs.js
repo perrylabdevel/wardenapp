@@ -3,11 +3,12 @@ import {
   fetchJob,
   fetchJobHistory,
   fetchJobRows,
+  fetchJobStats,
   jobExportUrl,
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=22";
+} from "./api.js?v=23";
 import {
   $,
   appendActivityLog,
@@ -35,7 +36,10 @@ const COLUMN_PRESETS = {
 
 const FROZEN_COLS = new Set(["display_name", "mail", "user_principal_name"]);
 
+const RUNNING_POLL_MS = 5000;
+
 let allJobs = [];
+let serverStats = null;
 let selectedJobId = "";
 let selectedMeta = null;
 let pageRows = [];
@@ -46,6 +50,7 @@ let sortKey = "";
 let sortOrder = "asc";
 let selectedKeys = new Set();
 let rowFilterTimer = null;
+let runningPollTimer = null;
 
 function runTypeLabel(job) {
   const type = job?.run_type || "";
@@ -143,6 +148,10 @@ function filteredJobs() {
   });
 }
 
+function isJobRunning(job) {
+  return String(job?.summary?.PROGRESS_STATUS || "") === "running";
+}
+
 function renderSnapshot() {
   const el = $("jobs-snapshot");
   if (!el) return;
@@ -158,9 +167,18 @@ function renderSnapshot() {
     .slice(0, 4)
     .map(([key, count]) => `${count} ${key}`)
     .join(" · ");
-  el.textContent = `${allJobs.length} retained · showing ${visible.length}`
-    + (failed ? ` · ${failed} with FAILED` : "")
-    + (topTypes ? ` · ${topTypes}` : "");
+  const stats = serverStats;
+  const runningCount = stats ? (stats.running || []).length : allJobs.filter(isJobRunning).length;
+  const parts = [
+    `${stats?.total ?? allJobs.length} retained`,
+    `showing ${visible.length}`,
+  ];
+  if (runningCount) parts.push(`${runningCount} running`);
+  const failedCount = stats?.with_failed ?? failed;
+  if (failedCount) parts.push(`${failedCount} with FAILED`);
+  if (stats && Number(stats.last_7d)) parts.push(`${stats.last_7d} in last 7d`);
+  if (topTypes) parts.push(topTypes);
+  el.textContent = parts.join(" · ");
 }
 
 function fillTypeFilter() {
@@ -186,18 +204,24 @@ function renderJobList() {
   for (const job of jobs) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `jobs-list-item${job.job_id === selectedJobId ? " jobs-list-item-active" : ""}`;
+    const active = job.job_id === selectedJobId;
+    btn.className = `jobs-list-item${active ? " jobs-list-item-active" : ""}`;
     const files = (job.source_files || []).join(", ") || job.target_ou || "—";
+    const runningBadge = isJobRunning(job)
+      ? '<span class="jobs-running-badge">running</span>'
+      : "";
     btn.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-semibold text-slate-200">${escapeHtml(runTypeLabel(job))}</span>
+        <span class="text-[11px] font-semibold text-slate-200">${escapeHtml(runTypeLabel(job))}${runningBadge}</span>
         <span class="text-[10px] text-slate-500">${escapeHtml(formatWhen(job.created_at))}</span>
       </div>
       <p class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(compactSummary(job.summary))}</p>
       <p class="mt-0.5 truncate text-[10px] text-slate-600" title="${escapeHtml(files)}">${escapeHtml(files)}</p>
       <p class="mt-0.5 text-[10px] text-slate-600">${Number(job.row_count || 0)} rows</p>
     `;
-    btn.addEventListener("click", () => openJob(job.job_id));
+    btn.addEventListener("click", () => {
+      openJob(job.job_id).catch((err) => showToast(String(err), "error"));
+    });
     el.appendChild(btn);
   }
 }
@@ -373,15 +397,47 @@ async function openJob(jobId) {
   selectedMeta = await fetchJob(jobId, { includeRows: false });
   $("jobs-detail-title").textContent = runTypeLabel(selectedMeta);
   $("jobs-detail-id").textContent = selectedMeta.job_id;
-  $("jobs-detail-meta").textContent = [
+  const metaParts = [
     selectedMeta.dry_run ? "Dry-run" : "Live",
     formatWhen(selectedMeta.created_at),
     `${selectedMeta.row_count ?? "?"} rows`,
-  ].join(" · ");
+  ];
+  if (isJobRunning(selectedMeta)) {
+    const done = Number(selectedMeta.summary?.PROGRESS_DONE || 0);
+    const total = Number(selectedMeta.summary?.PROGRESS_TOTAL || 0);
+    metaParts.push(total ? `running ${done}/${total}` : "running");
+  }
+  $("jobs-detail-meta").textContent = metaParts.join(" · ");
   renderSummaryBadges(selectedMeta.summary || {});
   renderReports(selectedMeta);
   renderIssues(selectedMeta.issues || []);
   await loadRows();
+}
+
+// ---------- running-job polling ----------
+
+function jobsWorkspaceVisible() {
+  const el = document.getElementById("workspace-jobs");
+  return Boolean(el) && !el.classList.contains("hidden");
+}
+
+function scheduleRunningPoll() {
+  clearTimeout(runningPollTimer);
+  runningPollTimer = null;
+  if (!allJobs.some(isJobRunning) || !jobsWorkspaceVisible()) return;
+  runningPollTimer = setTimeout(async () => {
+    try {
+      const wasRunning = isJobRunning(allJobs.find((job) => job.job_id === selectedJobId));
+      await refreshJobsList();
+      const current = allJobs.find((job) => job.job_id === selectedJobId);
+      if (selectedJobId && current && wasRunning && !isJobRunning(current)) {
+        // Selected job just finished — reload its final meta + rows.
+        await openJob(selectedJobId);
+      }
+    } catch {
+      /* transient poll failure — next refresh will retry */
+    }
+  }, RUNNING_POLL_MS);
 }
 
 function selectedRowsOnPage() {
@@ -503,10 +559,15 @@ async function assignLicensesFromJobs(button) {
 }
 
 export async function refreshJobsList() {
-  const data = await fetchJobHistory(5000, 0);
+  const [data, stats] = await Promise.all([
+    fetchJobHistory(5000, 0),
+    fetchJobStats().catch(() => null),
+  ]);
+  serverStats = stats;
   allJobs = data.jobs || [];
   fillTypeFilter();
   renderJobList();
+  scheduleRunningPoll();
 }
 
 export async function openJobInJobsWorkspace(jobId) {
