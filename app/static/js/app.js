@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=21";
+} from "./api.js?v=22";
 import {
   $,
   applyAuditFilters,
@@ -65,10 +65,15 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=37";
+} from "./ui.js?v=38";
 import { initResizers } from "./resize.js?v=3";
 import { wireUserEditor } from "./user-editor.js?v=7";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=1";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=2";
+import {
+  configureNameLookupPanel,
+  displayNameLookupJobResult,
+  wireNameLookup,
+} from "./name-lookup.js?v=1";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -98,6 +103,7 @@ async function loadConfig() {
   appConfig = data;
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
+  configureNameLookupPanel(data);
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");
   const adsyncCheckbox = $("run-adsync");
@@ -127,6 +133,7 @@ function applyConfigSummary(summary) {
   appConfig = summary;
   configuredOus = summary.ous || configuredOus;
   configureAuditPanel(summary);
+  configureNameLookupPanel(summary);
   updateTargetOuDisplay();
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && summary.adsync?.auto_sync_after_import !== undefined) {
@@ -215,7 +222,9 @@ async function loadJobById(jobId) {
     return;
   }
   const data = await fetchJob(jobId);
-  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
+  if (data.run_type === "name_lookup") {
+    displayNameLookupJobResult(data);
+  } else if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -1019,6 +1028,7 @@ function wireEvents() {
 
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
+  $("tab-name-lookup")?.addEventListener("click", () => setWorkspace("name-lookup"));
   $("tab-user-editor")?.addEventListener("click", () => setWorkspace("user-editor"));
   $("tab-jobs")?.addEventListener("click", () => setWorkspace("jobs"));
   $("tab-settings")?.addEventListener("click", () => {
@@ -1129,6 +1139,12 @@ async function init() {
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();
   wireUserEditor();
+  wireNameLookup({
+    onJob: (data) => {
+      activeJobId = data.job_id || activeJobId;
+      recordJob(data);
+    },
+  });
   initResizers();
   setWorkspace("import");
 

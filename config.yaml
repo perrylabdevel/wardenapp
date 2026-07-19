@@ -77,6 +77,13 @@ ad_audit:
     enabled: true
     cloud_only: true
     include_stale_onmicrosoft: false
+name_lookup:
+  enabled: true
+  max_lines: 200
+  max_names_per_line: 10
+  use_scan_cache: true
+  candidate_limit: 25
+  search_base: ''
 user_editor:
   enabled: true
   onmicrosoft_domain: mvsu.onmicrosoft.com

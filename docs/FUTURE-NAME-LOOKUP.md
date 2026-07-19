@@ -1,8 +1,10 @@
 # Future feature — paste name list → AD account lookup
 
-**Status:** planned (not implemented)  
+> **Implemented** (2026-07). Operator guide: **Name lookup** sidebar tab — paste names, run, download CSV or copy an email summary. This file is the original design spec.
+
+**Status:** implemented (Phase 1 parser + cached match, Phase 2 targeted LDAP fallback + boilerplate stripping, Phase 3 "copy for email"; operator candidate-pick disambiguation remains view-only per v1)  
 **Tracked in:** #2  
-**Related:** `app/ad/client.py` (exact lookups), `app/transform/names.py` (tokenization), `app/services/ad_audit_service.py` (AD scan cache), AD Audit workspace.
+**Related:** `app/transform/name_lookup.py` (parser + matcher), `app/services/ad_audit_service.py` (`run_name_lookup`, AD scan cache), `app/ad/client.py` (`search_user_records`), `app/static/js/name-lookup.js` (workspace UI).
 
 ## Problem
 

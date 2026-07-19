@@ -111,6 +111,19 @@ export async function compareCsvToAd({ files, searchBase, userType, refresh = fa
   return parseJson(response);
 }
 
+export async function runNameLookup({ namesText, searchBase, useScanCache = true }) {
+  const response = await fetch("/api/ad/name-lookup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      names_text: namesText,
+      search_base: searchBase || "",
+      use_scan_cache: useScanCache,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function runRemediation({ actions, dryRun, targetOu }) {
   const response = await fetch("/api/ad/remediate", {
     method: "POST",

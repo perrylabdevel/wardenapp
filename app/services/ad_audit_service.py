@@ -13,6 +13,14 @@ from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.argos_parser import ArgosRow
+from app.transform.name_lookup import (
+    build_ldap_candidate_filter,
+    build_match_index,
+    match_queries,
+    match_query,
+    parse_names_text,
+    summarize_rows,
+)
 
 # Process-wide TTL caches so an audit followed by a compare (or a repeat audit)
 # reuses one expensive AD scan / Graph fetch instead of redoing them.
@@ -220,6 +228,97 @@ class AdAuditService:
         if refresh:
             scan_message += "; fresh LDAP + Graph pull (cache bypassed)"
         job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *cloud_issues]
+        self.audit.save_job(job)
+        return job
+
+    def _fresh_cached_scan(
+        self, search_base: str, exclude_machine_accounts: bool
+    ) -> list[ADUserRecord] | None:
+        """Return the cached AD scan when still fresh, without triggering a new scan."""
+        key = (search_base, exclude_machine_accounts)
+        now = time.monotonic()
+        with _SCAN_LOCK:
+            hit = _SCAN_CACHE.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+        return None
+
+    def run_name_lookup(
+        self,
+        names_text: str,
+        *,
+        search_base: str | None = None,
+        use_scan_cache: bool = True,
+    ) -> ImportJob:
+        """Read-only paste-name-list lookup (docs/FUTURE-NAME-LOOKUP.md, issue #2)."""
+        self.reload_config()
+        lookup_cfg = self.config.get("name_lookup", {})
+        if not lookup_cfg.get("enabled", True):
+            raise ValueError("Name lookup is disabled in config.yaml (name_lookup.enabled)")
+        audit_cfg = self.config.get("ad_audit", {})
+        resolved_base = (
+            search_base
+            or lookup_cfg.get("search_base")
+            or audit_cfg.get("search_base")
+            or self.config["ad"]["base_dn"]
+        ).strip()
+        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
+
+        queries = parse_names_text(
+            names_text,
+            max_lines=int(lookup_cfg.get("max_lines", 200)),
+            max_names_per_line=int(lookup_cfg.get("max_names_per_line", 10)),
+        )
+        if not queries:
+            raise ValueError("No names found in the pasted text")
+
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="name_lookup",
+            target_ou=resolved_base,
+        )
+
+        cached_users = (
+            self._fresh_cached_scan(resolved_base, exclude_machine_accounts)
+            if use_scan_cache
+            else None
+        )
+        if cached_users is not None:
+            # Match in Python over the cached scan — no LDAP round-trips.
+            rows, summary = match_queries(queries, cached_users)
+            summary["USERS_SCANNED"] = len(cached_users)
+            mode_message = (
+                f"Matched {len(queries)} name(s) against cached AD scan of "
+                f"{len(cached_users)} accounts under {resolved_base}"
+            )
+        else:
+            # Cache stale or bypassed — targeted LDAP lookups per parsed name.
+            candidate_limit = int(lookup_cfg.get("candidate_limit", 25))
+            rows = []
+            with self._ad_client() as client:
+                for query in queries:
+                    ldap_filter = build_ldap_candidate_filter(
+                        query, exclude_machine_accounts=exclude_machine_accounts
+                    )
+                    candidates = (
+                        client.search_user_records(
+                            ldap_filter, search_base=resolved_base, limit=candidate_limit
+                        )
+                        if ldap_filter
+                        else []
+                    )
+                    rows.append(match_query(query, build_match_index(candidates)))
+            summary = summarize_rows(rows)
+            mode_message = (
+                f"Ran {len(queries)} targeted LDAP lookup(s) under {resolved_base} "
+                "(no fresh AD scan cache)"
+            )
+
+        summary["QUERIES"] = len(queries)
+        job.rows = rows
+        job.summary = summary
+        job.issues = [{"code": "LOOKUP_COMPLETE", "message": mode_message}]
         self.audit.save_job(job)
         return job
 

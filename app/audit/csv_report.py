@@ -73,6 +73,30 @@ AD_AUDIT_COLUMNS = [
 ]
 
 
+NAME_LOOKUP_COLUMNS = [
+    "line_number",
+    "raw_line",
+    "status",
+    "match_tier",
+    "parse_flags",
+    "parse_confidence",
+    "given_name",
+    "surname",
+    "display_name",
+    "ad_display_name",
+    "extension_attribute3",
+    "sam_account_name",
+    "mail",
+    "user_principal_name",
+    "target_ou",
+    "enabled",
+    "distinguished_name",
+    "candidate_count",
+    "candidates",
+    "details",
+]
+
+
 def _join_list(value: Any) -> str:
     if not value:
         return ""
@@ -135,6 +159,49 @@ def write_ad_audit_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
                     "cloud_id": str(row.get("cloud_id", "")),
                     "cloud_only": str(row.get("cloud_only", "")),
                     "on_premises_sync_enabled": str(row.get("on_premises_sync_enabled", "")),
+                    "details": str(row.get("details", "")),
+                }
+            )
+
+
+def _format_lookup_candidate(candidate: dict[str, Any]) -> str:
+    display = str(candidate.get("display_name", "")).strip()
+    sam = str(candidate.get("sam_account_name", "")).strip()
+    mail = str(candidate.get("mail", "")).strip()
+    ou = str(candidate.get("target_ou", "")).strip()
+    parts = [part for part in (display, sam and f"[{sam}]", mail, ou and f"({ou})") if part]
+    return " ".join(parts)
+
+
+def write_name_lookup_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=NAME_LOOKUP_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            candidates = row.get("candidates") or []
+            writer.writerow(
+                {
+                    "line_number": str(row.get("line_number", "")),
+                    "raw_line": str(row.get("raw_line", "")),
+                    "status": str(row.get("status", "")),
+                    "match_tier": str(row.get("match_tier", "")),
+                    "parse_flags": _join_list(row.get("parse_flags")),
+                    "parse_confidence": str(row.get("parse_confidence", "")),
+                    "given_name": str(row.get("given_name", "")),
+                    "surname": str(row.get("surname", "")),
+                    "display_name": str(row.get("display_name", "")),
+                    "ad_display_name": str(row.get("ad_display_name", "")),
+                    "extension_attribute3": str(row.get("extension_attribute3", "")),
+                    "sam_account_name": str(row.get("sam_account_name", "")),
+                    "mail": str(row.get("mail", "")),
+                    "user_principal_name": str(row.get("user_principal_name", "")),
+                    "target_ou": str(row.get("target_ou", "")),
+                    "enabled": str(row.get("enabled", "")),
+                    "distinguished_name": str(row.get("distinguished_name", "")),
+                    "candidate_count": str(row.get("candidate_count", "")),
+                    "candidates": "; ".join(
+                        _format_lookup_candidate(candidate) for candidate in candidates
+                    ),
                     "details": str(row.get("details", "")),
                 }
             )

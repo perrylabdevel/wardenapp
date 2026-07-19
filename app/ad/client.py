@@ -472,6 +472,34 @@ class ADClient:
             return str(value[0]) if value else ""
         return str(value)
 
+    @staticmethod
+    def _record_from_attrs(dn: str, raw: dict[str, Any]) -> ADUserRecord:
+        def value(name: str) -> Any:
+            item = raw.get(name)
+            if isinstance(item, list):
+                return item[0] if item else None
+            return item
+
+        def attr(name: str) -> str:
+            item = value(name)
+            return "" if item is None else str(item)
+
+        return ADUserRecord(
+            dn=dn,
+            ou=ou_from_dn(dn),
+            sam_account_name=attr("sAMAccountName"),
+            user_principal_name=attr("userPrincipalName"),
+            mail=attr("mail"),
+            extension_attribute3=attr("extensionAttribute3"),
+            extension_attribute9=attr("extensionAttribute9"),
+            given_name=attr("givenName"),
+            surname=attr("sn"),
+            display_name=attr("displayName"),
+            enabled=is_account_enabled(value("userAccountControl")),
+            last_logon=parse_last_logon(value("lastLogonTimestamp")),
+            when_created=parse_when_created(value("whenCreated")),
+        )
+
     def scan_users(
         self,
         search_base: str,
@@ -496,34 +524,36 @@ class ADClient:
         for entry in entry_generator:
             if entry.get("type") != "searchResEntry":
                 continue
-            raw = entry.get("attributes", {})
-            dn = str(entry.get("dn", ""))
-
-            def attr(name: str) -> str:
-                value = raw.get(name)
-                if value is None:
-                    return ""
-                if isinstance(value, list):
-                    return str(value[0]) if value else ""
-                return str(value)
-
             records.append(
-                ADUserRecord(
-                    dn=dn,
-                    ou=ou_from_dn(dn),
-                    sam_account_name=attr("sAMAccountName"),
-                    user_principal_name=attr("userPrincipalName"),
-                    mail=attr("mail"),
-                    extension_attribute3=attr("extensionAttribute3"),
-                    extension_attribute9=attr("extensionAttribute9"),
-                    given_name=attr("givenName"),
-                    surname=attr("sn"),
-                    display_name=attr("displayName"),
-                    enabled=is_account_enabled(raw.get("userAccountControl")),
-                    last_logon=parse_last_logon(raw.get("lastLogonTimestamp")),
-                    when_created=parse_when_created(raw.get("whenCreated")),
-                )
+                self._record_from_attrs(str(entry.get("dn", "")), entry.get("attributes", {}))
             )
+        return records
+
+    def search_user_records(
+        self,
+        search_filter: str,
+        *,
+        search_base: str | None = None,
+        limit: int = 50,
+    ) -> list[ADUserRecord]:
+        """Targeted scan-shaped search (name lookup fallback) — bounded result set."""
+        records: list[ADUserRecord] = []
+        entry_generator = self.connection.extend.standard.paged_search(
+            search_base=search_base or self.config.base_dn,
+            search_filter=search_filter,
+            search_scope="SUBTREE",
+            attributes=self.USER_SCAN_ATTRS,
+            paged_size=min(max(limit, 1), 100),
+            generator=True,
+        )
+        for entry in entry_generator:
+            if entry.get("type") != "searchResEntry":
+                continue
+            records.append(
+                self._record_from_attrs(str(entry.get("dn", "")), entry.get("attributes", {}))
+            )
+            if len(records) >= limit:
+                break
         return records
 
     def create_user(

@@ -70,6 +70,16 @@ class ImportService:
                 "disabled_ou": self.config.get("ad_audit", {}).get("disabled_ou", ""),
                 "exclude_ous": self.config.get("ad_audit", {}).get("exclude_ous", []),
             },
+            "name_lookup": {
+                "enabled": self.config.get("name_lookup", {}).get("enabled", True),
+                "max_lines": self.config.get("name_lookup", {}).get("max_lines", 200),
+                "use_scan_cache": self.config.get("name_lookup", {}).get("use_scan_cache", True),
+                "search_base": (
+                    self.config.get("name_lookup", {}).get("search_base")
+                    or audit_cfg.get("search_base")
+                    or base_dn
+                ).strip(),
+            },
             "licensing": {
                 "enabled": licensing.get("enabled", False),
                 "usage_location_label": licensing.get("usage_location_label", "United States"),

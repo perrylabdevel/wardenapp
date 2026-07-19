@@ -216,6 +216,12 @@ class AssignLicensesRequest(BaseModel):
     sync_wait: dict[str, Any] | None = None
 
 
+class NameLookupRequest(BaseModel):
+    names_text: str
+    search_base: str = ""
+    use_scan_cache: bool = True
+
+
 class AdSyncWaitRequest(BaseModel):
     baseline_success_time: str = ""
     baseline_snapshot: dict[str, Any] | None = None
@@ -505,6 +511,23 @@ def run_ad_audit(
             stale_days=stale_days,
             refresh=refresh,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/name-lookup")
+async def run_name_lookup(request: NameLookupRequest) -> dict[str, Any]:
+    try:
+        # Matching may fall back to blocking LDAP lookups — keep it off the event loop.
+        job = await asyncio.to_thread(
+            get_audit_service().run_name_lookup,
+            request.names_text,
+            search_base=request.search_base.strip() or None,
+            use_scan_cache=request.use_scan_cache,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)

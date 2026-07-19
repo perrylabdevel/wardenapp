@@ -7,7 +7,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=21";
+} from "./api.js?v=22";
 import {
   $,
   appendActivityLog,
@@ -18,7 +18,7 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=37";
+} from "./ui.js?v=38";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],

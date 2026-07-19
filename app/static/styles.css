@@ -342,6 +342,7 @@ body::before {
 .summary-badge.status-READY,
 .summary-badge.status-UPDATED,
 .summary-badge.status-LINKED,
+.summary-badge.status-FOUND,
 .summary-badge.status-CSV_MATCH { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
 
 .summary-badge.status-FAILED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
@@ -351,6 +352,7 @@ body::before {
 .summary-badge.status-SKIPPED,
 .summary-badge.status-STALE,
 .summary-badge.status-NEEDS_REVIEW,
+.summary-badge.status-AMBIGUOUS,
 .summary-badge.status-CSV_MAIL_OTHER_ID,
 .summary-badge.status-CSV_ID_MAIL_MISMATCH { color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
 
@@ -358,11 +360,13 @@ body::before {
 .summary-badge.status-DUPLICATE_UPN,
 .summary-badge.status-DUPLICATE_SAM,
 .summary-badge.status-CSV_MISSING_AD,
+.summary-badge.status-NOT_FOUND,
 .summary-badge.status-CSV_DUPLICATE_ID_IN_AD { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
 
 .summary-badge.status-MISSING_EXT3 { color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
 .summary-badge.status-OU_SUMMARY { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
 .summary-badge.status-AD_ONLY { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
+.summary-badge.status-PARSE_ERROR { color: #94a3b8; border-color: rgba(100, 116, 139, 0.35); }
 
 /* ---------- Report download links ---------- */
 .report-link {

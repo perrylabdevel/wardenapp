@@ -1128,6 +1128,7 @@ export function updateAuditSelectionCount() {
 export function setWorkspace(workspace) {
   const importEl = $("workspace-import");
   const auditEl = $("workspace-audit");
+  const nameLookupEl = $("workspace-name-lookup");
   const userEditorEl = $("workspace-user-editor");
   const jobsEl = $("workspace-jobs");
   const settingsEl = $("workspace-settings");
@@ -1139,6 +1140,8 @@ export function setWorkspace(workspace) {
   importEl?.classList.toggle("flex", workspace === "import");
   auditEl?.classList.toggle("hidden", workspace !== "audit");
   auditEl?.classList.toggle("flex", workspace === "audit");
+  nameLookupEl?.classList.toggle("hidden", workspace !== "name-lookup");
+  nameLookupEl?.classList.toggle("flex", workspace === "name-lookup");
   userEditorEl?.classList.toggle("hidden", workspace !== "user-editor");
   userEditorEl?.classList.toggle("flex", workspace === "user-editor");
   jobsEl?.classList.toggle("hidden", workspace !== "jobs");
@@ -1148,6 +1151,7 @@ export function setWorkspace(workspace) {
   if (subtitle) {
     const subtitles = {
       audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
+      "name-lookup": "Paste a name list → who has an AD account (read-only)",
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
       "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
       jobs: "Job history — spreadsheet reports, filters, export, and actions",
@@ -1506,6 +1510,7 @@ function formatJobSummary(summary) {
 function runTypeLabel(job) {
   if (job.run_type === "ad_audit") return "AD audit";
   if (job.run_type === "ad_compare") return "CSV compare";
+  if (job.run_type === "name_lookup") return "Name lookup";
   if (job.run_type === "ad_remediate") return "Remediation";
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
@@ -1534,6 +1539,8 @@ export function renderJobHistory(jobs, { activeJobId = "", onSelect } = {}) {
     const files =
       job.run_type === "ad_audit"
         ? job.target_ou || "AD scan"
+        : job.run_type === "name_lookup"
+          ? job.target_ou || "Name lookup"
         : job.run_type === "ad_compare"
           ? (job.source_files || []).join(", ") || "CSV compare"
           : job.run_type === "ad_remediate"
