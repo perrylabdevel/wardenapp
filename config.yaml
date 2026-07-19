@@ -15,6 +15,12 @@ ad:
 domains:
   student: mvsu.edu
   staff: mvsu.edu
+student_identity_pilot:
+  domain: students.mvsu.edu
+  legacy_domain: mvsu.edu
+  number_start: 1
+  migration_enabled: true
+  allowlist_ids: []
 ous:
   student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
   staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu

@@ -19,6 +19,7 @@ from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
+from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
 from app.transform.argos_parser import parse_argos_csv, summarize_batch_formats
 from app.transform.planner import SuffixStrategy
@@ -40,6 +41,10 @@ def get_remediation_service() -> RemediationService:
 
 def get_user_editor_service() -> UserEditorService:
     return UserEditorService()
+
+
+def get_student_pilot_migration_service() -> StudentPilotMigrationService:
+    return StudentPilotMigrationService()
 
 
 def get_cloud_alias_service() -> CloudAliasService:
@@ -212,6 +217,12 @@ class CloudRemediationRequest(BaseModel):
 class DeletedObjectRemovalRequest(BaseModel):
     object_id: str
     dry_run: bool = True
+
+
+class StudentPilotMigrationRequest(BaseModel):
+    distinguished_name: str
+    dry_run: bool = True
+    run_adsync: bool = False
 
 
 class UserPlanCreateRequest(BaseModel):
@@ -394,6 +405,22 @@ async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[st
             get_user_editor_service().remove_deleted_object,
             request.object_id,
             dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/migrate-student-pilot")
+async def migrate_student_pilot(request: StudentPilotMigrationRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_student_pilot_migration_service().migrate,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+            run_adsync=request.run_adsync,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

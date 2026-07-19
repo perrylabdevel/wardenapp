@@ -91,11 +91,15 @@ class UserEditorService:
         return results[:limit]
 
     def get_user(self, user_dn: str) -> dict[str, Any]:
+        from app.services.student_pilot_migration_service import check_migration_eligibility
+
         self.reload_config()
         self._editor_enabled()
         with self._ad_client() as client:
             detail = client.get_user_detail(user_dn)
-        return self._attach_proxy_diff(detail)
+        detail = self._attach_proxy_diff(detail)
+        detail["student_pilot"] = check_migration_eligibility(detail, self.config)
+        return detail
 
     def get_cloud_user(self, *, cloud_id: str = "", upn: str = "") -> dict[str, Any]:
         self.reload_config()

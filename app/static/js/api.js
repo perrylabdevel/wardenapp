@@ -435,6 +435,19 @@ export async function renameAdUser({
   return parseJson(response);
 }
 
+export async function migrateStudentPilot({ distinguishedName, dryRun, runAdsync = false }) {
+  const response = await fetch("/api/ad/users/migrate-student-pilot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      dry_run: dryRun,
+      run_adsync: runAdsync,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function cloudCheckAdUser({ distinguishedName = "", cloudId = "" } = {}) {
   const response = await fetch("/api/ad/users/cloud-check", {
     method: "POST",

@@ -67,7 +67,7 @@ import {
   setLoadingLabel,
 } from "./ui.js?v=39";
 import { initResizers } from "./resize.js?v=3";
-import { wireUserEditor } from "./user-editor.js?v=7";
+import { wireUserEditor } from "./user-editor.js?v=8";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=3";
 import {
   configureNameLookupPanel,
