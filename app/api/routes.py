@@ -913,6 +913,21 @@ def job_stats() -> dict[str, Any]:
     }
 
 
+@router.get("/jobs/export")
+def export_jobs_index(
+    run_type: str = Query(default=""),
+    mode: str = Query(default=""),
+    q: str = Query(default=""),
+) -> StreamingResponse:
+    """Export the job index (list of retained jobs) as CSV, honoring list filters."""
+    csv_text = _get_audit().export_index_csv(run_type=run_type, mode=mode, q=q)
+    return StreamingResponse(
+        io.BytesIO(csv_text.encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="jobs-index.csv"'},
+    )
+
+
 @router.get("/jobs/{job_id}/rows")
 def get_job_rows(
     job_id: str,
@@ -981,6 +996,24 @@ def get_job(job_id: str, include_rows: bool = Query(default=True)) -> JSONRespon
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(_job_response(job))
+
+
+@router.delete("/jobs/{job_id}")
+def delete_job(job_id: str) -> dict[str, Any]:
+    """Delete a retained job report (meta, row sidecar, CSVs) from data/audit/."""
+    audit = _get_audit()
+    unsafe = any(token in job_id for token in ("/", "\\", ".."))
+    meta = None if unsafe else audit.load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if str((meta.get("summary") or {}).get("PROGRESS_STATUS") or "") == "running":
+        raise HTTPException(
+            status_code=409,
+            detail="Job is still running — wait for it to finish before deleting",
+        )
+    if not audit.delete_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"job_id": job_id, "deleted": True}
 
 
 @router.post("/jobs/{job_id}/assign-licenses")

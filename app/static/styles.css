@@ -519,6 +519,57 @@ body::before {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+.jobs-compare-badge {
+  display: inline-block;
+  margin-right: 0.35rem;
+  border-radius: 0.25rem;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: rgb(125 211 252);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.15rem 0.3rem;
+}
+.jobs-compare-table th,
+.jobs-compare-table td {
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  padding: 0.35rem 0.5rem;
+  vertical-align: top;
+}
+.jobs-compare-table thead th {
+  font-weight: 600;
+  color: rgb(203 213 225);
+}
+.jobs-compare-table tbody th {
+  font-weight: 500;
+  color: rgb(148 163 184);
+  white-space: nowrap;
+}
+.jobs-compare-table tr.jobs-compare-section th {
+  padding-top: 0.75rem;
+  color: rgb(203 213 225);
+  font-weight: 600;
+}
+.jobs-compare-delta-up { color: rgb(252 211 77); }
+.jobs-compare-delta-down { color: rgb(125 211 252); }
+/* th is already position: sticky (thead rule below), which anchors the
+   absolutely-positioned resize handle — no extra positioning needed. */
+.jobs-sheet th.jobs-col-drop-target {
+  background: rgba(56, 189, 248, 0.18);
+}
+.jobs-col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+}
+.jobs-col-resize:hover {
+  background: rgba(56, 189, 248, 0.35);
+}
 
 table thead th {
   position: sticky;

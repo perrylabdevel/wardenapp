@@ -199,6 +199,19 @@ export async function fetchJobStats() {
   return parseJson(response);
 }
 
+export function jobsIndexExportUrl({ runType = "", mode = "", q = "" } = {}) {
+  const params = new URLSearchParams();
+  if (runType) params.set("run_type", runType);
+  if (mode) params.set("mode", mode);
+  if (q) params.set("q", q);
+  const query = params.toString();
+  return `/api/jobs/export${query ? `?${query}` : ""}`;
+}
+
+export async function deleteJob(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+  return parseJson(response);
+}
 
 export async function fetchJob(jobId, { includeRows = true } = {}) {
   const params = new URLSearchParams();
