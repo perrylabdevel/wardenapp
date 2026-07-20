@@ -85,11 +85,35 @@ export async function fetchAdSyncStatus() {
   return parseJson(response);
 }
 
-export async function triggerAdSync(policyType, { waitForCompletion = false } = {}) {
+export async function triggerAdSync(policyType, { waitForCompletion = false, recordJob = true } = {}) {
   const params = new URLSearchParams({ policy_type: policyType });
   if (waitForCompletion) params.set("wait_for_completion", "true");
+  if (!recordJob) params.set("record_job", "false");
   const response = await fetch(`/api/ad/sync?${params.toString()}`, { method: "POST" });
   return parseJson(response);
+}
+
+const SYNC_BUSY_RE = /already in progress|sync cycle.*already|synchronization.*already|cannot start a new synchronization/i;
+
+export function isAdSyncBusyMessage(message) {
+  return SYNC_BUSY_RE.test(String(message || ""));
+}
+
+/** Like triggerAdSync but returns a result object instead of throwing on busy sync. */
+export async function startAdSync(policyType, { waitForCompletion = false, recordJob = true } = {}) {
+  try {
+    return await triggerAdSync(policyType, { waitForCompletion, recordJob });
+  } catch (err) {
+    const message = String(err?.message || err);
+    if (isAdSyncBusyMessage(message)) {
+      return {
+        status: "already_running",
+        message: "A synchronization cycle is already in progress. Waiting for it to finish.",
+        detail: message,
+      };
+    }
+    return { status: "failed", message };
+  }
 }
 
 export async function previewImport({ files, userType, suffixStrategy, targetOu, batchMode, studentIdentityPilot }) {
@@ -133,18 +157,6 @@ export async function previewPasteList({
       suffix_strategy: suffixStrategy,
       target_ou: targetOu || "",
       student_identity_pilot: studentIdentityPilot,
-    }),
-  });
-  return parseJson(response);
-}
-
-export async function migrateStudentPilot({ distinguishedName, dryRun = true }) {
-  const response = await fetch("/api/ad/users/migrate-student-pilot", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      distinguished_name: distinguishedName,
-      dry_run: dryRun,
     }),
   });
   return parseJson(response);
@@ -363,16 +375,21 @@ function sleep(ms) {
 }
 
 /** Client-side AD Connect wait with periodic status ticks for the import progress UI. */
-export async function waitForAdSyncCycle(baselineSnapshot, { onTick, timeoutSeconds, pollSeconds } = {}) {
+export async function waitForAdSyncCycle(baselineSnapshot, {
+  onTick,
+  timeoutSeconds,
+  pollSeconds,
+  assumeInProgress = false,
+} = {}) {
   const timeout = timeoutSeconds ?? 600;
   const poll = pollSeconds ?? 10;
   const started = Date.now();
-  const deadline = started + timeout * 1000;
+  const deadline = timeout > 0 ? started + timeout * 1000 : Number.POSITIVE_INFINITY;
   const base = baselineSnapshot || {};
   let baselineNext = String(base.next_sync_utc || "").trim();
   let baselineLast = String(base.last_success || "").trim();
   if (baselineLast.includes("0001")) baselineLast = "";
-  let sawInProgress = Boolean(base.in_progress);
+  let sawInProgress = Boolean(base.in_progress) || assumeInProgress;
   let lastLabel = "unknown";
 
   while (Date.now() < deadline) {
@@ -428,11 +445,140 @@ export async function waitForAdSyncCycle(baselineSnapshot, { onTick, timeoutSeco
   const elapsed = Math.round((Date.now() - started) / 10) / 100;
   return {
     status: "timeout",
-    message: `Timed out after ${timeout}s waiting for AD Connect sync (${lastLabel})`,
+    message: timeout > 0
+      ? `Timed out after ${timeout}s waiting for AD Connect sync (${lastLabel})`
+      : `AD Connect sync wait ended (${lastLabel})`,
     last_successful_sync: baselineLast || baselineNext,
     waited_seconds: elapsed,
     progress: lastLabel,
   };
+}
+
+/** Keep triggering/waiting on AD Connect until a cycle completes (retries on busy/timeout). */
+export async function runSyncUntilComplete({
+  baselineSnapshot,
+  timeoutSeconds,
+  pollSeconds,
+  maxAttempts = 0,
+  onProgress,
+} = {}) {
+  let snapshot = baselineSnapshot || {};
+  let attempt = 0;
+  let totalWaited = 0;
+  let syncStart = null;
+  const poll = pollSeconds ?? 10;
+
+  while (!maxAttempts || attempt < maxAttempts) {
+    attempt += 1;
+    onProgress?.({
+      attempt,
+      phase: "trigger",
+      message: attempt === 1 ? "Starting AD Connect sync…" : `Retrying sync (attempt ${attempt})…`,
+    });
+
+    syncStart = await startAdSync("delta", { waitForCompletion: false, recordJob: false });
+    if (syncStart.status === "failed") {
+      onProgress?.({
+        attempt,
+        phase: "retry",
+        message: syncStart.message || "Could not start sync — retrying…",
+      });
+      await sleep(poll * 1000);
+      try {
+        snapshot = adSyncSchedulerSnapshot(await fetchAdSyncStatus());
+      } catch {
+        /* keep prior snapshot */
+      }
+      continue;
+    }
+
+    const syncBusy = syncStart.status === "already_running" || snapshot.in_progress;
+    onProgress?.({
+      attempt,
+      phase: "wait",
+      message: syncBusy
+        ? "Sync already running — waiting for current cycle…"
+        : "Sync started — waiting for cycle to finish…",
+    });
+
+    const wait = await waitForAdSyncCycle(snapshot, {
+      timeoutSeconds,
+      pollSeconds: poll,
+      assumeInProgress: syncBusy,
+      onTick: ({ elapsed, progress }) => {
+        onProgress?.({ attempt, phase: "wait", elapsed, progress });
+      },
+    });
+    totalWaited += wait.waited_seconds || 0;
+
+    if (wait.status === "completed") {
+      return {
+        syncStart,
+        syncWait: wait,
+        attempts: attempt,
+        total_waited_seconds: totalWaited,
+      };
+    }
+
+    onProgress?.({
+      attempt,
+      phase: "retry",
+      message: `${wait.message} — retrying`,
+    });
+    try {
+      snapshot = adSyncSchedulerSnapshot(await fetchAdSyncStatus());
+    } catch {
+      /* keep prior snapshot */
+    }
+    await sleep(poll * 1000);
+  }
+
+  throw new Error(`AD Connect sync did not complete after ${attempt} attempt(s).`);
+}
+
+/** Retry license assignment until Entra is ready and licenses are applied. */
+export async function assignJobLicensesUntilComplete(jobId, {
+  syncWait,
+  pollSeconds = 15,
+  maxAttempts = 0,
+  onProgress,
+} = {}) {
+  let attempt = 0;
+  const poll = pollSeconds ?? 15;
+
+  while (!maxAttempts || attempt < maxAttempts) {
+    attempt += 1;
+    onProgress?.({
+      attempt,
+      message: attempt === 1
+        ? "Waiting for users in Entra, then assigning licenses…"
+        : `Retrying license assignment (attempt ${attempt})…`,
+    });
+
+    const result = await assignJobLicenses(jobId, {
+      syncCompleted: syncWait?.status === "completed",
+      syncWait,
+    });
+    const lic = result.licensing || {};
+    const retriable = lic.entra_wait?.status === "timeout"
+      || /entra|sync|not found|replicat/i.test(String(lic.message || ""));
+
+    if (lic.status === "completed" || lic.status === "partial" || lic.status === "skipped") {
+      return { ...result, licensingAttempts: attempt };
+    }
+    if (lic.status === "failed" && retriable) {
+      onProgress?.({
+        attempt,
+        message: lic.message || "Accounts not visible in Entra yet — retrying…",
+      });
+      await sleep(poll * 1000);
+      continue;
+    }
+
+    throw new Error(lic.message || "License assignment failed");
+  }
+
+  throw new Error(`License assignment did not complete after ${attempt} attempt(s).`);
 }
 
 export async function searchAdUsers(query) {

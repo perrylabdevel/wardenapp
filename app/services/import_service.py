@@ -842,6 +842,52 @@ class ImportService:
         self.audit.save_job(job)
         return job
 
+    def log_adsync_job(self, result: dict[str, Any]) -> ImportJob:
+        """Persist a standalone AD Connect sync run in job history."""
+        self.reload_config()
+        status = str(result.get("status") or "").lower()
+        wait = result.get("wait") or {}
+        wait_status = str(wait.get("status") or "").lower()
+
+        if wait_status == "timeout":
+            row_status = "TIMEOUT"
+        elif wait_status == "completed":
+            row_status = "COMPLETED"
+        elif status == "already_running":
+            row_status = "ALREADY_RUNNING"
+        elif status == "started":
+            row_status = "STARTED"
+        elif status == "failed":
+            row_status = "FAILED"
+        else:
+            row_status = status.upper() or "UNKNOWN"
+
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="adsync",
+            target_ou="",
+        )
+        self.audit.append_event(
+            job,
+            {
+                "status": row_status,
+                "policy_type": result.get("policy_type", ""),
+                "execution": result.get("execution", ""),
+                "target_host": result.get("target_host", ""),
+                "host": result.get("host", ""),
+                "message": result.get("message", ""),
+                "wait_status": wait_status.upper() if wait_status else "",
+                "waited_seconds": wait.get("waited_seconds"),
+                "progress": wait.get("progress", ""),
+                "last_successful_sync": wait.get("last_successful_sync", ""),
+            },
+        )
+        job.adsync = result
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
+
     def save_preview_report(
         self,
         *,

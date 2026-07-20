@@ -74,6 +74,7 @@ const ACTIVITY_PHASE_META = {
   pending: { icon: "○", className: "text-slate-500" },
   active: { icon: "◉", className: "text-sky-400" },
   done: { icon: "✓", className: "text-emerald-400" },
+  warn: { icon: "!", className: "text-amber-400" },
   error: { icon: "✗", className: "text-rose-400" },
   skipped: { icon: "—", className: "text-slate-500" },
 };
@@ -293,7 +294,7 @@ export function setActivityPhase(id, state, detail = "") {
     icon.textContent = meta.icon;
     icon.className = `activity-phase-icon ${meta.className}`;
   }
-  if (timeEl && (state === "active" || state === "done" || state === "error")) {
+  if (timeEl && (state === "active" || state === "done" || state === "warn" || state === "error")) {
     if (!timeEl.textContent) timeEl.textContent = formatActivityTime();
   }
   if (detailEl) detailEl.textContent = detail || "";
@@ -1552,6 +1553,7 @@ function runTypeLabel(job) {
   if (job.run_type === "cloud_remediate") return "Cloud remediation";
   if (job.run_type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (job.run_type === "preview") return "Preview";
+  if (job.run_type === "adsync") return "AD sync";
   if (job.dry_run) return "Dry run";
   return "Live import";
 }

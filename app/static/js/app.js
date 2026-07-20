@@ -25,11 +25,13 @@ import {
   runRemediation,
   saveConfigSettings,
   testConnection,
-  triggerAdSync,
+  startAdSync,
+  runSyncUntilComplete,
+  assignJobLicensesUntilComplete,
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=24";
+} from "./api.js?v=28";
 import {
   $,
   applyAuditFilters,
@@ -69,10 +71,10 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=39";
+} from "./ui.js?v=40";
 import { initResizers } from "./resize.js?v=3";
 import { wireUserEditor } from "./user-editor.js?v=9";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=4";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=6";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
@@ -644,15 +646,23 @@ async function handleAdSync(policyType, button) {
       button,
       waitForCompletion ? "Running full sync (waiting for cycle)…" : "Starting delta sync…",
     );
-    const data = await triggerAdSync(policyType, { waitForCompletion });
+    const data = await startAdSync(policyType, { waitForCompletion });
     setAdSyncStatus("ok");
-    if (data.wait?.status === "completed") {
+    if (data.status === "already_running") {
+      showToast(
+        waitForCompletion
+          ? "Sync was already running — waited for the active cycle"
+          : "Sync already in progress on MVSU-AZURE",
+        "info",
+      );
+    } else if (data.wait?.status === "completed") {
       showToast(`Sync completed in ${data.wait.waited_seconds}s`, "success");
     } else if (data.wait?.status === "timeout") {
       showToast("Sync started but the cycle did not finish in time", "warning");
     } else {
       showToast(`${label.charAt(0).toUpperCase() + label.slice(1)} sync started`, "success");
     }
+    if (data.job_id) recordJob(data);
     setDebugOutput(data);
   }, { loadingLabel: waitForCompletion ? "Running full sync…" : "Starting delta sync…" });
 }
@@ -734,6 +744,9 @@ async function handleImport(dryRun, button) {
   const useStaged = wantsSync || wantsLicense;
   const syncTimeout = Number(appConfig?.adsync?.wait_for_completion_seconds ?? 600);
   const syncPoll = Number(appConfig?.adsync?.wait_poll_seconds ?? 10);
+  const syncMaxAttempts = Number(appConfig?.adsync?.wait_max_attempts ?? 0);
+  const licensePoll = Number(appConfig?.licensing?.cloud_user_poll_seconds ?? 15);
+  const licenseMaxAttempts = Number(appConfig?.licensing?.assign_max_attempts ?? 0);
   const rowCounts = summarizeImportRows();
   const importRows = getActionableRowsForImport();
 
@@ -793,86 +806,95 @@ async function handleImport(dryRun, button) {
       }
 
       let syncWait = null;
+      let syncStart = null;
       if (wantsSync) {
         importActivePhase = "sync";
-        setActivityPhase("sync", "active", "Starting delta sync on MVSU-AZURE…");
-        setLoadingLabel(button, "Starting AD sync…");
-        const preStatus = await fetchAdSyncStatus();
+        setActivityPhase("sync", "active", "Checking AD Connect on MVSU-AZURE…");
+        setLoadingLabel(button, "Waiting for AD sync…");
+        let preStatus;
+        try {
+          preStatus = await fetchAdSyncStatus();
+        } catch (statusErr) {
+          appendActivityLog(`Sync status read failed — ${statusErr.message}`, { level: "warning" });
+          preStatus = {};
+        }
         const baselineSnapshot = adSyncSchedulerSnapshot(preStatus);
-        const syncStart = await triggerAdSync("delta", { waitForCompletion: false });
-        if (syncStart.status === "failed") {
-          setActivityPhase("sync", "error", syncStart.message || "Failed to start sync");
-          data = { ...data, adsync: syncStart };
-        } else {
-          const syncWaitLabel = `Sync started — waiting for cycle (up to ${syncTimeout}s)…`;
-          setActivityPhase("sync", "active", syncWaitLabel);
-          startActivityPhaseTimer("sync", syncWaitLabel);
-          setLoadingLabel(button, "Waiting for AD sync…");
-          syncWait = await waitForAdSyncCycle(baselineSnapshot, {
-            timeoutSeconds: syncTimeout,
-            pollSeconds: syncPoll,
-            onTick: ({ elapsed, progress }) => {
+        startActivityPhaseTimer("sync", "Waiting for AD Connect sync…");
+        const syncResult = await runSyncUntilComplete({
+          baselineSnapshot,
+          timeoutSeconds: syncTimeout,
+          pollSeconds: syncPoll,
+          maxAttempts: syncMaxAttempts,
+          onProgress: ({ attempt, phase, message, elapsed, progress }) => {
+            if (phase === "wait" && elapsed != null) {
               setActivityPhase(
                 "sync",
                 "active",
-                `Elapsed ${Math.floor(elapsed)}s — ${progress}`,
+                `Attempt ${attempt} — ${Math.floor(elapsed)}s — ${progress || message}`,
               );
-            },
-          });
-          data = { ...data, adsync: { ...syncStart, wait: syncWait } };
-          if (syncWait.status === "completed") {
-            setActivityPhase(
-              "sync",
-              "done",
-              `Completed in ${syncWait.waited_seconds}s — ${syncWait.progress || syncWait.last_successful_sync}`,
-            );
-          } else {
-            setActivityPhase("sync", "error", syncWait.message || "Sync did not finish in time");
-          }
-        }
+              setLoadingLabel(button, `Waiting for AD sync (${Math.floor(elapsed)}s)…`);
+            } else {
+              setActivityPhase("sync", "active", message || `Sync attempt ${attempt}…`);
+              setLoadingLabel(button, message || "Waiting for AD sync…");
+            }
+          },
+        });
+        syncStart = syncResult.syncStart;
+        syncWait = syncResult.syncWait;
+        data = {
+          ...data,
+          adsync: {
+            ...syncStart,
+            wait: syncWait,
+            attempts: syncResult.attempts,
+            total_waited_seconds: syncResult.total_waited_seconds,
+          },
+        };
+        setActivityPhase(
+          "sync",
+          "done",
+          `Completed in ${syncResult.total_waited_seconds}s`
+            + (syncResult.attempts > 1 ? ` (${syncResult.attempts} attempts)` : "")
+            + ` — ${syncWait.progress || syncWait.last_successful_sync || "cycle finished"}`,
+        );
       } else {
         setActivityPhase("sync", "skipped", "Sync not requested");
       }
 
       if (wantsLicense) {
         importActivePhase = "license";
-        if (wantsSync && syncWait?.status !== "completed") {
-          setActivityPhase(
-            "license",
-            "skipped",
-            "Skipped — AD Connect sync must complete before licensing",
-          );
-          showToast("Import created accounts but licensing skipped — sync did not finish", "warning");
+        setActivityPhase("license", "active", "Waiting for Entra, then assigning M365 licenses…");
+        setLoadingLabel(button, "Assigning M365 licenses…");
+        startActivityPhaseTimer("license", "Assigning M365 licenses…");
+        const licensed = await assignJobLicensesUntilComplete(data.job_id, {
+          syncWait,
+          pollSeconds: licensePoll,
+          maxAttempts: licenseMaxAttempts,
+          onProgress: ({ attempt, message }) => {
+            setActivityPhase("license", "active", message || `License attempt ${attempt}…`);
+            setLoadingLabel(button, message || "Assigning M365 licenses…");
+          },
+        });
+        data = {
+          ...data,
+          ...licensed,
+          licensing: licensed.licensing,
+          rows: licensed.rows ?? data.rows,
+          summary: licensed.summary ?? data.summary,
+        };
+        const entraNote = licensed.licensing?.entra_wait?.message;
+        const assigned = Number(licensed.licensing?.summary?.ASSIGNED || 0);
+        const failed = Number(licensed.licensing?.summary?.FAILED || 0);
+        const attempts = licensed.licensingAttempts || 1;
+        if (licensed.licensing?.status === "failed" && !assigned) {
+          setActivityPhase("license", "error", licensed.licensing?.message || "License assignment failed");
         } else {
-          setActivityPhase(
-            "license",
-            "active",
-            "Waiting for new users in Entra, then assigning Office A1…",
-          );
-          setLoadingLabel(button, "Assigning M365 licenses…");
-          const licensed = await assignJobLicenses(data.job_id, {
-            syncCompleted: wantsSync && syncWait?.status === "completed",
-            syncWait,
-          });
-          data = {
-            ...data,
-            ...licensed,
-            licensing: licensed.licensing,
-            rows: licensed.rows ?? data.rows,
-            summary: licensed.summary ?? data.summary,
-          };
-          const entraNote = licensed.licensing?.entra_wait?.message;
-          const assigned = Number(licensed.licensing?.summary?.ASSIGNED || 0);
-          const failed = Number(licensed.licensing?.summary?.FAILED || 0);
-          if (licensed.licensing?.status === "failed" && !assigned) {
-            setActivityPhase("license", "error", licensed.licensing?.message || "License assignment failed");
-          } else {
-            const parts = [];
-            if (entraNote) parts.push(entraNote);
-            if (assigned) parts.push(`${assigned} licensed`);
-            if (failed) parts.push(`${failed} failed`);
-            setActivityPhase("license", failed ? "error" : "done", parts.join(" · ") || "Complete");
-          }
+          const parts = [];
+          if (entraNote) parts.push(entraNote);
+          if (assigned) parts.push(`${assigned} licensed`);
+          if (failed) parts.push(`${failed} failed`);
+          if (attempts > 1) parts.push(`${attempts} attempts`);
+          setActivityPhase("license", failed ? "warn" : "done", parts.join(" · ") || "Complete");
         }
       } else {
         setActivityPhase("license", "skipped", "Licensing disabled in config");

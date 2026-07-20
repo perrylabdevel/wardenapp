@@ -1,6 +1,7 @@
 import {
-  assignJobLicenses,
+  assignJobLicensesUntilComplete,
   deleteJob,
+  fetchConfig,
   fetchJob,
   fetchJobHistory,
   fetchJobRows,
@@ -10,7 +11,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=24";
+} from "./api.js?v=28";
 import {
   $,
   appendActivityLog,
@@ -21,7 +22,7 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=39";
+} from "./ui.js?v=40";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
@@ -34,6 +35,7 @@ const COLUMN_PRESETS = {
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "details", "messages"],
+  adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };
 
 const FROZEN_COLS = new Set(["display_name", "mail", "user_principal_name"]);
@@ -55,6 +57,14 @@ let rowFilterTimer = null;
 let runningPollTimer = null;
 let compareMode = false;
 let compareIds = [];
+let jobsAppConfig = null;
+
+async function ensureJobsConfig() {
+  if (!jobsAppConfig) {
+    jobsAppConfig = await fetchConfig();
+  }
+  return jobsAppConfig;
+}
 
 function runTypeLabel(job) {
   const type = job?.run_type || "";
@@ -67,6 +77,7 @@ function runTypeLabel(job) {
   if (type === "cloud_remediate") return "Cloud remediation";
   if (type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (type === "preview") return "Preview";
+  if (type === "adsync") return "AD sync";
   if (type === "import") return job.dry_run ? "Dry-run import" : "Live import";
   return type || "Job";
 }
@@ -171,8 +182,10 @@ function filteredJobs() {
   const mode = $("jobs-filter-mode")?.value || "";
   const q = ($("jobs-filter-q")?.value || "").trim().toLowerCase();
   const showPreviews = Boolean($("jobs-show-previews")?.checked);
+  const showSyncs = Boolean($("jobs-show-syncs")?.checked);
   return allJobs.filter((job) => {
     if (!showPreviews && job.run_type === "preview") return false;
+    if (!showSyncs && job.run_type === "adsync") return false;
     if (type && job.run_type !== type) return false;
     if (mode === "live" && job.dry_run) return false;
     if (mode === "dry" && !job.dry_run) return false;
@@ -227,7 +240,7 @@ function fillTypeFilter() {
   const current = select.value;
   const types = [...new Set(allJobs.map((job) => job.run_type).filter(Boolean))].sort();
   select.innerHTML = '<option value="">All types</option>'
-    + types.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join("");
+    + types.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(runTypeLabel({ run_type: type }))}</option>`).join("");
   if (types.includes(current)) select.value = current;
 }
 
@@ -833,22 +846,47 @@ async function runAdDisableFromJobs(dryRun) {
 
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
+  if (!window.confirm("Assign Office A1 M365 licenses for CREATED accounts in this job?")) return;
+
   await withLoading(button, async () => {
-    resetActivityPane("Jobs · assign licenses", [{ id: "run", label: "Assign M365 licenses" }]);
-    const stop = startActivityPhaseTimer("run", "Assigning");
+    const cfg = await ensureJobsConfig().catch(() => ({}));
+    const licensePoll = Number(cfg?.licensing?.cloud_user_poll_seconds ?? 15);
+    const licenseMaxAttempts = Number(cfg?.licensing?.assign_max_attempts ?? 0);
+
+    resetActivityPane("Jobs · assign licenses", [{ id: "license", label: "Assign M365 licenses" }]);
     try {
-      const data = await assignJobLicenses(selectedJobId);
-      stop();
-      setActivityPhase("run", "done", "Licenses assigned");
-      showToast("License assignment finished", "success");
+      setActivityPhase("license", "active", "Waiting for Entra, then assigning M365 licenses…");
+      startActivityPhaseTimer("license", "Assigning M365 licenses…");
+      const data = await assignJobLicensesUntilComplete(selectedJobId, {
+        pollSeconds: licensePoll,
+        maxAttempts: licenseMaxAttempts,
+        onProgress: ({ attempt, message }) => {
+          setActivityPhase("license", "active", message || `License attempt ${attempt}…`);
+        },
+      });
+
+      const assigned = Number(data.licensing?.summary?.ASSIGNED || 0)
+        + Number(data.licensing?.summary?.ALREADY_ASSIGNED || 0);
+      const failed = Number(data.licensing?.summary?.FAILED || 0);
+      const attempts = data.licensingAttempts || 1;
+      const parts = [];
+      if (data.licensing?.entra_wait?.message) parts.push(data.licensing.entra_wait.message);
+      if (assigned) parts.push(`${assigned} licensed`);
+      if (failed) parts.push(`${failed} failed`);
+      if (attempts > 1) parts.push(`${attempts} attempts`);
+      setActivityPhase("license", failed ? "warn" : "done", parts.join(" · ") || "Complete");
+      showToast(
+        failed ? `Licenses: ${assigned} ok, ${failed} failed` : `M365 licenses applied — ${assigned} account(s)`,
+        failed ? "warning" : "success",
+      );
       await refreshJobsList();
       await openJob(data.job_id || selectedJobId);
     } catch (err) {
-      stop();
-      setActivityPhase("run", "error", String(err));
+      setActivityPhase("license", "error", String(err));
+      appendActivityLog(String(err), { level: "error" });
       throw err;
     }
-  });
+  }, { loadingLabel: "Assigning licenses…" });
 }
 
 export async function refreshJobsList() {
@@ -873,7 +911,7 @@ export function wireJobsDashboard() {
   $("jobs-refresh-btn")?.addEventListener("click", () => {
     refreshJobsList().catch((err) => showToast(String(err), "error"));
   });
-  ["jobs-filter-type", "jobs-filter-mode", "jobs-show-previews"].forEach((id) => {
+  ["jobs-filter-type", "jobs-filter-mode", "jobs-show-previews", "jobs-show-syncs"].forEach((id) => {
     $(id)?.addEventListener("change", () => renderJobList());
   });
   $("jobs-filter-q")?.addEventListener("input", () => {

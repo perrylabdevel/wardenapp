@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.ad.sync import AdSyncError, SyncPolicyType, _normalize_host, _run_powershell
+from app.ad.sync import AdSyncError, SyncPolicyType, _is_sync_already_running, _normalize_host, _parse_sync_result, _run_powershell
 
 
 def test_sync_policy_powershell_value() -> None:
@@ -13,6 +13,26 @@ def test_sync_policy_powershell_value() -> None:
 def test_normalize_host() -> None:
     assert _normalize_host("MVSU-AZURE.mvsu.edu") == "MVSU-AZURE"
     assert _normalize_host("mvsu-azure") == "MVSU-AZURE"
+
+
+def test_is_sync_already_running() -> None:
+    assert _is_sync_already_running("A synchronization cycle is already in progress.")
+    assert _is_sync_already_running("Sync cycle is already running.")
+    assert not _is_sync_already_running("Access denied")
+
+
+def test_parse_sync_result_busy_is_not_fatal() -> None:
+    from app.ad.sync import SyncExecution
+
+    completed = type("R", (), {"returncode": 1, "stdout": "", "stderr": "Sync cycle is already running."})()
+    result = _parse_sync_result(
+        completed,
+        policy_type=SyncPolicyType.DELTA,
+        target_host="MVSU-AZURE",
+        execution=SyncExecution.WINRM,
+    )
+    assert result["status"] == "already_running"
+    assert "already in progress" in result["message"].lower()
 
 
 @patch("app.ad.sync.subprocess.run")

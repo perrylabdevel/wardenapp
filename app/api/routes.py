@@ -572,6 +572,7 @@ def adsync_status() -> dict[str, Any]:
 def adsync_run(
     policy_type: SyncPolicyType = Query(default=SyncPolicyType.DELTA),
     wait_for_completion: bool = Query(default=False),
+    record_job: bool = Query(default=True),
 ) -> dict[str, Any]:
     service = get_service()
     try:
@@ -585,6 +586,19 @@ def adsync_run(
             result["wait"] = service.wait_for_adsync_cycle_complete(
                 baseline_success_time=baseline,
                 baseline_snapshot=baseline_snapshot,
+            )
+        if record_job:
+            job = service.log_adsync_job(result)
+            job_meta = _job_response(job, include_rows=False)
+            result.update(
+                {
+                    "job_id": job.job_id,
+                    "created_at": job.created_at,
+                    "run_type": job.run_type,
+                    "dry_run": job.dry_run,
+                    "summary": job.summary,
+                    "report_urls": job_meta["report_urls"],
+                }
             )
         return result
     except Exception as exc:

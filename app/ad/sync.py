@@ -184,6 +184,20 @@ Invoke-Command @params
     )
 
 
+def _is_sync_already_running(output: str) -> bool:
+    text = (output or "").lower()
+    if not text:
+        return False
+    needles = (
+        "already in progress",
+        "sync cycle is already running",
+        "synchronization cycle is already",
+        "a sync cycle is already",
+        "cannot start a new synchronization",
+    )
+    return any(needle in text for needle in needles)
+
+
 def _parse_sync_result(
     completed: subprocess.CompletedProcess[str],
     *,
@@ -196,14 +210,15 @@ def _parse_sync_result(
     combined = "\n".join(part for part in (stdout, stderr) if part)
 
     if completed.returncode != 0:
-        if "already in progress" in combined.lower():
+        if _is_sync_already_running(combined):
             return {
                 "status": "already_running",
                 "policy_type": policy_type.value,
                 "execution": execution.value,
                 "host": current_host(),
                 "target_host": target_host,
-                "message": combined or "A synchronization cycle is already in progress.",
+                "message": "A synchronization cycle is already in progress. Waiting for it to finish.",
+                "detail": combined,
             }
         raise AdSyncError(combined or f"AD sync failed with exit code {completed.returncode}.")
 
