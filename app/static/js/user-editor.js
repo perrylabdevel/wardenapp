@@ -10,16 +10,18 @@ import {
   fetchCreateTemplate,
   fixCloudAlias,
   healAdUserProxies,
+  migrateStudentPilot,
   planAdUserCreate,
   removeDeletedObject,
   renameAdUser,
   searchAdUsers,
-} from "./api.js?v=15";
-import { $, showToast, withLoading } from "./ui.js?v=32";
+} from "./api.js?v=24";
+import { $, showToast, withLoading } from "./ui.js?v=39";
 
 let currentUser = null;
 let createPlan = null;
 let createTemplate = null;
+let pilotPreviewRow = null;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -115,7 +117,120 @@ function populateForm(user) {
   $("ue-read-logon").textContent = user.last_logon || "—";
 
   renderProxyDiff(user.proxy_diff);
+  resetPilotPanel(user);
   resetCloudCheck();
+}
+
+function resetPilotPanel(user) {
+  pilotPreviewRow = null;
+  const panel = $("ue-pilot-panel");
+  if (!panel) return;
+  const info = user?.student_pilot;
+  const eligible = Boolean(info?.eligible) && !user?.cloud_only;
+  panel.classList.toggle("hidden", !eligible);
+  $("ue-pilot-preview")?.classList.add("hidden");
+  const migrateBtn = $("ue-pilot-migrate-btn");
+  if (migrateBtn) migrateBtn.disabled = true;
+  if (!eligible) return;
+  const legacy = info.legacy_address || user.mail || user.user_principal_name || "";
+  const intro = $("ue-pilot-intro");
+  if (intro) {
+    intro.textContent =
+      `Legacy student ${legacy} can migrate to a @${info.pilot_domain} identity. ` +
+      "The old address is kept as a secondary alias; sign-in becomes the new UPN. Dry-run first.";
+  }
+}
+
+function renderPilotPreview(job) {
+  const row = job.rows?.[0] || {};
+  const plan = row.plan || {};
+  pilotPreviewRow = row.status === "DRY_MIGRATE" ? row : null;
+  $("ue-pilot-preview")?.classList.remove("hidden");
+  const status = $("ue-pilot-status");
+  if (status) status.textContent = `${row.status || "?"} — ${(row.messages || []).join(" ")}`;
+  $("ue-pilot-new-upn").textContent = plan.new?.user_principal_name || "—";
+  $("ue-pilot-new-mail").textContent = plan.new?.mail || "—";
+  $("ue-pilot-new-sam").textContent = plan.new?.sam_account_name || "—";
+
+  const aliasList = $("ue-pilot-alias-list");
+  if (aliasList) {
+    aliasList.innerHTML = "";
+    const aliases = plan.legacy_aliases || [];
+    if (!aliases.length) {
+      const li = document.createElement("li");
+      li.className = "text-slate-500";
+      li.textContent = "No legacy aliases to preserve";
+      aliasList.appendChild(li);
+    }
+    for (const alias of aliases) {
+      const li = document.createElement("li");
+      li.textContent = `+ ${alias}`;
+      aliasList.appendChild(li);
+    }
+  }
+
+  const proxyList = $("ue-pilot-proxy-list");
+  if (proxyList) {
+    proxyList.innerHTML = "";
+    for (const address of plan.proxy_addresses_after || []) {
+      const li = document.createElement("li");
+      li.textContent = address;
+      proxyList.appendChild(li);
+    }
+  }
+
+  const messages = $("ue-pilot-messages");
+  if (messages) {
+    messages.innerHTML = (row.messages || [])
+      .map((msg) => `<li>${escapeHtml(msg)}</li>`)
+      .join("");
+  }
+
+  const migrateBtn = $("ue-pilot-migrate-btn");
+  if (migrateBtn) migrateBtn.disabled = !pilotPreviewRow;
+}
+
+async function handlePilotPreview(button) {
+  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  await withLoading(button, async () => {
+    const job = await migrateStudentPilot({
+      distinguishedName: currentUser.distinguished_name,
+      dryRun: true,
+    });
+    renderPilotPreview(job);
+    showToast("Dry-run migration preview ready", "info");
+    return job;
+  }, { loadingLabel: "Previewing…" });
+}
+
+async function handlePilotMigrate(button) {
+  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  if (!pilotPreviewRow) throw new Error("Run the dry-run preview first.");
+  const newUpn = pilotPreviewRow.plan?.new?.user_principal_name || "";
+  const label = currentUser.display_name || currentUser.sam_account_name || "this user";
+  const confirmed = window.confirm(
+    `Migrate ${label} to ${newUpn}?\n\nSign-in becomes the new UPN; the old @${
+      currentUser.student_pilot?.legacy_domain || "mvsu.edu"
+    } address is kept as a secondary alias.`,
+  );
+  if (!confirmed) return;
+  const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
+  await withLoading(button, async () => {
+    const job = await migrateStudentPilot({
+      distinguishedName: currentUser.distinguished_name,
+      dryRun: false,
+      runAdsync,
+    });
+    const row = job.rows?.[0] || {};
+    showToast(
+      row.status === "MIGRATED"
+        ? `Migrated to ${newUpn}`
+        : `${row.status || "?"} — ${(row.messages || []).join(" ")}`,
+      row.status === "MIGRATED" ? "success" : "error",
+    );
+    if (row.status === "MIGRATED") await loadUser(userRef(currentUser));
+    return job;
+  }, { loadingLabel: "Migrating…" });
 }
 
 function resetCloudCheck() {
@@ -674,6 +789,12 @@ export function wireUserEditor() {
   });
   $("ue-rename-btn")?.addEventListener("click", (e) => {
     handleRename(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-pilot-preview-btn")?.addEventListener("click", (e) => {
+    handlePilotPreview(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-pilot-migrate-btn")?.addEventListener("click", (e) => {
+    handlePilotMigrate(e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   $("ue-cloud-check-btn")?.addEventListener("click", (e) => {
     handleCloudCheck(e.currentTarget).catch((err) => showToast(String(err), "error"));

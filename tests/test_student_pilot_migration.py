@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import pytest
+
+from app.audit.logger import AuditLogger
+from app.services.student_pilot_migration_service import (
+    StudentPilotMigrationService,
+    allocate_pilot_local,
+    build_migration_plan,
+    build_pilot_local_base,
+    check_migration_eligibility,
+    pilot_local_candidate,
+    pilot_settings,
+)
+
+CONFIG = {
+    "domains": {"student": "mvsu.edu", "staff": "mvsu.edu"},
+    "ous": {
+        "student": "OU=process,OU=MVSU Students,DC=mvsu,DC=edu",
+        "staff": "OU=process,OU=MVSU Employees,DC=mvsu,DC=edu",
+    },
+    "sam_account": {"max_length": 20, "suffix_reserve": 3},
+    "student_identity_pilot": {
+        "domain": "students.mvsu.edu",
+        "legacy_domain": "mvsu.edu",
+        "number_start": 1,
+        "migration_enabled": True,
+        "allowlist_ids": [],
+    },
+}
+
+
+def make_user(**overrides):
+    user = {
+        "distinguished_name": "CN=John Smith,OU=process,OU=MVSU Students,DC=mvsu,DC=edu",
+        "given_name": "John",
+        "surname": "Smith",
+        "display_name": "John Smith",
+        "sam_account_name": "john.smith",
+        "mail": "john.smith@mvsu.edu",
+        "user_principal_name": "john.smith@mvsu.edu",
+        "extension_attribute1": "Student",
+        "extension_attribute3": "201247742",
+        "ou": "OU=process,OU=MVSU Students,DC=mvsu,DC=edu",
+        "proxy_addresses": ["SMTP:john.smith@mvsu.edu", "x500:/o=Exchange/cn=jsmith"],
+    }
+    user.update(overrides)
+    return user
+
+
+def test_pilot_settings_defaults() -> None:
+    cfg = pilot_settings({})
+    assert cfg["domain"] == "students.mvsu.edu"
+    assert cfg["legacy_domain"] == "mvsu.edu"
+    assert cfg["number_start"] == 1
+    assert cfg["migration_enabled"] is True
+    assert cfg["allowlist_ids"] == []
+    assert cfg["sam_max_length"] == 20
+
+
+def test_build_pilot_local_base_compound_names() -> None:
+    assert build_pilot_local_base("John", "Smith") == "jsmith"
+    # Compound: first letter of primary given name + last word of last name
+    assert build_pilot_local_base("Mary Jane", "Smith Jones") == "mjones"
+    assert build_pilot_local_base("A'Tasha", "O'Neal") == "aoneal"
+
+
+def test_pilot_local_candidate_truncates_keeping_digits() -> None:
+    assert pilot_local_candidate("jsmith", 1) == "jsmith1"
+    long_base = "j" + "x" * 25
+    candidate = pilot_local_candidate(long_base, 12, max_length=20)
+    assert len(candidate) == 20
+    assert candidate.endswith("12")
+
+
+def test_allocate_pilot_local_increments_until_free() -> None:
+    taken = {"jsmith1", "jsmith2"}
+    assert allocate_pilot_local("jsmith", lambda local: local in taken) == "jsmith3"
+    assert allocate_pilot_local("jsmith", lambda local: False) == "jsmith1"
+
+
+def test_allocate_pilot_local_respects_number_start() -> None:
+    assert allocate_pilot_local("jsmith", lambda local: False, number_start=5) == "jsmith5"
+
+
+def test_eligibility_legacy_student_is_eligible() -> None:
+    result = check_migration_eligibility(make_user(), CONFIG)
+    assert result["eligible"] is True
+    assert result["reasons"] == []
+    assert result["legacy_address"] == "john.smith@mvsu.edu"
+    assert result["pilot_domain"] == "students.mvsu.edu"
+
+
+def test_eligibility_rejects_staff() -> None:
+    result = check_migration_eligibility(make_user(extension_attribute1="Staff"), CONFIG)
+    assert result["eligible"] is False
+    assert any("Not a student" in reason for reason in result["reasons"])
+
+
+def test_eligibility_rejects_already_pilot_domain() -> None:
+    result = check_migration_eligibility(
+        make_user(
+            mail="jsmith1@students.mvsu.edu",
+            user_principal_name="jsmith1@students.mvsu.edu",
+        ),
+        CONFIG,
+    )
+    assert result["eligible"] is False
+    assert any("Already on the pilot domain" in reason for reason in result["reasons"])
+
+
+def test_eligibility_rejects_cloud_only() -> None:
+    result = check_migration_eligibility(
+        make_user(distinguished_name="", cloud_only=True), CONFIG
+    )
+    assert result["eligible"] is False
+    assert any("on-premises" in reason for reason in result["reasons"])
+
+
+def test_eligibility_rejects_non_legacy_domain() -> None:
+    result = check_migration_eligibility(
+        make_user(mail="john@example.com", user_principal_name="john@example.com"), CONFIG
+    )
+    assert result["eligible"] is False
+    assert any("No legacy" in reason for reason in result["reasons"])
+
+
+def test_eligibility_respects_migration_toggle() -> None:
+    config = {**CONFIG, "student_identity_pilot": {**CONFIG["student_identity_pilot"], "migration_enabled": False}}
+    result = check_migration_eligibility(make_user(), config)
+    assert result["eligible"] is False
+    assert result["enabled"] is False
+
+
+def test_eligibility_allowlist_gates_ids() -> None:
+    config = {
+        **CONFIG,
+        "student_identity_pilot": {**CONFIG["student_identity_pilot"], "allowlist_ids": ["999"]},
+    }
+    result = check_migration_eligibility(make_user(), config)
+    assert result["eligible"] is False
+    assert any("allowlist" in reason for reason in result["reasons"])
+
+    config["student_identity_pilot"]["allowlist_ids"] = ["201247742"]
+    assert check_migration_eligibility(make_user(), config)["eligible"] is True
+
+
+def test_eligibility_student_ou_without_ext1() -> None:
+    result = check_migration_eligibility(make_user(extension_attribute1=""), CONFIG)
+    assert result["eligible"] is True
+
+    staff_ou_user = make_user(
+        extension_attribute1="",
+        ou="OU=process,OU=MVSU Employees,DC=mvsu,DC=edu",
+    )
+    assert check_migration_eligibility(staff_ou_user, CONFIG)["eligible"] is False
+
+
+def test_build_migration_plan_preserves_legacy_alias() -> None:
+    plan = build_migration_plan(make_user(), new_local="jsmith1", pilot_domain="students.mvsu.edu")
+    assert plan["new"] == {
+        "user_principal_name": "jsmith1@students.mvsu.edu",
+        "mail": "jsmith1@students.mvsu.edu",
+        "sam_account_name": "jsmith1",
+    }
+    assert plan["old"]["mail"] == "john.smith@mvsu.edu"
+    assert plan["legacy_aliases"] == ["smtp:john.smith@mvsu.edu"]
+    after = plan["proxy_addresses_after"]
+    assert "SMTP:jsmith1@students.mvsu.edu" in after
+    assert "smtp:john.smith@mvsu.edu" in after
+    # Old primary must not survive as a primary
+    assert "SMTP:john.smith@mvsu.edu" not in after
+    # Exchange system entries preserved
+    assert "x500:/o=Exchange/cn=jsmith" in after
+
+
+def test_build_migration_plan_distinct_upn_and_mail_both_kept() -> None:
+    plan = build_migration_plan(
+        make_user(user_principal_name="jsmith@mvsu.edu"),
+        new_local="jsmith1",
+        pilot_domain="students.mvsu.edu",
+    )
+    assert plan["legacy_aliases"] == ["smtp:john.smith@mvsu.edu", "smtp:jsmith@mvsu.edu"]
+
+
+class FakeADClient:
+    def __init__(self, user, taken_sams=None):
+        self.user = user
+        self.taken_sams = set(taken_sams or [])
+        self.updated_attributes = None
+        self.set_proxies = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def get_user_detail(self, user_dn):
+        return dict(self.user)
+
+    def find_user_by_sam(self, sam):
+        if sam in self.taken_sams:
+            class Hit:
+                dn = "CN=Other,DC=mvsu,DC=edu"
+
+            return Hit()
+        return None
+
+    def find_user_by_mail(self, mail):
+        return None
+
+
+def make_service(tmp_path, fake_client) -> StudentPilotMigrationService:
+    service = StudentPilotMigrationService.__new__(StudentPilotMigrationService)
+    service.config = CONFIG
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir(exist_ok=True)
+    service.audit = AuditLogger(audit_dir)
+    service._ad_client = lambda: fake_client  # type: ignore[method-assign]
+    service.reload_config = lambda: None  # type: ignore[method-assign]
+    return service
+
+
+def test_migrate_dry_run_response_shape(tmp_path) -> None:
+    fake = FakeADClient(make_user(), taken_sams={"jsmith1"})
+    service = make_service(tmp_path, fake)
+    job = service.migrate(make_user()["distinguished_name"], dry_run=True)
+
+    assert job.dry_run is True
+    assert job.run_type == "user_pilot_migration"
+    row = job.rows[0]
+    assert row["status"] == "DRY_MIGRATE"
+    assert row["action"] == "MIGRATE_STUDENT_PILOT"
+    # jsmith1 is taken by another account -> increments to jsmith2
+    assert row["plan"]["new"]["user_principal_name"] == "jsmith2@students.mvsu.edu"
+    assert row["plan"]["new"]["sam_account_name"] == "jsmith2"
+    assert row["plan"]["legacy_aliases"] == ["smtp:john.smith@mvsu.edu"]
+    assert row["eligibility"]["eligible"] is True
+    assert fake.updated_attributes is None  # dry run writes nothing
+
+
+def test_migrate_rejects_ineligible_account(tmp_path) -> None:
+    fake = FakeADClient(make_user(extension_attribute1="Staff"))
+    service = make_service(tmp_path, fake)
+    with pytest.raises(ValueError, match="not eligible"):
+        service.migrate(make_user()["distinguished_name"], dry_run=True)

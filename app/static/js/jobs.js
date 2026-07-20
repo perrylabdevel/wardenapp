@@ -1,13 +1,16 @@
 import {
   assignJobLicenses,
+  deleteJob,
   fetchJob,
   fetchJobHistory,
   fetchJobRows,
+  fetchJobStats,
   jobExportUrl,
+  jobsIndexExportUrl,
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=21";
+} from "./api.js?v=24";
 import {
   $,
   appendActivityLog,
@@ -18,7 +21,7 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=37";
+} from "./ui.js?v=39";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
@@ -35,7 +38,10 @@ const COLUMN_PRESETS = {
 
 const FROZEN_COLS = new Set(["display_name", "mail", "user_principal_name"]);
 
+const RUNNING_POLL_MS = 5000;
+
 let allJobs = [];
+let serverStats = null;
 let selectedJobId = "";
 let selectedMeta = null;
 let pageRows = [];
@@ -46,6 +52,9 @@ let sortKey = "";
 let sortOrder = "asc";
 let selectedKeys = new Set();
 let rowFilterTimer = null;
+let runningPollTimer = null;
+let compareMode = false;
+let compareIds = [];
 
 function runTypeLabel(job) {
   const type = job?.run_type || "";
@@ -92,6 +101,42 @@ function rowKey(row, indexInPage) {
   );
 }
 
+// ---------- column prefs (order + widths, persisted per run_type) ----------
+
+function colPrefsKey(runType) {
+  return `jobs.cols.v1.${runType || "default"}`;
+}
+
+function loadColPrefs(runType) {
+  try {
+    return JSON.parse(localStorage.getItem(colPrefsKey(runType))) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveColPrefs(runType, prefs) {
+  try {
+    localStorage.setItem(colPrefsKey(runType), JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable — column prefs just won't persist */
+  }
+}
+
+function applySavedColumnOrder(runType, cols) {
+  const order = loadColPrefs(runType).order;
+  if (!Array.isArray(order) || !order.length) return cols;
+  const known = order.filter((col) => cols.includes(col));
+  const rest = cols.filter((col) => !known.includes(col));
+  return [...known, ...rest];
+}
+
+function savedColumnWidth(runType, col) {
+  const widths = loadColPrefs(runType).widths || {};
+  const width = Number(widths[col]);
+  return Number.isFinite(width) && width >= 48 ? Math.round(width) : 0;
+}
+
 function columnsFor(runType, rows) {
   const preset = COLUMN_PRESETS[runType] || [];
   if (preset.length) {
@@ -100,7 +145,7 @@ function columnsFor(runType, rows) {
       Object.keys(row).forEach((key) => available.add(key));
     }
     const cols = preset.filter((key) => available.has(key) || !rows.length);
-    if (cols.length) return cols;
+    if (cols.length) return applySavedColumnOrder(runType, cols);
   }
   const keys = [];
   const seen = new Set();
@@ -111,7 +156,7 @@ function columnsFor(runType, rows) {
       keys.push(key);
     }
   }
-  return keys.slice(0, 12);
+  return applySavedColumnOrder(runType, keys.slice(0, 12));
 }
 
 function cellText(value) {
@@ -143,6 +188,10 @@ function filteredJobs() {
   });
 }
 
+function isJobRunning(job) {
+  return String(job?.summary?.PROGRESS_STATUS || "") === "running";
+}
+
 function renderSnapshot() {
   const el = $("jobs-snapshot");
   if (!el) return;
@@ -158,9 +207,18 @@ function renderSnapshot() {
     .slice(0, 4)
     .map(([key, count]) => `${count} ${key}`)
     .join(" · ");
-  el.textContent = `${allJobs.length} retained · showing ${visible.length}`
-    + (failed ? ` · ${failed} with FAILED` : "")
-    + (topTypes ? ` · ${topTypes}` : "");
+  const stats = serverStats;
+  const runningCount = stats ? (stats.running || []).length : allJobs.filter(isJobRunning).length;
+  const parts = [
+    `${stats?.total ?? allJobs.length} retained`,
+    `showing ${visible.length}`,
+  ];
+  if (runningCount) parts.push(`${runningCount} running`);
+  const failedCount = stats?.with_failed ?? failed;
+  if (failedCount) parts.push(`${failedCount} with FAILED`);
+  if (stats && Number(stats.last_7d)) parts.push(`${stats.last_7d} in last 7d`);
+  if (topTypes) parts.push(topTypes);
+  el.textContent = parts.join(" · ");
 }
 
 function fillTypeFilter() {
@@ -186,18 +244,32 @@ function renderJobList() {
   for (const job of jobs) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `jobs-list-item${job.job_id === selectedJobId ? " jobs-list-item-active" : ""}`;
+    const active = !compareMode && job.job_id === selectedJobId;
+    btn.className = `jobs-list-item${active ? " jobs-list-item-active" : ""}`;
     const files = (job.source_files || []).join(", ") || job.target_ou || "—";
+    const compareIndex = compareIds.indexOf(job.job_id);
+    const compareBadge = compareMode && compareIndex >= 0
+      ? `<span class="jobs-compare-badge">${compareIndex === 0 ? "A" : "B"}</span>`
+      : "";
+    const runningBadge = isJobRunning(job)
+      ? '<span class="jobs-running-badge">running</span>'
+      : "";
     btn.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-semibold text-slate-200">${escapeHtml(runTypeLabel(job))}</span>
+        <span class="text-[11px] font-semibold text-slate-200">${compareBadge}${escapeHtml(runTypeLabel(job))}${runningBadge}</span>
         <span class="text-[10px] text-slate-500">${escapeHtml(formatWhen(job.created_at))}</span>
       </div>
       <p class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(compactSummary(job.summary))}</p>
       <p class="mt-0.5 truncate text-[10px] text-slate-600" title="${escapeHtml(files)}">${escapeHtml(files)}</p>
       <p class="mt-0.5 text-[10px] text-slate-600">${Number(job.row_count || 0)} rows</p>
     `;
-    btn.addEventListener("click", () => openJob(job.job_id));
+    btn.addEventListener("click", () => {
+      if (compareMode) {
+        toggleCompareSelection(job.job_id);
+        return;
+      }
+      openJob(job.job_id).catch((err) => showToast(String(err), "error"));
+    });
     el.appendChild(btn);
   }
 }
@@ -270,13 +342,18 @@ function renderSheet() {
   const next = $("jobs-next-page-btn");
   if (!head || !body) return;
 
-  const cols = columnsFor(selectedMeta?.run_type || "", pageRows);
+  const runType = selectedMeta?.run_type || "";
+  const cols = columnsFor(runType, pageRows);
   const sortMark = (key) => (sortKey === key ? (sortOrder === "asc" ? " ▲" : " ▼") : "");
+  const widthStyle = (col) => {
+    const width = savedColumnWidth(runType, col);
+    return width ? ` style="width:${width}px;min-width:${width}px;max-width:${width}px"` : "";
+  };
 
   head.innerHTML = `<tr>
     <th class="jobs-col-check"></th>
     ${cols.map((col) => (
-      `<th class="${FROZEN_COLS.has(col) ? "jobs-col-frozen" : ""}" data-sort="${escapeHtml(col)}">${escapeHtml(col)}${sortMark(col)}</th>`
+      `<th class="${FROZEN_COLS.has(col) ? "jobs-col-frozen" : ""}" data-sort="${escapeHtml(col)}" data-col="${escapeHtml(col)}"${widthStyle(col)} draggable="true" title="Click to sort · drag to reorder">${escapeHtml(col)}${sortMark(col)}<span class="jobs-col-resize" title="Drag to resize"></span></th>`
     )).join("")}
   </tr>`;
 
@@ -291,6 +368,8 @@ function renderSheet() {
       pageOffset = 0;
       loadRows().catch((err) => showToast(String(err), "error"));
     });
+    wireColumnDrag(th, runType, cols);
+    wireColumnResize(th, runType);
   });
 
   body.innerHTML = "";
@@ -309,7 +388,7 @@ function renderSheet() {
         ${cols.map((col) => {
           const frozen = FROZEN_COLS.has(col) ? " jobs-col-frozen" : "";
           const text = cellText(row[col]);
-          return `<td class="${frozen.trim()}" title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
+          return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)} title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
         }).join("")}
       `;
       tr.querySelector(".jobs-row-check")?.addEventListener("change", (event) => {
@@ -336,6 +415,83 @@ function renderSheet() {
   updateActionVisibility();
 }
 
+function wireColumnDrag(th, runType, cols) {
+  th.addEventListener("dragstart", (event) => {
+    event.dataTransfer.setData("text/plain", th.dataset.col || "");
+    event.dataTransfer.effectAllowed = "move";
+  });
+  th.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    th.classList.add("jobs-col-drop-target");
+  });
+  th.addEventListener("dragleave", () => th.classList.remove("jobs-col-drop-target"));
+  th.addEventListener("drop", (event) => {
+    event.preventDefault();
+    th.classList.remove("jobs-col-drop-target");
+    const from = event.dataTransfer.getData("text/plain");
+    const to = th.dataset.col || "";
+    if (!from || !to || from === to || !cols.includes(from)) return;
+    const order = cols.filter((col) => col !== from);
+    order.splice(order.indexOf(to), 0, from);
+    const prefs = loadColPrefs(runType);
+    prefs.order = order;
+    saveColPrefs(runType, prefs);
+    renderSheet();
+  });
+}
+
+function wireColumnResize(th, runType) {
+  const handle = th.querySelector(".jobs-col-resize");
+  if (!handle) return;
+  const col = th.dataset.col || "";
+  const table = $("jobs-sheet");
+  const applyWidth = (width) => {
+    table?.querySelectorAll(`[data-col="${CSS.escape(col)}"]`).forEach((cell) => {
+      cell.style.width = `${width}px`;
+      cell.style.minWidth = `${width}px`;
+      cell.style.maxWidth = `${width}px`;
+    });
+  };
+  handle.addEventListener("click", (event) => event.stopPropagation());
+  handle.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = th.getBoundingClientRect().width;
+    let width = Math.round(startWidth);
+    const onMove = (move) => {
+      width = Math.max(48, Math.round(startWidth + move.clientX - startX));
+      applyWidth(width);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      const prefs = loadColPrefs(runType);
+      prefs.widths = { ...(prefs.widths || {}), [col]: width };
+      saveColPrefs(runType, prefs);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  });
+  // A drag on the resize handle must never start a column-reorder drag.
+  handle.addEventListener("dragstart", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+}
+
+function resetColumnPrefs() {
+  const runType = selectedMeta?.run_type || "";
+  try {
+    localStorage.removeItem(colPrefsKey(runType));
+  } catch {
+    /* ignore */
+  }
+  renderSheet();
+  showToast("Column layout reset for this job type", "info");
+}
+
 async function loadRows() {
   if (!selectedJobId) return;
   pageLimit = Number($("jobs-page-size")?.value || 100);
@@ -356,6 +512,7 @@ async function loadRows() {
 }
 
 async function openJob(jobId) {
+  if (compareMode) setCompareMode(false);
   selectedJobId = jobId;
   selectedKeys = new Set();
   pageOffset = 0;
@@ -373,15 +530,207 @@ async function openJob(jobId) {
   selectedMeta = await fetchJob(jobId, { includeRows: false });
   $("jobs-detail-title").textContent = runTypeLabel(selectedMeta);
   $("jobs-detail-id").textContent = selectedMeta.job_id;
-  $("jobs-detail-meta").textContent = [
+  const metaParts = [
     selectedMeta.dry_run ? "Dry-run" : "Live",
     formatWhen(selectedMeta.created_at),
     `${selectedMeta.row_count ?? "?"} rows`,
-  ].join(" · ");
+  ];
+  if (isJobRunning(selectedMeta)) {
+    const done = Number(selectedMeta.summary?.PROGRESS_DONE || 0);
+    const total = Number(selectedMeta.summary?.PROGRESS_TOTAL || 0);
+    metaParts.push(total ? `running ${done}/${total}` : "running");
+  }
+  $("jobs-detail-meta").textContent = metaParts.join(" · ");
+  const deleteBtn = $("jobs-delete-job-btn");
+  if (deleteBtn) deleteBtn.disabled = isJobRunning(selectedMeta);
   renderSummaryBadges(selectedMeta.summary || {});
   renderReports(selectedMeta);
   renderIssues(selectedMeta.issues || []);
   await loadRows();
+}
+
+function closeJobDetail() {
+  selectedJobId = "";
+  selectedMeta = null;
+  pageRows = [];
+  pageTotal = 0;
+  selectedKeys = new Set();
+  sessionStorage.removeItem("jobs.selectedJobId");
+  const detail = $("jobs-detail");
+  detail?.classList.add("hidden");
+  detail?.classList.remove("flex");
+  $("jobs-detail-empty")?.classList.remove("hidden");
+}
+
+async function deleteSelectedJob() {
+  if (!selectedJobId || !selectedMeta) return;
+  if (isJobRunning(selectedMeta)) {
+    throw new Error("Job is still running — wait for it to finish before deleting.");
+  }
+  const label = `${runTypeLabel(selectedMeta)} · ${selectedMeta.job_id.slice(0, 8)}… · ${selectedMeta.row_count ?? 0} rows`;
+  const answer = window.prompt(
+    `Permanently delete this job report and its CSV files from data/audit?\n\n${label}\n\nType "delete" to confirm.`,
+  );
+  if ((answer || "").trim().toLowerCase() !== "delete") {
+    showToast("Delete cancelled", "info");
+    return;
+  }
+  const jobId = selectedJobId;
+  await deleteJob(jobId);
+  closeJobDetail();
+  await refreshJobsList();
+  showToast(`Deleted job ${jobId.slice(0, 8)}…`, "success");
+}
+
+// ---------- running-job polling ----------
+
+function jobsWorkspaceVisible() {
+  const el = document.getElementById("workspace-jobs");
+  return Boolean(el) && !el.classList.contains("hidden");
+}
+
+function scheduleRunningPoll() {
+  clearTimeout(runningPollTimer);
+  runningPollTimer = null;
+  if (!allJobs.some(isJobRunning) || !jobsWorkspaceVisible()) return;
+  runningPollTimer = setTimeout(async () => {
+    try {
+      const wasRunning = isJobRunning(allJobs.find((job) => job.job_id === selectedJobId));
+      await refreshJobsList();
+      const current = allJobs.find((job) => job.job_id === selectedJobId);
+      if (selectedJobId && current && wasRunning && !isJobRunning(current) && !compareMode) {
+        // Selected job just finished — reload its final meta + rows.
+        await openJob(selectedJobId);
+      }
+    } catch {
+      /* transient poll failure — next refresh will retry */
+    }
+  }, RUNNING_POLL_MS);
+}
+
+// ---------- compare two jobs ----------
+
+function setCompareMode(on) {
+  compareMode = Boolean(on);
+  compareIds = [];
+  $("jobs-compare-btn")?.classList.toggle("workspace-tab-active", compareMode);
+  const comparePanel = $("jobs-compare");
+  const detail = $("jobs-detail");
+  const empty = $("jobs-detail-empty");
+  if (compareMode) {
+    detail?.classList.add("hidden");
+    detail?.classList.remove("flex");
+    empty?.classList.add("hidden");
+    comparePanel?.classList.remove("hidden");
+    comparePanel?.classList.add("flex");
+    renderComparePanel();
+  } else {
+    comparePanel?.classList.add("hidden");
+    comparePanel?.classList.remove("flex");
+    if (selectedJobId && selectedMeta) {
+      detail?.classList.remove("hidden");
+      detail?.classList.add("flex");
+    } else {
+      empty?.classList.remove("hidden");
+    }
+  }
+  renderJobList();
+}
+
+function toggleCompareSelection(jobId) {
+  const index = compareIds.indexOf(jobId);
+  if (index >= 0) compareIds.splice(index, 1);
+  else {
+    compareIds.push(jobId);
+    if (compareIds.length > 2) compareIds.shift();
+  }
+  renderJobList();
+  renderComparePanel();
+}
+
+function compareMetaRowsHtml(a, b) {
+  const files = (job) => (job.source_files || []).join(", ") || job.target_ou || "—";
+  const rows = [
+    ["Type", runTypeLabel(a), runTypeLabel(b)],
+    ["Created", formatWhen(a.created_at), formatWhen(b.created_at)],
+    ["Mode", a.dry_run ? "Dry-run" : "Live", b.dry_run ? "Dry-run" : "Live"],
+    ["Rows", String(a.row_count ?? 0), String(b.row_count ?? 0)],
+    ["Issues", String(a.issue_count ?? 0), String(b.issue_count ?? 0)],
+    ["Source / OU", files(a), files(b)],
+    ["Job id", a.job_id, b.job_id],
+  ];
+  return rows.map(([label, va, vb]) => (
+    `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(va)}</td><td>${escapeHtml(vb)}</td><td></td></tr>`
+  )).join("");
+}
+
+function compareSummaryRowsHtml(a, b) {
+  const keys = [...new Set([
+    ...Object.keys(a.summary || {}),
+    ...Object.keys(b.summary || {}),
+  ])].filter((key) => !key.startsWith("PROGRESS_")).sort();
+  if (!keys.length) {
+    return '<tr><td colspan="4" class="text-slate-500">No summary counts on either job.</td></tr>';
+  }
+  return keys.map((key) => {
+    const va = a.summary?.[key];
+    const vb = b.summary?.[key];
+    let delta = "";
+    let deltaClass = "";
+    if (typeof va === "number" || typeof vb === "number") {
+      const diff = Number(vb ?? 0) - Number(va ?? 0);
+      if (diff !== 0) {
+        delta = diff > 0 ? `+${diff}` : String(diff);
+        deltaClass = diff > 0 ? "jobs-compare-delta-up" : "jobs-compare-delta-down";
+      }
+    }
+    return `<tr>
+      <th>${escapeHtml(key)}</th>
+      <td>${escapeHtml(cellText(va))}</td>
+      <td>${escapeHtml(cellText(vb))}</td>
+      <td class="${deltaClass}">${escapeHtml(delta)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function renderComparePanel() {
+  if (!compareMode) return;
+  const hint = $("jobs-compare-hint");
+  const body = $("jobs-compare-body");
+  if (!body) return;
+  if (compareIds.length < 2) {
+    if (hint) {
+      hint.textContent = compareIds.length === 1
+        ? "Job A picked — pick job B from the list."
+        : "Pick two jobs from the list — A then B — to diff their summaries side-by-side.";
+    }
+    body.innerHTML = "";
+    return;
+  }
+  const a = allJobs.find((job) => job.job_id === compareIds[0]);
+  const b = allJobs.find((job) => job.job_id === compareIds[1]);
+  if (!a || !b) {
+    body.innerHTML = "";
+    return;
+  }
+  if (hint) hint.textContent = "Click a picked job again to swap it out.";
+  body.innerHTML = `
+    <table class="jobs-compare-table w-full text-left text-[11px]">
+      <thead>
+        <tr>
+          <th></th>
+          <th><span class="jobs-compare-badge">A</span>${escapeHtml(runTypeLabel(a))}</th>
+          <th><span class="jobs-compare-badge">B</span>${escapeHtml(runTypeLabel(b))}</th>
+          <th>Δ (B − A)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${compareMetaRowsHtml(a, b)}
+        <tr class="jobs-compare-section"><th colspan="4">Summary counts</th></tr>
+        ${compareSummaryRowsHtml(a, b)}
+      </tbody>
+    </table>
+  `;
 }
 
 function selectedRowsOnPage() {
@@ -503,10 +852,15 @@ async function assignLicensesFromJobs(button) {
 }
 
 export async function refreshJobsList() {
-  const data = await fetchJobHistory(5000, 0);
+  const [data, stats] = await Promise.all([
+    fetchJobHistory(5000, 0),
+    fetchJobStats().catch(() => null),
+  ]);
+  serverStats = stats;
   allJobs = data.jobs || [];
   fillTypeFilter();
   renderJobList();
+  scheduleRunningPoll();
 }
 
 export async function openJobInJobsWorkspace(jobId) {
@@ -560,6 +914,20 @@ export function wireJobsDashboard() {
   });
   $("jobs-copy-tsv-btn")?.addEventListener("click", () => copySelectionTsv());
   $("jobs-export-filtered-btn")?.addEventListener("click", () => exportFiltered());
+  $("jobs-export-index-btn")?.addEventListener("click", () => {
+    window.location.href = jobsIndexExportUrl({
+      runType: $("jobs-filter-type")?.value || "",
+      mode: $("jobs-filter-mode")?.value || "",
+      q: ($("jobs-filter-q")?.value || "").trim(),
+    });
+  });
+  $("jobs-compare-btn")?.addEventListener("click", () => setCompareMode(!compareMode));
+  $("jobs-compare-exit-btn")?.addEventListener("click", () => setCompareMode(false));
+  $("jobs-reset-cols-btn")?.addEventListener("click", () => resetColumnPrefs());
+  $("jobs-delete-job-btn")?.addEventListener("click", (event) => {
+    withLoading(event.currentTarget, () => deleteSelectedJob())
+      .catch((err) => showToast(String(err), "error"));
+  });
   $("jobs-copy-id-btn")?.addEventListener("click", () => {
     if (!selectedJobId) return;
     navigator.clipboard.writeText(selectedJobId).then(

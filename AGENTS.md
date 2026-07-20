@@ -112,6 +112,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
+- `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP)
 - `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
@@ -119,10 +120,10 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `POST /api/ad/users/remove-deleted-object`
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
-- `POST /api/preview` (multipart CSV + query params)
+- `POST /api/preview` (multipart CSV + query params incl. `batch_mode=strict|mixed`; mixed uploads rejected with `400 MIXED_BATCH` unless `import.allow_mixed_batch`)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
-- `GET /api/jobs` (`limit` up to 5000, `offset`), `GET /api/jobs/stats`
-- `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`
+- `GET /api/jobs` (`limit` up to 5000, `offset`), `GET /api/jobs/stats` (counts by type, FAILED, running ids, last 24h/7d), `GET /api/jobs/export` (job-index CSV; `run_type`/`mode`/`q` filters)
+- `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`, `DELETE /api/jobs/{job_id}` (409 while running; only removes that job's files under `data/audit/`)
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
 
 ## When editing code
@@ -133,7 +134,7 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 
-## Status (as of 2026-07-17)
+## Status (as of 2026-07-19)
 
 - **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
@@ -142,19 +143,23 @@ Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
-- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
-- **Planned:** name lookup ([FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md)), non-person audit filter ([FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md)), mixed-batch uploads ([FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md)), `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
+- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
+- **Name lookup:** paste name list → read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest flags, CSV export, copy-for-email. See [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md).
+- **Non-person filter:** shared classifier (`app/transform/person_classify.py`) keeps service/integration accounts out of AD + cloud audit findings; `ad_audit.non_person` config (exclude or report mode, strict, allow/denylists) editable in Settings; summary `NON_PERSON_EXCLUDED` or `NON_PERSON` rows. See [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md).
+- **Mixed batch:** strict mode (default) rejects student+staff CSV mixes at preview (`400 MIXED_BATCH` with per-file breakdown); `import.allow_mixed_batch` (Settings) enables per-row routing by file format (own OU / email domain / `extensionAttribute1`), preview `batch_summary`, per-row type badges. Compare rejects mixed uploads. See [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md).
+- **Planned:** `@students.mvsu.edu` identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
 
 ## More docs
 
 - [docs/USER-EDITOR.md](docs/USER-EDITOR.md) — user editor operator guide (implemented)
 - [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) — detailed CSV column reference
 - [docs/UI-ACTIVITY-PANE.md](docs/UI-ACTIVITY-PANE.md) — unified Activity pane (progress + messages) across workspaces
-- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — **implemented** Jobs workspace (spreadsheet reports + actions)
-- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — planned paste-name-list AD account check
+- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — **implemented** Jobs workspace, Phases 1–5 (spreadsheet reports, actions, polish, compare/delete/export extras)
+- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — **implemented** paste-name-list AD account check (Name lookup workspace)
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — **implemented** design doc for batch onmicrosoft-alias audit (see AD Audit workspace)
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — **implemented** design doc for manual user create (see Users workspace)
-- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — planned smart filter for service / non-person accounts in AD and cloud audits
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — **implemented** smart filter for service / non-person accounts in AD and cloud audits (`ad_audit.non_person`)
+- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — **implemented** mixed student/staff CSV batch handling (strict reject by default, `import.allow_mixed_batch` per-row routing)
 - [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — planned `@students.mvsu.edu` / `jsmith1` identity pilot (~20 allowlisted students; ext1 Student / ext2 Staff)
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth

@@ -118,6 +118,84 @@ def query_job_rows(
     }
 
 
+_JOB_INDEX_COLUMNS = [
+    "job_id",
+    "created_at",
+    "run_type",
+    "mode",
+    "row_count",
+    "issue_count",
+    "source_files",
+    "target_ou",
+    "summary",
+]
+
+
+def _compact_index_summary(summary: dict[str, Any] | None) -> str:
+    parts: list[str] = []
+    for key, value in (summary or {}).items():
+        if str(key).startswith("PROGRESS_"):
+            continue
+        parts.append(f"{value} {key}")
+    return "; ".join(parts)
+
+
+def _job_index_search_blob(item: dict[str, Any]) -> str:
+    parts = [
+        str(item.get("job_id") or ""),
+        str(item.get("run_type") or ""),
+        str(item.get("target_ou") or ""),
+        " ".join(str(name) for name in item.get("source_files") or []),
+        _compact_index_summary(item.get("summary")),
+    ]
+    return " ".join(parts).lower()
+
+
+def filter_job_index(
+    items: list[dict[str, Any]],
+    *,
+    run_type: str = "",
+    mode: str = "",
+    q: str = "",
+) -> list[dict[str, Any]]:
+    """Filter job index items with the same semantics as the Jobs workspace list."""
+    run_type_key = run_type.strip()
+    mode_key = mode.strip().lower()
+    query = q.strip().lower()
+    filtered = items
+    if run_type_key:
+        filtered = [item for item in filtered if str(item.get("run_type") or "") == run_type_key]
+    if mode_key == "live":
+        filtered = [item for item in filtered if not item.get("dry_run")]
+    elif mode_key == "dry":
+        filtered = [item for item in filtered if item.get("dry_run")]
+    if query:
+        filtered = [item for item in filtered if query in _job_index_search_blob(item)]
+    return filtered
+
+
+def job_index_to_csv(items: list[dict[str, Any]]) -> str:
+    """Render job index items (one line per job) as CSV for the job-list export."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(_JOB_INDEX_COLUMNS)
+    for item in items:
+        writer.writerow(
+            [
+                item.get("job_id", ""),
+                item.get("created_at", ""),
+                item.get("run_type", ""),
+                "dry-run" if item.get("dry_run") else "live",
+                item.get("row_count", 0),
+                item.get("issue_count", 0),
+                "; ".join(str(name) for name in item.get("source_files") or []),
+                item.get("target_ou", ""),
+                _compact_index_summary(item.get("summary")),
+            ]
+        )
+    return buffer.getvalue()
+
+
 def rows_to_csv(rows: list[dict[str, Any]], columns: list[str] | None = None) -> str:
     if not rows:
         cols = columns or []

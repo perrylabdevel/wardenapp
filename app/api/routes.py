@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
@@ -16,10 +17,11 @@ from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
-from app.services.import_service import ImportService, dicts_to_planned_users
+from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
+from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
-from app.transform.argos_parser import parse_argos_csv
+from app.transform.argos_parser import parse_argos_csv, summarize_batch_formats
 from app.transform.planner import SuffixStrategy
 
 router = APIRouter(prefix="/api")
@@ -39,6 +41,10 @@ def get_remediation_service() -> RemediationService:
 
 def get_user_editor_service() -> UserEditorService:
     return UserEditorService()
+
+
+def get_student_pilot_migration_service() -> StudentPilotMigrationService:
+    return StudentPilotMigrationService()
 
 
 def get_cloud_alias_service() -> CloudAliasService:
@@ -66,12 +72,30 @@ async def _read_and_parse_csv(
 ) -> tuple[list, list, str]:
     content = await upload.read()
     source_name = upload.filename or "upload.csv"
-    rows, issues = parse_argos_csv(
-        io.BytesIO(content),
-        source_name,
-        email_domain=_email_domain_for_user_type(user_type),
-    )
+    domain = _email_domain_for_user_type(user_type)
+    rows, issues = parse_argos_csv(io.BytesIO(content), source_name, email_domain=domain)
+    if rows:
+        # A file whose detected format differs from the requested user_type
+        # (e.g. a staff CSV in a mixed batch) normalizes assigned emails against
+        # its own format's domain.
+        detected = rows[0].csv_format
+        detected_domain = _email_domain_for_user_type(detected)
+        if detected != user_type and detected_domain != domain:
+            rows, issues = parse_argos_csv(
+                io.BytesIO(content), source_name, email_domain=detected_domain
+            )
     return rows, issues, source_name
+
+
+def _mixed_batch_http_error(exc: MixedBatchError) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={
+            "error": "MIXED_BATCH",
+            "message": str(exc),
+            "files": exc.formats,
+        },
+    )
 
 
 class RemediationRequest(BaseModel):
@@ -195,6 +219,12 @@ class DeletedObjectRemovalRequest(BaseModel):
     dry_run: bool = True
 
 
+class StudentPilotMigrationRequest(BaseModel):
+    distinguished_name: str
+    dry_run: bool = True
+    run_adsync: bool = False
+
+
 class UserPlanCreateRequest(BaseModel):
     user_type: str = "student"
     given_name: str
@@ -214,6 +244,12 @@ class UserCreateRequest(BaseModel):
 class AssignLicensesRequest(BaseModel):
     sync_completed: bool = False
     sync_wait: dict[str, Any] | None = None
+
+
+class NameLookupRequest(BaseModel):
+    names_text: str
+    search_base: str = ""
+    use_scan_cache: bool = True
 
 
 class AdSyncWaitRequest(BaseModel):
@@ -377,6 +413,22 @@ async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[st
     return _job_response(job)
 
 
+@router.post("/ad/users/migrate-student-pilot")
+async def migrate_student_pilot(request: StudentPilotMigrationRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_student_pilot_migration_service().migrate,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+            run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.get("/ad/users/create-template")
 async def get_ad_user_create_template(
     dn: str = Query(default=""),
@@ -510,6 +562,23 @@ def run_ad_audit(
     return _job_response(job)
 
 
+@router.post("/ad/name-lookup")
+async def run_name_lookup(request: NameLookupRequest) -> dict[str, Any]:
+    try:
+        # Matching may fall back to blocking LDAP lookups — keep it off the event loop.
+        job = await asyncio.to_thread(
+            get_audit_service().run_name_lookup,
+            request.names_text,
+            search_base=request.search_base.strip() or None,
+            use_scan_cache=request.use_scan_cache,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/ad/audit/cloud-alias")
 async def run_cloud_alias_audit(
     refresh: bool = Query(default=False, description="Bypass Graph user-list cache for a fresh tenant scan"),
@@ -573,6 +642,22 @@ async def compare_argos_ad(
 
     if parse_issues:
         raise HTTPException(status_code=400, detail={"issues": parse_issues})
+
+    # Compare plans against a single user_type — reject mixed-format uploads
+    # instead of silently comparing staff rows as students (or vice versa).
+    batch_formats = summarize_batch_formats(all_rows)
+    if len(batch_formats) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "MIXED_BATCH",
+                "message": (
+                    "Compare mixes student and staff CSV formats in one upload. "
+                    "Compare one format at a time."
+                ),
+                "files": batch_formats,
+            },
+        )
 
     try:
         # LDAP scan is blocking — keep it off the event loop.
@@ -650,10 +735,13 @@ async def upload_csv(
         all_rows.extend(rows)
         all_issues.extend([issue.__dict__ for issue in issues])
 
+    batch_formats = summarize_batch_formats(all_rows)
     return {
         "source_files": source_files,
         "row_count": len(all_rows),
         "csv_format": all_rows[0].csv_format if all_rows else None,
+        "batch_formats": batch_formats,
+        "mixed_batch": len(batch_formats) > 1,
         "rows": [
             {
                 "source_file": row.source_file,
@@ -677,6 +765,7 @@ async def preview(
     user_type: str = Query(default="student"),
     suffix_strategy: SuffixStrategy = Query(default=SuffixStrategy.NUMERIC),
     target_ou: str | None = Query(default=None),
+    batch_mode: str | None = Query(default=None, description="strict | mixed (default from config)"),
 ) -> dict[str, Any]:
     all_rows = []
     parse_issues = []
@@ -695,8 +784,18 @@ async def preview(
             user_type=user_type,
             suffix_strategy=suffix_strategy,
             target_ou_override=target_ou,
+            batch_mode=batch_mode,
         )
-        resolved_ou = service.resolve_target_ou(user_type, target_ou)
+        effective_mode = service.resolve_batch_mode(batch_mode)
+        batch_summary = service.build_batch_summary(all_rows, batch_mode=effective_mode)
+        if batch_summary["mixed_batch"]:
+            # Each row carries its own target_ou; a single job-level OU would lie.
+            resolved_ou = "mixed"
+        else:
+            effective_type = user_type
+            if effective_mode == "mixed" and all_rows:
+                effective_type = all_rows[0].csv_format
+            resolved_ou = service.resolve_target_ou(effective_type, target_ou)
         all_issues = [*parse_issues, *dedupe_issues]
         job = service.save_preview_report(
             planned_rows=planned,
@@ -704,17 +803,20 @@ async def preview(
             source_files=source_files,
             target_ou=resolved_ou,
         )
-        return planned, resolved_ou, job
+        return planned, resolved_ou, job, batch_summary
 
     try:
         # Per-row LDAP lookups are blocking — keep them off the event loop.
-        planned, resolved_ou, job = await asyncio.to_thread(_run_preview)
+        planned, resolved_ou, job, batch_summary = await asyncio.to_thread(_run_preview)
+    except MixedBatchError as exc:
+        raise _mixed_batch_http_error(exc) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     response = _job_response(job)
     response["planned_rows"] = planned
     response["target_ou"] = resolved_ou
+    response["batch_summary"] = batch_summary
     return response
 
 
@@ -805,6 +907,10 @@ def job_stats() -> dict[str, Any]:
     by_type: dict[str, int] = {}
     with_issues = 0
     failed = 0
+    running: list[str] = []
+    last_24h = 0
+    last_7d = 0
+    now = datetime.now(timezone.utc).timestamp()
     for item in items:
         run_type = str(item.get("run_type") or "unknown")
         by_type[run_type] = by_type.get(run_type, 0) + 1
@@ -813,12 +919,40 @@ def job_stats() -> dict[str, Any]:
         summary = item.get("summary") or {}
         if int(summary.get("FAILED") or 0) > 0:
             failed += 1
+        if str(summary.get("PROGRESS_STATUS") or "") == "running":
+            running.append(str(item.get("job_id") or ""))
+        try:
+            created_ts = datetime.fromisoformat(str(item.get("created_at") or "")).timestamp()
+        except ValueError:
+            continue
+        if now - created_ts <= 86400:
+            last_24h += 1
+        if now - created_ts <= 7 * 86400:
+            last_7d += 1
     return {
         "total": len(items),
         "by_type": by_type,
         "with_issues": with_issues,
         "with_failed": failed,
+        "running": running,
+        "last_24h": last_24h,
+        "last_7d": last_7d,
     }
+
+
+@router.get("/jobs/export")
+def export_jobs_index(
+    run_type: str = Query(default=""),
+    mode: str = Query(default=""),
+    q: str = Query(default=""),
+) -> StreamingResponse:
+    """Export the job index (list of retained jobs) as CSV, honoring list filters."""
+    csv_text = _get_audit().export_index_csv(run_type=run_type, mode=mode, q=q)
+    return StreamingResponse(
+        io.BytesIO(csv_text.encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="jobs-index.csv"'},
+    )
 
 
 @router.get("/jobs/{job_id}/rows")
@@ -889,6 +1023,24 @@ def get_job(job_id: str, include_rows: bool = Query(default=True)) -> JSONRespon
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(_job_response(job))
+
+
+@router.delete("/jobs/{job_id}")
+def delete_job(job_id: str) -> dict[str, Any]:
+    """Delete a retained job report (meta, row sidecar, CSVs) from data/audit/."""
+    audit = _get_audit()
+    unsafe = any(token in job_id for token in ("/", "\\", ".."))
+    meta = None if unsafe else audit.load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if str((meta.get("summary") or {}).get("PROGRESS_STATUS") or "") == "running":
+        raise HTTPException(
+            status_code=409,
+            detail="Job is still running — wait for it to finish before deleting",
+        )
+    if not audit.delete_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"job_id": job_id, "deleted": True}
 
 
 @router.post("/jobs/{job_id}/assign-licenses")

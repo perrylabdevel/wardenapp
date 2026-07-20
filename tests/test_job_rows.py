@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from app.audit.job_rows import filter_job_rows, query_job_rows, rows_to_csv, sort_job_rows
+from app.audit.job_rows import (
+    filter_job_index,
+    filter_job_rows,
+    job_index_to_csv,
+    query_job_rows,
+    rows_to_csv,
+    sort_job_rows,
+)
 
 
 def test_filter_status_and_query() -> None:
@@ -34,3 +41,50 @@ def test_rows_to_csv() -> None:
     )
     assert "status,mail,flags" in csv_text
     assert "DELETED,a@mvsu.edu,X; Y" in csv_text
+
+
+def _index_items() -> list[dict]:
+    return [
+        {
+            "job_id": "aaa",
+            "created_at": "2026-07-01T00:00:00+00:00",
+            "run_type": "import",
+            "dry_run": False,
+            "row_count": 2,
+            "issue_count": 0,
+            "source_files": ["students.csv"],
+            "target_ou": "OU=process",
+            "summary": {"CREATED": 2, "PROGRESS_STATUS": "completed"},
+        },
+        {
+            "job_id": "bbb",
+            "created_at": "2026-07-02T00:00:00+00:00",
+            "run_type": "cloud_audit",
+            "dry_run": True,
+            "row_count": 5,
+            "issue_count": 1,
+            "source_files": [],
+            "target_ou": "",
+            "summary": {"STALE": 5},
+        },
+    ]
+
+
+def test_filter_job_index_by_type_mode_and_query() -> None:
+    items = _index_items()
+    assert [item["job_id"] for item in filter_job_index(items, run_type="import")] == ["aaa"]
+    assert [item["job_id"] for item in filter_job_index(items, mode="dry")] == ["bbb"]
+    assert [item["job_id"] for item in filter_job_index(items, mode="live")] == ["aaa"]
+    assert [item["job_id"] for item in filter_job_index(items, q="students.csv")] == ["aaa"]
+    assert [item["job_id"] for item in filter_job_index(items, q="stale")] == ["bbb"]
+    assert filter_job_index(items, q="no-such-thing") == []
+
+
+def test_job_index_to_csv_compact_summary_skips_progress_keys() -> None:
+    csv_text = job_index_to_csv(_index_items())
+    lines = csv_text.splitlines()
+    assert lines[0] == "job_id,created_at,run_type,mode,row_count,issue_count,source_files,target_ou,summary"
+    assert "aaa,2026-07-01T00:00:00+00:00,import,live,2,0,students.csv,OU=process,2 CREATED" in csv_text
+    assert "PROGRESS_STATUS" not in csv_text
+    assert "bbb" in lines[2]
+    assert ",dry-run," in lines[2]

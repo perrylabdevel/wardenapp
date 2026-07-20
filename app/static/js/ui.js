@@ -611,6 +611,9 @@ export function formatImportResultSummary(summary) {
   return parts.length ? parts.join(", ") : "no changes";
 }
 
+// Mixed batches show a per-row Student/Staff badge; single-type results stay clean.
+let showUserTypeBadges = false;
+
 export function renderRows(rows) {
   allRows = (rows || []).map((row) => ({
     ...row,
@@ -619,6 +622,8 @@ export function renderRows(rows) {
     given_name: row.given_name || "",
     surname: row.surname || "",
   }));
+  showUserTypeBadges =
+    new Set(allRows.map((row) => row.user_type).filter(Boolean)).size > 1;
   applyFilters();
 }
 
@@ -669,6 +674,7 @@ export function applyFilters() {
       row.sam_account_name,
       row.mail,
       row.action,
+      row.user_type,
       (row.ad_existing || {}).extension_attribute3,
     ]
       .filter(Boolean)
@@ -737,7 +743,11 @@ function buildResultRow(row) {
       <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
     </td>
     <td class="px-2 py-2 text-xs ${suggestedClass}">${escapeHtml(suggested)}</td>
-    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}</td>
+    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}${
+      showUserTypeBadges && row.user_type
+        ? `<span class="ml-1 rounded bg-slate-700/60 px-1 py-0.5 text-[10px] uppercase tracking-wide text-slate-300">${escapeHtml(row.user_type)}</span>`
+        : ""
+    }</td>
     <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
     <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
     <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
@@ -853,6 +863,7 @@ const AUDIT_CATEGORIES_AD = new Set([
   "STALE",
   "MISSING_EXT3",
   "DISABLED",
+  "NON_PERSON",
   "OU_SUMMARY",
   "CSV_MATCH",
   "CSV_MISSING_AD",
@@ -866,6 +877,7 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
   "DISABLED",
   "DUPLICATE_MAIL",
   "DUPLICATE_UPN",
+  "NON_PERSON",
 ]);
 
 const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
@@ -890,6 +902,7 @@ const AUDIT_SUMMARY_META = new Set([
   "USERS_SCANNED",
   "STALE_THRESHOLD_DAYS",
   "USERS_EXCLUDED",
+  "NON_PERSON_EXCLUDED",
   "USERS_SKIPPED",
   "USERS_SYNCED_EXCLUDED",
   "M365_IDENTITIES_LOADED",
@@ -1128,6 +1141,7 @@ export function updateAuditSelectionCount() {
 export function setWorkspace(workspace) {
   const importEl = $("workspace-import");
   const auditEl = $("workspace-audit");
+  const nameLookupEl = $("workspace-name-lookup");
   const userEditorEl = $("workspace-user-editor");
   const jobsEl = $("workspace-jobs");
   const settingsEl = $("workspace-settings");
@@ -1139,6 +1153,8 @@ export function setWorkspace(workspace) {
   importEl?.classList.toggle("flex", workspace === "import");
   auditEl?.classList.toggle("hidden", workspace !== "audit");
   auditEl?.classList.toggle("flex", workspace === "audit");
+  nameLookupEl?.classList.toggle("hidden", workspace !== "name-lookup");
+  nameLookupEl?.classList.toggle("flex", workspace === "name-lookup");
   userEditorEl?.classList.toggle("hidden", workspace !== "user-editor");
   userEditorEl?.classList.toggle("flex", workspace === "user-editor");
   jobsEl?.classList.toggle("hidden", workspace !== "jobs");
@@ -1148,6 +1164,7 @@ export function setWorkspace(workspace) {
   if (subtitle) {
     const subtitles = {
       audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
+      "name-lookup": "Paste a name list → who has an AD account (read-only)",
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
       "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
       jobs: "Job history — spreadsheet reports, filters, export, and actions",
@@ -1202,6 +1219,12 @@ function _readSettingControl(control) {
     if (!raw) return null;
     return Number.parseInt(raw, 10);
   }
+  if (type === "list") {
+    return control.value
+      .split(/[\n,]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
   return control.value;
 }
 
@@ -1213,6 +1236,10 @@ function _writeSettingControl(control, value) {
   }
   if (value === null || value === undefined) {
     control.value = "";
+    return;
+  }
+  if (type === "list" && Array.isArray(value)) {
+    control.value = value.join(", ");
     return;
   }
   control.value = String(value);
@@ -1271,6 +1298,14 @@ export function renderAuditSummary(summary, { runType = "" } = {}) {
     const badge = document.createElement("span");
     badge.className = "summary-badge text-slate-400";
     badge.textContent = `${excluded} excluded from scan`;
+    el.appendChild(badge);
+  }
+
+  const nonPersonExcluded = summary?.NON_PERSON_EXCLUDED;
+  if (nonPersonExcluded > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${nonPersonExcluded} non-person excluded`;
     el.appendChild(badge);
   }
 
@@ -1506,6 +1541,7 @@ function formatJobSummary(summary) {
 function runTypeLabel(job) {
   if (job.run_type === "ad_audit") return "AD audit";
   if (job.run_type === "ad_compare") return "CSV compare";
+  if (job.run_type === "name_lookup") return "Name lookup";
   if (job.run_type === "ad_remediate") return "Remediation";
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
@@ -1534,6 +1570,8 @@ export function renderJobHistory(jobs, { activeJobId = "", onSelect } = {}) {
     const files =
       job.run_type === "ad_audit"
         ? job.target_ou || "AD scan"
+        : job.run_type === "name_lookup"
+          ? job.target_ou || "Name lookup"
         : job.run_type === "ad_compare"
           ? (job.source_files || []).join(", ") || "CSV compare"
           : job.run_type === "ad_remediate"

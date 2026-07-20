@@ -342,6 +342,7 @@ body::before {
 .summary-badge.status-READY,
 .summary-badge.status-UPDATED,
 .summary-badge.status-LINKED,
+.summary-badge.status-FOUND,
 .summary-badge.status-CSV_MATCH { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
 
 .summary-badge.status-FAILED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
@@ -351,6 +352,7 @@ body::before {
 .summary-badge.status-SKIPPED,
 .summary-badge.status-STALE,
 .summary-badge.status-NEEDS_REVIEW,
+.summary-badge.status-AMBIGUOUS,
 .summary-badge.status-CSV_MAIL_OTHER_ID,
 .summary-badge.status-CSV_ID_MAIL_MISMATCH { color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
 
@@ -358,11 +360,13 @@ body::before {
 .summary-badge.status-DUPLICATE_UPN,
 .summary-badge.status-DUPLICATE_SAM,
 .summary-badge.status-CSV_MISSING_AD,
+.summary-badge.status-NOT_FOUND,
 .summary-badge.status-CSV_DUPLICATE_ID_IN_AD { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
 
 .summary-badge.status-MISSING_EXT3 { color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
 .summary-badge.status-OU_SUMMARY { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
 .summary-badge.status-AD_ONLY { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
+.summary-badge.status-PARSE_ERROR { color: #94a3b8; border-color: rgba(100, 116, 139, 0.35); }
 
 /* ---------- Report download links ---------- */
 .report-link {
@@ -495,6 +499,76 @@ body::before {
 .jobs-list-item-active {
   border-color: rgba(56, 189, 248, 0.35);
   background: rgba(14, 165, 233, 0.1);
+}
+.jobs-running-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  border-radius: 9999px;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: rgb(252 211 77);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.15rem 0.4rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  animation: jobs-running-pulse 1.6s ease-in-out infinite;
+}
+@keyframes jobs-running-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.jobs-compare-badge {
+  display: inline-block;
+  margin-right: 0.35rem;
+  border-radius: 0.25rem;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: rgb(125 211 252);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.15rem 0.3rem;
+}
+.jobs-compare-table th,
+.jobs-compare-table td {
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  padding: 0.35rem 0.5rem;
+  vertical-align: top;
+}
+.jobs-compare-table thead th {
+  font-weight: 600;
+  color: rgb(203 213 225);
+}
+.jobs-compare-table tbody th {
+  font-weight: 500;
+  color: rgb(148 163 184);
+  white-space: nowrap;
+}
+.jobs-compare-table tr.jobs-compare-section th {
+  padding-top: 0.75rem;
+  color: rgb(203 213 225);
+  font-weight: 600;
+}
+.jobs-compare-delta-up { color: rgb(252 211 77); }
+.jobs-compare-delta-down { color: rgb(125 211 252); }
+/* th is already position: sticky (thead rule below), which anchors the
+   absolutely-positioned resize handle — no extra positioning needed. */
+.jobs-sheet th.jobs-col-drop-target {
+  background: rgba(56, 189, 248, 0.18);
+}
+.jobs-col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+}
+.jobs-col-resize:hover {
+  background: rgba(56, 189, 248, 0.35);
 }
 
 table thead th {

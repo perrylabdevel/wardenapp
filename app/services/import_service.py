@@ -12,10 +12,32 @@ from app.azure.graph_client import GraphDirectoryClient
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
-from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows
+from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
+
+
+class MixedBatchError(ValueError):
+    """Strict batch mode rejected an upload mixing student and staff CSV formats."""
+
+    def __init__(self, formats: dict[str, list[str]]) -> None:
+        self.formats = formats
+        breakdown = "; ".join(
+            f"{fmt}: {', '.join(files)}" for fmt, files in sorted(formats.items())
+        )
+        super().__init__(
+            "Mixed student/staff CSV formats in one batch "
+            f"({breakdown}). Remove files or enable mixed batch in Settings "
+            "(import.allow_mixed_batch)."
+        )
+
+
+def resolve_row_user_type(row: ArgosRow, *, batch_mode: str, default_user_type: str) -> str:
+    """Mixed mode routes each row by its source file's detected CSV format."""
+    if batch_mode == "mixed":
+        return row.csv_format
+    return default_user_type
 
 
 class ImportService:
@@ -69,6 +91,16 @@ class ImportService:
                 ),
                 "disabled_ou": self.config.get("ad_audit", {}).get("disabled_ou", ""),
                 "exclude_ous": self.config.get("ad_audit", {}).get("exclude_ous", []),
+            },
+            "name_lookup": {
+                "enabled": self.config.get("name_lookup", {}).get("enabled", True),
+                "max_lines": self.config.get("name_lookup", {}).get("max_lines", 200),
+                "use_scan_cache": self.config.get("name_lookup", {}).get("use_scan_cache", True),
+                "search_base": (
+                    self.config.get("name_lookup", {}).get("search_base")
+                    or audit_cfg.get("search_base")
+                    or base_dn
+                ).strip(),
             },
             "licensing": {
                 "enabled": licensing.get("enabled", False),
@@ -354,6 +386,41 @@ class ImportService:
         with self._ad_client() as client:
             return client.test_connection()
 
+    def resolve_batch_mode(self, requested: str | None = None) -> str:
+        """Effective batch mode for a preview run.
+
+        An explicit mixed request requires import.allow_mixed_batch; a mixed
+        config default without the flag silently falls back to strict (safe).
+        """
+        import_cfg = self.config.get("import", {})
+        allow_mixed = bool(import_cfg.get("allow_mixed_batch", False))
+        mode = (requested or "").strip().lower() or str(
+            import_cfg.get("default_batch_mode", "strict")
+        ).strip().lower()
+        if mode not in {"strict", "mixed"}:
+            raise ValueError("batch_mode must be 'strict' or 'mixed'")
+        if mode == "mixed" and not allow_mixed:
+            if requested:
+                raise ValueError(
+                    "Mixed batch mode is disabled. Enable 'Allow mixed student/staff "
+                    "uploads' in Settings (import.allow_mixed_batch) first."
+                )
+            return "strict"
+        return mode
+
+    @staticmethod
+    def build_batch_summary(rows: list[ArgosRow], *, batch_mode: str = "strict") -> dict[str, Any]:
+        formats = summarize_batch_formats(rows)
+        return {
+            "batch_mode": batch_mode,
+            "student_files": len(formats.get("student", [])),
+            "staff_files": len(formats.get("staff", [])),
+            "student_rows": sum(1 for row in rows if row.csv_format == "student"),
+            "staff_rows": sum(1 for row in rows if row.csv_format == "staff"),
+            "mixed_batch": len(formats) > 1,
+            "files": formats,
+        }
+
     def preview_rows(
         self,
         rows: list[ArgosRow],
@@ -361,15 +428,36 @@ class ImportService:
         user_type: str = "student",
         suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC,
         target_ou_override: str | None = None,
+        batch_mode: str | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         self.reload_config()
         unique_rows, dedupe_issues = dedupe_rows(rows)
-        domain = self.config["domains"][user_type]
-        target_ou = self.resolve_target_ou(user_type, target_ou_override)
+
+        mode = self.resolve_batch_mode(batch_mode)
+        formats = summarize_batch_formats(unique_rows)
+        if mode != "mixed" and len(formats) > 1:
+            raise MixedBatchError(formats)
+        if mode == "mixed" and len(formats) > 1 and (target_ou_override or "").strip():
+            raise ValueError(
+                "A target OU override cannot be combined with a mixed-format batch — "
+                "each row is routed to its configured student/staff OU."
+            )
 
         sam_cfg = self.config["sam_account"]
-        ext_attr = self.config["defaults"]["extension_attribute1"][user_type]
         usage_location = self.config["defaults"]["usage_location"]
+
+        # Per-user-type planning context (domain, OU, extensionAttribute1),
+        # resolved lazily so single-format batches behave exactly as before.
+        contexts: dict[str, dict[str, str]] = {}
+
+        def _context(row_user_type: str) -> dict[str, str]:
+            if row_user_type not in contexts:
+                contexts[row_user_type] = {
+                    "domain": self.config["domains"][row_user_type],
+                    "target_ou": self.resolve_target_ou(row_user_type, target_ou_override),
+                    "ext_attr": self.config["defaults"]["extension_attribute1"][row_user_type],
+                }
+            return contexts[row_user_type]
 
         planned: list[dict[str, Any]] = []
         issues = [issue.__dict__ for issue in dedupe_issues]
@@ -383,14 +471,18 @@ class ImportService:
 
         with self._ad_client() as client:
             for row in unique_rows:
+                row_user_type = resolve_row_user_type(
+                    row, batch_mode=mode, default_user_type=user_type
+                )
+                ctx = _context(row_user_type)
                 user = plan_user_reconcile(
                     row,
                     client,
-                    user_type=user_type,
-                    domain=domain,
-                    target_ou=target_ou,
+                    user_type=row_user_type,
+                    domain=ctx["domain"],
+                    target_ou=ctx["target_ou"],
                     usage_location=usage_location,
-                    extension_attribute1=ext_attr,
+                    extension_attribute1=ctx["ext_attr"],
                     sam_max_length=sam_cfg["max_length"],
                     suffix_reserve=sam_cfg["suffix_reserve"],
                     suffix_strategy=suffix_strategy,

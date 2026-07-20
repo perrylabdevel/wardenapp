@@ -25,7 +25,7 @@ import {
   triggerAdSync,
   waitForAdSyncCycle,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=21";
+} from "./api.js?v=24";
 import {
   $,
   applyAuditFilters,
@@ -65,10 +65,15 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=37";
+} from "./ui.js?v=39";
 import { initResizers } from "./resize.js?v=3";
-import { wireUserEditor } from "./user-editor.js?v=7";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=1";
+import { wireUserEditor } from "./user-editor.js?v=9";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=4";
+import {
+  configureNameLookupPanel,
+  displayNameLookupJobResult,
+  wireNameLookup,
+} from "./name-lookup.js?v=2";
 
 let lastPreview = null;
 let configuredOus = { student: "", staff: "" };
@@ -76,6 +81,8 @@ let appConfig = null;
 let activeJobId = "";
 let jobHistory = [];
 let importActivePhase = null;
+// Set by updateMixedBatchWarning from client-side per-file format detection.
+let mixedBatchState = { mixed: false, allowed: false };
 
 function debounce(fn, ms = 180) {
   let timer = null;
@@ -98,6 +105,7 @@ async function loadConfig() {
   appConfig = data;
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
+  configureNameLookupPanel(data);
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");
   const adsyncCheckbox = $("run-adsync");
@@ -115,6 +123,7 @@ async function loadConfig() {
   if (suffixSelect && defaultSuffix) {
     suffixSelect.value = defaultSuffix;
   }
+  updateMixedBatchWarning($("csv-files")?.files);
 }
 
 async function loadSettingsForm() {
@@ -127,11 +136,13 @@ function applyConfigSummary(summary) {
   appConfig = summary;
   configuredOus = summary.ous || configuredOus;
   configureAuditPanel(summary);
+  configureNameLookupPanel(summary);
   updateTargetOuDisplay();
   const adsyncCheckbox = $("run-adsync");
   if (adsyncCheckbox && summary.adsync?.auto_sync_after_import !== undefined) {
     adsyncCheckbox.checked = Boolean(summary.adsync.auto_sync_after_import);
   }
+  updateMixedBatchWarning($("csv-files")?.files);
 }
 
 function getTargetOu(userType) {
@@ -215,7 +226,9 @@ async function loadJobById(jobId) {
     return;
   }
   const data = await fetchJob(jobId);
-  if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
+  if (data.run_type === "name_lookup") {
+    displayNameLookupJobResult(data);
+  } else if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -560,13 +573,26 @@ async function handleAdSync(policyType, button) {
 async function handlePreview(button) {
   await withLoading(button, async () => {
     const files = getFiles();
+    if (mixedBatchState.mixed && !mixedBatchState.allowed) {
+      throw new Error(
+        "This upload mixes student and staff CSV formats. Remove one set or enable mixed batch in Settings.",
+      );
+    }
+    const batchMode = mixedBatchState.mixed && mixedBatchState.allowed ? "mixed" : undefined;
     const userType = $("user-type").value;
-    getTargetOu(userType);
+    if (batchMode) {
+      // Mixed batches route rows to both OUs — both must be configured.
+      getTargetOu("student");
+      getTargetOu("staff");
+    } else {
+      getTargetOu(userType);
+    }
 
     const data = await previewImport({
       files,
       userType,
       suffixStrategy: $("suffix-strategy").value,
+      batchMode,
     });
 
     lastPreview = data;
@@ -576,7 +602,11 @@ async function handlePreview(button) {
     recordJob(data);
 
     const total = rows.length;
-    showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}`, "success");
+    const batch = data.batch_summary;
+    const typeCounts = batch?.mixed_batch
+      ? ` (${batch.student_rows} student · ${batch.staff_rows} staff)`
+      : "";
+    showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}${typeCounts}`, "success");
   }, { loadingLabel: "Previewing…" });
 }
 
@@ -891,26 +921,68 @@ async function autoDetectUserType(files) {
   updateMixedBatchWarning(files);
 }
 
+const USER_TYPE_LABELS = { student: "Student", staff: "Staff" };
+const MIXED_WARN_CLASSES = ["border-amber-500/40", "bg-amber-500/10", "text-amber-200"];
+const MIXED_INFO_CLASSES = ["border-sky-500/40", "bg-sky-500/10", "text-sky-200"];
+
+function renderImportFileBadges(files, formats) {
+  const el = $("file-list");
+  if (!el) return;
+  if (!files?.length) {
+    el.textContent = "No files selected";
+    return;
+  }
+  el.textContent = Array.from(files)
+    .map((file, i) => `${file.name} · ${USER_TYPE_LABELS[formats[i]] || "Unknown format"}`)
+    .join(", ");
+}
+
+function setImportActionsBlocked(blocked) {
+  for (const id of ["preview-btn", "dry-run-btn", "import-btn"]) {
+    const btn = $(id);
+    if (btn) btn.disabled = blocked;
+  }
+}
+
 async function updateMixedBatchWarning(files) {
   const warning = $("mixed-batch-warning");
   if (!warning) return;
-  if (!files?.length) {
-    warning.classList.add("hidden");
-    warning.textContent = "";
-    return;
+  const importInput = $("csv-files");
+  const isImportFiles = Boolean(importInput && files === importInput.files);
+
+  let formats = [];
+  if (files?.length) {
+    formats = await Promise.all(
+      [...files].map((file) => detectCsvUserType(file).catch(() => null)),
+    );
   }
-  const formats = await Promise.all([...files].map((file) => detectCsvUserType(file)));
+  if (isImportFiles) renderImportFileBadges(files, formats);
+
   const unique = [...new Set(formats.filter(Boolean))];
-  if (unique.length <= 1) {
+  const mixed = unique.length > 1;
+  const allowMixed = Boolean(appConfig?.import?.allow_mixed_batch);
+
+  if (isImportFiles) {
+    mixedBatchState = { mixed, allowed: allowMixed };
+    setImportActionsBlocked(mixed && !allowMixed);
+    const select = $("user-type");
+    if (select) {
+      select.disabled = mixed && allowMixed;
+      select.title =
+        mixed && allowMixed ? "Mixed batch — user type comes from each file's format" : "";
+    }
+  }
+
+  if (!mixed) {
     warning.classList.add("hidden");
     warning.textContent = "";
     return;
   }
-  const allowMixed = Boolean(appConfig?.import?.allow_mixed_batch);
-  warning.classList.remove("hidden");
+  warning.classList.remove("hidden", ...MIXED_WARN_CLASSES, ...MIXED_INFO_CLASSES);
+  warning.classList.add(...(allowMixed ? MIXED_INFO_CLASSES : MIXED_WARN_CLASSES));
   warning.textContent = allowMixed
-    ? "Mixed student and staff CSV formats detected. Full mixed-batch import is not implemented yet — upload one format per batch for now."
-    : "This upload mixes student and staff CSV formats. Remove files or upload separately. Enable mixed batch in Settings when available.";
+    ? "Mixed batch — student and staff rows will be routed to their own OU, email domain, and extensionAttribute1 by file format."
+    : "This upload mixes student and staff CSV formats. Remove one set or upload separately — or enable mixed batch in Settings.";
 }
 
 function setupDropZone(zoneId, inputId, listId, emptyText, onFiles) {
@@ -1019,6 +1091,7 @@ function wireEvents() {
 
   $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
+  $("tab-name-lookup")?.addEventListener("click", () => setWorkspace("name-lookup"));
   $("tab-user-editor")?.addEventListener("click", () => setWorkspace("user-editor"));
   $("tab-jobs")?.addEventListener("click", () => setWorkspace("jobs"));
   $("tab-settings")?.addEventListener("click", () => {
@@ -1129,6 +1202,12 @@ async function init() {
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();
   wireUserEditor();
+  wireNameLookup({
+    onJob: (data) => {
+      activeJobId = data.job_id || activeJobId;
+      recordJob(data);
+    },
+  });
   initResizers();
   setWorkspace("import");
 

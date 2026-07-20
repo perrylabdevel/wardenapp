@@ -17,7 +17,8 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
 
@@ -59,6 +60,10 @@
             <button type="button" id="tab-audit" class="btn btn-secondary workspace-tab" data-workspace="audit">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               AD Audit
+            </button>
+            <button type="button" id="tab-name-lookup" class="btn btn-secondary workspace-tab" data-workspace="name-lookup">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              Name lookup
             </button>
             <button type="button" id="tab-user-editor" class="btn btn-secondary workspace-tab" data-workspace="user-editor">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -396,6 +401,79 @@
           </section>
         </div>
 
+        <div id="workspace-name-lookup" class="hidden min-h-0 flex-1 flex-col gap-2">
+          <section class="panel shrink-0 p-3 lg:p-4">
+            <div class="flex flex-wrap items-start gap-3">
+              <div class="min-w-[18rem] flex-1">
+                <label class="field-label" for="name-lookup-input">Paste names (one or more per line)</label>
+                <textarea id="name-lookup-input" rows="6" spellcheck="false" class="field-input font-mono text-xs" placeholder="John Smith&#10;Williams, Mary Jane&#10;Smith, Robert; Lisa Ann Brown&#10;carlos.mendez@mvsu.edu"></textarea>
+                <p class="mt-1 text-[11px] text-slate-500">
+                  Read-only lookup — supports <span class="text-slate-400">First Last</span>, <span class="text-slate-400">Last, First</span>, emails, and <span class="text-slate-400">;</span> / <span class="text-slate-400">and</span>-separated multi-name lines. Uncertain parses and multiple matches are flagged, never guessed.
+                </p>
+              </div>
+              <div class="flex w-full max-w-xs flex-col gap-2">
+                <label class="flex items-center gap-1.5 text-xs text-slate-300">
+                  <input id="name-lookup-use-cache" type="checkbox" checked class="rounded border-slate-600 bg-slate-800" />
+                  Use cached AD scan when fresh
+                </label>
+                <p id="name-lookup-cache-hint" class="text-[11px] text-slate-500">Falls back to targeted LDAP lookups when the cache is stale.</p>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" id="name-lookup-run-btn" class="btn btn-primary">Run lookup</button>
+                  <button type="button" id="name-lookup-clear-btn" class="btn btn-secondary">Clear</button>
+                </div>
+                <details class="text-[11px] text-slate-500">
+                  <summary class="cursor-pointer hover:text-slate-300">Advanced</summary>
+                  <div class="mt-1">
+                    <label class="field-label" for="name-lookup-search-base">Search base</label>
+                    <input id="name-lookup-search-base" type="text" class="field-input font-mono text-xs" readonly />
+                  </div>
+                </details>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel flex min-h-0 flex-1 flex-col">
+            <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
+              <h2 class="mr-1 text-sm font-semibold text-slate-200">Lookup results</h2>
+              <div id="name-lookup-summary" class="flex flex-wrap gap-1.5"></div>
+              <div class="ml-auto flex flex-wrap items-center gap-2">
+                <select id="name-lookup-status-filter" class="field-input field-input-compact" aria-label="Filter by status">
+                  <option value="">All statuses</option>
+                </select>
+                <input id="name-lookup-search-filter" type="search" placeholder="Search…" class="field-input field-input-compact w-40" aria-label="Search lookup results" />
+                <button type="button" id="name-lookup-copy-email-btn" class="btn btn-secondary hidden text-xs" title="Copy a plain-text found / not found summary for an email reply">Copy for email</button>
+                <div id="name-lookup-report-links" class="flex flex-wrap gap-2"></div>
+              </div>
+            </div>
+
+            <div class="table-wrap min-h-0 flex-1 overflow-auto">
+              <table id="name-lookup-table" class="w-full text-sm">
+                <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th class="px-2 py-2 font-semibold w-10">Line</th>
+                    <th class="px-2 py-2 font-semibold">Status</th>
+                    <th class="px-2 py-2 font-semibold">Parsed name</th>
+                    <th class="px-2 py-2 font-semibold">AD display name</th>
+                    <th class="px-2 py-2 font-semibold">ID (ext3)</th>
+                    <th class="px-2 py-2 font-semibold">SAM</th>
+                    <th class="px-2 py-2 font-semibold">Mail / UPN</th>
+                    <th class="px-2 py-2 font-semibold">OU</th>
+                    <th class="px-2 py-2 font-semibold">Match notes</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/80">
+                  <tr id="name-lookup-empty-state">
+                    <td colspan="9" class="px-3 py-14 text-center text-slate-500">
+                      <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" y1="8" x2="23" y2="8"/><line x1="20" y1="5" x2="20" y2="11"/></svg>
+                      Paste a list of names above and run <span class="font-medium text-sky-400">Run lookup</span> — found / not found / ambiguous rows appear here.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
         <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col overflow-y-auto">
           <div class="mb-2 flex flex-wrap gap-2 px-1">
             <button type="button" id="user-editor-mode-find" class="btn btn-primary user-editor-mode-btn">Find user</button>
@@ -632,6 +710,30 @@
                     Run delta sync after live heal/rename
                   </label>
                 </div>
+
+                <div id="ue-pilot-panel" class="ue-onprem-only hidden rounded-md border border-violet-500/30 bg-violet-500/5 p-3">
+                  <h3 class="mb-2 text-xs font-semibold text-violet-200">Migrate to students.mvsu.edu (pilot)</h3>
+                  <p id="ue-pilot-intro" class="mb-2 text-xs text-slate-400"></p>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" id="ue-pilot-preview-btn" class="btn btn-secondary">Preview migration (dry-run)</button>
+                    <button type="button" id="ue-pilot-migrate-btn" class="btn btn-danger" disabled>Migrate identity</button>
+                  </div>
+                  <div id="ue-pilot-preview" class="mt-3 hidden border-t border-slate-800 pt-3 text-xs">
+                    <p id="ue-pilot-status" class="mb-2 text-slate-300"></p>
+                    <dl class="grid gap-1.5">
+                      <div><dt class="text-slate-500">New UPN (sign-in)</dt><dd id="ue-pilot-new-upn" class="font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">New mail</dt><dd id="ue-pilot-new-mail" class="font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">New sAMAccountName</dt><dd id="ue-pilot-new-sam" class="font-mono text-slate-300">—</dd></div>
+                    </dl>
+                    <h4 class="mb-1 mt-2 font-semibold text-slate-300">Legacy aliases kept (mail continuity)</h4>
+                    <ul id="ue-pilot-alias-list" class="space-y-1 font-mono text-emerald-400"></ul>
+                    <details class="mt-2">
+                      <summary class="cursor-pointer text-slate-400">Proxy addresses after migration</summary>
+                      <ul id="ue-pilot-proxy-list" class="mt-1 space-y-1 font-mono text-slate-300"></ul>
+                    </details>
+                    <ul id="ue-pilot-messages" class="mt-2 space-y-1 text-slate-400"></ul>
+                  </div>
+                </div>
               </div>
             </form>
 
@@ -646,7 +748,11 @@
           <section class="panel shrink-0 p-3 lg:p-4">
             <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 class="text-sm font-semibold text-slate-200">Jobs</h2>
-              <button type="button" id="jobs-refresh-btn" class="btn btn-secondary">Refresh</button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="jobs-compare-btn" class="btn btn-secondary">Compare</button>
+                <button type="button" id="jobs-export-index-btn" class="btn btn-secondary" title="Download the filtered job list as CSV">Export job list</button>
+                <button type="button" id="jobs-refresh-btn" class="btn btn-secondary">Refresh</button>
+              </div>
             </div>
             <p class="mb-3 text-xs leading-relaxed text-slate-400">
               Full job history with a spreadsheet-style report grid — filter, select, export, and run actions without leaving the UI.
@@ -689,6 +795,14 @@
               <div id="jobs-detail-empty" class="flex flex-1 items-center justify-center text-sm text-slate-500">
                 Select a job to open its report sheet.
               </div>
+              <div id="jobs-compare" class="hidden min-h-0 flex-1 flex-col gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <h3 class="text-sm font-semibold text-slate-100">Compare jobs</h3>
+                  <button type="button" id="jobs-compare-exit-btn" class="btn btn-secondary">Exit compare</button>
+                </div>
+                <p id="jobs-compare-hint" class="text-xs text-slate-400">Pick two jobs from the list — A then B — to diff their summaries side-by-side.</p>
+                <div id="jobs-compare-body" class="min-h-0 flex-1 overflow-auto"></div>
+              </div>
               <div id="jobs-detail" class="hidden min-h-0 flex-1 flex-col gap-2">
                 <div class="shrink-0 border-b border-slate-800 pb-2">
                   <div class="flex flex-wrap items-start justify-between gap-2">
@@ -699,7 +813,10 @@
                         <button type="button" id="jobs-copy-id-btn" class="ml-2 text-sky-400 hover:text-sky-300">Copy id</button>
                       </p>
                     </div>
-                    <div id="jobs-detail-meta" class="text-[11px] text-slate-400"></div>
+                    <div class="flex items-center gap-2">
+                      <div id="jobs-detail-meta" class="text-[11px] text-slate-400"></div>
+                      <button type="button" id="jobs-delete-job-btn" class="btn btn-danger" title="Delete this job report from data/audit (asks for confirmation)">Delete job</button>
+                    </div>
                   </div>
                   <div id="jobs-detail-summary" class="mt-2 flex flex-wrap gap-1.5"></div>
                   <div id="jobs-detail-reports" class="mt-2 flex flex-wrap gap-2 text-[11px]"></div>
@@ -743,6 +860,7 @@
                     </select>
                   </div>
                   <button type="button" id="jobs-apply-row-filters-btn" class="btn btn-secondary">Apply</button>
+                  <button type="button" id="jobs-reset-cols-btn" class="btn btn-secondary" title="Reset saved column widths and order for this job type">Reset columns</button>
                 </div>
 
                 <div class="table-wrap jobs-sheet-wrap min-h-0 flex-1 overflow-auto">
@@ -937,6 +1055,38 @@
                       EXO pre-check during full tenant scan (slow — one Get-Mailbox per finding via WinRM)
                     </label>
                   </div>
+                  <div class="lg:col-span-2 border-t border-slate-700/60 pt-3">
+                    <label class="flex items-center gap-2 text-sm text-slate-300">
+                      <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.non_person.enabled" data-setting-type="bool" />
+                      Person accounts only (filter service / non-person accounts from AD and cloud audits)
+                    </label>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-non-person-mode">Non-person handling</label>
+                    <select id="setting-non-person-mode" class="field-input" data-setting="ad_audit.non_person.mode">
+                      <option value="exclude">Exclude silently (summary count only)</option>
+                      <option value="report">Report as NON_PERSON rows</option>
+                    </select>
+                  </div>
+                  <label class="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="ad_audit.non_person.strict" data-setting-type="bool" />
+                    Strict mode (pattern-only matches also excluded)
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-non-person-sam-denylist">Non-person SAM denylist</label>
+                    <input id="setting-non-person-sam-denylist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.sam_denylist" data-setting-type="list" placeholder="AAD, ILS_ANONYMOUS_USER" />
+                    <p class="mt-1 text-[11px] text-slate-500">Comma-separated sAMAccountNames always treated as service accounts</p>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-non-person-allowlist">Non-person allowlist</label>
+                    <input id="setting-non-person-allowlist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.allowlist" data-setting-type="list" placeholder="sam, upn, or cloud id" />
+                    <p class="mt-1 text-[11px] text-slate-500">SAM / UPN / mail / Entra id always kept as people</p>
+                  </div>
+                  <div class="lg:col-span-2">
+                    <label class="field-label" for="setting-non-person-name-denylist">Non-person name patterns</label>
+                    <input id="setting-non-person-name-denylist" type="text" class="field-input font-mono text-xs" data-setting="ad_audit.non_person.name_denylist_substrings" data-setting-type="list" placeholder="anonymous, service, printer, room" />
+                    <p class="mt-1 text-[11px] text-slate-500">Substrings matched against display name / SAM / mail (lowest-confidence tier)</p>
+                  </div>
                 </div>
               </fieldset>
 
@@ -982,15 +1132,15 @@
                 </div>
               </fieldset>
 
-              <fieldset class="settings-group panel-warn">
-                <legend class="settings-legend text-amber-200">Future — mixed batch</legend>
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Mixed batch</legend>
                 <p class="mb-3 text-xs leading-relaxed text-slate-400">
-                  Allow student and staff CSVs in one upload (planned). See
+                  Allow student and staff CSVs in one upload — each row is routed to its own OU, email domain, and extensionAttribute1 by file format. See
                   <a href="/docs/FUTURE-MIXED-BATCH.md" class="text-sky-400 hover:text-sky-300" target="_blank" rel="noopener">docs/FUTURE-MIXED-BATCH.md</a>.
                 </p>
                 <label class="mb-3 flex items-center gap-2 text-sm text-slate-300">
                   <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="import.allow_mixed_batch" data-setting-type="bool" />
-                  Allow mixed student/staff uploads (not fully implemented)
+                  Allow mixed student/staff uploads
                 </label>
                 <div>
                   <label class="field-label" for="setting-batch-mode">Default batch mode</label>
@@ -998,6 +1148,7 @@
                     <option value="strict">strict — reject mixed formats</option>
                     <option value="mixed">mixed — route by file format</option>
                   </select>
+                  <p class="mt-1 text-[11px] text-slate-500">Strict rejects mixed uploads at preview; mixed requires the toggle above.</p>
                 </div>
               </fieldset>
             </form>
@@ -1010,6 +1161,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=40"></script>
+  <script type="module" src="/static/js/app.js?v=45"></script>
 </body>
 </html>

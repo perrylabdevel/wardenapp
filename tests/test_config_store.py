@@ -50,3 +50,28 @@ def test_apply_editable_updates_skips_empty_optional_values() -> None:
     merged, changed = apply_editable_updates(base, {"reports.retention_max_age_days": ""})
     assert merged == base
     assert changed == []
+
+
+def test_apply_editable_updates_non_person_list_from_text() -> None:
+    merged, changed = apply_editable_updates(
+        {"ad_audit": {"non_person": {"sam_denylist": ["AAD"]}}},
+        {"ad_audit.non_person.sam_denylist": "AAD, ILS_ANONYMOUS_USER\nSQLService"},
+    )
+    assert merged["ad_audit"]["non_person"]["sam_denylist"] == [
+        "AAD",
+        "ILS_ANONYMOUS_USER",
+        "SQLService",
+    ]
+    assert "ad_audit.non_person.sam_denylist" in changed
+
+
+def test_apply_editable_updates_non_person_list_passthrough() -> None:
+    merged, _changed = apply_editable_updates(
+        {}, {"ad_audit.non_person.allowlist": ["erin.hartley", " guid-1 "]}
+    )
+    assert merged["ad_audit"]["non_person"]["allowlist"] == ["erin.hartley", "guid-1"]
+
+
+def test_apply_editable_updates_rejects_bad_non_person_mode() -> None:
+    with pytest.raises(ValueError, match="non_person.mode"):
+        apply_editable_updates({}, {"ad_audit.non_person.mode": "drop"})

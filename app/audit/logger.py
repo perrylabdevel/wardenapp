@@ -10,7 +10,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.audit.csv_report import write_ad_audit_results_csv, write_issues_csv, write_results_csv, write_summary_csv
+from app.audit.csv_report import (
+    write_ad_audit_results_csv,
+    write_issues_csv,
+    write_name_lookup_results_csv,
+    write_results_csv,
+    write_summary_csv,
+)
 
 # Process-wide cache of the assembled history list, keyed by the index file path.
 # Value is (index_mtime, sorted_items). Invalidated when the index file changes.
@@ -154,6 +160,8 @@ class AuditLogger:
         write_summary_csv(summary_csv, job.to_payload())
         if job.run_type in {"ad_audit", "ad_compare", "ad_remediate", "cloud_audit", "cloud_remediate"}:
             write_ad_audit_results_csv(results_csv, job.rows)
+        elif job.run_type == "name_lookup":
+            write_name_lookup_results_csv(results_csv, job.rows)
         else:
             write_results_csv(results_csv, job.rows)
         paths: dict[str, Path] = {
@@ -416,7 +424,33 @@ class AuditLogger:
         sorted_rows = sort_job_rows(filtered, sort=sort, order=order)
         return rows_to_csv(sorted_rows, columns=columns)
 
-    # ---------- retention ----------
+    def export_index_csv(self, *, run_type: str = "", mode: str = "", q: str = "") -> str:
+        """CSV of the job index (one line per retained job), with list-style filters."""
+        from app.audit.job_rows import filter_job_index, job_index_to_csv
+
+        items = filter_job_index(self._sorted_items(), run_type=run_type, mode=mode, q=q)
+        return job_index_to_csv(items)
+
+    # ---------- deletion / retention ----------
+
+    def delete_job(self, job_id: str) -> bool:
+        """Delete one job's files + index entry.
+
+        Only removes the known per-job files inside the audit directory; the
+        job must exist in the index (rebuilt if missing) so arbitrary paths can
+        never be deleted.
+        """
+        if not job_id or any(token in job_id for token in ("/", "\\", "..")):
+            return False
+        jobs = self._read_index()
+        if jobs is None:
+            jobs = self.rebuild_index()
+        if job_id not in jobs:
+            return False
+        self._delete_job_files(job_id)
+        jobs.pop(job_id, None)
+        self._write_index(jobs)
+        return True
 
     def _delete_job_files(self, job_id: str) -> None:
         for suffix in (

@@ -1,7 +1,10 @@
 # Future feature — non-person account filter (audit hygiene)
 
-**Status:** planned (not implemented)  
-**Related:** `app/ad/audit_analyze.py`, `app/transform/cloud_audit_analyze.py`, `app/transform/names.py`, `app/ad/client.py` (`exclude_machine_accounts`), AD Audit + Full cloud audit workspaces.
+> **Implemented** (2026-07). AD Audit and Full cloud audit share one classifier in `app/transform/person_classify.py`, configured under `ad_audit.non_person` (config.yaml or Settings UI): silent exclude with a `NON_PERSON_EXCLUDED` summary count, or report mode that tags `NON_PERSON` rows. This file is the original design spec.
+
+**Status:** implemented (Phase 1 explicit rules + Phase 2 name-alignment heuristic, vendor prefixes, report mode. Deferred: Phase 3 per-run "include non-person" override and `person_classification`/`exclusion_reason` CSV export columns; Phase 4 alias-audit/name-lookup/import-planner integration; `description`/`adminDescription` deny patterns — the LDAP scan does not fetch `description`)  
+**Tracked in:** #3  
+**Related:** `app/transform/person_classify.py` (classifier), `app/ad/audit_analyze.py`, `app/transform/cloud_audit_analyze.py`, `app/transform/names.py`, `app/ad/client.py` (`exclude_machine_accounts`), AD Audit + Full cloud audit workspaces.
 
 ## Problem
 

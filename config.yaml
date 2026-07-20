@@ -15,6 +15,12 @@ ad:
 domains:
   student: mvsu.edu
   staff: mvsu.edu
+student_identity_pilot:
+  domain: students.mvsu.edu
+  legacy_domain: mvsu.edu
+  number_start: 1
+  migration_enabled: true
+  allowlist_ids: []
 ous:
   student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
   staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu
@@ -77,6 +83,43 @@ ad_audit:
     enabled: true
     cloud_only: true
     include_stale_onmicrosoft: false
+  non_person:
+    enabled: true
+    mode: exclude
+    strict: false
+    require_ext3_for_person: false
+    treat_vendor_as_person: true
+    sam_denylist:
+    - AAD
+    - ILS_ANONYMOUS_USER
+    upn_denylist: []
+    allowlist: []
+    name_denylist_substrings:
+    - anonymous
+    - service
+    - svc
+    - scanner
+    - printer
+    - room
+    - calendar
+    - shared
+    - mailbox
+    - test
+    - sql
+    - exchange
+    - backup
+    - admin
+    vendor_ext3_prefixes:
+    - 'VENDOR:'
+    - 'SERVICE:'
+    service_ous: []
+name_lookup:
+  enabled: true
+  max_lines: 200
+  max_names_per_line: 10
+  use_scan_cache: true
+  candidate_limit: 25
+  search_base: ''
 user_editor:
   enabled: true
   onmicrosoft_domain: mvsu.onmicrosoft.com

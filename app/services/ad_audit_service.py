@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from app.ad.audit_analyze import analyze_users
+from app.ad.audit_analyze import analyze_users, non_person_finding
 from app.ad.compare_analyze import compare_argos_to_ad
 from app.ad.client import ADClient, build_ad_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
@@ -13,6 +13,15 @@ from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.argos_parser import ArgosRow
+from app.transform.person_classify import parse_non_person_config, partition_ad_users
+from app.transform.name_lookup import (
+    build_ldap_candidate_filter,
+    build_match_index,
+    match_queries,
+    match_query,
+    parse_names_text,
+    summarize_rows,
+)
 
 # Process-wide TTL caches so an audit followed by a compare (or a repeat audit)
 # reuses one expensive AD scan / Graph fetch instead of redoing them.
@@ -51,6 +60,11 @@ class AdAuditService:
             "graph_configured": self._graph_client() is not None,
             "disabled_ou": audit_cfg.get("disabled_ou", ""),
             "exclude_ous": audit_cfg.get("exclude_ous", []),
+            "non_person": {
+                "enabled": bool((audit_cfg.get("non_person") or {}).get("enabled", False)),
+                "mode": (audit_cfg.get("non_person") or {}).get("mode", "exclude"),
+                "strict": bool((audit_cfg.get("non_person") or {}).get("strict", False)),
+            },
         }
 
     def _graph_client(self) -> GraphSignInClient | None:
@@ -192,6 +206,10 @@ class AdAuditService:
 
         users, excluded_count = self._filter_scanned_users(raw_users)
 
+        # Non-person account filter (docs/FUTURE-NON-PERSON-FILTER.md, issue #3).
+        non_person_cfg = parse_non_person_config(audit_cfg)
+        users, non_person = partition_ad_users(users, non_person_cfg)
+
         findings, summary = analyze_users(
             users,
             stale_days=resolved_stale_days,
@@ -199,9 +217,44 @@ class AdAuditService:
             exclude_stale_for_disabled=bool(audit_cfg.get("exclude_stale_for_disabled", True)),
             cloud_sign_in_by_identity=cloud_sign_in_by_identity or None,
         )
-        summary["USERS_SCANNED"] = len(users)
+        summary["USERS_SCANNED"] = len(users) + len(non_person)
         if excluded_count:
             summary["USERS_EXCLUDED"] = excluded_count
+        non_person_issues: list[dict[str, str]] = []
+        if non_person:
+            if non_person_cfg.mode == "report":
+                # One NON_PERSON row per excluded account — suppresses other
+                # hygiene categories for it (it never entered analyze_users).
+                findings.extend(
+                    non_person_finding(
+                        user,
+                        reason=classification.reason,
+                        likelihood=classification.likelihood,
+                        cloud_sign_in_by_identity=cloud_sign_in_by_identity or None,
+                    )
+                    for user, classification in non_person
+                )
+                summary["NON_PERSON"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Tagged {len(non_person)} non-person account(s) as NON_PERSON "
+                            "(person-only filter in report mode)."
+                        ),
+                    }
+                )
+            else:
+                summary["NON_PERSON_EXCLUDED"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Excluded {len(non_person)} non-person account(s) "
+                            "(person-only filter enabled)."
+                        ),
+                    }
+                )
         if cloud_sign_in_by_identity:
             summary["M365_IDENTITIES_LOADED"] = len(cloud_sign_in_by_identity)
         summary["STALE_THRESHOLD_DAYS"] = resolved_stale_days
@@ -219,7 +272,98 @@ class AdAuditService:
             scan_message += "; M365 sign-in data included in stale checks"
         if refresh:
             scan_message += "; fresh LDAP + Graph pull (cache bypassed)"
-        job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *cloud_issues]
+        job.issues = [{"code": "SCAN_COMPLETE", "message": scan_message}, *non_person_issues, *cloud_issues]
+        self.audit.save_job(job)
+        return job
+
+    def _fresh_cached_scan(
+        self, search_base: str, exclude_machine_accounts: bool
+    ) -> list[ADUserRecord] | None:
+        """Return the cached AD scan when still fresh, without triggering a new scan."""
+        key = (search_base, exclude_machine_accounts)
+        now = time.monotonic()
+        with _SCAN_LOCK:
+            hit = _SCAN_CACHE.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+        return None
+
+    def run_name_lookup(
+        self,
+        names_text: str,
+        *,
+        search_base: str | None = None,
+        use_scan_cache: bool = True,
+    ) -> ImportJob:
+        """Read-only paste-name-list lookup (docs/FUTURE-NAME-LOOKUP.md, issue #2)."""
+        self.reload_config()
+        lookup_cfg = self.config.get("name_lookup", {})
+        if not lookup_cfg.get("enabled", True):
+            raise ValueError("Name lookup is disabled in config.yaml (name_lookup.enabled)")
+        audit_cfg = self.config.get("ad_audit", {})
+        resolved_base = (
+            search_base
+            or lookup_cfg.get("search_base")
+            or audit_cfg.get("search_base")
+            or self.config["ad"]["base_dn"]
+        ).strip()
+        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
+
+        queries = parse_names_text(
+            names_text,
+            max_lines=int(lookup_cfg.get("max_lines", 200)),
+            max_names_per_line=int(lookup_cfg.get("max_names_per_line", 10)),
+        )
+        if not queries:
+            raise ValueError("No names found in the pasted text")
+
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="name_lookup",
+            target_ou=resolved_base,
+        )
+
+        cached_users = (
+            self._fresh_cached_scan(resolved_base, exclude_machine_accounts)
+            if use_scan_cache
+            else None
+        )
+        if cached_users is not None:
+            # Match in Python over the cached scan — no LDAP round-trips.
+            rows, summary = match_queries(queries, cached_users)
+            summary["USERS_SCANNED"] = len(cached_users)
+            mode_message = (
+                f"Matched {len(queries)} name(s) against cached AD scan of "
+                f"{len(cached_users)} accounts under {resolved_base}"
+            )
+        else:
+            # Cache stale or bypassed — targeted LDAP lookups per parsed name.
+            candidate_limit = int(lookup_cfg.get("candidate_limit", 25))
+            rows = []
+            with self._ad_client() as client:
+                for query in queries:
+                    ldap_filter = build_ldap_candidate_filter(
+                        query, exclude_machine_accounts=exclude_machine_accounts
+                    )
+                    candidates = (
+                        client.search_user_records(
+                            ldap_filter, search_base=resolved_base, limit=candidate_limit
+                        )
+                        if ldap_filter
+                        else []
+                    )
+                    rows.append(match_query(query, build_match_index(candidates)))
+            summary = summarize_rows(rows)
+            mode_message = (
+                f"Ran {len(queries)} targeted LDAP lookup(s) under {resolved_base} "
+                "(no fresh AD scan cache)"
+            )
+
+        summary["QUERIES"] = len(queries)
+        job.rows = rows
+        job.summary = summary
+        job.issues = [{"code": "LOOKUP_COMPLETE", "message": mode_message}]
         self.audit.save_job(job)
         return job
 

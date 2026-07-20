@@ -1,7 +1,10 @@
 # Future feature — mixed student/staff CSV batch
 
-**Status:** planned (not implemented)  
-**Related:** `app/transform/argos_parser.py` (`detect_csv_format`), `app/services/import_service.py` (`preview_rows`), import UI user-type dropdown.
+> **Implemented** (2026-07). Strict mode (default) rejects mixed student/staff uploads at preview with a per-file breakdown (`400 MIXED_BATCH`); enabling `import.allow_mixed_batch` in Settings routes each row to its own OU, email domain, and `extensionAttribute1` by file format. This file is the original design spec.
+
+**Status:** implemented (Phase 1 strict detection + UI warning + API 400, Phase 2 per-row `user_type` in `preview_rows` behind `allow_mixed_batch` with `batch_summary` + per-row type badges. Phase 3 partially done: `/api/ad/compare` rejects mixed uploads instead of per-file compare; deferred: per-file compare `user_type`, results-table type filter dropdown, splitting one file containing both column sets)  
+**Tracked in:** #4  
+**Related:** `app/transform/argos_parser.py` (`detect_csv_format`, `summarize_batch_formats`), `app/services/import_service.py` (`preview_rows`, `resolve_batch_mode`, `MixedBatchError`), `app/api/routes.py` (`/api/preview` `batch_mode` param), import UI user-type dropdown + mixed-batch banner.
 
 ## Problem
 

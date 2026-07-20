@@ -62,7 +62,7 @@ export async function triggerAdSync(policyType, { waitForCompletion = false } = 
   return parseJson(response);
 }
 
-export async function previewImport({ files, userType, suffixStrategy, targetOu }) {
+export async function previewImport({ files, userType, suffixStrategy, targetOu, batchMode }) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
@@ -73,6 +73,9 @@ export async function previewImport({ files, userType, suffixStrategy, targetOu 
   });
   if (targetOu) {
     params.set("target_ou", targetOu);
+  }
+  if (batchMode) {
+    params.set("batch_mode", batchMode);
   }
   const response = await fetch(`/api/preview?${params.toString()}`, {
     method: "POST",
@@ -107,6 +110,19 @@ export async function compareCsvToAd({ files, searchBase, userType, refresh = fa
   const response = await fetch(`/api/ad/compare?${params.toString()}`, {
     method: "POST",
     body: formData,
+  });
+  return parseJson(response);
+}
+
+export async function runNameLookup({ namesText, searchBase, useScanCache = true }) {
+  const response = await fetch("/api/ad/name-lookup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      names_text: namesText,
+      search_base: searchBase || "",
+      use_scan_cache: useScanCache,
+    }),
   });
   return parseJson(response);
 }
@@ -180,6 +196,20 @@ export async function fetchJobHistory(limit = 50, offset = 0) {
 
 export async function fetchJobStats() {
   const response = await fetch("/api/jobs/stats");
+  return parseJson(response);
+}
+
+export function jobsIndexExportUrl({ runType = "", mode = "", q = "" } = {}) {
+  const params = new URLSearchParams();
+  if (runType) params.set("run_type", runType);
+  if (mode) params.set("mode", mode);
+  if (q) params.set("q", q);
+  const query = params.toString();
+  return `/api/jobs/export${query ? `?${query}` : ""}`;
+}
+
+export async function deleteJob(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
   return parseJson(response);
 }
 
@@ -399,6 +429,19 @@ export async function renameAdUser({
       dry_run: dryRun,
       heal_proxies: healProxies,
       keep_aliases: keepAliases,
+      run_adsync: runAdsync,
+    }),
+  });
+  return parseJson(response);
+}
+
+export async function migrateStudentPilot({ distinguishedName, dryRun, runAdsync = false }) {
+  const response = await fetch("/api/ad/users/migrate-student-pilot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      dry_run: dryRun,
       run_adsync: runAdsync,
     }),
   });

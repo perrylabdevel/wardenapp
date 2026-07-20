@@ -44,9 +44,14 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 
 ### Jobs
 
-- Full retained job history with filters
+- Full retained job history with filters and a stats snapshot (totals, FAILED, last 7 days, running)
 - Spreadsheet-style report grid (sort, filter, page, select, copy TSV, export filtered CSV)
+- Column resize + drag-reorder, remembered per job type
 - Actions from selection (cloud soft-delete, alias fix, AD disable, assign licenses)
+- Running jobs show a badge and auto-refresh until they finish
+- Compare two jobs side-by-side (summary diff)
+- Export the job list itself as CSV; delete a job report after typed confirmation
+- Sidebar history opens large jobs directly in the Jobs workspace
 
 ### Settings
 
@@ -105,7 +110,7 @@ Open http://127.0.0.1:8080
 | Cloud alias | `POST /api/ad/audit/cloud-alias`, `POST /api/ad/remediate/cloud-alias` |
 | AD sync | `GET /api/ad/sync/status`, `POST /api/ad/sync` |
 | User editor | `GET /api/ad/users/search`, `/detail`, `/create-template`; `POST /plan-create`, `/create`, `/heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object`; `PUT /edit` |
-| Jobs | `GET /api/jobs`, `/stats`, `/{id}`, `/{id}/rows`, `/{id}/export`, `/{id}/report/{type}` |
+| Jobs | `GET /api/jobs`, `/stats`, `/export`, `/{id}`, `/{id}/rows`, `/{id}/export`, `/{id}/report/{type}`; `DELETE /api/jobs/{id}` |
 
 Full list in [AGENTS.md](AGENTS.md).
 

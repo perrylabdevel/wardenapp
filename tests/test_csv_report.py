@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from app.audit.csv_report import write_issues_csv, write_results_csv, write_summary_csv
+from app.audit.csv_report import (
+    write_issues_csv,
+    write_name_lookup_results_csv,
+    write_results_csv,
+    write_summary_csv,
+)
 
 
 def test_write_results_csv(tmp_path: Path) -> None:
@@ -44,3 +49,44 @@ def test_write_summary_and_issues_csv(tmp_path: Path) -> None:
     )
     assert "READY" in summary_path.read_text(encoding="utf-8-sig")
     assert "MISSING_ID" in issues_path.read_text(encoding="utf-8-sig")
+
+
+def test_write_name_lookup_results_csv(tmp_path: Path) -> None:
+    path = tmp_path / "results.csv"
+    write_name_lookup_results_csv(
+        path,
+        [
+            {
+                "line_number": 3,
+                "raw_line": "John Smith",
+                "status": "AMBIGUOUS",
+                "match_tier": "candidate_scan",
+                "parse_flags": ["MULTI_ON_LINE"],
+                "parse_confidence": "high",
+                "given_name": "John",
+                "surname": "Smith",
+                "display_name": "John Smith",
+                "candidate_count": 2,
+                "candidates": [
+                    {
+                        "display_name": "John Smith",
+                        "sam_account_name": "john.smith",
+                        "mail": "john.smith@mvsu.edu",
+                        "target_ou": "MVSU Students",
+                    },
+                    {
+                        "display_name": "John A Smith",
+                        "sam_account_name": "john.smith2",
+                        "mail": "john.smith2@mvsu.edu",
+                        "target_ou": "MVSU Employees",
+                    },
+                ],
+                "details": "2 candidate accounts by first/last token",
+            }
+        ],
+    )
+    text = path.read_text(encoding="utf-8-sig")
+    assert "match_tier" in text
+    assert "AMBIGUOUS" in text
+    assert "MULTI_ON_LINE" in text
+    assert "john.smith2@mvsu.edu" in text

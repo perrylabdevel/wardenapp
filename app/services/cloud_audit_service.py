@@ -7,7 +7,12 @@ from typing import Any
 from app.audit.logger import ImportJob, build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient
 from app.config import get_settings, load_yaml_config, project_root
-from app.transform.cloud_audit_analyze import analyze_cloud_users, graph_user_to_record
+from app.transform.cloud_audit_analyze import (
+    analyze_cloud_users,
+    graph_user_to_record,
+    non_person_finding,
+)
+from app.transform.person_classify import parse_non_person_config, partition_cloud_users
 
 _CLOUD_AUDIT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _CLOUD_AUDIT_LOCK = threading.Lock()
@@ -107,6 +112,10 @@ class CloudAuditService:
                     continue
             records.append(record)
 
+        # Shared non-person filter (docs/FUTURE-NON-PERSON-FILTER.md, issue #3).
+        non_person_cfg = parse_non_person_config(self.audit_cfg)
+        records, non_person = partition_cloud_users(records, non_person_cfg)
+
         findings, summary = analyze_cloud_users(
             records,
             stale_days=resolved_stale_days,
@@ -115,8 +124,38 @@ class CloudAuditService:
             include_stale_onmicrosoft=bool(self.cloud_cfg.get("include_stale_onmicrosoft", True)),
             onmicrosoft_domain=self.onmicrosoft_domain,
         )
-        summary["USERS_SCANNED"] = len(records)
+        summary["USERS_SCANNED"] = len(records) + len(non_person)
         summary["STALE_THRESHOLD_DAYS"] = resolved_stale_days
+        non_person_issues: list[dict[str, str]] = []
+        if non_person:
+            if non_person_cfg.mode == "report":
+                findings.extend(
+                    non_person_finding(
+                        user, reason=classification.reason, likelihood=classification.likelihood
+                    )
+                    for user, classification in non_person
+                )
+                summary["NON_PERSON"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Tagged {len(non_person)} non-person account(s) as NON_PERSON "
+                            "(person-only filter in report mode)."
+                        ),
+                    }
+                )
+            else:
+                summary["NON_PERSON_EXCLUDED"] = len(non_person)
+                non_person_issues.append(
+                    {
+                        "code": "NON_PERSON_FILTER",
+                        "message": (
+                            f"Excluded {len(non_person)} non-person account(s) "
+                            "(person-only filter enabled)."
+                        ),
+                    }
+                )
         if skipped:
             summary["USERS_SKIPPED"] = skipped
         if synced_excluded:
@@ -142,10 +181,11 @@ class CloudAuditService:
             {
                 "code": "CLOUD_AUDIT_COMPLETE",
                 "message": (
-                    f"Scanned {len(records)} {scope} user(s) (stale threshold {resolved_stale_days} days); "
-                    f"{note}.{excluded_note}"
+                    f"Scanned {len(records) + len(non_person)} {scope} user(s) "
+                    f"(stale threshold {resolved_stale_days} days); {note}.{excluded_note}"
                 ),
-            }
+            },
+            *non_person_issues,
         ]
         if skipped:
             job.issues.append(
