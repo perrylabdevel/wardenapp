@@ -39,6 +39,11 @@ _BOILERPLATE_PREFIXES = (
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
 _EMAIL_RE = re.compile(r"^[\w.'%+\-]+@[\w\-]+(?:\.[\w\-]+)+$")
 _ANGLE_EMAIL_RE = re.compile(r"^(?P<name>[^<>]*?)\s*<(?P<email>[^<>\s]+@[^<>\s]+)>$")
+# Campus ID: V-prefixed or 9-digit numeric (Argos / paste-list compatible).
+_CAMPUS_ID_RE = re.compile(r"^(?:V\d+|\d{9})$", re.IGNORECASE)
+_ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)-(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
+_ID_PARENS_RE = re.compile(r"^(?P<name>.+?)\s*\(\s*(?P<id>(?:V\d+|\d{9}))\s*\)$", re.IGNORECASE)
+_ID_TRAILING_RE = re.compile(r"^(?P<name>.+?)[\t ]+(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
 # Strong multi-name delimiters: ; | tab, spaced slash, " and " / " & ".
 _STRONG_DELIMITER_RE = re.compile(r";|\||\t|\s+/\s+|\s+(?:and|&)\s+", re.IGNORECASE)
 
@@ -52,12 +57,35 @@ class NameLookupQuery:
     surname: str = ""
     display_name_guess: str = ""
     email: str = ""
+    student_id: str = ""
     parse_flags: list[str] = field(default_factory=list)
     parse_confidence: str = "high"  # high | medium | low
     parse_error: str = ""
 
 
 # ---------- parsing ----------
+
+
+def _norm_ext3(value: str) -> str:
+    return (value or "").strip().upper()
+
+
+def _extract_campus_id(text: str) -> tuple[str, str, str]:
+    """Pull a trailing campus ID off a segment. Returns (name_text, id, flag)."""
+    stripped = text.strip()
+    if not stripped:
+        return "", "", ""
+    if _CAMPUS_ID_RE.match(stripped):
+        return "", stripped, "CAMPUS_ID_ONLY"
+    for pattern, flag in (
+        (_ID_SUFFIX_RE, "CAMPUS_ID_SUFFIX"),
+        (_ID_PARENS_RE, "CAMPUS_ID_PARENS"),
+        (_ID_TRAILING_RE, "CAMPUS_ID_TRAILING"),
+    ):
+        match = pattern.match(stripped)
+        if match:
+            return match.group("name").strip(), match.group("id").strip(), flag
+    return stripped, "", ""
 
 
 def _is_name_like(text: str) -> bool:
@@ -102,6 +130,7 @@ def _person_query(
     surname: str,
     *,
     email: str = "",
+    student_id: str = "",
     flags: list[str] | None = None,
     confidence: str = "high",
 ) -> NameLookupQuery:
@@ -114,8 +143,9 @@ def _person_query(
         segment=segment,
         given_name=given,
         surname=surname,
-        display_name_guess=f"{given} {surname}".strip(),
+        display_name_guess=f"{given} {surname}".strip() or student_id,
         email=email,
+        student_id=student_id,
         parse_flags=_dedupe_flags(all_flags),
         parse_confidence=confidence,
     )
@@ -144,6 +174,21 @@ def _parse_person(
         text = ""
         flags.append("EMAIL_ONLY")
 
+    text, student_id, id_flag = _extract_campus_id(text)
+    if id_flag:
+        flags.append(id_flag)
+
+    if student_id and not text and not email:
+        return NameLookupQuery(
+            line_number=line_number,
+            raw_line=raw_line,
+            segment=segment,
+            student_id=student_id,
+            display_name_guess=student_id,
+            parse_flags=_dedupe_flags(flags),
+            parse_confidence=confidence,
+        )
+
     if email and not text:
         if "EMAIL_ONLY" not in flags:
             flags.append("EMAIL_ONLY")
@@ -153,6 +198,7 @@ def _parse_person(
             segment=segment,
             display_name_guess=email,
             email=email,
+            student_id=student_id,
             parse_flags=_dedupe_flags(flags),
             parse_confidence=confidence,
         )
@@ -166,6 +212,17 @@ def _parse_person(
                 segment=segment,
                 display_name_guess=email,
                 email=email,
+                student_id=student_id,
+                parse_flags=_dedupe_flags(flags),
+                parse_confidence=confidence,
+            )
+        if student_id:
+            return NameLookupQuery(
+                line_number=line_number,
+                raw_line=raw_line,
+                segment=segment,
+                student_id=student_id,
+                display_name_guess=student_id,
                 parse_flags=_dedupe_flags(flags),
                 parse_confidence=confidence,
             )
@@ -175,6 +232,16 @@ def _parse_person(
 
     tokens = name_tokens(text)
     if len(tokens) < 2:
+        if student_id:
+            return NameLookupQuery(
+                line_number=line_number,
+                raw_line=raw_line,
+                segment=segment,
+                student_id=student_id,
+                display_name_guess=student_id,
+                parse_flags=_dedupe_flags([*flags, "PARSE_LOW_CONFIDENCE"]),
+                parse_confidence="low",
+            )
         return _error_query(
             line_number,
             raw_line,
@@ -189,6 +256,7 @@ def _parse_person(
         " ".join(tokens[:-1]),
         tokens[-1],
         email=email,
+        student_id=student_id,
         flags=flags,
         confidence=confidence,
     )
@@ -336,6 +404,7 @@ def _last_token(value: str) -> str:
 class NameMatchIndex:
     records: list[ADUserRecord]
     by_identity: dict[str, list[ADUserRecord]]
+    by_ext3: dict[str, list[ADUserRecord]]
     by_given_sn: dict[tuple[str, str], list[ADUserRecord]]
     by_display: dict[str, list[ADUserRecord]]
     by_sam: dict[str, list[ADUserRecord]]
@@ -343,6 +412,7 @@ class NameMatchIndex:
 
 def build_match_index(records: list[ADUserRecord]) -> NameMatchIndex:
     by_identity: dict[str, list[ADUserRecord]] = {}
+    by_ext3: dict[str, list[ADUserRecord]] = {}
     by_given_sn: dict[tuple[str, str], list[ADUserRecord]] = {}
     by_display: dict[str, list[ADUserRecord]] = {}
     by_sam: dict[str, list[ADUserRecord]] = {}
@@ -353,6 +423,9 @@ def build_match_index(records: list[ADUserRecord]) -> NameMatchIndex:
             if key and key not in seen_identity:
                 seen_identity.add(key)
                 by_identity.setdefault(key, []).append(user)
+        ext3 = _norm_ext3(user.extension_attribute3)
+        if ext3:
+            by_ext3.setdefault(ext3, []).append(user)
         given = _norm(user.given_name)
         surname = _norm(user.surname)
         if given and surname:
@@ -366,6 +439,7 @@ def build_match_index(records: list[ADUserRecord]) -> NameMatchIndex:
     return NameMatchIndex(
         records=list(records),
         by_identity=by_identity,
+        by_ext3=by_ext3,
         by_given_sn=by_given_sn,
         by_display=by_display,
         by_sam=by_sam,
@@ -410,6 +484,7 @@ def _build_row(
         "surname": query.surname,
         "display_name": query.display_name_guess,
         "query_email": query.email,
+        "query_student_id": query.student_id,
         "ad_display_name": user.display_name if user else "",
         "ad_given_name": user.given_name if user else "",
         "ad_surname": user.surname if user else "",
@@ -469,6 +544,43 @@ def match_query(query: NameLookupQuery, index: NameMatchIndex) -> dict[str, Any]
                 details=f"No account with mail/UPN {query.email}",
             )
         notes.append(f"email {query.email} not in AD — fell back to name match")
+
+    # Tier 0.5 — campus ID (extensionAttribute3) when pasted with or without a name.
+    if query.student_id:
+        hits = index.by_ext3.get(_norm_ext3(query.student_id), [])
+        if len(hits) == 1:
+            user = hits[0]
+            id_notes = list(notes)
+            if query.given_name and query.surname:
+                if _norm(query.given_name) != _norm(user.given_name) or _norm(query.surname) != _norm(
+                    user.surname
+                ):
+                    id_notes.append("parsed name differs from AD givenName+sn")
+            return _build_row(
+                query,
+                status="FOUND",
+                match_tier="extension_attribute3",
+                user=user,
+                details=_join_details(id_notes, "exact extensionAttribute3"),
+            )
+        if len(hits) > 1:
+            return _build_row(
+                query,
+                status="AMBIGUOUS",
+                match_tier="extension_attribute3",
+                candidates=hits,
+                details=_join_details(
+                    notes, f"{len(hits)} accounts share extensionAttribute3 {query.student_id}"
+                ),
+            )
+        if not (query.given_name and query.surname):
+            return _build_row(
+                query,
+                status="NOT_FOUND",
+                match_tier="extension_attribute3",
+                details=_join_details(notes, f"No account with extensionAttribute3 {query.student_id}"),
+            )
+        notes.append(f"ID {query.student_id} not in AD — fell back to name match")
 
     # Tier 1 — exact givenName + sn (full compound strings, normalized).
     hits = index.by_given_sn.get((_norm(query.given_name), _norm(query.surname)), [])
@@ -597,6 +709,8 @@ def build_ldap_candidate_filter(query: NameLookupQuery, *, exclude_machine_accou
         escaped = _ldap_escape(query.email)
         clauses.append(f"(mail={escaped})")
         clauses.append(f"(userPrincipalName={escaped})")
+    if query.student_id:
+        clauses.append(f"(extensionAttribute3={_ldap_escape(query.student_id)})")
     if query.given_name and query.surname:
         given = _ldap_escape(query.given_name)
         surname = _ldap_escape(query.surname)
