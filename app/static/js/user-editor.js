@@ -15,7 +15,7 @@ import {
   removeDeletedObject,
   renameAdUser,
   searchAdUsers,
-} from "./api.js?v=24";
+} from "./api.js?v=25";
 import { $, showToast, withLoading } from "./ui.js?v=39";
 
 let currentUser = null;

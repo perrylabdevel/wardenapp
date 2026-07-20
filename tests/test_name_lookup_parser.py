@@ -163,3 +163,21 @@ def test_max_names_per_line_becomes_parse_error() -> None:
     assert len(queries) == 1
     assert queries[0].parse_error
     assert "max 3" in queries[0].parse_error
+
+def test_name_id_suffix_format() -> None:
+    queries = parse_names_text("Kaiden Parks-V00195688\nMariah Reed-Jones-V00196042")
+    assert len(queries) == 2
+    assert queries[0].student_id == "V00195688"
+    assert queries[0].given_name == "Kaiden"
+    assert queries[0].surname == "Parks"
+    assert "CAMPUS_ID_SUFFIX" in queries[0].parse_flags
+    assert queries[1].student_id == "V00196042"
+    assert queries[1].surname == "Reed-Jones"
+    assert not queries[0].parse_error
+
+
+def test_campus_id_only() -> None:
+    query = _parse_one("V00195688")
+    assert query.student_id == "V00195688"
+    assert "CAMPUS_ID_ONLY" in query.parse_flags
+    assert not query.parse_error
