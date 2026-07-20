@@ -1,0 +1,37 @@
+name: Feature request
+description: Planned capability or enhancement
+title: "[Feature]: "
+labels:
+  - feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check `docs/FUTURE-*.md` for existing design notes. Link the doc in your request if one exists.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / operator need
+      description: What pain does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope hints
+      options:
+        - label: Needs API changes
+        - label: Needs UI changes
+        - label: Needs config.yaml changes
+        - label: Needs live AD / Graph testing
+        - label: Has design doc in docs/FUTURE-*.md

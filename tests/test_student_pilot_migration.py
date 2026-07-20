@@ -245,3 +245,16 @@ def test_migrate_rejects_ineligible_account(tmp_path) -> None:
     service = make_service(tmp_path, fake)
     with pytest.raises(ValueError, match="not eligible"):
         service.migrate(make_user()["distinguished_name"], dry_run=True)
+
+
+def test_build_pilot_migration_proxies_preserves_legacy_alias() -> None:
+    from app.transform.student_pilot_migration import build_pilot_migration_proxies
+
+    proxies = build_pilot_migration_proxies(
+        new_email="tcrowell1@students.mvsu.edu",
+        old_primary="tyler.crowell@mvsu.edu",
+        existing_proxies=["SMTP:tyler.crowell@mvsu.edu", "smtp:other@mvsu.edu"],
+    )
+    assert proxies[0] == "SMTP:tcrowell1@students.mvsu.edu"
+    assert "smtp:tyler.crowell@mvsu.edu" in proxies
+    assert "smtp:other@mvsu.edu" in proxies

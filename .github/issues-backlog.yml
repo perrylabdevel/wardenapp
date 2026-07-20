@@ -1,0 +1,118 @@
+# GitHub issues backlog manifest
+#
+# Used by scripts/create_github_issues.py to seed the issue tracker.
+# Safe to re-run: skips titles that already exist on the remote repo.
+#
+# Doc links must be absolute GitHub URLs (relative links 404 on issue pages).
+# After creating issues, add "Tracked in #N" to the linked FUTURE doc header.
+
+github:
+  repo: perrylabdevel/argos-ad-importer
+  branch: master
+
+issues:
+  - title: "Feature: paste name list -> AD account lookup"
+    labels: [feature]
+    milestone: ""
+    body: |
+      ## Problem
+      Operators receive name-only lists (no Argos ID) and need quick "who exists in AD?" triage.
+
+      ## Design
+      See [docs/FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NAME-LOOKUP.md).
+
+      ## Acceptance criteria
+      - Paste box → read-only lookup job (`run_type: name_lookup`)
+      - Found / not found / ambiguous rows with honest `NEEDS_REVIEW`
+      - CSV export for email replies
+      - Reuse AD audit cache when fresh; targeted LDAP fallback
+
+  - title: "Feature: non-person account filter for AD and cloud audits"
+    labels: [feature]
+    body: |
+      ## Problem
+      Service, integration, and vendor-pattern accounts flood audit findings meant for people.
+
+      ## Design
+      See [docs/FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NON-PERSON-FILTER.md).
+
+      ## Acceptance criteria
+      - Shared classifier for on-prem and cloud audit rows
+      - Configurable strictness + report-only mode
+      - Summary count `NON_PERSON_EXCLUDED` when filtered silently
+
+  - title: "Feature: mixed student/staff CSV batch in one upload session"
+    labels: [feature]
+    body: |
+      ## Problem
+      A single preview/import run uses one global `user_type`; mixed-format multi-file uploads can mis-plan rows.
+
+      ## Design
+      See [docs/FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-MIXED-BATCH.md).
+
+      ## Acceptance criteria
+      - Strict mode (default): reject mixed formats at preview with clear per-file breakdown
+      - Optional permissive mode: row-level `user_type` from source file format
+      - UI warning when formats differ
+
+  - title: "Enhancement: Jobs workspace Phase 4 polish"
+    labels: [enhancement]
+    body: |
+      ## Context
+      Jobs dashboard Phases 1–3 are implemented. Phase 4 polish remains.
+
+      ## Design
+      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 4.
+
+      ## Tasks
+      - [ ] Sidebar → Jobs deep link for large jobs
+      - [ ] Running-job badge + poll while job is in progress
+      - [ ] Optional `GET /api/jobs/stats` snapshot
+      - [ ] Mark design doc fully implemented in [AGENTS.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/AGENTS.md) / [README.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/README.md)
+
+  - title: "Enhancement: Jobs workspace Phase 5 (optional)"
+    labels: [enhancement]
+    body: |
+      ## Context
+      Optional later improvements for the Jobs workspace.
+
+      ## Design
+      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 5.
+
+      ## Ideas
+      - Job-index CSV export
+      - Compare two jobs side-by-side
+      - Delete job from UI (gated confirm)
+      - Column resize / reorder persistence
+
+  - title: "Pilot: User editor button for student identity migration"
+    labels: [pilot, feature]
+    body: |
+      ## Problem
+      Pilot migration API exists (`POST /api/ad/users/migrate-student-pilot`) but operators must use API/JSON today.
+
+      ## Acceptance criteria
+      - Button or action in User editor when legacy `@mvsu.edu` student can migrate to `@students.mvsu.edu`
+      - Dry-run preview of new UPN/mail/SAM + legacy alias preservation
+      - Uses existing `student_pilot_migration_service`
+
+  - title: "Bug: favicon.ico returns 404"
+    labels: [bug]
+    body: |
+      ## Problem
+      Browser requests `/favicon.ico` on every page load; server returns 404 (harmless but noisy in logs).
+
+      ## Acceptance criteria
+      - Add favicon under `app/static/` or document intentional omission with a route
+
+  - title: "Docs: link FUTURE design docs to GitHub issues"
+    labels: [docs]
+    body: |
+      ## Task
+      After backlog issues are created, add `Tracked in #N` to the header of each `docs/FUTURE-*.md` that has an open issue.
+
+      ## Docs
+      - [FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NAME-LOOKUP.md) → #1
+      - [FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NON-PERSON-FILTER.md) → #3
+      - [FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-MIXED-BATCH.md) → #4
+      - [FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) → #5 / #6

@@ -20,6 +20,9 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "defaults.usage_location",
         "defaults.extension_attribute1.student",
         "defaults.extension_attribute1.staff",
+        "defaults.extension_attribute2.staff",
+        "student_identity_pilot.enabled",
+        "student_identity_pilot.allowlist_only",
         "sam_account.max_length",
         "sam_account.suffix_reserve",
         "sam_account.default_suffix_strategy",
@@ -120,6 +123,8 @@ _BOOL_PATHS = frozenset(
         "ad_audit.non_person.enabled",
         "ad_audit.non_person.strict",
         "licensing.enabled",
+        "student_identity_pilot.enabled",
+        "student_identity_pilot.allowlist_only",
     }
 )
 

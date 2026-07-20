@@ -12,9 +12,12 @@ import {
   fetchConfigSettings,
   fetchJob,
   fetchJobHistory,
+  fetchServerStatus,
   previewImport,
+  previewPasteList,
   remediateCloud,
   remediateCloudAlias,
+  restartServer,
   runCloudAliasAudit,
   runCloudAudit,
   runAdAudit,
@@ -24,6 +27,7 @@ import {
   testConnection,
   triggerAdSync,
   waitForAdSyncCycle,
+  waitForServerRestart,
   adSyncSchedulerSnapshot,
 } from "./api.js?v=24";
 import {
@@ -76,6 +80,7 @@ import {
 } from "./name-lookup.js?v=2";
 
 let lastPreview = null;
+let importInputMode = "csv";
 let configuredOus = { student: "", staff: "" };
 let appConfig = null;
 let activeJobId = "";
@@ -90,6 +95,35 @@ function debounce(fn, ms = 180) {
     clearTimeout(timer);
     timer = setTimeout(() => fn(...args), ms);
   };
+}
+
+function getImportMode() {
+  return importInputMode;
+}
+
+function setImportMode(mode) {
+  importInputMode = mode === "paste" ? "paste" : "csv";
+  const csvPanel = $("import-csv-panel");
+  const pastePanel = $("import-paste-panel");
+  const csvBtn = $("import-mode-csv");
+  const pasteBtn = $("import-mode-paste");
+  const pilotWrap = $("student-pilot-toggle-wrap");
+  const pilotToggle = $("student-identity-pilot");
+  if (csvPanel) csvPanel.classList.toggle("hidden", importInputMode !== "csv");
+  if (pastePanel) pastePanel.classList.toggle("hidden", importInputMode !== "paste");
+  if (csvBtn) csvBtn.classList.toggle("btn-primary", importInputMode === "csv");
+  if (pasteBtn) pasteBtn.classList.toggle("btn-primary", importInputMode === "paste");
+  if (pilotWrap) pilotWrap.classList.toggle("hidden", importInputMode !== "paste" && $("user-type")?.value !== "student");
+  if (importInputMode === "paste" && pilotToggle) {
+    pilotToggle.checked = true;
+  }
+  lastPreview = null;
+}
+
+function isStudentPilotEnabled() {
+  const userType = $("user-type")?.value || "student";
+  if (userType !== "student") return false;
+  return Boolean($("student-identity-pilot")?.checked);
 }
 
 function getFiles() {
@@ -124,11 +158,64 @@ async function loadConfig() {
     suffixSelect.value = defaultSuffix;
   }
   updateMixedBatchWarning($("csv-files")?.files);
+  const pilotToggle = $("student-identity-pilot");
+  if (pilotToggle && data.student_identity_pilot?.enabled !== undefined) {
+    pilotToggle.checked = Boolean(data.student_identity_pilot.enabled);
+  }
 }
 
 async function loadSettingsForm() {
   const data = await fetchConfigSettings();
   populateSettingsForm(data.settings || {});
+  await refreshServerStatus();
+}
+
+function formatServerStatusText(status) {
+  if (!status) return "Server status unavailable.";
+  const host = status.host || "127.0.0.1";
+  const port = status.port || 8080;
+  const listenerPid = status.listener_pid;
+  const processPid = status.process_pid;
+  if (status.running) {
+    const pidBits = [];
+    if (listenerPid) pidBits.push(`listener PID ${listenerPid}`);
+    if (processPid && processPid !== listenerPid) pidBits.push(`this request PID ${processPid}`);
+    const pidText = pidBits.length ? ` (${pidBits.join(", ")})` : "";
+    return `Running on ${host}:${port}${pidText}`;
+  }
+  return `Not detected on ${host}:${port}`;
+}
+
+async function refreshServerStatus() {
+  const el = $("server-status-text");
+  if (!el) return;
+  try {
+    const status = await fetchServerStatus();
+    el.textContent = formatServerStatusText(status);
+  } catch (err) {
+    el.textContent = `Could not read server status: ${err.message || err}`;
+  }
+}
+
+async function handleServerRestart(button) {
+  if (
+    !window.confirm(
+      "Restart the Argos AD Importer server? In-flight imports and background jobs may be interrupted.",
+    )
+  ) {
+    return;
+  }
+  await withLoading(
+    button,
+    async () => {
+      const result = await restartServer();
+      showToast("Server is restarting…", "info");
+      setDebugOutput(result);
+      await waitForServerRestart(result.previous_started_at);
+      window.location.reload();
+    },
+    { loadingLabel: "Restarting…" },
+  );
 }
 
 function applyConfigSummary(summary) {
@@ -572,28 +659,45 @@ async function handleAdSync(policyType, button) {
 
 async function handlePreview(button) {
   await withLoading(button, async () => {
-    const files = getFiles();
-    if (mixedBatchState.mixed && !mixedBatchState.allowed) {
-      throw new Error(
-        "This upload mixes student and staff CSV formats. Remove one set or enable mixed batch in Settings.",
-      );
-    }
-    const batchMode = mixedBatchState.mixed && mixedBatchState.allowed ? "mixed" : undefined;
     const userType = $("user-type").value;
-    if (batchMode) {
-      // Mixed batches route rows to both OUs — both must be configured.
-      getTargetOu("student");
-      getTargetOu("staff");
-    } else {
-      getTargetOu(userType);
-    }
+    const suffixStrategy = $("suffix-strategy").value;
+    const studentIdentityPilot = isStudentPilotEnabled();
+    let data;
 
-    const data = await previewImport({
-      files,
-      userType,
-      suffixStrategy: $("suffix-strategy").value,
-      batchMode,
-    });
+    if (getImportMode() === "paste") {
+      const namesText = $("paste-list")?.value || "";
+      if (!namesText.trim()) {
+        throw new Error("Paste at least one line (Name-ID).");
+      }
+      getTargetOu(userType);
+      data = await previewPasteList({
+        namesText,
+        userType,
+        suffixStrategy,
+        studentIdentityPilot,
+      });
+    } else {
+      const files = getFiles();
+      if (mixedBatchState.mixed && !mixedBatchState.allowed) {
+        throw new Error(
+          "This upload mixes student and staff CSV formats. Remove one set or enable mixed batch in Settings.",
+        );
+      }
+      const batchMode = mixedBatchState.mixed && mixedBatchState.allowed ? "mixed" : undefined;
+      if (batchMode) {
+        getTargetOu("student");
+        getTargetOu("staff");
+      } else {
+        getTargetOu(userType);
+      }
+      data = await previewImport({
+        files,
+        userType,
+        suffixStrategy,
+        batchMode,
+        studentIdentityPilot,
+      });
+    }
 
     lastPreview = data;
     const rows = data.planned_rows || data.rows || [];
@@ -606,7 +710,9 @@ async function handlePreview(button) {
     const typeCounts = batch?.mixed_batch
       ? ` (${batch.student_rows} student · ${batch.staff_rows} staff)`
       : "";
-    showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}${typeCounts}`, "success");
+    const pilotCount = rows.filter((row) => (row.flags || []).includes("STUDENT_IDENTITY_PILOT")).length;
+    const pilotNote = pilotCount ? ` · ${pilotCount} pilot` : "";
+    showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}${typeCounts}${pilotNote}`, "success");
   }, { loadingLabel: "Previewing…" });
 }
 
@@ -1051,8 +1157,16 @@ function wireEvents() {
   $("user-type").addEventListener("change", () => {
     updateTargetOuDisplay();
     updatePersonIdLabels($("user-type").value);
+    const pilotWrap = $("student-pilot-toggle-wrap");
+    if (pilotWrap) {
+      pilotWrap.classList.toggle("hidden", $("user-type").value !== "student");
+    }
     lastPreview = null;
   });
+
+  $("import-mode-csv")?.addEventListener("click", () => setImportMode("csv"));
+  $("import-mode-paste")?.addEventListener("click", () => setImportMode("paste"));
+  setImportMode("csv");
 
   $("preview-btn").addEventListener("click", (e) => {
     handlePreview(e.currentTarget).catch((err) => {
@@ -1114,6 +1228,12 @@ function wireEvents() {
     loadSettingsForm()
       .then(() => showToast("Settings reloaded from disk", "info"))
       .catch((err) => showToast(String(err), "error"));
+  });
+  $("server-restart-btn")?.addEventListener("click", (e) => {
+    handleServerRestart(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
   });
   $("settings-save-btn")?.addEventListener("click", (e) => {
     withLoading(e.currentTarget, async () => {

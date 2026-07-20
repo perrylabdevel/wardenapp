@@ -208,6 +208,76 @@ def test_merge_keeps_matching_onmicrosoft_drops_stale() -> None:
     assert "smtp:tamara.jones@mvsu.onmicrosoft.com" not in merged
 
 
+def test_diff_keeps_pilot_legacy_mvsu_alias() -> None:
+    """Tyler Crowell scenario: migrated to @students.mvsu.edu with old @mvsu.edu smtp alias."""
+    current = [
+        "SMTP:tcrowell1@students.mvsu.edu",
+        "smtp:tyler.crowell@mvsu.edu",
+        "x500:/o=ExchangeLabs/ou=test",
+    ]
+    expected = expected_proxy_addresses(
+        "tcrowell1@students.mvsu.edu",
+        "tcrowell1@students.mvsu.edu",
+        onmicrosoft_domain="",
+    )
+    diff = diff_proxy_addresses(
+        current,
+        expected,
+        mail="tcrowell1@students.mvsu.edu",
+        upn="tcrowell1@students.mvsu.edu",
+        sam="tcrowell1",
+    )
+    assert diff.healthy is True
+    statuses = {entry.address: entry.status for entry in diff.entries}
+    assert statuses["smtp:tyler.crowell@mvsu.edu"] == "kept"
+    assert statuses["SMTP:tcrowell1@students.mvsu.edu"] == "ok"
+
+
+def test_merge_keeps_pilot_legacy_mvsu_alias() -> None:
+    from app.transform.proxy import merge_proxy_addresses
+
+    current = [
+        "SMTP:tcrowell1@students.mvsu.edu",
+        "smtp:tyler.crowell@mvsu.edu",
+        "x500:/o=ExchangeLabs/ou=test",
+    ]
+    expected = expected_proxy_addresses(
+        "tcrowell1@students.mvsu.edu",
+        "tcrowell1@students.mvsu.edu",
+        onmicrosoft_domain="",
+    )
+    merged = merge_proxy_addresses(
+        current,
+        expected,
+        mail="tcrowell1@students.mvsu.edu",
+        upn="tcrowell1@students.mvsu.edu",
+        sam="tcrowell1",
+    )
+    assert "smtp:tyler.crowell@mvsu.edu" in merged
+
+
+def test_diff_still_flags_stale_mvsu_alias_for_non_pilot_user() -> None:
+    current = [
+        "SMTP:teresa.jones@mvsu.edu",
+        "smtp:tamara.jones@mvsu.edu",
+    ]
+    expected = expected_proxy_addresses(
+        "teresa.jones@mvsu.edu",
+        "teresa.jones@mvsu.edu",
+        onmicrosoft_domain="",
+    )
+    diff = diff_proxy_addresses(
+        current,
+        expected,
+        mail="teresa.jones@mvsu.edu",
+        upn="teresa.jones@mvsu.edu",
+        sam="teresa.jones",
+    )
+    assert diff.healthy is False
+    statuses = {entry.address: entry.status for entry in diff.entries}
+    assert statuses["smtp:tamara.jones@mvsu.edu"] == "stale"
+
+
 def test_expected_proxy_ignores_case_only_upn_difference() -> None:
     addresses = expected_proxy_addresses(
         "John.Smith@mvsu.edu",

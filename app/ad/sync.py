@@ -160,7 +160,8 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:AD_BIND_USER -or -not $env:AD_BIND_PASSWORD) {{
     throw 'AD_BIND_USER and AD_BIND_PASSWORD must be set in the environment.'
 }}
-$secure = ConvertTo-SecureString $env:AD_BIND_PASSWORD -AsPlainText -Force
+# Build PSCredential without Microsoft.PowerShell.Security (module may fail to load).
+$secure = [System.Net.NetworkCredential]::new('', $env:AD_BIND_PASSWORD).SecurePassword
 $cred = New-Object System.Management.Automation.PSCredential($env:AD_BIND_USER, $secure)
 $params = @{{
     ComputerName = '{escaped_host}'

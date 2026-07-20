@@ -11,6 +11,7 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Argos → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
+| [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
 ## Features
 

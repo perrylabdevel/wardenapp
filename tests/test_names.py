@@ -38,6 +38,13 @@ def test_build_email() -> None:
     assert build_email("Adriana", "Gates", "mvsu.edu") == "adriana.gates@mvsu.edu"
 
 
+def test_build_pilot_student_base() -> None:
+    from app.transform.names import build_pilot_student_base, build_pilot_student_local
+
+    assert build_pilot_student_base("John", "Smith") == "jsmith"
+    assert build_pilot_student_local("John", "Smith", 1) == "jsmith1"
+
+
 def test_truncate_for_suffix() -> None:
     base = "christopher.williamson"
     truncated = truncate_for_suffix(base, 20, 3)

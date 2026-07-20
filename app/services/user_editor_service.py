@@ -839,6 +839,7 @@ class UserEditorService:
         student_id: str,
         ucid: str = "",
         mail_override: str = "",
+        student_identity_pilot: bool | None = None,
     ) -> dict[str, Any]:
         self.reload_config()
         self._editor_enabled()
@@ -873,7 +874,11 @@ class UserEditorService:
         )
 
         import_service = ImportService()
-        planned, issues = import_service.preview_rows([row], user_type=normalized_type)
+        planned, issues = import_service.preview_rows(
+            [row],
+            user_type=normalized_type,
+            student_identity_pilot=student_identity_pilot,
+        )
         planned_row = planned[0] if planned else {}
         can_create = (
             planned_row.get("action") == "CREATE"

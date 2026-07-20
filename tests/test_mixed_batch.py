@@ -184,7 +184,8 @@ def test_mixed_mode_routes_rows_by_file_format() -> None:
     staff = by_id["2"]
     assert staff["user_type"] == "staff"
     assert staff["target_ou"] == _CONFIG["ous"]["staff"]
-    assert staff["extension_attribute1"] == "Staff"
+    assert staff["extension_attribute1"] == ""
+    assert staff["extension_attribute2"] == "Staff"
     assert staff["mail"].endswith("@staff.mvsu.edu")
 
 

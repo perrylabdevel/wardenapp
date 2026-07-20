@@ -93,6 +93,41 @@ def suffix_email(email: str, suffix: int) -> str:
     return f"{local}{suffix}@{domain}"
 
 
+def build_pilot_student_base(first_name: str, last_name: str) -> str:
+    first_initial = sanitize_account_part(primary_first_name(first_name))[:1]
+    last = sanitize_account_part(primary_last_name(last_name))
+    if not first_initial or not last:
+        raise ValueError("First and last name are required for pilot student identity")
+    return f"{first_initial}{last}"
+
+
+def build_pilot_student_local(
+    first_name: str,
+    last_name: str,
+    number: int,
+    *,
+    max_length: int = 20,
+) -> str:
+    base = build_pilot_student_base(first_name, last_name)
+    suffix = str(number)
+    limit = max(1, max_length - len(suffix))
+    if len(base) > limit:
+        base = base[:limit]
+    return f"{base}{suffix}"[:max_length]
+
+
+def build_pilot_student_email(
+    first_name: str,
+    last_name: str,
+    number: int,
+    domain: str,
+    *,
+    max_length: int = 20,
+) -> str:
+    local = build_pilot_student_local(first_name, last_name, number, max_length=max_length)
+    return f"{local}@{domain.strip().lower().lstrip('@')}"
+
+
 def build_password(student_id: str, first_name: str, last_name: str) -> str:
     first_initial = primary_first_name(first_name)[0].upper()
     last_initial = primary_last_name(last_name)[0].upper()

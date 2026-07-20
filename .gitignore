@@ -1,4 +1,7 @@
 .cursor/
+.cursorindexingignore
+.specstory/
+.vscode/
 __pycache__/
 *.py[cod]
 .env
@@ -6,6 +9,7 @@ __pycache__/
 venv/
 data/uploads/*
 data/audit/*
+data/*.json
 !data/uploads/.gitkeep
 !data/audit/.gitkeep
 data/server.pid

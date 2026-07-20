@@ -158,10 +158,15 @@
         <!-- Import panel: compact grid -->
         <section class="panel shrink-0 p-3 lg:p-4">
           <form id="import-form" class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
-            <div class="lg:col-span-2 xl:col-span-3">
+            <div class="lg:col-span-2 xl:col-span-3 flex flex-wrap gap-2">
+              <button type="button" id="import-mode-csv" class="btn btn-secondary text-xs" data-import-mode="csv">CSV file</button>
+              <button type="button" id="import-mode-paste" class="btn btn-secondary text-xs" data-import-mode="paste">Paste list</button>
+            </div>
+
+            <div id="import-csv-panel" class="lg:col-span-2 xl:col-span-3">
               <label class="field-label" for="csv-files">Argos CSV files</label>
               <div id="drop-zone" class="drop-zone">
-                <input id="csv-files" type="file" accept=".csv" multiple required class="sr-only" />
+                <input id="csv-files" type="file" accept=".csv" multiple class="sr-only" />
                 <svg class="drop-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 <p class="text-sm text-slate-300">
                   <span class="font-medium text-sky-400">Click to browse</span> or drag files here
@@ -169,6 +174,22 @@
               <p id="file-list" class="mt-1 max-w-full truncate text-xs text-slate-500">No files selected</p>
               <p id="mixed-batch-warning" class="mt-2 hidden rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200" role="status"></p>
             </div>
+            </div>
+
+            <div id="import-paste-panel" class="hidden lg:col-span-2 xl:col-span-3">
+              <label class="field-label" for="paste-list">Paste list (Name-ID per line)</label>
+              <textarea id="paste-list" rows="8" class="field-input font-mono text-xs" placeholder="Tyler Crowell-V00191090&#10;Sidney Marshall-202354414"></textarea>
+              <p class="mt-1 text-xs text-slate-500">One entry per line: <span class="font-mono">Display Name-{ID}</span> — ID is <span class="font-mono">V…</span> or 9-digit numeric.</p>
+            </div>
+
+            <div id="student-pilot-toggle-wrap" class="lg:col-span-2 xl:col-span-3">
+              <label class="flex cursor-pointer items-start gap-2 text-sm text-slate-300">
+                <input id="student-identity-pilot" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500/40" />
+                <span>
+                  Use <span class="font-mono text-sky-300">@students.mvsu.edu</span> pilot naming
+                  <span class="block text-xs text-slate-500">Allowlisted students get <span class="font-mono">jsmith1</span>-style login when enabled.</span>
+                </span>
+              </label>
             </div>
 
             <div>
@@ -896,6 +917,19 @@
 
             <form id="settings-form" class="grid gap-4 lg:grid-cols-2">
               <fieldset class="settings-group lg:col-span-2">
+                <legend class="settings-legend">Server</legend>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p id="server-status-text" class="text-sm text-slate-300">Checking server status…</p>
+                    <p class="mt-1 text-xs text-slate-500">
+                      Restart stops this instance and starts a fresh process so the latest Python code and
+                      <code class="text-sky-400/90">config.yaml</code> are loaded. This page reloads when the server is back.
+                    </p>
+                  </div>
+                  <button type="button" id="server-restart-btn" class="btn btn-secondary">Restart server</button>
+                </div>
+              </fieldset>
+              <fieldset class="settings-group lg:col-span-2">
                 <legend class="settings-legend">Target OUs &amp; domains</legend>
                 <div class="grid gap-3 lg:grid-cols-2">
                   <div>
@@ -921,6 +955,22 @@
                   <div>
                     <label class="field-label" for="setting-extattr-staff">extensionAttribute1 (staff)</label>
                     <input id="setting-extattr-staff" type="text" class="field-input" data-setting="defaults.extension_attribute1.staff" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-extattr2-staff">extensionAttribute2 (staff)</label>
+                    <input id="setting-extattr2-staff" type="text" class="field-input" data-setting="defaults.extension_attribute2.staff" />
+                  </div>
+                  <div class="lg:col-span-2">
+                    <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+                      <input id="setting-pilot-enabled" type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_identity_pilot.enabled" data-setting-type="bool" />
+                      Default Import toggle: use @students.mvsu.edu pilot naming
+                    </label>
+                  </div>
+                  <div class="lg:col-span-2">
+                    <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+                      <input id="setting-pilot-allowlist-only" type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_identity_pilot.allowlist_only" data-setting-type="bool" />
+                      When pilot is on, only allowlisted IDs use pilot naming
+                    </label>
                   </div>
                   <div>
                     <label class="field-label" for="setting-usage-location">Country / usage location</label>

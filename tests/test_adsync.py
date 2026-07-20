@@ -27,9 +27,21 @@ def test_run_powershell_uses_file_for_large_scripts(mock_run: MagicMock) -> None
 
 
 @patch("app.ad.sync.subprocess.run")
-def test_run_powershell_uses_command_for_small_scripts(mock_run: MagicMock) -> None:
+def test_winrm_wrapper_builds_credential_without_convert_to_secure_string(mock_run: MagicMock) -> None:
     mock_run.return_value = MagicMock(returncode=0, stdout="OK", stderr="")
-    _run_powershell("Write-Output OK", powershell_path="powershell.exe", timeout_seconds=30)
+    from app.ad.sync import _winrm_invoke_script
+
+    _winrm_invoke_script(
+        "MVSU-AZURE",
+        "Write-Output OK",
+        powershell_path="powershell.exe",
+        timeout_seconds=30,
+        bind_user="mvsu\\svc",
+        bind_password="secret",
+        adsync={},
+    )
     args = mock_run.call_args.args[0]
-    assert "-Command" in args
-    assert "-File" not in args
+    cmd_idx = args.index("-Command")
+    script = args[cmd_idx + 1]
+    assert "ConvertTo-SecureString" not in script
+    assert "NetworkCredential" in script

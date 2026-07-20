@@ -16,6 +16,7 @@ from app.transform.names import (
     truncate_for_suffix,
 )
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy, _sam_suffixes
+from app.transform.student_pilot import StudentPilotConfig
 
 
 class RowAction(str, Enum):
@@ -23,6 +24,7 @@ class RowAction(str, Enum):
     SKIP = "SKIP"
     UPDATE = "UPDATE"
     LINK = "LINK"
+    MIGRATE = "MIGRATE"
 
 
 def default_action(suggested: RowAction) -> RowAction:
@@ -45,6 +47,8 @@ def _user_summary_to_dict(user: ADUserSummary | None) -> dict[str, str] | None:
         "surname": user.surname,
         "display_name": user.display_name,
         "extension_attribute9": user.extension_attribute9,
+        "extension_attribute1": user.extension_attribute1,
+        "extension_attribute2": user.extension_attribute2,
     }
 
 
@@ -54,6 +58,22 @@ def _normalize_id(value: str) -> str:
 
 def _assigned_email_label(row: ArgosRow) -> str:
     return "EMAIL_ADDRESS" if row.csv_format == "staff" else "SCHOOL"
+
+
+def _account_on_domain(user: ADUserSummary, domain: str) -> bool:
+    domain_suffix = f"@{domain.strip().lower().lstrip('@')}"
+    upn = (user.user_principal_name or "").strip().lower()
+    mail = (user.mail or "").strip().lower()
+    return upn.endswith(domain_suffix) or mail.endswith(domain_suffix)
+
+
+def _is_staff_account(user: ADUserSummary) -> bool:
+    ext1 = (user.extension_attribute1 or "").strip().lower()
+    ext2 = (user.extension_attribute2 or "").strip().lower()
+    if ext2 == "staff" or ext1 == "staff":
+        return True
+    dn = (user.dn or "").upper()
+    return "MVSU EMPLOYEES" in dn or ",OU=EMPLOYEES," in dn
 
 
 def _resolve_identity(
@@ -83,6 +103,30 @@ def _resolve_identity(
             messages.append(f"Compound name: account uses '{base_sam}' (first given + last surname)")
 
     return email, base_sam, flags, messages
+
+
+def _resolve_pilot_identity(
+    row: ArgosRow,
+    client: ADClient,
+    *,
+    pilot_domain: str,
+    number_start: int,
+    sam_max_length: int,
+) -> tuple[str, str, list[str], list[str]]:
+    flags = ["STUDENT_IDENTITY_PILOT"]
+    messages: list[str] = []
+    if row.school_email:
+        flags.append("IGNORES_SCHOOL_FOR_PILOT")
+        messages.append("Pilot naming active — ignoring assigned school email for new identity")
+    local, email, number = client.find_free_pilot_identity(
+        row.fname,
+        row.lname,
+        domain=pilot_domain,
+        number_start=number_start,
+        max_length=sam_max_length,
+    )
+    messages.append(f"Pilot identity allocated: {email} (n={number})")
+    return email, local, flags, messages
 
 
 def _pick_ad_match(
@@ -149,6 +193,17 @@ def _suggest_action_and_status(
     return RowAction.CREATE, RowStatus.READY, flags, messages
 
 
+def _extension_attrs_for_create(
+    *,
+    user_type: str,
+    extension_attribute1: str,
+    extension_attribute2: str,
+) -> tuple[str, str]:
+    if user_type == "staff":
+        return "", extension_attribute2 or extension_attribute1
+    return extension_attribute1, ""
+
+
 def plan_user_reconcile(
     row: ArgosRow,
     client: ADClient,
@@ -158,28 +213,80 @@ def plan_user_reconcile(
     target_ou: str,
     usage_location: str,
     extension_attribute1: str,
+    extension_attribute2: str = "",
     sam_max_length: int,
     suffix_reserve: int,
     suffix_strategy: SuffixStrategy,
     ms_np_allow_dialin: bool,
+    student_identity_pilot: bool = False,
+    pilot_config: StudentPilotConfig | None = None,
+    legacy_domain: str | None = None,
 ) -> PlannedUser:
     display = display_name(row.fname, row.lname)
     password = build_password(row.student_id, row.fname, row.lname)
     flags: list[str] = []
     messages: list[str] = []
+    pilot_cfg = pilot_config or StudentPilotConfig()
+    legacy = (legacy_domain or domain).strip().lower().lstrip("@")
+    use_pilot = user_type == "student" and pilot_cfg.should_use_pilot_for_id(
+        row.student_id,
+        pilot_enabled=student_identity_pilot,
+    )
 
     if not row.ucid.strip():
         flags.append("MISSING_UCID")
         messages.append("UCID missing in CSV — extensionAttribute9 will not be set in AD")
 
-    ad_by_id = client.find_user_by_student_id(row.student_id)
+    ext1_write, ext2_write = _extension_attrs_for_create(
+        user_type=user_type,
+        extension_attribute1=extension_attribute1,
+        extension_attribute2=extension_attribute2,
+    )
+
+    ad_by_id_raw = client.find_user_by_student_id(row.student_id)
+    ad_by_id = ad_by_id_raw
+    pilot_migrate_target: ADUserSummary | None = None
+
+    if student_identity_pilot and user_type == "student" and not use_pilot:
+        flags.append("NOT_ON_ALLOWLIST")
+        messages.append("Pilot toggle on but ID not on allowlist — using legacy naming")
+
+    if use_pilot and ad_by_id_raw:
+        if _is_staff_account(ad_by_id_raw):
+            flags.append("DUAL_ROLE_ID")
+            messages.append(
+                "Same campus ID exists on a staff account — student pilot create allowed if identity is free"
+            )
+            ad_by_id = None
+        elif _account_on_domain(ad_by_id_raw, pilot_cfg.domain):
+            ad_by_id = ad_by_id_raw
+        elif _account_on_domain(ad_by_id_raw, legacy):
+            pilot_migrate_target = ad_by_id_raw
+            ad_by_id = None
+            flags.append("PILOT_MIGRATION")
+            messages.append(
+                f"Legacy @{legacy} student exists — will migrate to @{pilot_cfg.domain} pilot identity"
+            )
+        else:
+            ad_by_id = ad_by_id_raw
 
     try:
-        target_email, base_sam, identity_flags, identity_messages = _resolve_identity(
-            row,
-            domain=domain,
-            sam_max_length=sam_max_length,
-        )
+        if use_pilot:
+            target_email, sam_account_name, identity_flags, identity_messages = _resolve_pilot_identity(
+                row,
+                client,
+                pilot_domain=pilot_cfg.domain,
+                number_start=pilot_cfg.number_start,
+                sam_max_length=sam_max_length,
+            )
+            base_sam = sam_account_name
+        else:
+            target_email, base_sam, identity_flags, identity_messages = _resolve_identity(
+                row,
+                domain=domain,
+                sam_max_length=sam_max_length,
+            )
+            sam_account_name = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
     except ValueError as exc:
         return PlannedUser(
             source_file=row.source_file,
@@ -193,7 +300,8 @@ def plan_user_reconcile(
             user_principal_name="",
             mail="",
             password=password,
-            extension_attribute1=extension_attribute1,
+            extension_attribute1=ext1_write,
+            extension_attribute2=ext2_write,
             extension_attribute3=row.student_id,
             extension_attribute9=row.ucid,
             usage_location=usage_location,
@@ -210,9 +318,100 @@ def plan_user_reconcile(
     flags.extend(identity_flags)
     messages.extend(identity_messages)
 
+    if pilot_migrate_target:
+        old_primary = (pilot_migrate_target.mail or pilot_migrate_target.user_principal_name or "").strip()
+        ad_by_mail = client.find_user_by_mail(target_email)
+        ad_by_sam = client.find_user_by_sam(sam_account_name) if sam_account_name else None
+        if ad_by_mail and ad_by_mail.dn != pilot_migrate_target.dn:
+            flags.append("MAIL_EXISTS_IN_AD")
+            messages.append(f"Pilot mail {target_email} is already assigned to another account")
+            return PlannedUser(
+                source_file=row.source_file,
+                line_number=row.line_number,
+                student_id=row.student_id,
+                user_type=user_type,
+                given_name=row.fname,
+                surname=row.lname,
+                display_name=display,
+                sam_account_name=sam_account_name,
+                user_principal_name=target_email,
+                mail=target_email,
+                password=password,
+                extension_attribute1=ext1_write,
+                extension_attribute2=ext2_write,
+                extension_attribute3=row.student_id,
+                extension_attribute9=row.ucid,
+                usage_location=usage_location,
+                target_ou=target_ou,
+                ms_np_allow_dialin=ms_np_allow_dialin,
+                status=RowStatus.NEEDS_REVIEW,
+                flags=flags,
+                messages=messages,
+                action=RowAction.SKIP.value,
+                suggested_action=RowAction.MIGRATE.value,
+                ad_existing=_user_summary_to_dict(pilot_migrate_target),
+            )
+        if ad_by_sam and ad_by_sam.dn != pilot_migrate_target.dn:
+            flags.append("SAM_EXISTS_IN_AD")
+            messages.append(f"Pilot sAMAccountName '{sam_account_name}' is already in use")
+            return PlannedUser(
+                source_file=row.source_file,
+                line_number=row.line_number,
+                student_id=row.student_id,
+                user_type=user_type,
+                given_name=row.fname,
+                surname=row.lname,
+                display_name=display,
+                sam_account_name=sam_account_name,
+                user_principal_name=target_email,
+                mail=target_email,
+                password=password,
+                extension_attribute1=ext1_write,
+                extension_attribute2=ext2_write,
+                extension_attribute3=row.student_id,
+                extension_attribute9=row.ucid,
+                usage_location=usage_location,
+                target_ou=target_ou,
+                ms_np_allow_dialin=ms_np_allow_dialin,
+                status=RowStatus.NEEDS_REVIEW,
+                flags=flags,
+                messages=messages,
+                action=RowAction.SKIP.value,
+                suggested_action=RowAction.MIGRATE.value,
+                ad_existing=_user_summary_to_dict(pilot_migrate_target),
+            )
+        if old_primary:
+            messages.append(f"Will keep {old_primary} as secondary mail alias")
+        return PlannedUser(
+            source_file=row.source_file,
+            line_number=row.line_number,
+            student_id=row.student_id,
+            user_type=user_type,
+            given_name=row.fname,
+            surname=row.lname,
+            display_name=display,
+            sam_account_name=sam_account_name,
+            user_principal_name=target_email,
+            mail=target_email,
+            password=password,
+            extension_attribute1=ext1_write,
+            extension_attribute2=ext2_write,
+            extension_attribute3=row.student_id,
+            extension_attribute9=row.ucid,
+            usage_location=usage_location,
+            target_ou=target_ou,
+            ms_np_allow_dialin=ms_np_allow_dialin,
+            status=RowStatus.READY,
+            flags=flags,
+            messages=messages,
+            action=RowAction.MIGRATE.value,
+            suggested_action=RowAction.MIGRATE.value,
+            ad_existing=_user_summary_to_dict(pilot_migrate_target),
+        )
+
     ad_by_mail = client.find_user_by_mail(target_email)
-    truncated_base = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
-    sam_account_name = truncated_base
+    if not use_pilot:
+        sam_account_name = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
     ad_by_sam = client.find_user_by_sam(sam_account_name) if sam_account_name else None
 
     suggested_action, status, reconcile_flags, reconcile_messages = _suggest_action_and_status(
@@ -230,7 +429,8 @@ def plan_user_reconcile(
     ad_existing = _pick_ad_match(ad_by_id, ad_by_mail, ad_by_sam)
 
     if (
-        suggested_action == RowAction.CREATE
+        not use_pilot
+        and suggested_action == RowAction.CREATE
         and status == RowStatus.NEEDS_REVIEW
         and ad_by_sam
         and not row.school_email
@@ -258,7 +458,8 @@ def plan_user_reconcile(
                 user_principal_name=target_email,
                 mail=target_email,
                 password=password,
-                extension_attribute1=extension_attribute1,
+                extension_attribute1=ext1_write,
+                extension_attribute2=ext2_write,
                 extension_attribute3=row.student_id,
                 extension_attribute9=row.ucid,
                 usage_location=usage_location,
@@ -287,7 +488,8 @@ def plan_user_reconcile(
         user_principal_name=mail,
         mail=mail,
         password=password,
-        extension_attribute1=extension_attribute1,
+        extension_attribute1=ext1_write,
+        extension_attribute2=ext2_write,
         extension_attribute3=row.student_id,
         extension_attribute9=row.ucid,
         usage_location=usage_location,

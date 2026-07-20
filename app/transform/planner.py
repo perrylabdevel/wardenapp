@@ -29,6 +29,7 @@ class RowStatus(str, Enum):
     CREATED = "CREATED"
     UPDATED = "UPDATED"
     LINKED = "LINKED"
+    MIGRATED = "MIGRATED"
 
 
 class SuffixStrategy(str, Enum):
@@ -54,6 +55,7 @@ class PlannedUser:
     extension_attribute9: str
     usage_location: str
     target_ou: str
+    extension_attribute2: str = ""
     ms_np_allow_dialin: bool = True
     status: RowStatus = RowStatus.READY
     flags: list[str] = field(default_factory=list)
@@ -78,6 +80,7 @@ class PlannedUser:
             "user_principal_name": self.user_principal_name,
             "mail": self.mail,
             "extension_attribute1": self.extension_attribute1,
+            "extension_attribute2": self.extension_attribute2,
             "extension_attribute3": self.extension_attribute3,
             "extension_attribute9": self.extension_attribute9,
             "usage_location": self.usage_location,

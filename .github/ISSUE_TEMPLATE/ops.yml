@@ -1,0 +1,25 @@
+name: Ops / deployment
+description: Production host, certificates, WinRM, EXO, or environment setup
+title: "[Ops]: "
+labels:
+  - ops
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Which host, service account, or integration?
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What needs to happen?
+    validations:
+      required: true
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Secrets / credentials
+      options:
+        - label: I confirm no passwords or client secrets will be pasted in this issue

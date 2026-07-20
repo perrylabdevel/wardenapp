@@ -1,7 +1,7 @@
 # Future feature — `@students.mvsu.edu` identity pilot
 
-**Status:** planned (not implemented)  
-**Related:** `app/transform/names.py`, `app/transform/reconcile.py`, `app/services/import_service.py`, `config.yaml` (`domains`, `defaults.extension_attribute1`), [FIELD-MAPPING.md](FIELD-MAPPING.md), [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md)
+**Status:** implemented (Phases 1–4)
+**Related:** `app/transform/names.py`, `app/transform/reconcile.py`, `app/services/import_service.py`, `config.yaml` (`domains`, `defaults.extension_attribute1`), [FIELD-MAPPING.md](FIELD-MAPPING.md), [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md)
 
 ## Problem
 
@@ -88,6 +88,117 @@ Suggested placement:
 
 While the toggle is **On**, optionally restrict to an **allowlist of Argos IDs** (~20 hand-picks) so a full CSV cannot accidentally create everyone on the new domain. When the toggle is **Off**, ignore the allowlist entirely.
 
+### Paste list import (pilot roster)
+
+Operators will often receive a **plain-text roster** (email, spreadsheet copy, or notes) — not an Argos CSV. The pilot UI should accept a **paste box** that turns each line into a planned student row and runs the normal preview → dry-run → live import path with **pilot naming On**.
+
+**Example input** (initial ~20 test students):
+
+```
+Tyler Crowell-V00191090
+
+Porsha Vance-Dale-V00191273
+Sidney Marshall-202354414
+Kaiden Parks-V00195688
+
+Mariah Reed-Jones-V00196042
+
+Courtney Barrett-V00195682
+I'Xyla Winters-202244443
+Jamie Hunter-V00195343
+
+Joyce Musoke-V00195543
+Adriana Tyler-V00191278
+
+Ja'la Douglas-202342278
+Ka'Mira Nelson-V00195687
+
+Te'Lana Lee-Ross-V00196073
+Briana Block-V00195750
+Keanna Cobb-202356889
+```
+
+#### Parse rules (v1)
+
+1. Split on newlines; skip blank lines.
+2. For each non-empty line, extract **campus ID** from the **right end**:
+   - `V` + digits (e.g. `V00191090`), or
+   - nine-digit numeric ID (e.g. `202354414`, `202342278`).
+3. Everything before the separating hyphen is the **display name** (may contain spaces, apostrophes, and internal hyphens such as `Vance-Dale`, `Reed-Jones`, `Lee-Ross`).
+4. Map name → `givenName` / `sn`:
+   - Default: last whitespace-separated token = `sn`; remainder = `givenName` (compound first names stay together: `Te'Lana Lee-Ross` → given `Te'Lana`, sn `Lee-Ross`).
+   - Flag `COMPOUND_SURNAME` when `sn` contains a hyphen.
+5. `extensionAttribute3` = parsed ID (as-is, including leading `V` when present).
+6. `UCID` empty unless a second ID column is added later.
+7. Rows that do not match the ID suffix pattern → `PARSE_ERROR` (show line number + raw text).
+
+**Do not** treat internal hyphens as ID boundaries — only the **final** `-{ID}` segment.
+
+#### Import behavior
+
+| Step | Behavior |
+|------|----------|
+| Paste → **Preview** | Build synthetic `ArgosRow`-like records; run `plan_user_reconcile` with **pilot toggle On** |
+| Allowlist | If `allowlist_only: true`, only IDs in `allowlist_ids` get pilot naming; others on the paste list → `SKIP` / `NOT_ON_ALLOWLIST` |
+| Seed allowlist | **Import from paste** button can append parsed IDs into Settings allowlist (operator confirm) |
+| Password | `{ID}@{FInitial}{LInitial}` per existing rules (`V00191090@TC`, `202354414@SM`, etc.) |
+| Target OU | Student process OU from config (same as CSV import) |
+| Audit | `run_type: import` with `source_files: []` and meta `input_mode: paste_roster` |
+
+#### UX placement
+
+- **Import workspace** — tab or sub-mode: **CSV file** | **Paste roster** (pilot).
+- When **Paste roster** is active, show pilot toggle + textarea; hide file drop zone.
+- Preview table matches CSV import (same columns/actions).
+
+#### API sketch
+
+```
+POST /api/preview/paste-roster
+{
+  "names_text": "...",
+  "user_type": "student",
+  "student_identity_pilot": true,
+  "email_domain": "students.mvsu.edu"
+}
+
+POST /api/import
+{
+  "planned_rows": [...],
+  "dry_run": true,
+  "student_identity_pilot": true,
+  ...
+}
+```
+
+Parser lives in `app/transform/paste_roster.py` (new); unit tests in `tests/test_paste_roster_parser.py`.
+
+#### Initial pilot allowlist (reference)
+
+Store in `config.yaml` when ready to run the first live pilot:
+
+```yaml
+student_identity_pilot:
+  allowlist_ids:
+    - V00191090   # Tyler Crowell
+    - V00191273   # Porsha Vance-Dale
+    - "202354414" # Sidney Marshall
+    - V00195688   # Kaiden Parks
+    - V00196042   # Mariah Reed-Jones
+    - V00195682   # Courtney Barrett
+    - "202244443" # I'Xyla Winters
+    - V00195343   # Jamie Hunter
+    - V00195543   # Joyce Musoke
+    - V00191278   # Adriana Tyler
+    - "202342278" # Ja'la Douglas
+    - V00195687   # Ka'Mira Nelson
+    - V00196073   # Te'Lana Lee-Ross
+    - V00195750   # Briana Block
+    - "202356889" # Keanna Cobb
+```
+
+Cross-check IDs against Argos before live create; paste import does not validate that the name matches an official export.
+
 ```
 [ Import options ]
   ☐ Use students.mvsu.edu pilot naming     ← master switch
@@ -159,7 +270,8 @@ LDAP uniqueness checks: search `sAMAccountName`, `mail`, `userPrincipalName` (an
 
 | Area | Change |
 |------|--------|
-| Import + Users UI | Master **toggle** (pilot vs legacy); optional allowlist editor |
+| Import + Users UI | Master **toggle** (pilot vs legacy); optional allowlist editor; **paste roster** textarea (pilot) |
+| `app/transform/paste_roster.py` | Parse `Name-{ID}` lines → synthetic Argos rows |
 | `config.yaml` + Settings | Persist toggle default + domain + allowlist |
 | Preview / import API | Accept `student_identity_pilot: true|false` (or read config) so each run is explicit |
 | `app/transform/names.py` | `build_pilot_student_local(fname, lname, n)` + length helpers |
@@ -191,6 +303,7 @@ On **staff** create:
 
 - Import/Users **toggle** (default Off) + config persistence  
 - Optional allowlist when On  
+- **Paste roster** parser + preview (no file required for pilot cohort)  
 - `build_pilot_student_local` + uniqueness loop  
 - Preview/dry-run so the ~20 can be validated with no live write  
 
@@ -253,5 +366,6 @@ On **staff** create:
 
 - [FIELD-MAPPING.md](FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; Argos `EXT` unused today  
 - [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md) — student vs staff batch routing  
+- [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md) — read-only name paste (no import); share delimiter/parsing ideas  
 - [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — manual create should share pilot planner  
 - [UPN-Standardization-Internal-Discussion.md](../UPN-Standardization-Internal-Discussion.md) / SOW (repo root) — broader UPN program context if present  
