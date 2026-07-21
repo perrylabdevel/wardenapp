@@ -149,7 +149,7 @@ Track work in **GitHub issues**; ship changes via **pull requests** into `master
 
 - **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
-- **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled); Entra **soft-delete** remediation (recycle bin ~30 days, not `accountEnabled=false`)
+- **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** via cloud remediation
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).

@@ -25,6 +25,8 @@ class CloudUserRecord:
     proxy_addresses: tuple[str, ...]
     given_name: str = ""
     surname: str = ""
+    soft_deleted: bool = False
+    deleted_date_time: datetime | None = None
 
     @property
     def cloud_only(self) -> bool:
@@ -38,6 +40,8 @@ class CloudUserRecord:
 
     @property
     def ou(self) -> str:
+        if self.soft_deleted:
+            return "Entra ID (deleted)"
         if self.cloud_only:
             return "Entra ID (cloud-only)"
         if self.on_premises_dn.strip():
@@ -69,6 +73,17 @@ def _parse_graph_datetime(value: object) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def _normalize_deleted_upn(upn: str, mail: str) -> str:
+    """Entra sometimes prefixes the object id to UPN when soft-deleting."""
+    upn = upn.strip()
+    mail = mail.strip()
+    if mail and upn.lower().endswith(mail.lower()) and len(upn) > len(mail):
+        prefix = upn[: -len(mail)]
+        if prefix and all(char in "0123456789abcdef" for char in prefix.lower()):
+            return mail
+    return upn or mail
 
 
 def graph_user_to_record(user: dict[str, Any]) -> CloudUserRecord | None:
@@ -103,6 +118,71 @@ def graph_user_to_record(user: dict[str, Any]) -> CloudUserRecord | None:
         given_name=str(user.get("givenName") or "").strip(),
         surname=str(user.get("surname") or "").strip(),
     )
+
+
+def graph_deleted_user_to_record(user: dict[str, Any]) -> CloudUserRecord | None:
+    mail = str(user.get("mail") or "").strip()
+    upn = _normalize_deleted_upn(str(user.get("userPrincipalName") or "").strip(), mail)
+    cloud_id = str(user.get("id") or "").strip()
+    if not cloud_id or "@" not in (mail or upn):
+        return None
+
+    proxies_raw = user.get("proxyAddresses") or []
+    if isinstance(proxies_raw, str):
+        proxies = (proxies_raw,)
+    else:
+        proxies = tuple(str(item) for item in proxies_raw if item)
+
+    synced = user.get("onPremisesSyncEnabled")
+    if synced is not None:
+        synced = bool(synced)
+
+    return CloudUserRecord(
+        cloud_id=cloud_id,
+        display_name=str(user.get("displayName") or "").strip(),
+        mail=mail or upn,
+        user_principal_name=upn or mail,
+        enabled=False,
+        when_created=None,
+        last_sign_in=None,
+        on_premises_sync_enabled=synced,
+        on_premises_dn=str(user.get("onPremisesDistinguishedName") or "").strip(),
+        on_premises_sam=str(user.get("onPremisesSamAccountName") or "").strip(),
+        proxy_addresses=proxies,
+        given_name=str(user.get("givenName") or "").strip(),
+        surname=str(user.get("surname") or "").strip(),
+        soft_deleted=True,
+        deleted_date_time=_parse_graph_datetime(user.get("deletedDateTime")),
+    )
+
+
+def analyze_soft_deleted_users(
+    users: list[CloudUserRecord],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    findings: list[dict[str, Any]] = []
+    for user in users:
+        deleted_days = days_since(user.deleted_date_time)
+        if deleted_days is not None:
+            detail = f"Soft-deleted in Entra {deleted_days} day(s) ago"
+            if user.deleted_date_time is not None:
+                detail += f" ({user.deleted_date_time.date().isoformat()})"
+        else:
+            detail = "Soft-deleted in Entra (recycle bin ~30 days)"
+        raw_upn = str(user.user_principal_name or "").strip()
+        if user.mail and raw_upn and user.mail.lower() != raw_upn.lower():
+            detail += f"; recycle-bin UPN: {raw_upn}"
+        findings.append(
+            _finding(
+                category="SOFT_DELETED",
+                user=user,
+                details=detail,
+                extra={
+                    "soft_deleted": True,
+                    "deleted_date_time": user.deleted_date_time.isoformat() if user.deleted_date_time else "",
+                },
+            )
+        )
+    return findings, {"SOFT_DELETED": len(findings)}
 
 
 def cloud_stale_reason(user: CloudUserRecord, *, stale_days: int) -> str | None:

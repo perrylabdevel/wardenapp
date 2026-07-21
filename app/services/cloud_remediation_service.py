@@ -35,6 +35,7 @@ _ACTIVE_JOB_ID: str | None = None
 class CloudRemediationAction(str, Enum):
     DELETE = "DELETE"
     DISABLE = "DISABLE"  # legacy alias — treated as DELETE
+    RESTORE = "RESTORE"
 
 
 class CloudRemediationService:
@@ -237,6 +238,7 @@ class CloudRemediationService:
             "category": item.get("category", ""),
             "on_premises_sync_enabled": item.get("on_premises_sync_enabled"),
             "distinguished_name": item.get("distinguished_name", ""),
+            "soft_deleted": item.get("soft_deleted"),
         }
 
         if not cloud_id:
@@ -246,24 +248,38 @@ class CloudRemediationService:
             return row
 
         try:
-            if action != CloudRemediationAction.DELETE:
-                raise ValueError(f"Unsupported action: {action.value}")
-            if dry_run:
-                detail = "Would soft-delete account in Entra ID (deleted users recycle bin ~30 days)"
-                if row.get("on_premises_sync_enabled"):
-                    detail += " — hybrid-synced; remove on-premises first or Graph may reject"
-                row["status"] = "DRY_DELETE"
-                row["details"] = detail
-                row["messages"] = [detail]
+            if action == CloudRemediationAction.RESTORE:
+                if dry_run:
+                    detail = "Would restore account from Entra deleted users recycle bin"
+                    row["status"] = "DRY_RESTORE"
+                    row["details"] = detail
+                    row["messages"] = [detail]
+                else:
+                    assert client is not None
+                    client.restore_deleted_user(cloud_id)
+                    detail = "Account restored from Entra deleted users recycle bin"
+                    row["status"] = "RESTORED"
+                    row["details"] = detail
+                    row["messages"] = [detail]
+            elif action == CloudRemediationAction.DELETE:
+                if dry_run:
+                    detail = "Would soft-delete account in Entra ID (deleted users recycle bin ~30 days)"
+                    if row.get("on_premises_sync_enabled"):
+                        detail += " — hybrid-synced; remove on-premises first or Graph may reject"
+                    row["status"] = "DRY_DELETE"
+                    row["details"] = detail
+                    row["messages"] = [detail]
+                else:
+                    assert client is not None
+                    client.delete_user(cloud_id)
+                    detail = "Account soft-deleted in Entra ID (deleted users recycle bin ~30 days)"
+                    if row.get("on_premises_sync_enabled"):
+                        detail += " — if hybrid-synced, remove on-premises to prevent re-provision"
+                    row["status"] = "DELETED"
+                    row["details"] = detail
+                    row["messages"] = [detail]
             else:
-                assert client is not None
-                client.delete_user(cloud_id)
-                detail = "Account soft-deleted in Entra ID (deleted users recycle bin ~30 days)"
-                if row.get("on_premises_sync_enabled"):
-                    detail += " — if hybrid-synced, remove on-premises to prevent re-provision"
-                row["status"] = "DELETED"
-                row["details"] = detail
-                row["messages"] = [detail]
+                raise ValueError(f"Unsupported action: {action.value}")
         except Exception as exc:
             row["status"] = "FAILED"
             row["details"] = str(exc)

@@ -49,6 +49,7 @@ import {
   getSelectedAuditRows,
   getSelectedAuditRowsForAdRemediation,
   getSelectedAuditRowsForCloudRemediation,
+  getSelectedAuditRowsForCloudRestore,
   getSelectedAuditRowsForCloudAliasRemediation,
   appendActivityLog,
   hideActivityPane,
@@ -71,11 +72,11 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=40";
+} from "./ui.js?v=41";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import { wireUserEditor } from "./user-editor.js?v=9";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=6";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=7";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
@@ -377,6 +378,19 @@ function buildCloudRemediationActions(action) {
   }));
 }
 
+function buildCloudRestoreActions() {
+  return getSelectedAuditRowsForCloudRestore().map((row) => ({
+    action: "RESTORE",
+    cloud_id: row.cloud_id,
+    display_name: row.display_name,
+    mail: row.mail,
+    user_principal_name: row.user_principal_name,
+    category: row.category,
+    soft_deleted: row.soft_deleted,
+    distinguished_name: row.distinguished_name,
+  }));
+}
+
 async function handleRemediation(action, dryRun, button) {
   const selected = getSelectedAuditRowsForAdRemediation();
   if (!selected.length) throw new Error("Select at least one audit row with a distinguished name.");
@@ -541,6 +555,67 @@ async function handleCloudDelete(dryRun, button) {
       failed && !dryRun ? "warning" : dryRun ? "info" : "success",
     );
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting in Entra…" });
+}
+
+async function handleCloudRestore(dryRun, button) {
+  const selected = getSelectedAuditRowsForCloudRestore();
+  if (!selected.length) throw new Error("Select at least one SOFT_DELETED cloud audit row with an Entra object ID.");
+  if (
+    !dryRun
+    && !window.confirm(`Restore ${selected.length} soft-deleted Entra account(s) from the recycle bin?`)
+  ) return;
+
+  const title = dryRun ? "Cloud restore dry-run" : "Restore in Entra";
+  resetActivityPane(title, [
+    { id: "run", label: dryRun ? "Dry-run restore selected accounts" : "Restore selected accounts in Entra ID" },
+  ]);
+
+  await withLoading(button, async () => {
+    const actions = buildCloudRestoreActions();
+    setActivityPhase("run", "active", `Submitting ${actions.length} account(s)…`);
+    appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} restore for ${actions.length} account(s)…`);
+
+    const data = await remediateCloud({ actions, dryRun });
+    let result = data;
+    if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+      result = await waitForCloudRemediation(data.job_id, actions.length, dryRun);
+    } else if (dryRun) {
+      const summary = data.summary || {};
+      const dryCount = summary.DRY_RESTORE ?? actions.length;
+      const failed = summary.FAILED ?? 0;
+      setActivityPhase(
+        "run",
+        "done",
+        `Dry-run complete — ${dryCount} would restore, ${failed} failed`,
+      );
+    }
+
+    activeJobId = result.job_id;
+    const restored = result.summary?.RESTORED || 0;
+    const failed = result.summary?.FAILED || 0;
+    const dryCount = result.summary?.DRY_RESTORE || 0;
+    const includeRows = actions.length <= 50;
+    const full = includeRows ? await fetchJob(result.job_id) : result;
+    if (includeRows) {
+      displayAuditJobResult(full);
+    } else if (!dryRun) {
+      appendActivityLog(
+        `Restore job ${result.job_id.slice(0, 8)}… — ${restored} restored, ${failed} failed. `
+        + "Re-run full cloud audit with refresh cache to update this table.",
+        { level: failed ? "warning" : "success" },
+      );
+    } else {
+      displayAuditJobResult(full);
+    }
+    recordJob(full);
+    showToast(
+      dryRun
+        ? `Dry-run restore — ${dryCount} would restore, ${failed} failed`
+        : `Restored ${restored} in Entra, ${failed} failed`
+          + (actions.length > 50 ? " — refresh cloud audit to update the list" : ""),
+      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
+    );
+  }, { loadingLabel: dryRun ? "Dry running…" : "Restoring in Entra…" });
 }
 
 async function handleCloudAliasAudit(button) {
@@ -1294,6 +1369,14 @@ function wireEvents() {
       showToast(String(err), "error");
       setDebugOutput({ error: String(err) });
     });
+  });
+
+  $("cloud-remediate-restore-dry-btn")?.addEventListener("click", (e) => {
+    handleCloudRestore(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+
+  $("cloud-remediate-restore-btn")?.addEventListener("click", (e) => {
+    handleCloudRestore(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 
   $("cloud-remediate-disable-dry-btn")?.addEventListener("click", (e) => {

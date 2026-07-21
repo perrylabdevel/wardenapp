@@ -104,6 +104,7 @@ CLOUD_AUDIT_USER_SELECT = (
 DELETED_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime"
 )
+DELETED_AUDIT_USER_SELECT = DELETED_USER_SELECT
 
 
 def _escape_odata(value: str) -> str:
@@ -308,33 +309,56 @@ class GraphDirectoryClient:
         """Soft-delete user — moves to Entra deleted users (~30 day retention)."""
         self._request("DELETE", f"/users/{user_id.strip()}")
 
+    def _paginate_graph_collection(
+        self,
+        start_url: str,
+        *,
+        initial_params: dict[str, str] | None = None,
+        timeout: float = 60.0,
+    ) -> list[dict[str, Any]]:
+        """Page a Graph collection, refreshing the token each page for long scans."""
+        items: list[dict[str, Any]] = []
+        params = initial_params
+        url: str | None = start_url
+        with httpx.Client(timeout=timeout) as client:
+            while url:
+                headers = {"Authorization": f"Bearer {self._access_token()}"}
+                response = client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    detail = self._graph_error_detail(response)
+                    raise RuntimeError(detail)
+                payload = response.json()
+                items.extend(payload.get("value", []))
+                url = payload.get("@odata.nextLink")
+                params = None
+        return items
+
     def iter_all_users(
         self,
         *,
         page_size: int = 999,
         select: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Page through all Entra users with one token and one HTTP connection."""
-        users: list[dict[str, Any]] = []
-        token = self._access_token()
-        headers = {"Authorization": f"Bearer {token}"}
+        """Page through all Entra users."""
         resolved_select = select or CLOUD_USER_SELECT
-        params: dict[str, str] | None = {"$select": resolved_select, "$top": str(page_size)}
-        url: str | None = f"{GRAPH_ROOT}/users"
-        with httpx.Client(timeout=60.0) as client:
-            while url:
-                response = client.get(url, headers=headers, params=params)
-                if response.status_code >= 400:
-                    detail = self._graph_error_detail(response)
-                    raise RuntimeError(detail)
-                payload = response.json()
-                users.extend(payload.get("value", []))
-                url = payload.get("@odata.nextLink")
-                params = None
-        return users
+        return self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/users",
+            initial_params={"$select": resolved_select, "$top": str(page_size)},
+        )
 
     def iter_all_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
+
+    def iter_deleted_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Page through soft-deleted Entra users in the recycle bin."""
+        return self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/directory/deletedItems/microsoft.graph.user",
+            initial_params={"$select": DELETED_AUDIT_USER_SELECT, "$top": str(page_size)},
+        )
+
+    def restore_deleted_user(self, object_id: str) -> dict[str, Any]:
+        """Restore a soft-deleted user from the Entra recycle bin."""
+        return self._request("POST", f"/directory/deletedItems/{object_id.strip()}/restore")
 
     def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
         text = query.strip()

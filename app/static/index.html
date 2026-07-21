@@ -407,9 +407,11 @@
               </div>
 
               <div id="audit-actions-cloud" class="hidden flex flex-wrap items-center gap-2">
+                <button type="button" id="cloud-remediate-restore-dry-btn" class="btn btn-secondary">Dry-run restore</button>
+                <button type="button" id="cloud-remediate-restore-btn" class="btn btn-primary">Restore in Entra</button>
                 <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run delete</button>
                 <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live delete</button>
-                <span class="text-[11px] text-slate-500">Soft-delete in Entra (~30d recycle bin)</span>
+                <span class="text-[11px] text-slate-500">Restore from recycle bin · soft-delete active accounts (~30d)</span>
               </div>
 
               <div id="audit-actions-cloud-alias" class="hidden flex flex-wrap items-center gap-2">
@@ -888,6 +890,8 @@
                   <button type="button" id="jobs-copy-tsv-btn" class="btn btn-secondary">Copy TSV</button>
                   <button type="button" id="jobs-export-filtered-btn" class="btn btn-secondary">Export filtered CSV</button>
                   <span class="mx-1 h-4 w-px bg-slate-700"></span>
+                  <button type="button" id="jobs-action-cloud-restore-dry-btn" class="btn btn-secondary hidden">Dry-run restore</button>
+                  <button type="button" id="jobs-action-cloud-restore-btn" class="btn btn-primary hidden">Restore in Entra</button>
                   <button type="button" id="jobs-action-cloud-delete-dry-btn" class="btn btn-secondary hidden">Dry-run delete</button>
                   <button type="button" id="jobs-action-cloud-delete-btn" class="btn btn-danger hidden">Live delete</button>
                   <button type="button" id="jobs-action-alias-fix-dry-btn" class="btn btn-secondary hidden">Dry-run alias fix</button>
@@ -1263,6 +1267,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=49"></script>
+  <script type="module" src="/static/js/app.js?v=50"></script>
 </body>
 </html>

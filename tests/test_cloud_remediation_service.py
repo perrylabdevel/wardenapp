@@ -163,3 +163,60 @@ def test_cloud_remediation_legacy_disable_action_maps_to_delete(tmp_path, monkey
 
     assert job.summary["DRY_DELETE"] == 1
     assert job.rows[0]["status"] == "DRY_DELETE"
+
+
+def test_cloud_remediation_restore_dry_run(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AZURE_TENANT_ID", "tenant")
+    monkeypatch.setenv("AZURE_CLIENT_ID", "client")
+    monkeypatch.setenv("AZURE_CLIENT_SECRET", "secret")
+
+    service = CloudRemediationService()
+    service.config = {"paths": {"audit": "data/audit"}, "reports": {}, "ad_audit": {}}
+    from app.audit.logger import AuditLogger
+
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    service.audit = AuditLogger(audit_dir)
+
+    with patch.object(service, "reload_config", lambda: None):
+        job = service.execute(
+            [
+                {
+                    "action": "RESTORE",
+                    "cloud_id": "deleted-id",
+                    "display_name": "Andre Williams",
+                    "category": "SOFT_DELETED",
+                }
+            ],
+            dry_run=True,
+        )
+
+    assert job.summary["DRY_RESTORE"] == 1
+    assert job.rows[0]["status"] == "DRY_RESTORE"
+
+
+def test_cloud_remediation_restore_live(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AZURE_TENANT_ID", "tenant")
+    monkeypatch.setenv("AZURE_CLIENT_ID", "client")
+    monkeypatch.setenv("AZURE_CLIENT_SECRET", "secret")
+
+    service = CloudRemediationService()
+    service.config = {"paths": {"audit": "data/audit"}, "reports": {}, "ad_audit": {}}
+    from app.audit.logger import AuditLogger
+
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    service.audit = AuditLogger(audit_dir)
+
+    mock_client = MagicMock()
+    with (
+        patch.object(service, "reload_config", lambda: None),
+        patch.object(service, "_graph_client", return_value=mock_client),
+    ):
+        job = service.execute(
+            [{"action": "RESTORE", "cloud_id": "deleted-id", "display_name": "Test"}],
+            dry_run=False,
+        )
+
+    assert job.summary["RESTORED"] == 1
+    mock_client.restore_deleted_user.assert_called_once_with("deleted-id")

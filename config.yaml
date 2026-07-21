@@ -86,6 +86,7 @@ ad_audit:
   cloud_audit:
     enabled: true
     cloud_only: true
+    include_soft_deleted: true
     include_stale_onmicrosoft: false
   non_person:
     enabled: true

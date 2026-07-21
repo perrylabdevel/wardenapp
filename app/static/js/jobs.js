@@ -27,7 +27,7 @@ import {
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
   preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
-  cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "on_premises_sync_enabled"],
+  cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_compare: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
@@ -333,6 +333,8 @@ function renderIssues(issues) {
 function updateActionVisibility() {
   const type = selectedMeta?.run_type || "";
   const show = (id, visible) => $(id)?.classList.toggle("hidden", !visible);
+  show("jobs-action-cloud-restore-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
+  show("jobs-action-cloud-restore-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-cloud-delete-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-cloud-delete-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-alias-fix-dry-btn", type === "cloud_alias_audit");
@@ -776,7 +778,7 @@ function exportFiltered() {
 }
 
 async function runCloudDeleteFromJobs(dryRun) {
-  const rows = selectedRowsOnPage().filter((row) => row.cloud_id);
+  const rows = selectedRowsOnPage().filter((row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED");
   if (!rows.length) throw new Error("Select rows with a cloud_id on this page.");
   if (!dryRun && !window.confirm(`Soft-delete ${rows.length} Entra account(s)?`)) return;
   const actions = rows.map((row) => ({
@@ -800,6 +802,43 @@ async function runCloudDeleteFromJobs(dryRun) {
   } else {
     setActivityPhase("run", "done", dryRun ? "Dry-run complete" : "Delete complete");
     showToast(dryRun ? "Dry-run delete complete" : "Soft-delete complete", "success");
+  }
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
+async function runCloudRestoreFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter(
+    (row) => row.cloud_id && (row.category || row.status) === "SOFT_DELETED",
+  );
+  if (!rows.length) throw new Error("Select SOFT_DELETED rows with a cloud_id on this page.");
+  if (!dryRun && !window.confirm(`Restore ${rows.length} soft-deleted Entra account(s)?`)) return;
+  const actions = rows.map((row) => ({
+    action: "RESTORE",
+    cloud_id: row.cloud_id,
+    display_name: row.display_name || "",
+    mail: row.mail || "",
+    user_principal_name: row.user_principal_name || "",
+    category: row.category || "",
+    soft_deleted: row.soft_deleted,
+    distinguished_name: row.distinguished_name || "",
+  }));
+  resetActivityPane(dryRun ? "Jobs · dry-run restore" : "Jobs · live restore", [
+    { id: "run", label: dryRun ? "Dry-run restore" : "Restore in Entra" },
+  ]);
+  setActivityPhase("run", "active", `${actions.length} account(s)…`);
+  const data = await remediateCloud({ actions, dryRun });
+  if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+    appendActivityLog(`Queued job ${data.job_id.slice(0, 8)}… — watch Activity / reopen when complete`);
+    showToast(`Restore started — job ${data.job_id.slice(0, 8)}…`, "info");
+  } else {
+    const restored = data.summary?.RESTORED || data.summary?.DRY_RESTORE || 0;
+    const failed = data.summary?.FAILED || 0;
+    setActivityPhase("run", failed ? "warn" : "done", dryRun ? "Dry-run complete" : `Restored ${restored}, ${failed} failed`);
+    showToast(
+      dryRun ? "Dry-run restore complete" : `Restored ${restored} in Entra, ${failed} failed`,
+      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
+    );
   }
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
@@ -980,6 +1019,8 @@ export function wireJobsDashboard() {
         .catch((err) => showToast(String(err), "error"));
     });
   };
+  bindAction("jobs-action-cloud-restore-dry-btn", () => runCloudRestoreFromJobs(true));
+  bindAction("jobs-action-cloud-restore-btn", () => runCloudRestoreFromJobs(false));
   bindAction("jobs-action-cloud-delete-dry-btn", () => runCloudDeleteFromJobs(true));
   bindAction("jobs-action-cloud-delete-btn", () => runCloudDeleteFromJobs(false));
   bindAction("jobs-action-alias-fix-dry-btn", () => runAliasFixFromJobs(true));

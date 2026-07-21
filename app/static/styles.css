@@ -1051,6 +1051,23 @@ table thead th { background: var(--table-header-bg); box-shadow: inset 0 -1px 0 
 .audit-row-stale-moderate, #audit-table tbody tr.audit-row-stale-moderate { background-color: color-mix(in srgb, var(--warning) 14%, transparent); }
 .audit-row-stale-severe, #audit-table tbody tr.audit-row-stale-severe { background-color: color-mix(in srgb, var(--danger) 12%, transparent); }
 
+/* Dark audit tables need a stronger stale-age hierarchy than light surfaces. */
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-mild {
+  background-color: color-mix(in srgb, var(--warning) 18%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--warning) 70%, transparent);
+}
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-moderate {
+  background-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe {
+  background-color: color-mix(in srgb, var(--danger) 27%, transparent);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-mild:hover { background-color: color-mix(in srgb, var(--warning) 25%, transparent); }
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-moderate:hover { background-color: color-mix(in srgb, var(--warning) 35%, transparent); }
+html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hover { background-color: color-mix(in srgb, var(--danger) 34%, transparent); }
+
 .toast.feedback-success { background: color-mix(in srgb, var(--success) 15%, var(--panel-solid)); border-color: color-mix(in srgb, var(--success) 45%, var(--border-strong)); }
 .toast.feedback-warning { background: color-mix(in srgb, var(--warning) 15%, var(--panel-solid)); border-color: color-mix(in srgb, var(--warning) 45%, var(--border-strong)); }
 .toast.feedback-danger { background: color-mix(in srgb, var(--danger) 15%, var(--panel-solid)); border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)); }

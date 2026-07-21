@@ -825,6 +825,7 @@ const AUDIT_CATEGORY_COLORS = {
   DUPLICATE_UPN: "text-rose-400",
   DUPLICATE_SAM: "text-rose-400",
   STALE: "text-amber-400",
+  SOFT_DELETED: "text-violet-300",
   MISSING_EXT3: "text-orange-400",
   DISABLED: "text-slate-400",
   OU_SUMMARY: "text-sky-400",
@@ -850,7 +851,7 @@ let selectedAuditKeys = new Set();
 
 const AUDIT_MODE_HINTS = {
   ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
-  cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete",
+  cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
   compare: "Argos CSV vs AD — missing accounts and ID/mail mismatches",
 };
@@ -879,6 +880,7 @@ const AUDIT_CATEGORIES_AD = new Set([
 const AUDIT_CATEGORIES_CLOUD = new Set([
   "STALE",
   "DISABLED",
+  "SOFT_DELETED",
   "DUPLICATE_MAIL",
   "DUPLICATE_UPN",
   "NON_PERSON",
@@ -909,6 +911,8 @@ const AUDIT_SUMMARY_META = new Set([
   "NON_PERSON_EXCLUDED",
   "USERS_SKIPPED",
   "USERS_SYNCED_EXCLUDED",
+  "USERS_ONPREM_METADATA_EXCLUDED",
+  "DELETED_USERS_SCANNED",
   "M365_IDENTITIES_LOADED",
   "CSV_ROWS",
   "ENABLED",
@@ -977,7 +981,18 @@ export function getSelectedAuditRowsForAdRemediation() {
 
 export function getSelectedAuditRowsForCloudRemediation() {
   if (auditRemediationMode !== "cloud") return [];
-  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+  return getSelectedAuditRows().filter((row) => {
+    if (!isAuditRowSelectable(row)) return false;
+    return (row.category || row.status) !== "SOFT_DELETED";
+  });
+}
+
+export function getSelectedAuditRowsForCloudRestore() {
+  if (auditRemediationMode !== "cloud") return [];
+  return getSelectedAuditRows().filter((row) => {
+    if (!isAuditRowSelectable(row)) return false;
+    return (row.category || row.status) === "SOFT_DELETED";
+  });
 }
 
 export function getSelectedAuditRowsForCloudAliasRemediation() {

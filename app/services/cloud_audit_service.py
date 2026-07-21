@@ -9,12 +9,14 @@ from app.azure.graph_client import GraphDirectoryClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.transform.cloud_audit_analyze import (
     analyze_cloud_users,
+    analyze_soft_deleted_users,
+    graph_deleted_user_to_record,
     graph_user_to_record,
     non_person_finding,
 )
 from app.transform.person_classify import parse_non_person_config, partition_cloud_users
 
-_CLOUD_AUDIT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_CLOUD_AUDIT_CACHE: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 _CLOUD_AUDIT_LOCK = threading.Lock()
 
 
@@ -55,21 +57,32 @@ class CloudAuditService:
             self.settings.azure_client_secret,
         )
 
-    def _load_users_cached(self, *, refresh: bool) -> list[dict[str, Any]]:
+    def _load_graph_audit_cache(self, *, refresh: bool) -> dict[str, list[dict[str, Any]]]:
         audit_cfg = self.audit_cfg
         ttl = 0 if refresh else int(audit_cfg.get("graph_cache_seconds", 1800))
-        key = f"{(self.settings.azure_tenant_id or 'default').strip().lower()}:audit"
+        include_soft_deleted = bool(self.cloud_cfg.get("include_soft_deleted", True))
+        key = (
+            f"{(self.settings.azure_tenant_id or 'default').strip().lower()}:audit:"
+            f"{'with-deleted' if include_soft_deleted else 'active-only'}"
+        )
         now = time.monotonic()
         if ttl > 0:
             with _CLOUD_AUDIT_LOCK:
                 hit = _CLOUD_AUDIT_CACHE.get(key)
                 if hit and hit[0] > now:
                     return hit[1]
-        users = self._graph_client().iter_all_users_for_audit()
+        client = self._graph_client()
+        payload = {
+            "active": client.iter_all_users_for_audit(),
+            "deleted": client.iter_deleted_users_for_audit() if include_soft_deleted else [],
+        }
         if ttl > 0:
             with _CLOUD_AUDIT_LOCK:
-                _CLOUD_AUDIT_CACHE[key] = (now + ttl, users)
-        return users
+                _CLOUD_AUDIT_CACHE[key] = (now + ttl, payload)
+        return payload
+
+    def _load_users_cached(self, *, refresh: bool) -> list[dict[str, Any]]:
+        return self._load_graph_audit_cache(refresh=refresh)["active"]
 
     def run_audit(
         self,
@@ -83,6 +96,7 @@ class CloudAuditService:
 
         resolved_stale_days = stale_days if stale_days is not None else int(self.audit_cfg.get("stale_days", 365))
         cloud_only = bool(self.cloud_cfg.get("cloud_only", True))
+        include_soft_deleted = bool(self.cloud_cfg.get("include_soft_deleted", True))
         job = self.audit.create_job(
             dry_run=False,
             source_files=[],
@@ -90,7 +104,8 @@ class CloudAuditService:
             target_ou="Entra ID (cloud-only)" if cloud_only else "Entra ID",
         )
 
-        raw_users = self._load_users_cached(refresh=refresh)
+        graph_cache = self._load_graph_audit_cache(refresh=refresh)
+        raw_users = graph_cache["active"]
         records = []
         skipped = 0
         synced_excluded = 0
@@ -163,6 +178,22 @@ class CloudAuditService:
         if onprem_metadata_excluded:
             summary["USERS_ONPREM_METADATA_EXCLUDED"] = onprem_metadata_excluded
 
+        deleted_scanned = 0
+        if include_soft_deleted:
+            deleted_records = []
+            for raw in graph_cache.get("deleted", []):
+                record = graph_deleted_user_to_record(raw)
+                if record is None:
+                    continue
+                deleted_records.append(record)
+            deleted_scanned = len(deleted_records)
+            deleted_findings, deleted_summary = analyze_soft_deleted_users(deleted_records)
+            findings.extend(deleted_findings)
+            for key, value in deleted_summary.items():
+                summary[key] = summary.get(key, 0) + value
+            if deleted_scanned:
+                summary["DELETED_USERS_SCANNED"] = deleted_scanned
+
         job.rows = findings
         job.summary = summary
         note = "fresh Graph pull (cache bypassed)" if refresh else "Graph user list may use cache"
@@ -177,12 +208,15 @@ class CloudAuditService:
         excluded_note = ""
         if excluded_parts:
             excluded_note = f" Excluded {'; '.join(excluded_parts)}."
+        deleted_note = ""
+        if deleted_scanned:
+            deleted_note = f" Included {deleted_scanned} soft-deleted Entra user(s)."
         job.issues = [
             {
                 "code": "CLOUD_AUDIT_COMPLETE",
                 "message": (
                     f"Scanned {len(records) + len(non_person)} {scope} user(s) "
-                    f"(stale threshold {resolved_stale_days} days); {note}.{excluded_note}"
+                    f"(stale threshold {resolved_stale_days} days); {note}.{excluded_note}{deleted_note}"
                 ),
             },
             *non_person_issues,
