@@ -237,7 +237,7 @@ function resetCloudCheck() {
   const health = $("ue-cloud-health");
   if (health) {
     health.textContent = "Not checked";
-    health.className = "text-xs text-slate-500";
+    health.className = "theme-text-faint text-xs";
   }
   $("ue-cloud-messages") && ($("ue-cloud-messages").innerHTML = "");
   $("ue-cloud-user")?.classList.add("hidden");
@@ -248,10 +248,10 @@ function resetCloudCheck() {
 }
 
 function proxyEntryStyle(status) {
-  if (status === "ok") return { icon: "✓", color: "text-emerald-400" };
-  if (status === "kept") return { icon: "○", color: "text-slate-400" };
-  if (status === "missing") return { icon: "!", color: "text-sky-400" };
-  return { icon: "✗", color: "text-amber-400" };
+  if (status === "ok") return { icon: "✓", color: "feedback-success" };
+  if (status === "kept") return { icon: "○", color: "theme-text-dim" };
+  if (status === "missing") return { icon: "!", color: "feedback-info" };
+  return { icon: "✗", color: "feedback-warning" };
 }
 
 function renderProxyEntryList(list, diff) {
@@ -280,7 +280,7 @@ function renderProxyDiff(diff) {
     return;
   }
   health.textContent = diff.healthy ? "Healthy" : "Needs attention";
-  health.className = diff.healthy ? "text-xs text-emerald-400" : "text-xs text-amber-400";
+  health.className = diff.healthy ? "feedback-success text-xs" : "feedback-warning text-xs";
   renderProxyEntryList(list, diff);
 }
 
@@ -294,7 +294,7 @@ function renderCloudCheck(result) {
 
   if (result.error && !result.configured) {
     health.textContent = "Not configured";
-    health.className = "text-xs text-slate-500";
+    health.className = "theme-text-faint text-xs";
     messages.innerHTML = `<li>${escapeHtml(result.error)}</li>`;
     return;
   }

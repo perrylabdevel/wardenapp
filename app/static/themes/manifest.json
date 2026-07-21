@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "defaultPalette": "argos-midnight",
+  "defaultMode": "system",
+  "palettes": [
+    {
+      "id": "argos-midnight",
+      "name": "Argos Midnight",
+      "description": "Default sky-on-slate operator UI (shipped 2026-07)",
+      "source": "builtin",
+      "swatches": [
+        "#070b14",
+        "#38bdf8",
+        "#111a29",
+        "#6ee7b7"
+      ]
+    },
+    {
+      "id": "mvsu-valley",
+      "name": "MVSU Valley",
+      "description": "Mississippi Valley State green and gold",
+      "source": "builtin",
+      "swatches": [
+        "#041a10",
+        "#006F3C",
+        "#EFB211",
+        "#faf8f4"
+      ]
+    }
+  ]
+}

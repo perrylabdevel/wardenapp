@@ -17,10 +17,10 @@ let lookupRows = [];
 let onJobRecorded = null;
 
 const STATUS_COLORS = {
-  FOUND: "text-emerald-300",
-  NOT_FOUND: "text-rose-300",
-  AMBIGUOUS: "text-amber-300",
-  PARSE_ERROR: "text-slate-400",
+  FOUND: "feedback-success",
+  NOT_FOUND: "feedback-danger",
+  AMBIGUOUS: "feedback-warning",
+  PARSE_ERROR: "theme-text-dim",
 };
 
 const STATUS_ORDER = ["FOUND", "NOT_FOUND", "AMBIGUOUS", "PARSE_ERROR"];
@@ -47,7 +47,7 @@ function renderLookupSummary(summary) {
   const scanned = summary?.USERS_SCANNED;
   if (scanned !== undefined) {
     const badge = document.createElement("span");
-    badge.className = "summary-badge text-slate-400";
+    badge.className = "summary-badge theme-text-dim";
     badge.textContent = `${scanned} cached AD accounts`;
     el.appendChild(badge);
   }
@@ -137,8 +137,8 @@ export function applyNameLookupFilters() {
 
   for (const row of filtered) {
     const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40 align-top";
-    const color = STATUS_COLORS[row.status] || "text-slate-300";
+    tr.className = "theme-surface-hover align-top";
+    const color = STATUS_COLORS[row.status] || "theme-text";
     const enabledNote =
       row.enabled === false
         ? ' <span class="text-[10px] font-medium text-rose-400/90">disabled</span>'

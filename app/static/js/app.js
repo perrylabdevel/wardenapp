@@ -73,6 +73,7 @@ import {
   setLoadingLabel,
 } from "./ui.js?v=40";
 import { initResizers } from "./resize.js?v=3";
+import { initThemeManager } from "./theme-manager.js?v=2";
 import { wireUserEditor } from "./user-editor.js?v=9";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=6";
 import {
@@ -1050,8 +1051,8 @@ async function autoDetectUserType(files) {
 }
 
 const USER_TYPE_LABELS = { student: "Student", staff: "Staff" };
-const MIXED_WARN_CLASSES = ["border-amber-500/40", "bg-amber-500/10", "text-amber-200"];
-const MIXED_INFO_CLASSES = ["border-sky-500/40", "bg-sky-500/10", "text-sky-200"];
+const MIXED_WARN_CLASSES = ["feedback-warning", "feedback-warning-surface"];
+const MIXED_INFO_CLASSES = ["feedback-info", "theme-accent-surface", "theme-accent-border"];
 
 function renderImportFileBadges(files, formats) {
   const el = $("file-list");
@@ -1340,6 +1341,7 @@ function wireEvents() {
 }
 
 async function init() {
+  initThemeManager();
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();

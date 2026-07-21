@@ -4,13 +4,32 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Argos AD Importer</title>
+  <script src="/static/themes/boot.js?v=2"></script>
+  <script>
+    (function () {
+      var KEY = "argos-theme-v1";
+      var saved = {};
+      try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+      var mode = saved.mode || "system";
+      var paletteId = saved.paletteId || "argos-midnight";
+      var dark = mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      if (window.__ARGOS_THEMES__) window.__ARGOS_THEMES__.applyTheme(paletteId, dark ? "dark" : "light");
+      document.documentElement.dataset.themeMode = mode;
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
           colors: {
-            surface: { DEFAULT: "#0f172a", raised: "#1e293b", border: "#334155" },
+            surface: {
+              DEFAULT: "var(--bg-0)",
+              raised: "var(--panel-solid)",
+              border: "var(--border-strong)",
+            },
+            accent: { DEFAULT: "var(--accent)", strong: "var(--accent-strong)" },
+            muted: { DEFAULT: "var(--text-dim)", faint: "var(--text-faint)" },
           },
           fontFamily: { sans: ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
         },
@@ -18,15 +37,15 @@
     };
   </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=17" />
+  <link rel="stylesheet" href="/static/styles.css?v=20" />
 </head>
-<body class="h-full overflow-hidden bg-slate-950 text-slate-100 font-sans antialiased">
+<body class="app-body h-full overflow-hidden font-sans antialiased">
 
   <!-- App shell: full viewport, no page scroll -->
   <div class="flex h-full flex-col">
 
     <!-- Top bar -->
-    <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800/80 bg-slate-950/60 px-4 py-3 backdrop-blur">
+    <header class="app-header flex shrink-0 items-center justify-between gap-4 border-b px-4 py-3 backdrop-blur">
       <div class="flex min-w-0 items-center gap-3">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -37,10 +56,21 @@
         </span>
         <div class="min-w-0">
           <h1 class="text-lg font-semibold tracking-tight">Argos AD Importer</h1>
-          <p id="app-subtitle" class="truncate text-xs text-slate-400">Upload Argos CSV → preview → import to Active Directory</p>
+          <p id="app-subtitle" class="app-subtitle truncate text-xs">Upload Argos CSV → preview → import to Active Directory</p>
         </div>
       </div>
       <div id="status-bar" class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div id="theme-mode-toggle" class="theme-mode-toggle" role="group" aria-label="Color mode">
+          <button type="button" class="theme-mode-btn" data-theme-mode="light" aria-pressed="false" title="Light mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button type="button" class="theme-mode-btn" data-theme-mode="system" aria-pressed="false" title="System preference">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </button>
+          <button type="button" class="theme-mode-btn" data-theme-mode="dark" aria-pressed="false" title="Dark mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
         <span id="ad-status-pill" class="status-pill status-pill-unknown" title="Active Directory">AD: checking…</span>
         <span id="adsync-status-pill" class="status-pill status-pill-unknown" title="Azure AD Connect">Sync: —</span>
       </div>
@@ -49,7 +79,7 @@
     <div class="flex min-h-0 flex-1">
 
       <!-- Sidebar: infrastructure actions -->
-      <aside class="flex min-h-0 w-56 shrink-0 flex-col gap-4 border-r border-slate-800/80 bg-slate-950/30 p-3 lg:w-64">
+      <aside class="app-sidebar flex min-h-0 w-56 shrink-0 flex-col gap-4 border-r p-3 lg:w-64">
         <div>
           <h2 class="section-label mb-2">Workspace</h2>
           <div class="flex flex-col gap-1.5">
@@ -921,6 +951,24 @@
 
             <form id="settings-form" class="grid gap-4 lg:grid-cols-2">
               <fieldset class="settings-group lg:col-span-2">
+                <legend class="settings-legend">Appearance</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Theme preferences are saved in this browser only (not <code class="text-sky-400/90">config.yaml</code>).
+                </p>
+                <div class="mb-4">
+                  <p class="field-label">Color mode</p>
+                  <div class="theme-mode-toggle theme-mode-toggle-settings" role="group" aria-label="Color mode">
+                    <button type="button" class="theme-mode-btn" data-theme-mode="light" aria-pressed="false">Light</button>
+                    <button type="button" class="theme-mode-btn" data-theme-mode="system" aria-pressed="false">System</button>
+                    <button type="button" class="theme-mode-btn" data-theme-mode="dark" aria-pressed="false">Dark</button>
+                  </div>
+                </div>
+                <div>
+                  <p class="field-label">Palette</p>
+                  <div id="theme-palette-gallery" class="theme-palette-gallery"></div>
+                </div>
+              </fieldset>
+              <fieldset class="settings-group lg:col-span-2">
                 <legend class="settings-legend">Server</legend>
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1215,6 +1263,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=47"></script>
+  <script type="module" src="/static/js/app.js?v=49"></script>
 </body>
 </html>

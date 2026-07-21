@@ -250,7 +250,7 @@ function renderJobList() {
   const jobs = filteredJobs();
   renderSnapshot();
   if (!jobs.length) {
-    el.innerHTML = '<p class="px-2 py-3 text-center text-[11px] text-slate-600">No jobs match filters.</p>';
+    el.innerHTML = '<p class="theme-text-faint px-2 py-3 text-center text-[11px]">No jobs match filters.</p>';
     return;
   }
   el.innerHTML = "";
@@ -269,12 +269,12 @@ function renderJobList() {
       : "";
     btn.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-semibold text-slate-200">${compareBadge}${escapeHtml(runTypeLabel(job))}${runningBadge}</span>
-        <span class="text-[10px] text-slate-500">${escapeHtml(formatWhen(job.created_at))}</span>
+        <span class="theme-text text-[11px] font-semibold">${compareBadge}${escapeHtml(runTypeLabel(job))}${runningBadge}</span>
+        <span class="theme-text-faint text-[10px]">${escapeHtml(formatWhen(job.created_at))}</span>
       </div>
-      <p class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(compactSummary(job.summary))}</p>
-      <p class="mt-0.5 truncate text-[10px] text-slate-600" title="${escapeHtml(files)}">${escapeHtml(files)}</p>
-      <p class="mt-0.5 text-[10px] text-slate-600">${Number(job.row_count || 0)} rows</p>
+      <p class="theme-text-dim mt-0.5 text-[10px]">${escapeHtml(compactSummary(job.summary))}</p>
+      <p class="theme-text-faint mt-0.5 truncate text-[10px]" title="${escapeHtml(files)}">${escapeHtml(files)}</p>
+      <p class="theme-text-faint mt-0.5 text-[10px]">${Number(job.row_count || 0)} rows</p>
     `;
     btn.addEventListener("click", () => {
       if (compareMode) {
@@ -387,7 +387,7 @@ function renderSheet() {
 
   body.innerHTML = "";
   if (!pageRows.length) {
-    body.innerHTML = `<tr><td colspan="${cols.length + 1}" class="px-3 py-6 text-center text-slate-500">No rows match filters.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${cols.length + 1}" class="theme-text-faint px-3 py-6 text-center">No rows match filters.</td></tr>`;
   } else {
     pageRows.forEach((row, index) => {
       const key = rowKey(row, index);
@@ -396,7 +396,7 @@ function renderSheet() {
       const checked = selectedKeys.has(key) ? " checked" : "";
       tr.innerHTML = `
         <td class="jobs-col-check">
-          <input type="checkbox" class="jobs-row-check rounded border-slate-600 bg-slate-800" data-row-key="${escapeHtml(key)}"${checked} />
+          <input type="checkbox" class="jobs-row-check theme-control rounded" data-row-key="${escapeHtml(key)}"${checked} />
         </td>
         ${cols.map((col) => {
           const frozen = FROZEN_COLS.has(col) ? " jobs-col-frozen" : "";

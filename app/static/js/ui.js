@@ -4,17 +4,17 @@
  */
 
 const STATUS_COLORS = {
-  READY: "text-emerald-400",
-  CREATED: "text-emerald-400",
-  UPDATED: "text-emerald-400",
-  LINKED: "text-emerald-400",
-  NEEDS_REVIEW: "text-amber-400",
-  DUPLICATE_ID: "text-amber-400",
-  DUPLICATE_MAIL: "text-amber-400",
-  SKIPPED: "text-slate-400",
-  SAM_SUFFIXED: "text-sky-400",
-  EMAIL_SUFFIXED: "text-sky-400",
-  FAILED: "text-red-400",
+  READY: "feedback-success",
+  CREATED: "feedback-success",
+  UPDATED: "feedback-success",
+  LINKED: "feedback-success",
+  NEEDS_REVIEW: "feedback-warning",
+  DUPLICATE_ID: "feedback-warning",
+  DUPLICATE_MAIL: "feedback-warning",
+  SKIPPED: "theme-text-dim",
+  SAM_SUFFIXED: "feedback-info",
+  EMAIL_SUFFIXED: "feedback-info",
+  FAILED: "feedback-danger",
 };
 
 const ROW_ACTIONS = ["CREATE", "MIGRATE", "SKIP", "UPDATE", "LINK"];
@@ -51,10 +51,10 @@ export function showToast(message, type = "info", durationMs = 4500) {
   const container = $("toast-container");
   const toast = document.createElement("div");
   const styles = {
-    success: "border-emerald-500/40 bg-emerald-950/90 text-emerald-100",
-    error: "border-red-500/40 bg-red-950/90 text-red-100",
-    info: "border-sky-500/40 bg-slate-900/95 text-slate-100",
-    warning: "border-amber-500/40 bg-amber-950/90 text-amber-100",
+    success: "feedback-success",
+    error: "feedback-danger",
+    info: "feedback-info",
+    warning: "feedback-warning",
   };
   toast.className = `toast pointer-events-auto rounded-lg border px-4 py-2.5 text-sm shadow-lg backdrop-blur ${styles[type] || styles.info}`;
   toast.textContent = message;
@@ -71,12 +71,12 @@ export function setLoadingLabel(button, loadingLabel) {
 }
 
 const ACTIVITY_PHASE_META = {
-  pending: { icon: "○", className: "text-slate-500" },
-  active: { icon: "◉", className: "text-sky-400" },
-  done: { icon: "✓", className: "text-emerald-400" },
-  warn: { icon: "!", className: "text-amber-400" },
-  error: { icon: "✗", className: "text-rose-400" },
-  skipped: { icon: "—", className: "text-slate-500" },
+  pending: { icon: "○", className: "theme-text-faint" },
+  active: { icon: "◉", className: "feedback-info" },
+  done: { icon: "✓", className: "feedback-success" },
+  warn: { icon: "!", className: "feedback-warning" },
+  error: { icon: "✗", className: "feedback-danger" },
+  skipped: { icon: "—", className: "theme-text-faint" },
 };
 
 const ACTIVITY_COLLAPSE_KEY = "argos.activityCollapsed";
@@ -239,9 +239,9 @@ function auditRowStalenessLevel(row, staleDays = auditStaleThresholdDays) {
 }
 
 const AUDIT_STALE_ROW_CLASS = {
-  mild: "audit-row-stale-mild hover:bg-amber-950/25",
-  moderate: "audit-row-stale-moderate hover:bg-orange-950/25",
-  severe: "audit-row-stale-severe hover:bg-rose-950/25",
+  mild: "audit-row-stale-mild",
+  moderate: "audit-row-stale-moderate",
+  severe: "audit-row-stale-severe",
 };
 
 /** Shared activity pane — top of main workspace, all tabs. */
@@ -267,15 +267,15 @@ export function resetActivityPane(title, phases) {
   for (const phase of phases) {
     const li = document.createElement("li");
     li.id = `activity-phase-${phase.id}`;
-    li.className = "flex flex-col gap-0.5 rounded border border-slate-800/80 bg-slate-950/30 px-2 py-1.5 text-xs";
+    li.className = "theme-surface-code theme-border flex flex-col gap-0.5 rounded border px-2 py-1.5 text-xs";
     li.dataset.state = "pending";
     li.innerHTML = `
       <div class="flex items-center gap-2">
-        <span class="activity-phase-icon text-slate-500">○</span>
-        <span class="activity-phase-label font-medium text-slate-300">${phase.label}</span>
-        <span class="activity-phase-time ml-auto font-mono text-[10px] text-slate-500"></span>
+        <span class="activity-phase-icon theme-text-faint">○</span>
+        <span class="activity-phase-label theme-text font-medium">${phase.label}</span>
+        <span class="activity-phase-time theme-text-faint ml-auto font-mono text-[10px]"></span>
       </div>
-      <p class="activity-phase-detail pl-5 text-slate-500"></p>
+      <p class="activity-phase-detail theme-text-faint pl-5"></p>
     `;
     list.appendChild(li);
   }
