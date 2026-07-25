@@ -153,3 +153,58 @@ def test_delete_job_rejects_path_traversal(audit, tmp_path) -> None:
     assert audit.delete_job("..\\outside") is False
     assert audit.delete_job("") is False
     assert decoy.exists()
+
+
+def test_pdf_artifact_and_zip_downloads_use_typed_secure_routes(client, audit) -> None:
+    job = audit.create_job(dry_run=False, source_files=["students.csv"], run_type="import")
+    artifact_id = "a" * 32
+    artifact_dir = audit.artifact_dir(job.job_id)
+    artifact_dir.mkdir()
+    audit.artifact_path(job.job_id, artifact_id).write_bytes(b"%PDF-1.7\nmock")
+    audit.student_sso_zip_path(job.job_id).write_bytes(b"PK\x03\x04mock")
+    job.rows = [{"status": "CREATED", "user_type": "student"}]
+    job.artifacts = [
+        {
+            "artifact_id": artifact_id,
+            "kind": "student_sso_pdf",
+            "student_id": "V001",
+            "display_name": "Jane Doe",
+            "media_type": "application/pdf",
+            "size": 14,
+            "download_filename": "MVSU-SSO-V001.pdf",
+        }
+    ]
+    audit.summarize(job)
+    audit.save_job(job)
+
+    detail = client.get(f"/api/jobs/{job.job_id}").json()
+    assert detail["report_details"]["student_sso_zip"]["media_type"] == "application/zip"
+    assert detail["artifacts"][0]["artifact_id"] == artifact_id
+
+    pdf = client.get(f"/api/jobs/{job.job_id}/artifacts/{artifact_id}")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["cache-control"] == "no-store"
+    assert "MVSU-SSO-V001.pdf" in pdf.headers["content-disposition"]
+
+    archive = client.get(f"/api/jobs/{job.job_id}/report/student_sso_zip")
+    assert archive.status_code == 200
+    assert archive.headers["content-type"] == "application/zip"
+    assert archive.headers["cache-control"] == "no-store"
+
+    assert client.get(f"/api/jobs/{job.job_id}/artifacts/no-such").status_code == 404
+    assert client.get(f"/api/jobs/{job.job_id}/artifacts/..%5Coutside").status_code == 404
+
+
+def test_delete_job_removes_student_sso_artifacts(client, audit) -> None:
+    job = _save_job(audit)
+    artifact_dir = audit.artifact_dir(job.job_id)
+    artifact_dir.mkdir()
+    (artifact_dir / "artifact.pdf").write_bytes(b"%PDF")
+    audit.student_sso_zip_path(job.job_id).write_bytes(b"PK")
+
+    response = client.delete(f"/api/jobs/{job.job_id}")
+
+    assert response.status_code == 200
+    assert not artifact_dir.exists()
+    assert not audit.student_sso_zip_path(job.job_id).exists()

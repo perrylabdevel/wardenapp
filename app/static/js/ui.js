@@ -521,7 +521,7 @@ export function renderReportLinks(data) {
     const link = document.createElement("a");
     link.href = url;
     link.className = "report-link";
-    link.textContent = key.replace("_csv", "");
+    link.textContent = data.report_details?.[key]?.label || key.replace(/_/g, " ");
     link.setAttribute("download", "");
     el.appendChild(link);
   }
@@ -1506,7 +1506,7 @@ function renderAuditReportLinks(data) {
     const link = document.createElement("a");
     link.href = url;
     link.className = "report-link";
-    link.textContent = key.replace("_csv", "");
+    link.textContent = data.report_details?.[key]?.label || key.replace(/_/g, " ");
     link.setAttribute("download", "");
     el.appendChild(link);
   }
@@ -1616,7 +1616,7 @@ export function renderJobHistory(jobs, { activeJobId = "", onSelect } = {}) {
       const link = document.createElement("a");
       link.href = url;
       link.className = "history-item-link";
-      link.textContent = key.replace("_csv", "");
+      link.textContent = job.report_details?.[key]?.label || key.replace(/_/g, " ");
       link.setAttribute("download", "");
       link.addEventListener("click", (event) => event.stopPropagation());
       links.appendChild(link);

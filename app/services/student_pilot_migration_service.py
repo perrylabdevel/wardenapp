@@ -13,6 +13,7 @@ from typing import Any, Callable
 from app.ad.client import ADClient, build_ad_config
 from app.audit.logger import ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
+from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.names import primary_first_name, primary_last_name, sanitize_account_part
 from app.transform.proxy import expected_proxy_addresses, merge_proxy_addresses
 
@@ -253,8 +254,16 @@ class StudentPilotMigrationService:
             row: dict[str, Any] = {
                 "action": "MIGRATE_STUDENT_PILOT",
                 "distinguished_name": user_dn,
-                "display_name": before.get("display_name", ""),
+                "user_type": "student",
+                "student_id": before.get("extension_attribute3", ""),
+                "extension_attribute1": before.get("extension_attribute1", ""),
                 "extension_attribute3": before.get("extension_attribute3", ""),
+                "given_name": before.get("given_name", ""),
+                "surname": before.get("surname", ""),
+                "display_name": before.get("display_name", ""),
+                "sam_account_name": plan["new"]["sam_account_name"],
+                "mail": plan["new"]["mail"],
+                "user_principal_name": plan["new"]["user_principal_name"],
                 "plan": plan,
                 "eligibility": eligibility,
             }
@@ -298,6 +307,7 @@ class StudentPilotMigrationService:
                 adsync_result = {"status": "failed", "message": str(exc)}
 
         job.adsync = adsync_result
+        StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job

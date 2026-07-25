@@ -22,11 +22,11 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=40";
+} from "./ui.js?v=42";
 
 const COLUMN_PRESETS = {
-  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
-  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "flags", "messages"],
+  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],
+  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],
   cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
@@ -309,7 +309,16 @@ function renderReports(meta) {
     const link = document.createElement("a");
     link.href = url;
     link.className = "report-link";
-    link.textContent = key.replace("_csv", "");
+    link.textContent = meta.report_details?.[key]?.label || key.replace(/_/g, " ");
+    link.setAttribute("download", "");
+    el.appendChild(link);
+  }
+  for (const artifact of meta.artifacts || []) {
+    if (artifact.kind !== "student_sso_pdf" || !artifact.artifact_id) continue;
+    const link = document.createElement("a");
+    link.href = `/api/jobs/${encodeURIComponent(meta.job_id)}/artifacts/${encodeURIComponent(artifact.artifact_id)}`;
+    link.className = "report-link";
+    link.textContent = `SSO PDF · ${artifact.display_name || artifact.student_id || "student"}`;
     link.setAttribute("download", "");
     el.appendChild(link);
   }

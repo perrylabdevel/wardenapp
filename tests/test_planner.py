@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.import_service import dicts_to_planned_users
 from app.transform.argos_parser import ArgosRow
 from app.transform.planner import RowStatus, SuffixStrategy, plan_user
 
@@ -108,3 +109,41 @@ def test_plan_user_checks_id_before_mail() -> None:
     )
 
     assert user.status == RowStatus.DUPLICATE_ID
+
+
+def test_plan_and_import_round_trip_preserves_communication_fields() -> None:
+    user = plan_user(
+        _row(
+            raw={
+                "PHONE_AREA_CODE1": "066",
+                "PHONE_NUMBER1": "0123456",
+                "FINAID": "Y",
+                "WORK1": "Student Worker",
+            }
+        ),
+        user_type="student",
+        domain="mvsu.edu",
+        target_ou="OU=Students,DC=mvsu,DC=edu",
+        usage_location="US",
+        extension_attribute1="Student",
+        sam_max_length=20,
+        suffix_reserve=3,
+        suffix_strategy=SuffixStrategy.NUMERIC,
+        ms_np_allow_dialin=True,
+        id_exists=False,
+        sam_exists=lambda _sam: False,
+        mail_exists=lambda _mail: False,
+    )
+
+    payload = user.to_dict()
+    assert "password" not in payload
+    assert payload["phone_area_code1"] == "066"
+    assert payload["phone_number1"] == "0123456"
+    assert payload["finaid"] == "Y"
+    assert payload["work1"] == "Student Worker"
+
+    restored = dicts_to_planned_users([payload])[0]
+    assert restored.phone_area_code1 == "066"
+    assert restored.phone_number1 == "0123456"
+    assert restored.finaid == "Y"
+    assert restored.work1 == "Student Worker"

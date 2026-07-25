@@ -1224,6 +1224,26 @@
               </fieldset>
 
               <fieldset class="settings-group">
+                <legend class="settings-legend">Student SSO documents</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Generate individual student login-instruction PDFs and a job ZIP after successful live account changes.
+                  Preview, dry-run, staff, failed, and proxy-only operations never generate documents.
+                </p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <label class="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.enabled" data-setting-type="bool" />
+                    Generate student SSO documents
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.create" data-setting-type="bool" />Create</label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.update" data-setting-type="bool" />CSV update</label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.link" data-setting-type="bool" />CSV link</label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.migrate" data-setting-type="bool" />Migration</label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.edit" data-setting-type="bool" />Manual edit</label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.rename" data-setting-type="bool" />Rename</label>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
                 <legend class="settings-legend">Report retention</legend>
                 <div class="grid gap-3">
                   <div>
@@ -1267,6 +1287,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=50"></script>
+  <script type="module" src="/static/js/app.js?v=51"></script>
 </body>
 </html>

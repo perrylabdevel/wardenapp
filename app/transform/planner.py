@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from app.transform.argos_parser import ArgosRow
+from app.transform.argos_parser import ArgosRow, communication_fields
 from app.transform.names import (
     build_email,
     build_password,
@@ -56,6 +56,10 @@ class PlannedUser:
     usage_location: str
     target_ou: str
     extension_attribute2: str = ""
+    phone_area_code1: str = ""
+    phone_number1: str = ""
+    finaid: str = ""
+    work1: str = ""
     ms_np_allow_dialin: bool = True
     status: RowStatus = RowStatus.READY
     flags: list[str] = field(default_factory=list)
@@ -85,6 +89,10 @@ class PlannedUser:
             "extension_attribute9": self.extension_attribute9,
             "usage_location": self.usage_location,
             "target_ou": self.target_ou,
+            "phone_area_code1": self.phone_area_code1,
+            "phone_number1": self.phone_number1,
+            "finaid": self.finaid,
+            "work1": self.work1,
             "ms_np_allow_dialin": self.ms_np_allow_dialin,
             "status": self.status.value,
             "flags": self.flags,
@@ -93,6 +101,11 @@ class PlannedUser:
             "suggested_action": self.suggested_action,
             "ad_existing": self.ad_existing,
         }
+
+
+def planned_user_from_argos(row: ArgosRow, **kwargs: Any) -> PlannedUser:
+    """Build a planned user while preserving only approved source communication fields."""
+    return PlannedUser(**kwargs, **communication_fields(row))
 
 
 def _sam_suffixes(strategy: SuffixStrategy, student_id: str) -> list[str]:
@@ -114,7 +127,8 @@ def _duplicate_mail_user(
     ms_np_allow_dialin: bool,
     email: str,
 ) -> PlannedUser:
-    return PlannedUser(
+    return planned_user_from_argos(
+        row,
         source_file=row.source_file,
         line_number=row.line_number,
         student_id=row.student_id,
@@ -161,7 +175,8 @@ def plan_user(
     status = RowStatus.READY
 
     if id_exists:
-        return PlannedUser(
+        return planned_user_from_argos(
+            row,
             source_file=row.source_file,
             line_number=row.line_number,
             student_id=row.student_id,
@@ -191,7 +206,8 @@ def plan_user(
         try:
             base_sam = sam_from_email(email, max_length=sam_max_length)
         except ValueError as exc:
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -240,7 +256,8 @@ def plan_user(
 
     if sam_exists(sam_account_name):
         if row.school_email:
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -276,7 +293,8 @@ def plan_user(
                 messages.append(f"sAMAccountName suffixed to '{candidate}'")
                 break
         else:
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -299,7 +317,8 @@ def plan_user(
                 messages=["Unable to find an available sAMAccountName"],
             )
 
-    return PlannedUser(
+    return planned_user_from_argos(
+        row,
         source_file=row.source_file,
         line_number=row.line_number,
         student_id=row.student_id,

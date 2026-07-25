@@ -16,6 +16,12 @@ class CsvFormat(str, Enum):
 
 STUDENT_REQUIRED_COLUMNS = ("ID", "FNAME", "LNAME", "UCID")
 STAFF_REQUIRED_COLUMNS = ("ID", "FIRST_NAME", "LAST_NAME", "UCID")
+COMMUNICATION_FIELD_MAP = {
+    "phone_area_code1": "PHONE_AREA_CODE1",
+    "phone_number1": "PHONE_NUMBER1",
+    "finaid": "FINAID",
+    "work1": "WORK1",
+}
 
 # Backward-compatible alias used by older imports/tests.
 REQUIRED_COLUMNS = STUDENT_REQUIRED_COLUMNS
@@ -42,6 +48,14 @@ class ParseIssue:
     code: str
     message: str
     student_id: str = ""
+
+
+def communication_fields(row: ArgosRow) -> dict[str, str]:
+    """Project the future-dispatch fields without exposing arbitrary source columns."""
+    return {
+        field: str(row.raw.get(source_column) or "").strip()
+        for field, source_column in COMMUNICATION_FIELD_MAP.items()
+    }
 
 
 def _decode_csv_bytes(data: bytes) -> str:
