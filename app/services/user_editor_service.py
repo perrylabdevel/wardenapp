@@ -765,6 +765,7 @@ class UserEditorService:
                     current_dn = client.rename_user_cn(current_dn, new_display)
                     steps.append({"step": "rename_cn", "status": "OK", "distinguished_name": current_dn})
                     row = {
+                        **final_identity,
                         "action": "RENAME",
                         "distinguished_name": current_dn,
                         "status": "RENAMED",
