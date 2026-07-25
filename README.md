@@ -11,6 +11,7 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Argos → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
+| [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access architecture and implementation backlog |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
 ## Features
@@ -150,6 +151,7 @@ LDAPS (636) preferred, LDAP (389) fallback.
 - Dry-run before live import and user-editor mutations
 - Duplicate `extensionAttribute3` skipped on import
 - Audit logs contain PII — protect `data/audit/`
+- For remote use, follow [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md); never expose port 8080 directly to the internet
 
 ## Planned features
 
