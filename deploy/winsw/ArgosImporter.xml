@@ -1,0 +1,53 @@
+<!--
+  WinSW service definition for the Argos AD Importer.
+
+  Place next to WinSW.exe renamed to ArgosImporter.exe:
+      C:\Services\ArgosImporter\ArgosImporter.exe
+      C:\Services\ArgosImporter\ArgosImporter.xml
+
+  The application itself lives in C:\ArgosImporter. Uvicorn binds 127.0.0.1:8080
+  from config.yaml; remote access is published by Tailscale Serve, never by
+  binding this listener to the network.
+-->
+<service>
+  <id>ArgosImporter</id>
+  <name>Argos AD Importer</name>
+  <description>Argos AD Importer FastAPI service (loopback only, published via Tailscale Serve)</description>
+
+  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <arguments>-m app.main</arguments>
+  <workingdirectory>C:\ArgosImporter</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>30 sec</stoptimeout>
+  <stopparentprocessfirst>true</stopparentprocessfirst>
+
+  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>10</keepFiles>
+  </log>
+
+  <!-- Secrets come from the environment, not from config.yaml. Prefer machine
+       or service-account scoped variables over values written here. -->
+  <env name="PYTHONUNBUFFERED" value="1" />
+  <env name="PYTHONPATH" value="C:\ArgosImporter" />
+
+  <!-- Run under a dedicated domain service identity, never an administrator's
+       personal account. Set with:
+         sc.exe config ArgosImporter obj= "MVSU\svc-argos" password= "<from vault>"
+       or configure <serviceaccount> below and protect this file's ACL. -->
+  <!--
+  <serviceaccount>
+    <username>MVSU\svc-argos</username>
+    <allowservicelogon>true</allowservicelogon>
+  </serviceaccount>
+  -->
+</service>

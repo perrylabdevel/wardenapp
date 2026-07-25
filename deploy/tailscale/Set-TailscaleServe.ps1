@@ -1,0 +1,40 @@
+<#
+.SYNOPSIS
+    Publish the loopback Argos listener over the tailnet with Tailscale Serve.
+
+.DESCRIPTION
+    Serve terminates HTTPS on the tailnet and proxies to http://127.0.0.1:8080.
+    Funnel (public internet exposure) is never configured here, and this script
+    refuses to run if Funnel is already enabled on the node.
+
+.EXAMPLE
+    .\Set-TailscaleServe.ps1
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [int]$BackendPort = 8080,
+    [string]$TailscaleExe = 'C:\Program Files\Tailscale\tailscale.exe'
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path $TailscaleExe)) { throw "Tailscale CLI not found: $TailscaleExe" }
+
+$funnel = & $TailscaleExe funnel status 2>&1 | Out-String
+if ($funnel -notmatch 'No serve config|Funnel is not|not running') {
+    Write-Warning "Funnel status output:`n$funnel"
+    throw 'Tailscale Funnel appears to be configured. Argos must never be exposed to the public internet — run Reset-TailscaleServe.ps1 and disable Funnel first.'
+}
+
+if ($PSCmdlet.ShouldProcess("http://127.0.0.1:$BackendPort", 'publish via Tailscale Serve')) {
+    & $TailscaleExe serve --bg "http://127.0.0.1:$BackendPort"
+    if ($LASTEXITCODE -ne 0) { throw "tailscale serve failed with exit code $LASTEXITCODE" }
+}
+
+& $TailscaleExe serve status
+
+Write-Host ''
+Write-Host 'Reminders:'
+Write-Host '  - Restrict the node with tailnet grants/ACLs (for example tag:argos-server).'
+Write-Host '  - Set security.web.trusted_hosts in config.yaml to this tailnet hostname.'
+Write-Host '  - Set security.auth.redirect_url to https://<tailnet-host>/auth/callback.'
+Write-Host '  - Never run: tailscale funnel'

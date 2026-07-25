@@ -1,0 +1,299 @@
+"""Security configuration: parsing, defaults, and startup validation."""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.security.permissions import ROLE_ADMIN, normalize_role, permissions_for_roles
+
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+# The UI shell still loads Tailwind from its CDN and its JIT compiler needs
+# 'unsafe-eval'. Vendoring Tailwind locally lets this tighten to 'self' —
+# tracked in docs/OFFSITE-DEPLOYMENT.md.
+DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "font-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class SecurityConfigError(ValueError):
+    """Raised when the security configuration is unsafe or incomplete."""
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    cookie_name: str = "argos_session"
+    cookie_secure: bool = True
+    idle_minutes: int = 30
+    absolute_hours: int = 8
+
+
+@dataclass(frozen=True)
+class AuthConfig:
+    enabled: bool = False
+    tenant_id: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+    redirect_url: str = ""
+    allowed_tenants: tuple[str, ...] = ()
+    allow_guests: bool = False
+    role_claim: str = "roles"
+    group_role_map: dict[str, str] = field(default_factory=dict)
+    role_permissions: dict[str, Any] = field(default_factory=dict)
+    session: SessionConfig = field(default_factory=SessionConfig)
+    #: Role assumed for the local operator while auth is disabled.
+    dev_role: str = ROLE_ADMIN
+
+    @property
+    def authority(self) -> str:
+        return f"https://login.microsoftonline.com/{self.tenant_id}/v2.0"
+
+    @property
+    def issuers(self) -> tuple[str, ...]:
+        tenants = self.allowed_tenants or ((self.tenant_id,) if self.tenant_id else ())
+        return tuple(f"https://login.microsoftonline.com/{tid}/v2.0" for tid in tenants)
+
+
+@dataclass(frozen=True)
+class RateLimitRule:
+    limit: int
+    window_seconds: int
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    trusted_hosts: tuple[str, ...] = ("*",)
+    trusted_proxies: tuple[str, ...] = ("127.0.0.1", "::1")
+    trust_forwarded_headers: bool = True
+    max_body_bytes: int = 100 * 1024 * 1024
+    hsts: bool = True
+    hsts_max_age: int = 31536000
+    csp: str = DEFAULT_CSP
+    csrf_enabled: bool = True
+    login_rate_limit: RateLimitRule = field(
+        default_factory=lambda: RateLimitRule(limit=10, window_seconds=300)
+    )
+    destructive_rate_limit: RateLimitRule = field(
+        default_factory=lambda: RateLimitRule(limit=30, window_seconds=60)
+    )
+
+
+@dataclass(frozen=True)
+class BindingConfig:
+    allow_non_loopback: bool = False
+    acknowledge_insecure_binding: bool = False
+
+
+@dataclass(frozen=True)
+class SecurityConfig:
+    auth: AuthConfig = field(default_factory=AuthConfig)
+    web: WebConfig = field(default_factory=WebConfig)
+    binding: BindingConfig = field(default_factory=BindingConfig)
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _as_tuple(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        value = [value]
+    return tuple(str(item).strip() for item in value if str(item).strip())
+
+
+def _rate_rule(raw: Any, default: RateLimitRule) -> RateLimitRule:
+    if not isinstance(raw, dict):
+        return default
+    return RateLimitRule(
+        limit=int(raw.get("limit", default.limit)),
+        window_seconds=int(raw.get("window_seconds", default.window_seconds)),
+    )
+
+
+def _secret_from_env(raw: dict[str, Any], key: str, env_key_field: str) -> str:
+    """Read a secret from the environment. Secrets never live in config.yaml."""
+    direct = str(raw.get(key) or "").strip()
+    if direct:
+        # Tolerated for local experimentation, but call it out loudly.
+        return direct
+    env_name = str(raw.get(env_key_field) or "").strip()
+    if env_name:
+        return os.environ.get(env_name, "").strip()
+    return ""
+
+
+def load_security_config(config: dict[str, Any]) -> SecurityConfig:
+    raw = (config.get("security") or {}) if isinstance(config, dict) else {}
+
+    auth_raw = raw.get("auth") or {}
+    session_raw = auth_raw.get("session") or {}
+    session = SessionConfig(
+        cookie_name=str(session_raw.get("cookie_name") or "argos_session"),
+        cookie_secure=_as_bool(session_raw.get("cookie_secure"), True),
+        idle_minutes=int(session_raw.get("idle_minutes", 30)),
+        absolute_hours=int(session_raw.get("absolute_hours", 8)),
+    )
+
+    tenant_id = str(auth_raw.get("tenant_id") or os.environ.get("AZURE_TENANT_ID", "")).strip()
+    client_id = str(
+        auth_raw.get("client_id") or os.environ.get("ARGOS_OIDC_CLIENT_ID", "")
+    ).strip()
+    client_secret = _secret_from_env(auth_raw, "client_secret", "client_secret_env")
+    if not client_secret:
+        client_secret = os.environ.get("ARGOS_OIDC_CLIENT_SECRET", "").strip()
+
+    auth = AuthConfig(
+        enabled=_as_bool(auth_raw.get("enabled"), False),
+        tenant_id=tenant_id,
+        client_id=client_id,
+        client_secret=client_secret,
+        redirect_url=str(auth_raw.get("redirect_url") or "").strip(),
+        allowed_tenants=_as_tuple(auth_raw.get("allowed_tenants")) or ((tenant_id,) if tenant_id else ()),
+        allow_guests=_as_bool(auth_raw.get("allow_guests"), False),
+        role_claim=str(auth_raw.get("role_claim") or "roles"),
+        group_role_map={
+            str(key): str(value) for key, value in (auth_raw.get("group_role_map") or {}).items()
+        },
+        role_permissions=dict(auth_raw.get("role_permissions") or {}),
+        session=session,
+        dev_role=normalize_role(str(auth_raw.get("dev_role") or "")) or ROLE_ADMIN,
+    )
+
+    web_raw = raw.get("web") or {}
+    rate_raw = web_raw.get("rate_limits") or {}
+    web = WebConfig(
+        trusted_hosts=_as_tuple(web_raw.get("trusted_hosts")) or ("*",),
+        trusted_proxies=_as_tuple(web_raw.get("trusted_proxies")) or ("127.0.0.1", "::1"),
+        trust_forwarded_headers=_as_bool(web_raw.get("trust_forwarded_headers"), True),
+        max_body_bytes=int(web_raw.get("max_body_bytes", 100 * 1024 * 1024)),
+        hsts=_as_bool(web_raw.get("hsts"), True),
+        hsts_max_age=int(web_raw.get("hsts_max_age", 31536000)),
+        csp=str(web_raw.get("csp") or DEFAULT_CSP),
+        csrf_enabled=_as_bool(web_raw.get("csrf_enabled"), True),
+        login_rate_limit=_rate_rule(rate_raw.get("login"), RateLimitRule(10, 300)),
+        destructive_rate_limit=_rate_rule(rate_raw.get("destructive"), RateLimitRule(30, 60)),
+    )
+
+    binding_raw = raw.get("binding") or {}
+    binding = BindingConfig(
+        allow_non_loopback=_as_bool(binding_raw.get("allow_non_loopback"), False),
+        acknowledge_insecure_binding=_as_bool(
+            binding_raw.get("acknowledge_insecure_binding"), False
+        ),
+    )
+
+    # Fail fast on a role override naming a permission that does not exist.
+    permissions_for_roles([], overrides=auth.role_permissions)
+
+    return SecurityConfig(auth=auth, web=web, binding=binding)
+
+
+def is_loopback_host(host: str) -> bool:
+    host = str(host or "").strip()
+    if host.lower() in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_server_binding(config: dict[str, Any]) -> list[str]:
+    """Reject unsafe production binding unless it is explicitly acknowledged.
+
+    Returns a list of warnings. Raises SecurityConfigError when the listener is
+    exposed beyond loopback without a documented, acknowledged exception.
+    """
+    security = load_security_config(config)
+    server = config.get("server", {}) or {}
+    host = str(server.get("host", "127.0.0.1"))
+    warnings: list[str] = []
+
+    if is_loopback_host(host):
+        return warnings
+
+    if not security.binding.allow_non_loopback:
+        raise SecurityConfigError(
+            f"server.host is {host!r}, which exposes the backend beyond loopback.\n"
+            "Argos is designed to listen on 127.0.0.1 and be published through "
+            "Tailscale Serve. Set server.host: 127.0.0.1, or — only with a documented "
+            "exception — set security.binding.allow_non_loopback: true and "
+            "security.binding.acknowledge_insecure_binding: true in config.yaml."
+        )
+
+    if not security.binding.acknowledge_insecure_binding:
+        raise SecurityConfigError(
+            f"server.host is {host!r} and security.binding.allow_non_loopback is true, "
+            "but security.binding.acknowledge_insecure_binding is not set. "
+            "Acknowledge the exposure explicitly before starting."
+        )
+
+    warnings.append(
+        f"server.host is {host!r}: the backend is reachable beyond loopback. "
+        "Ensure a host firewall restricts TCP access to the Tailscale proxy path."
+    )
+    if not security.auth.enabled:
+        warnings.append(
+            "security.auth.enabled is false while binding beyond loopback — "
+            "anyone who can reach the port has full administrative access."
+        )
+    return warnings
+
+
+def validate_auth_config(security: SecurityConfig) -> list[str]:
+    """Validate the OIDC configuration. Returns warnings; raises on hard errors."""
+    warnings: list[str] = []
+    auth = security.auth
+    if not auth.enabled:
+        return [
+            "security.auth.enabled is false — every request runs as a local "
+            f"development operator with the {auth.dev_role} role. Do not run "
+            "off-site access this way."
+        ]
+
+    missing = [
+        name
+        for name, value in (
+            ("tenant_id", auth.tenant_id),
+            ("client_id", auth.client_id),
+            ("client_secret", auth.client_secret),
+            ("redirect_url", auth.redirect_url),
+        )
+        if not value
+    ]
+    if missing:
+        raise SecurityConfigError(
+            "security.auth is enabled but incomplete. Missing: " + ", ".join(missing)
+        )
+
+    if not auth.redirect_url.lower().startswith("https://"):
+        if not is_loopback_host(auth.redirect_url.split("//")[-1].split(":")[0].split("/")[0]):
+            raise SecurityConfigError(
+                "security.auth.redirect_url must be HTTPS (the Tailscale Serve URL)."
+            )
+        warnings.append("security.auth.redirect_url is not HTTPS — acceptable only for local testing.")
+
+    if security.web.trusted_hosts == ("*",):
+        warnings.append(
+            "security.web.trusted_hosts is '*' — set it to the Tailscale hostname "
+            "so Host-header attacks cannot forge login redirects."
+        )
+    return warnings

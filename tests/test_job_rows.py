@@ -83,7 +83,10 @@ def test_filter_job_index_by_type_mode_and_query() -> None:
 def test_job_index_to_csv_compact_summary_skips_progress_keys() -> None:
     csv_text = job_index_to_csv(_index_items())
     lines = csv_text.splitlines()
-    assert lines[0] == "job_id,created_at,run_type,mode,row_count,issue_count,source_files,target_ou,summary"
+    assert lines[0] == (
+        "job_id,created_at,run_type,mode,row_count,issue_count,source_files,target_ou,"
+        "summary,operator,correlation_id"
+    )
     assert "aaa,2026-07-01T00:00:00+00:00,import,live,2,0,students.csv,OU=process,2 CREATED" in csv_text
     assert "PROGRESS_STATUS" not in csv_text
     assert "bbb" in lines[2]

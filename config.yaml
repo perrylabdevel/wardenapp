@@ -58,7 +58,9 @@ adsync:
   # 0 = keep retrying each wait window until sync completes (staged live import UI)
   wait_max_attempts: 0
 server:
-  host: 0.0.0.0
+  # Loopback only. Remote access is published through Tailscale Serve, never by
+  # binding this listener to the network. See docs/OFFSITE-DEPLOYMENT.md.
+  host: 127.0.0.1
   port: 8080
   auto_stop_existing: true
   pid_file: data/server.pid
@@ -203,3 +205,43 @@ student_identity_pilot:
     - V00195750
     - "202356889"
   allowlist_only: true
+security:
+  # Startup refuses a non-loopback listener unless both flags below are set.
+  binding:
+    allow_non_loopback: false
+    acknowledge_insecure_binding: false
+  auth:
+    # Microsoft Entra ID OpenID Connect. Leave false only for local development
+    # on the console of the server itself — never for Tailscale-published access.
+    enabled: false
+    tenant_id: ''            # falls back to AZURE_TENANT_ID
+    client_id: ''            # falls back to ARGOS_OIDC_CLIENT_ID
+    client_secret_env: ARGOS_OIDC_CLIENT_SECRET
+    redirect_url: ''         # https://<tailnet-host>.ts.net/auth/callback
+    allowed_tenants: []      # defaults to [tenant_id]
+    allow_guests: false
+    role_claim: roles
+    group_role_map: {}       # Entra group object id -> Argos role
+    role_permissions: {}     # optional per-role permission overrides
+    dev_role: admin          # role assumed while auth.enabled is false
+    session:
+      cookie_name: argos_session
+      cookie_secure: true
+      idle_minutes: 30
+      absolute_hours: 8
+  web:
+    trusted_hosts: ['*']     # set to the Tailscale hostname in production
+    trusted_proxies:
+    - 127.0.0.1
+    - ::1
+    trust_forwarded_headers: true
+    max_body_bytes: 104857600
+    hsts: true
+    csrf_enabled: true
+    rate_limits:
+      login:
+        limit: 10
+        window_seconds: 300
+      destructive:
+        limit: 30
+        window_seconds: 60

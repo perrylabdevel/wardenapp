@@ -11,7 +11,7 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Argos → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
-| [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access architecture and implementation backlog |
+| [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access: Tailscale Serve, Entra sign-in, RBAC, and the WinSW service |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
 ## Features
@@ -90,6 +90,8 @@ AZURE_CLIENT_SECRET=
 ```
 
 Edit `config.yaml` — DC list, `ous.student` / `ous.staff`, `user_editor.exo` for cloud alias fix.
+Start from [`config.example.yaml`](config.example.yaml) for a fresh install; it documents every
+section including the `security` block.
 
 ## Run
 
@@ -105,7 +107,8 @@ Open http://127.0.0.1:8080
 
 | Area | Endpoints |
 |------|-----------|
-| Health / config | `GET /api/health`, `/api/config`, `GET/PUT /api/config/settings` |
+| Health / config | `GET /api/livez` (anonymous), `GET /api/health`, `/api/health/dependencies`, `/api/config`, `GET/PUT /api/config/settings` |
+| Sign-in | `GET /auth/login`, `/auth/callback`, `/auth/logout`, `GET /api/auth/me`, `GET /api/auth/roles` |
 | Import | `POST /api/preview`, `POST /api/import`, `POST /api/jobs/{id}/assign-licenses` |
 | AD audit | `POST /api/ad/audit`, `/api/ad/compare`, `/api/ad/remediate` |
 | Cloud audit | `POST /api/ad/audit/cloud`, `POST /api/ad/remediate/cloud` |
@@ -147,11 +150,33 @@ LDAPS (636) preferred, LDAP (389) fallback.
 
 ## Safety
 
-- Bind `127.0.0.1` by default
+- Binds `127.0.0.1` only. Startup **refuses** any other listener address unless
+  `security.binding.allow_non_loopback` *and*
+  `security.binding.acknowledge_insecure_binding` are both set in `config.yaml`
 - Dry-run before live import and user-editor mutations
 - Duplicate `extensionAttribute3` skipped on import
 - Audit logs contain PII — protect `data/audit/`
-- For remote use, follow [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md); never expose port 8080 directly to the internet
+- For remote use, follow [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md); never expose port 8080 directly to the internet — publish it with Tailscale Serve, never Tailscale Funnel
+
+## Access control
+
+Sign-in is **off by default** (`security.auth.enabled: false`), which is only
+appropriate for a development install on the console of the machine itself. In
+that mode every request runs as a local development operator with full rights.
+
+Turn it on before anyone reaches Argos from off-site:
+
+1. Register an Entra app with app roles `ArgosImporter.Reader`,
+   `ArgosImporter.Operator`, `ArgosImporter.Admin`.
+2. Export `ARGOS_OIDC_CLIENT_ID` and `ARGOS_OIDC_CLIENT_SECRET` to the service.
+3. Set `security.auth.enabled: true`, `tenant_id`, `redirect_url`, and
+   `security.web.trusted_hosts` in `config.yaml`.
+
+Once enabled, every UI and API route requires a session except `GET /api/livez`
+and the sign-in endpoints, each endpoint enforces a specific permission
+regardless of what the UI shows, destructive actions require a typed
+confirmation, and every job records the operator and a correlation id.
+Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md).
 
 ## Planned features
 
