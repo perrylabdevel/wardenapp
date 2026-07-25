@@ -10,7 +10,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.ad.sync import SyncPolicyType
-from app.audit.logger import AuditLogger, build_audit_logger
+from app.audit.logger import (
+    REPORT_CATALOG,
+    AuditLogger,
+    build_audit_logger,
+    report_details,
+    report_route_name,
+)
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.server_process import schedule_server_restart, server_status
@@ -119,10 +125,13 @@ def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
         "issues": job.issues,
         "adsync": job.adsync,
         "licensing": job.licensing,
+        "artifacts": getattr(job, "artifacts", []),
+        "document_summary": getattr(job, "document_summary", {}),
         "reports": reports,
         "report_urls": {
-            key: f"/api/jobs/{job.job_id}/report/{key.replace('_csv', '')}" for key in reports
+            key: f"/api/jobs/{job.job_id}/report/{report_route_name(key)}" for key in reports
         },
+        "report_details": report_details(list(reports)),
         "row_count": row_count,
     }
     if include_rows:
@@ -1120,8 +1129,11 @@ def get_job(job_id: str, include_rows: bool = Query(default=True)) -> JSONRespon
             raise HTTPException(status_code=404, detail="Job not found")
         report_keys = list((meta.get("reports") or {}).keys())
         meta["report_urls"] = {
-            key: f"/api/jobs/{job_id}/report/{key.replace('_csv', '')}" for key in report_keys
+            key: f"/api/jobs/{job_id}/report/{report_route_name(key)}" for key in report_keys
         }
+        meta["report_details"] = report_details(report_keys)
+        meta.setdefault("artifacts", [])
+        meta.setdefault("document_summary", {})
         meta.setdefault("rows", [])
         meta["rows_omitted"] = bool(meta.get("rows_external"))
         return JSONResponse(meta)
@@ -1187,12 +1199,43 @@ async def assign_job_licenses(job_id: str, request: AssignLicensesRequest | None
 
 @router.get("/jobs/{job_id}/report/{report_type}")
 def download_job_report(job_id: str, report_type: str) -> FileResponse:
-    key = f"{report_type}_csv"
+    key = report_type if report_type in REPORT_CATALOG else f"{report_type}_csv"
+    definition = REPORT_CATALOG.get(key)
     path = _get_audit().report_file_path(job_id, key)
-    if path is None:
+    if definition is None or path is None:
         raise HTTPException(status_code=404, detail="Report not found")
     return FileResponse(
         path,
-        media_type="text/csv",
+        media_type=definition["media_type"],
         filename=path.name,
+        headers={"Cache-Control": "no-store"} if key == "student_sso_zip" else None,
+    )
+
+
+@router.get("/jobs/{job_id}/artifacts/{artifact_id}")
+def download_job_artifact(job_id: str, artifact_id: str) -> FileResponse:
+    if any(token in value for value in (job_id, artifact_id) for token in ("/", "\\", "..")):
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    audit = _get_audit()
+    meta = audit.load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    artifact = next(
+        (
+            item
+            for item in (meta.get("artifacts") or [])
+            if item.get("artifact_id") == artifact_id and item.get("kind") == "student_sso_pdf"
+        ),
+        None,
+    )
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    path = audit.artifact_path(job_id, artifact_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=str(artifact.get("download_filename") or f"{artifact_id}.pdf"),
+        headers={"Cache-Control": "no-store"},
     )

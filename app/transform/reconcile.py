@@ -15,7 +15,13 @@ from app.transform.names import (
     sam_from_email,
     truncate_for_suffix,
 )
-from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy, _sam_suffixes
+from app.transform.planner import (
+    PlannedUser,
+    RowStatus,
+    SuffixStrategy,
+    _sam_suffixes,
+    planned_user_from_argos,
+)
 from app.transform.student_pilot import StudentPilotConfig
 
 
@@ -288,7 +294,8 @@ def plan_user_reconcile(
             )
             sam_account_name = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
     except ValueError as exc:
-        return PlannedUser(
+        return planned_user_from_argos(
+            row,
             source_file=row.source_file,
             line_number=row.line_number,
             student_id=row.student_id,
@@ -325,7 +332,8 @@ def plan_user_reconcile(
         if ad_by_mail and ad_by_mail.dn != pilot_migrate_target.dn:
             flags.append("MAIL_EXISTS_IN_AD")
             messages.append(f"Pilot mail {target_email} is already assigned to another account")
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -354,7 +362,8 @@ def plan_user_reconcile(
         if ad_by_sam and ad_by_sam.dn != pilot_migrate_target.dn:
             flags.append("SAM_EXISTS_IN_AD")
             messages.append(f"Pilot sAMAccountName '{sam_account_name}' is already in use")
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -382,7 +391,8 @@ def plan_user_reconcile(
             )
         if old_primary:
             messages.append(f"Will keep {old_primary} as secondary mail alias")
-        return PlannedUser(
+        return planned_user_from_argos(
+            row,
             source_file=row.source_file,
             line_number=row.line_number,
             student_id=row.student_id,
@@ -446,7 +456,8 @@ def plan_user_reconcile(
                 status = RowStatus.READY
                 break
         else:
-            return PlannedUser(
+            return planned_user_from_argos(
+                row,
                 source_file=row.source_file,
                 line_number=row.line_number,
                 student_id=row.student_id,
@@ -476,7 +487,8 @@ def plan_user_reconcile(
     mail = target_email
     sam = sam_account_name
 
-    return PlannedUser(
+    return planned_user_from_argos(
+        row,
         source_file=row.source_file,
         line_number=row.line_number,
         student_id=row.student_id,

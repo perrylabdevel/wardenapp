@@ -12,6 +12,7 @@ from app.azure.graph_client import GraphDirectoryClient
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
+from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
@@ -838,6 +839,7 @@ class ImportService:
                 self.audit.append_event(job, payload)
 
         job.adsync = adsync_result
+        StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job
@@ -936,6 +938,10 @@ def dicts_to_planned_users(rows: list[dict[str, Any]]) -> list[PlannedUser]:
                 extension_attribute9=row["extension_attribute9"],
                 usage_location=row["usage_location"],
                 target_ou=row["target_ou"],
+                phone_area_code1=row.get("phone_area_code1", ""),
+                phone_number1=row.get("phone_number1", ""),
+                finaid=row.get("finaid", ""),
+                work1=row.get("work1", ""),
                 ms_np_allow_dialin=row.get("ms_np_allow_dialin", True),
                 status=RowStatus(row.get("status", RowStatus.READY.value)),
                 flags=row.get("flags", []),

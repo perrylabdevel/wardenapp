@@ -25,6 +25,10 @@ RESULT_COLUMNS = [
     "messages",
     "source_file",
     "line_number",
+    "PHONE_AREA_CODE1",
+    "PHONE_NUMBER1",
+    "FINAID",
+    "WORK1",
 ]
 
 ISSUE_COLUMNS = [
@@ -34,6 +38,11 @@ ISSUE_COLUMNS = [
     "source_file",
     "line_number",
     "message",
+]
+
+STUDENT_EMAIL_COLUMNS = [
+    "STUDENT_NUMBER",
+    "CAMPUS EMAIL",
 ]
 
 SUMMARY_COLUMNS = [
@@ -127,6 +136,10 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
         "messages": _join_list(row.get("messages")),
         "source_file": str(row.get("source_file", "")),
         "line_number": str(row.get("line_number", "")),
+        "PHONE_AREA_CODE1": str(row.get("phone_area_code1", "")),
+        "PHONE_NUMBER1": str(row.get("phone_number1", "")),
+        "FINAID": str(row.get("finaid", "")),
+        "WORK1": str(row.get("work1", "")),
     }
 
 
@@ -203,6 +216,19 @@ def write_name_lookup_results_csv(path: Path, rows: list[dict[str, Any]]) -> Non
                         _format_lookup_candidate(candidate) for candidate in candidates
                     ),
                     "details": str(row.get("details", "")),
+                }
+            )
+
+
+def write_student_emails_csv(path: Path, entries: list[tuple[str, str]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=STUDENT_EMAIL_COLUMNS)
+        writer.writeheader()
+        for student_number, campus_email in entries:
+            writer.writerow(
+                {
+                    "STUDENT_NUMBER": student_number,
+                    "CAMPUS EMAIL": campus_email,
                 }
             )
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -15,8 +16,10 @@ from app.audit.csv_report import (
     write_issues_csv,
     write_name_lookup_results_csv,
     write_results_csv,
+    write_student_emails_csv,
     write_summary_csv,
 )
+from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
 
 # Process-wide cache of the assembled history list, keyed by the index file path.
 # Value is (index_mtime, sorted_items). Invalidated when the index file changes.
@@ -24,6 +27,49 @@ _LIST_CACHE: dict[str, tuple[float | None, list[dict[str, Any]]]] = {}
 _LIST_CACHE_LOCK = threading.Lock()
 
 INDEX_FILENAME = "_index.json"
+
+REPORT_CATALOG: dict[str, dict[str, str]] = {
+    "results_csv": {
+        "suffix": "-results.csv",
+        "media_type": "text/csv; charset=utf-8",
+        "label": "Results CSV",
+    },
+    "summary_csv": {
+        "suffix": "-summary.csv",
+        "media_type": "text/csv; charset=utf-8",
+        "label": "Summary CSV",
+    },
+    "issues_csv": {
+        "suffix": "-issues.csv",
+        "media_type": "text/csv; charset=utf-8",
+        "label": "Issues CSV",
+    },
+    "student_emails_csv": {
+        "suffix": "-student-emails-roster.csv",
+        "media_type": "text/csv; charset=utf-8",
+        "label": "Student email roster",
+    },
+    "student_sso_zip": {
+        "suffix": "-student-sso-documents.zip",
+        "media_type": "application/zip",
+        "label": "Student SSO PDFs",
+    },
+}
+
+
+def report_route_name(report_key: str) -> str:
+    return report_key.removesuffix("_csv") if report_key.endswith("_csv") else report_key
+
+
+def report_details(report_keys: list[str]) -> dict[str, dict[str, str]]:
+    return {
+        key: {
+            "label": REPORT_CATALOG[key]["label"],
+            "media_type": REPORT_CATALOG[key]["media_type"],
+        }
+        for key in report_keys
+        if key in REPORT_CATALOG
+    }
 
 
 @dataclass
@@ -39,6 +85,8 @@ class ImportJob:
     target_ou: str = ""
     adsync: dict[str, Any] | None = None
     licensing: dict[str, Any] | None = None
+    artifacts: list[dict[str, Any]] = field(default_factory=list)
+    document_summary: dict[str, int] = field(default_factory=dict)
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -53,17 +101,23 @@ class ImportJob:
             "issues": self.issues,
             "adsync": self.adsync,
             "licensing": self.licensing,
+            "artifacts": self.artifacts,
+            "document_summary": self.document_summary,
             "reports": self.report_paths(),
         }
 
     def report_paths(self) -> dict[str, str]:
         base = self.job_id
         paths = {
-            "results_csv": f"{base}-results.csv",
-            "summary_csv": f"{base}-summary.csv",
+            "results_csv": f"{base}{REPORT_CATALOG['results_csv']['suffix']}",
+            "summary_csv": f"{base}{REPORT_CATALOG['summary_csv']['suffix']}",
         }
         if self.issues:
-            paths["issues_csv"] = f"{base}-issues.csv"
+            paths["issues_csv"] = f"{base}{REPORT_CATALOG['issues_csv']['suffix']}"
+        if self.run_type in STUDENT_EMAIL_RUN_TYPES and student_email_entries(self.rows, run_type=self.run_type):
+            paths["student_emails_csv"] = f"{base}{REPORT_CATALOG['student_emails_csv']['suffix']}"
+        if any(artifact.get("kind") == "student_sso_pdf" for artifact in self.artifacts):
+            paths["student_sso_zip"] = f"{base}{REPORT_CATALOG['student_sso_zip']['suffix']}"
         return paths
 
 
@@ -124,6 +178,15 @@ class AuditLogger:
     def _rows_path(self, job_id: str) -> Path:
         return self.audit_dir / f"{job_id}-rows.json.gz"
 
+    def artifact_dir(self, job_id: str) -> Path:
+        return self.audit_dir / f"{job_id}-student-sso"
+
+    def artifact_path(self, job_id: str, artifact_id: str) -> Path:
+        return self.artifact_dir(job_id) / f"{artifact_id}.pdf"
+
+    def student_sso_zip_path(self, job_id: str) -> Path:
+        return self.audit_dir / f"{job_id}-student-sso-documents.zip"
+
     def _index_path(self) -> Path:
         return self.audit_dir / INDEX_FILENAME
 
@@ -172,6 +235,15 @@ class AuditLogger:
         if job.issues:
             write_issues_csv(issues_csv, job.issues)
             paths["issues_csv"] = issues_csv
+
+        student_emails_csv = self.audit_dir / f"{job.job_id}-student-emails-roster.csv"
+        if job.run_type in STUDENT_EMAIL_RUN_TYPES:
+            entries = student_email_entries(job.rows, run_type=job.run_type)
+            if entries:
+                write_student_emails_csv(student_emails_csv, entries)
+                paths["student_emails_csv"] = student_emails_csv
+            elif student_emails_csv.exists():
+                student_emails_csv.unlink()
 
         self._upsert_index(self._list_item_from_meta(meta))
         self._enforce_retention()
@@ -230,6 +302,8 @@ class AuditLogger:
             target_ou=payload.get("target_ou", ""),
             adsync=payload.get("adsync"),
             licensing=payload.get("licensing"),
+            artifacts=payload.get("artifacts", []),
+            document_summary=payload.get("document_summary", {}),
         )
 
     # ---------- mutation helpers ----------
@@ -251,15 +325,10 @@ class AuditLogger:
         return counts
 
     def report_file_path(self, job_id: str, report_name: str) -> Path | None:
-        mapping = {
-            "results_csv": f"{job_id}-results.csv",
-            "summary_csv": f"{job_id}-summary.csv",
-            "issues_csv": f"{job_id}-issues.csv",
-        }
-        filename = mapping.get(report_name)
-        if not filename:
+        definition = REPORT_CATALOG.get(report_name)
+        if not definition:
             return None
-        path = self.audit_dir / filename
+        path = self.audit_dir / f"{job_id}{definition['suffix']}"
         return path if path.exists() else None
 
     # ---------- history list (index-backed) ----------
@@ -273,9 +342,11 @@ class AuditLogger:
         issue_count = payload.get("issue_count")
         if issue_count is None:
             issue_count = len(payload.get("issues", []) or [])
-        report_keys = ["results_csv", "summary_csv"]
-        if issue_count:
-            report_keys.append("issues_csv")
+        report_keys = list((payload.get("reports") or {}).keys())
+        if not report_keys:
+            report_keys = ["results_csv", "summary_csv"]
+            if issue_count:
+                report_keys.append("issues_csv")
         return {
             "job_id": job_id,
             "created_at": payload.get("created_at", ""),
@@ -287,8 +358,9 @@ class AuditLogger:
             "row_count": row_count,
             "issue_count": issue_count,
             "report_urls": {
-                key: f"/api/jobs/{job_id}/report/{key.replace('_csv', '')}" for key in report_keys
+                key: f"/api/jobs/{job_id}/report/{report_route_name(key)}" for key in report_keys
             },
+            "report_details": report_details(report_keys),
         }
 
     def _read_index(self) -> dict[str, dict[str, Any]] | None:
@@ -459,6 +531,8 @@ class AuditLogger:
             "-results.csv",
             "-summary.csv",
             "-issues.csv",
+            "-student-emails-roster.csv",
+            "-student-sso-documents.zip",
         ):
             candidate = self.audit_dir / f"{job_id}{suffix}"
             if candidate.exists():
@@ -466,6 +540,12 @@ class AuditLogger:
                     candidate.unlink()
                 except OSError:
                     pass
+        artifact_dir = self.artifact_dir(job_id)
+        if artifact_dir.exists():
+            try:
+                shutil.rmtree(artifact_dir)
+            except OSError:
+                pass
 
     def _enforce_retention(self) -> None:
         if not self.retention_max_jobs and not self.retention_max_age_days:

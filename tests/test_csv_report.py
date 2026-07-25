@@ -1,3 +1,4 @@
+import csv
 from pathlib import Path
 
 from app.audit.csv_report import (
@@ -20,6 +21,10 @@ def test_write_results_csv(tmp_path: Path) -> None:
                 "surname": "Hale",
                 "flags": ["SAM_SUFFIXED"],
                 "messages": ["example"],
+                "phone_area_code1": "066",
+                "phone_number1": "0123456",
+                "finaid": "Y",
+                "work1": "Student Worker",
             }
         ],
     )
@@ -27,6 +32,12 @@ def test_write_results_csv(tmp_path: Path) -> None:
     assert "student_id" in text
     assert "201247742" in text
     assert "SAM_SUFFIXED" in text
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert row["PHONE_AREA_CODE1"] == "066"
+    assert row["PHONE_NUMBER1"] == "0123456"
+    assert row["FINAID"] == "Y"
+    assert row["WORK1"] == "Student Worker"
 
 
 def test_write_summary_and_issues_csv(tmp_path: Path) -> None:

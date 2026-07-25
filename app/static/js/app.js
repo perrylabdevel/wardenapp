@@ -72,11 +72,11 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=41";
+} from "./ui.js?v=42";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import { wireUserEditor } from "./user-editor.js?v=9";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=7";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,

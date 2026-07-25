@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import io
 
-from app.transform.argos_parser import CsvFormat, detect_csv_format, parse_argos_csv
+from app.transform.argos_parser import (
+    CsvFormat,
+    communication_fields,
+    detect_csv_format,
+    parse_argos_csv,
+)
 from app.transform.names import institutional_email
 
 
@@ -54,6 +59,34 @@ def test_parse_student_csv_still_works() -> None:
     assert len(rows) == 1
     assert rows[0].csv_format == "student"
     assert rows[0].school_email == "adriana.gates@mvsu.edu"
+
+
+def test_parse_student_csv_preserves_communication_fields_as_strings() -> None:
+    csv_text = (
+        '"TERM","ID","FNAME","LNAME","UCID","PHONE_AREA_CODE1","PHONE_NUMBER1","FINAID","WORK1"\n'
+        '202710,202542109,Adriana,Gates,ucid,066,0123456,Y,Student Worker\n'
+    )
+    rows, issues = parse_argos_csv(io.StringIO(csv_text), "students.csv")
+
+    assert issues == []
+    assert communication_fields(rows[0]) == {
+        "phone_area_code1": "066",
+        "phone_number1": "0123456",
+        "finaid": "Y",
+        "work1": "Student Worker",
+    }
+
+
+def test_parse_student_csv_missing_communication_fields_defaults_empty() -> None:
+    rows, issues = parse_argos_csv(io.StringIO(STUDENT_CSV), "students.csv")
+
+    assert issues == []
+    assert communication_fields(rows[0]) == {
+        "phone_area_code1": "",
+        "phone_number1": "",
+        "finaid": "",
+        "work1": "",
+    }
 
 
 def test_parse_staff_csv_cp1252_encoding() -> None:

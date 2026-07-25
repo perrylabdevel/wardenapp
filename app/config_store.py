@@ -69,6 +69,13 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "licensing.staff.sku_id",
         "reports.retention_max_jobs",
         "reports.retention_max_age_days",
+        "student_sso_documents.enabled",
+        "student_sso_documents.operations.create",
+        "student_sso_documents.operations.update",
+        "student_sso_documents.operations.link",
+        "student_sso_documents.operations.migrate",
+        "student_sso_documents.operations.edit",
+        "student_sso_documents.operations.rename",
     }
 )
 
@@ -104,6 +111,13 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "licensing.after_sync_wait_seconds": 20,
     "licensing.cloud_user_timeout_seconds": 180,
     "licensing.cloud_user_poll_seconds": 15,
+    "student_sso_documents.enabled": True,
+    "student_sso_documents.operations.create": True,
+    "student_sso_documents.operations.update": True,
+    "student_sso_documents.operations.link": True,
+    "student_sso_documents.operations.migrate": True,
+    "student_sso_documents.operations.edit": True,
+    "student_sso_documents.operations.rename": True,
 }
 
 _BOOL_PATHS = frozenset(
@@ -125,6 +139,13 @@ _BOOL_PATHS = frozenset(
         "licensing.enabled",
         "student_identity_pilot.enabled",
         "student_identity_pilot.allowlist_only",
+        "student_sso_documents.enabled",
+        "student_sso_documents.operations.create",
+        "student_sso_documents.operations.update",
+        "student_sso_documents.operations.link",
+        "student_sso_documents.operations.migrate",
+        "student_sso_documents.operations.edit",
+        "student_sso_documents.operations.rename",
     }
 )
 

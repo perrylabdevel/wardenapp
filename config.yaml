@@ -156,6 +156,15 @@ user_editor:
   - ms_np_allow_dialin
 reports:
   retention_max_jobs: 0
+student_sso_documents:
+  enabled: true
+  operations:
+    create: true
+    update: true
+    link: true
+    migrate: true
+    edit: true
+    rename: true
 licensing:
   enabled: true
   usage_location: US

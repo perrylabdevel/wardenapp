@@ -5,6 +5,7 @@ from typing import Any
 from app.ad.client import ADClient, build_ad_config
 from app.audit.logger import ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
+from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.names import build_email, build_sam_account_base, display_name, truncate_for_suffix
 from app.transform.proxy import (
     diff_proxy_addresses,
@@ -512,11 +513,27 @@ class UserEditorService:
         with self._ad_client() as client:
             before = client.get_user_detail(user_dn)
             ldap_changes = self._validate_updates(client, user_dn, updates)
+            final_identity = {
+                "user_type": self._infer_user_type(before),
+                "student_id": before.get("extension_attribute3", ""),
+                "extension_attribute1": before.get("extension_attribute1", ""),
+                "extension_attribute3": before.get("extension_attribute3", ""),
+                "given_name": before.get("given_name", ""),
+                "surname": before.get("surname", ""),
+                "display_name": before.get("display_name", ""),
+                "sam_account_name": before.get("sam_account_name", ""),
+                "mail": before.get("mail", ""),
+                "user_principal_name": before.get("user_principal_name", ""),
+            }
+            for key in final_identity:
+                if key in updates and updates[key] not in (None, ""):
+                    final_identity[key] = updates[key]
+            if "extension_attribute3" in updates and updates["extension_attribute3"]:
+                final_identity["student_id"] = updates["extension_attribute3"]
             row = {
+                **final_identity,
                 "action": "EDIT",
                 "distinguished_name": user_dn,
-                "display_name": before.get("display_name", ""),
-                "extension_attribute3": before.get("extension_attribute3", ""),
                 "before": {key: before.get(key) for key in updates if key in before},
                 "after": updates,
                 "ldap_changes": ldap_changes,
@@ -542,6 +559,7 @@ class UserEditorService:
                     row["messages"] = [str(exc)]
             self.audit.append_event(job, row)
 
+        StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job
@@ -684,6 +702,13 @@ class UserEditorService:
                 "mail": new_mail,
                 "user_principal_name": new_upn,
             }
+            final_identity = {
+                **plan,
+                "user_type": self._infer_user_type(before),
+                "student_id": before.get("extension_attribute3", ""),
+                "extension_attribute1": before.get("extension_attribute1", ""),
+                "extension_attribute3": before.get("extension_attribute3", ""),
+            }
             ldap_changes = {FIELD_TO_LDAP[k]: v for k, v in plan.items()}
 
             steps: list[dict[str, Any]] = []
@@ -706,6 +731,7 @@ class UserEditorService:
                     steps.append({"step": "heal_proxies", "status": "DRY", "after": target_proxies})
                 steps.append({"step": "rename_cn", "status": "DRY", "new_cn": new_display})
                 row = {
+                    **final_identity,
                     "action": "RENAME",
                     "distinguished_name": user_dn,
                     "status": "DRY_RENAME",
@@ -766,6 +792,7 @@ class UserEditorService:
                 adsync_result = {"status": "failed", "message": str(exc)}
 
         job.adsync = adsync_result
+        StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job
