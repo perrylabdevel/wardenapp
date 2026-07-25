@@ -9,10 +9,16 @@
 
 .EXAMPLE
     .\Set-TailscaleServe.ps1
+.EXAMPLE
+    # Publish a side-by-side test instance without touching the running endpoint
+    .\Set-TailscaleServe.ps1 -BackendPort 8081 -HttpsPort 8443
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [int]$BackendPort = 8080,
+    # Publish a second instance on its own tailnet HTTPS port (for example 8443)
+    # to test a new release beside the running one. 443 is the default endpoint.
+    [int]$HttpsPort = 443,
     [string]$TailscaleExe = 'C:\Program Files\Tailscale\tailscale.exe'
 )
 
@@ -25,8 +31,13 @@ if ($funnel -notmatch 'No serve config|Funnel is not|not running') {
     throw 'Tailscale Funnel appears to be configured. Argos must never be exposed to the public internet — run Reset-TailscaleServe.ps1 and disable Funnel first.'
 }
 
-if ($PSCmdlet.ShouldProcess("http://127.0.0.1:$BackendPort", 'publish via Tailscale Serve')) {
-    & $TailscaleExe serve --bg "http://127.0.0.1:$BackendPort"
+if ($PSCmdlet.ShouldProcess("http://127.0.0.1:$BackendPort", "publish via Tailscale Serve on :$HttpsPort")) {
+    if ($HttpsPort -eq 443) {
+        & $TailscaleExe serve --bg "http://127.0.0.1:$BackendPort"
+    }
+    else {
+        & $TailscaleExe serve --bg --https $HttpsPort "http://127.0.0.1:$BackendPort"
+    }
     if ($LASTEXITCODE -ne 0) { throw "tailscale serve failed with exit code $LASTEXITCODE" }
 }
 

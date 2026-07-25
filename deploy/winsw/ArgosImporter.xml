@@ -1,22 +1,30 @@
 <!--
-  WinSW service definition for the Argos AD Importer.
+  WinSW service definition template for the Argos AD Importer.
 
-  Place next to WinSW.exe renamed to ArgosImporter.exe:
-      C:\Services\ArgosImporter\ArgosImporter.exe
-      C:\Services\ArgosImporter\ArgosImporter.xml
+  This file is a TEMPLATE. Install-ArgosService.ps1 substitutes the
+  double-brace placeholders below from its parameters and writes the result next
+  to the WinSW executable, so one template can install several independent
+  instances:
 
-  The application itself lives in C:\ArgosImporter. Uvicorn binds 127.0.0.1:8080
-  from config.yaml; remote access is published by Tailscale Serve, never by
-  binding this listener to the network.
+      .\Install-ArgosService.ps1 -WinSwExe ... `
+          -ServiceId ArgosImporter     -AppRoot C:\ArgosImporter
+      .\Install-ArgosService.ps1 -WinSwExe ... `
+          -ServiceId ArgosImporterNext -AppRoot C:\ArgosImporter-next `
+          -ServiceRoot C:\Services\ArgosImporterNext -DisplayName 'Argos AD Importer (next)'
+
+  Each instance listens on the port in its own config.yaml and keeps its own pid
+  file and data directory, so instances never stop one another. Uvicorn binds
+  loopback; remote access is published by Tailscale Serve, never by binding this
+  listener to the network.
 -->
 <service>
-  <id>ArgosImporter</id>
-  <name>Argos AD Importer</name>
+  <id>{{SERVICE_ID}}</id>
+  <name>{{DISPLAY_NAME}}</name>
   <description>Argos AD Importer FastAPI service (loopback only, published via Tailscale Serve)</description>
 
-  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <executable>{{APP_ROOT}}\.venv\Scripts\python.exe</executable>
   <arguments>-m app.main</arguments>
-  <workingdirectory>C:\ArgosImporter</workingdirectory>
+  <workingdirectory>{{APP_ROOT}}</workingdirectory>
 
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
@@ -29,7 +37,7 @@
   <stoptimeout>30 sec</stoptimeout>
   <stopparentprocessfirst>true</stopparentprocessfirst>
 
-  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <logpath>{{SERVICE_ROOT}}\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>10</keepFiles>
@@ -38,11 +46,11 @@
   <!-- Secrets come from the environment, not from config.yaml. Prefer machine
        or service-account scoped variables over values written here. -->
   <env name="PYTHONUNBUFFERED" value="1" />
-  <env name="PYTHONPATH" value="C:\ArgosImporter" />
+  <env name="PYTHONPATH" value="{{APP_ROOT}}" />
 
   <!-- Run under a dedicated domain service identity, never an administrator's
        personal account. Set with:
-         sc.exe config ArgosImporter obj= "MVSU\svc-argos" password= "<from vault>"
+         sc.exe config {{SERVICE_ID}} obj= "MVSU\svc-argos" password= "<from vault>"
        or configure <serviceaccount> below and protect this file's ACL. -->
   <!--
   <serviceaccount>

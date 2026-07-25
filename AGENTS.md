@@ -160,7 +160,8 @@ checks in route handlers.
   do not thread operator identity through service signatures.
 - Startup refuses a non-loopback `server.host` unless explicitly acknowledged.
 
-See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md).
+See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
+[docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) for the rollout checklist.
 
 ## When editing code
 

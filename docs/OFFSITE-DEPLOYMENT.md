@@ -86,23 +86,24 @@ C:\ArgosImporter\
     data\
 ```
 
-Example WinSW configuration:
+The shipped definition, `deploy/winsw/ArgosImporter.xml`, is a template:
+`Install-ArgosService.ps1` substitutes `{{SERVICE_ID}}`, `{{DISPLAY_NAME}}`,
+`{{APP_ROOT}}`, and `{{SERVICE_ROOT}}` from its parameters and writes the
+rendered file next to the WinSW executable. One template therefore installs
+several independent instances (see [Side-by-side validation](#side-by-side-validation)).
 
 ```xml
 <service>
-  <id>ArgosImporter</id>
-  <name>Argos AD Importer</name>
-  <description>Argos AD Importer FastAPI service</description>
-  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <id>{{SERVICE_ID}}</id>
+  <name>{{DISPLAY_NAME}}</name>
+  <executable>{{APP_ROOT}}\.venv\Scripts\python.exe</executable>
   <arguments>-m app.main</arguments>
-  <workingdirectory>C:\ArgosImporter</workingdirectory>
+  <workingdirectory>{{APP_ROOT}}</workingdirectory>
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
   <onfailure action="restart" delay="10 sec" />
-  <onfailure action="restart" delay="30 sec" />
-  <onfailure action="restart" delay="60 sec" />
   <stoptimeout>30 sec</stoptimeout>
-  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <logpath>{{SERVICE_ROOT}}\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>10</keepFiles>
@@ -386,6 +387,47 @@ working; it must be turned on before any off-site access.
 - **CSRF is enforced only when a session exists.** With sign-in disabled there is
   no session to bind a token to; this is one more reason not to run that way
   off-site.
+
+## Side-by-side validation
+
+A new release can run beside the current one on the same host so the running
+install is never the thing under test. Instances are independent because the
+port, pid file, and data directory all come from each install's own
+`config.yaml`, and startup only ever stops a listener on *its own* port
+(`ensure_port_available()` in `app/server_process.py`).
+
+| | Current | Under test |
+|---|---------|-----------|
+| Application root | `C:\ArgosImporter` | `C:\ArgosImporter-next` |
+| Service id | `ArgosImporter` | `ArgosImporterNext` |
+| `server.port` | 8080 | 8081 |
+| `server.pid_file` | `data/server.pid` | `data/server.pid` (its own tree) |
+| `paths.audit` | `data/audit` | `data/audit` (its own tree) |
+| Tailnet endpoint | `https://<host>` | `https://<host>:8443` |
+
+```powershell
+.\deploy\winsw\Install-ArgosService.ps1 -WinSwExe C:\Downloads\WinSW-x64.exe `
+    -ServiceId ArgosImporterNext -DisplayName 'Argos AD Importer (next)' `
+    -AppRoot C:\ArgosImporter-next -ServiceRoot C:\Services\ArgosImporterNext
+
+.\deploy\tailscale\Set-TailscaleServe.ps1 -BackendPort 8081 -HttpsPort 8443
+.\deploy\tailscale\Test-ArgosDeployment.ps1 -BackendPort 8081
+```
+
+Three constraints while both are running:
+
+- **Only one instance performs live writes at a time.** Both bind the same
+  directory with the same service account; the isolation is process-level, not
+  directory-level. Use dry-run and read-only audits on the test instance, and
+  schedule any live write test for a window when nobody is importing.
+- **Do not point both instances at one `paths.audit` directory.** Concurrent
+  writers to `_index.json` can drop entries. Keep the trees separate and copy
+  the old `data/audit` across at cutover; the index rebuilds if absent.
+- **The test instance needs its own virtualenv** — this release adds
+  `pyjwt[crypto]`.
+
+Step-by-step operator instructions, including the cutover and rollback points,
+are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 
 ## Operating notes
 

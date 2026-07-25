@@ -11,6 +11,9 @@
     .\Manage-ArgosService.ps1 -Action Upgrade -Ref v1.4.0
 .EXAMPLE
     .\Manage-ArgosService.ps1 -Action Rollback -Ref v1.3.2
+.EXAMPLE
+    # Act on a side-by-side test instance instead of production
+    .\Manage-ArgosService.ps1 -Action Status -ServiceId ArgosImporterNext -AppRoot C:\ArgosImporter-next
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -18,12 +21,13 @@ param(
     [ValidateSet('Start', 'Stop', 'Restart', 'Status', 'Upgrade', 'Rollback', 'Uninstall')]
     [string]$Action,
     [string]$Ref = '',
-    [string]$ServiceRoot = 'C:\Services\ArgosImporter',
+    [string]$ServiceRoot = '',
     [string]$AppRoot = 'C:\ArgosImporter',
     [string]$ServiceId = 'ArgosImporter'
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $ServiceRoot) { $ServiceRoot = "C:\Services\$ServiceId" }
 $exe = Join-Path $ServiceRoot "$ServiceId.exe"
 if (-not (Test-Path $exe)) { throw "Service wrapper not found: $exe. Run Install-ArgosService.ps1 first." }
 
@@ -77,7 +81,11 @@ switch ($Action) {
             Deploy-Ref $Ref
             Invoke-Winsw 'start'
             Start-Sleep -Seconds 5
-            & (Join-Path $PSScriptRoot '..\tailscale\Test-ArgosDeployment.ps1')
+            # Verify the port this instance actually listens on, not the default.
+            $backendPort = 8080
+            $configText = Get-Content (Join-Path $AppRoot 'config.yaml') -Raw
+            if ($configText -match '(?m)^\s*port:\s*(\d+)') { $backendPort = [int]$Matches[1] }
+            & (Join-Path $PSScriptRoot '..\tailscale\Test-ArgosDeployment.ps1') -BackendPort $backendPort
         }
     }
 }
