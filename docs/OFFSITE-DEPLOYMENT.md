@@ -4,94 +4,43 @@
 
 Allow authorized operators to use Argos AD Importer away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
 
+The preferred deployment uses the existing Tailscale tailnet, an open-source Windows service wrapper, and native application authentication and authorization. IIS is not required.
+
 ## Recommended architecture
 
-Run the application on **MVSU-AZURE** or another Windows server permanently connected to the MVSU internal network. Do not move the active application workload to an ordinary public cloud host unless that host has a managed private tunnel into MVSU and is treated as an internal privileged server.
+Run Argos on **MVSU-AZURE** or another domain-connected Windows server permanently connected to the MVSU internal network.
 
 ```text
 Off-site administrator
         |
-        | HTTPS + identity/MFA
+        | Tailscale encrypted tailnet
+        | HTTPS + tailnet policy
         v
-Private-access gateway / campus VPN / identity-aware proxy
-        |
-        | internal HTTPS only
-        v
-IIS reverse proxy on MVSU-AZURE (or dedicated internal app server)
+Tailscale Serve on the Windows server
         |
         | http://127.0.0.1:8080
         v
 Argos AD Importer Windows service
         |
+        +--> Entra ID OIDC authentication
+        +--> application permission/RBAC enforcement
         +--> LDAPS 636 to MVSU domain controllers
-        +--> local or WinRM AD Connect sync on MVSU-AZURE
+        +--> local or WinRM AD Connect sync
         +--> Microsoft Graph over HTTPS
         +--> Exchange Online automation
         +--> protected local data/audit storage
 ```
 
-### Preferred access choices
+This design separates responsibilities:
 
-1. **Campus VPN** with MFA, then access an internal DNS name such as `https://argos-importer.mvsu.edu`.
-2. **Identity-aware private access** such as Microsoft Entra Private Access, Cloudflare Access plus Tunnel, or an equivalent university-approved zero-trust product. The connector/tunnel must originate from the internal server; no inbound firewall rule should expose the app directly.
-3. **RDP to a managed workstation/server** as an interim solution. This is less convenient but safer than publishing the current unauthenticated application.
+- **Tailscale** provides private network reachability, HTTPS termination, device identity, and tailnet access policy.
+- **Argos** authenticates the human operator and decides what that operator may do.
+- **WinSW** keeps the Python application running as an automatic Windows service.
+- **Uvicorn** listens only on loopback and is not directly reachable from the LAN, tailnet, or internet.
 
-Do **not** expose `0.0.0.0:8080` through NAT, port forwarding, or a public reverse proxy without strong authentication and application hardening.
+## Immediate target configuration
 
-## Why the application must remain network-adjacent to MVSU
-
-The importer currently depends on:
-
-- LDAPS/LDAP access to private MVSU domain controllers.
-- A privileged AD service account capable of creating users and setting passwords.
-- WinRM or local PowerShell access to MVSU-AZURE for Azure AD Connect synchronization.
-- Exchange Online and Microsoft Graph application credentials.
-- Local retained audit files containing student and employee data.
-
-A public-cloud-only installation would therefore require a site-to-site VPN or equivalent private network path, DNS resolution for the internal domain, certificate trust for LDAPS, firewall changes, and secure remote-management access. That adds complexity without removing the primary risk.
-
-## Current blockers to direct internet publication
-
-Before any internet-facing access is considered, address these items:
-
-- The web UI/API has no application authentication or authorization.
-- The API includes live AD creation, edit, rename, disable/move, Entra deletion/restore, licensing, EXO alias repair, settings changes, job downloads, and report deletion.
-- `config.yaml` currently binds the application to `0.0.0.0`.
-- Audit reports and generated SSO documents contain personally identifiable information.
-- The app stores privileged credentials in a local `.env` file.
-- There is no explicit CSRF protection, trusted-proxy policy, request-size policy, rate limiting, or security-header policy.
-- Local configuration contains environment-specific identifiers and should be separated from the repository defaults.
-
-## Phase 1 — safe internal service
-
-### 1. Dedicated runtime identity
-
-Create a dedicated service identity rather than running under an administrator's personal account.
-
-- Grant only the required OU permissions.
-- Grant only the rights needed to run AD Connect sync or EXO actions.
-- Prefer a group-managed service account where compatible.
-- Deny interactive logon where practical.
-- Document certificate-private-key access for EXO automation.
-
-### 2. Install as a Windows service
-
-Use WinSW, NSSM, or a native service wrapper to run:
-
-```powershell
-C:\ArgosImporter\.venv\Scripts\python.exe -m app.main
-```
-
-Operational requirements:
-
-- Automatic delayed start.
-- Restart on failure.
-- Working directory fixed to the repository/application directory.
-- Logs written to a protected directory or Windows Event Log.
-- Service recovery configured without running multiple instances.
-- Deployment performed from a tagged or pinned commit.
-
-### 3. Bind only to loopback
+### Argos listener
 
 Production configuration should use:
 
@@ -102,193 +51,343 @@ server:
   auto_stop_existing: false
 ```
 
-Only IIS/nginx/Caddy or the approved local access connector should communicate with the Uvicorn listener.
+Do not bind the production service to `0.0.0.0` unless an explicit, documented exception is required.
 
-### 4. Add an HTTPS reverse proxy
+### Tailscale Serve
 
-For a Windows-first deployment, use IIS with URL Rewrite and Application Request Routing, or another approved reverse proxy.
+Configure Tailscale Serve on the application server to proxy the tailnet HTTPS hostname to Argos:
 
-Minimum proxy behavior:
+```powershell
+tailscale serve --bg http://127.0.0.1:8080
+tailscale serve status
+```
 
-- HTTPS only.
-- University-issued or publicly trusted certificate.
-- Redirect HTTP to HTTPS.
-- Restrict accepted host names.
-- Set `X-Forwarded-Proto` and `X-Forwarded-For` correctly.
-- Apply sensible upload/body-size limits for Argos CSV files.
-- Disable directory browsing.
-- Add `Cache-Control: no-store` for API responses containing PII where appropriate.
-- Add HSTS, `X-Content-Type-Options: nosniff`, frame restrictions, and an appropriate Content Security Policy.
+Use **Tailscale Serve**, not Tailscale Funnel. Funnel would intentionally publish the service outside the private tailnet.
 
-### 5. Restrict network access
+No inbound public firewall rule or NAT rule should expose TCP 8080. When practical, the Windows Firewall should also prevent other LAN systems from reaching the backend port.
 
-Allow the service host only the network paths it needs:
+### Tailnet policy
 
-- TCP 636 from app host to approved domain controllers.
-- TCP 5985/5986 to MVSU-AZURE only when WinRM is required remotely.
-- TCP 443 outbound to Microsoft Graph, login, and Exchange Online endpoints.
-- HTTPS from the VPN/private-access gateway to the reverse proxy.
-- No inbound access to port 8080 from other systems.
+Restrict access to the Argos server to designated administrative users or groups. Use a tagged server identity such as `tag:argos-server` and permit only the required HTTPS access.
 
-## Phase 2 — authentication and authorization
+Tailscale access is a network control, not a substitute for application authorization. Anyone allowed to reach the service must still authenticate inside Argos.
 
-Implement defense in depth even when a VPN or identity-aware proxy is used.
+## Windows service design
 
-### Recommended application model
+Use **WinSW** as the preferred open-source Windows service wrapper. NSSM is an acceptable alternative, but WinSW should be the documented default.
 
-Add OpenID Connect authentication with Microsoft Entra ID.
+Example layout:
 
-- Require tenant-only accounts.
-- Require MFA through Conditional Access.
-- Deny guest and consumer identities unless explicitly approved.
-- Use group- or app-role-based authorization.
-- Maintain server-side sessions with secure, HTTP-only, same-site cookies.
-- Record the authenticated operator in every audit event.
+```text
+C:\Services\ArgosImporter\
+    ArgosImporter.exe
+    ArgosImporter.xml
+    logs\
 
-Suggested roles:
+C:\ArgosImporter\
+    app\
+    .venv\
+    config.yaml
+    .env
+    data\
+```
 
-| Role | Access |
-|------|--------|
-| `ArgosImporter.Reader` | View jobs/reports and run read-only audits |
-| `ArgosImporter.Operator` | Preview, dry-run, and perform approved imports |
-| `ArgosImporter.Admin` | User editor, remediation, settings, licensing, sync, deletion/restore |
+Example WinSW configuration:
 
-All mutating routes should require `Operator` or `Admin`; destructive routes should require `Admin` and keep their existing confirmation mechanisms.
+```xml
+<service>
+  <id>ArgosImporter</id>
+  <name>Argos AD Importer</name>
+  <description>Argos AD Importer FastAPI service</description>
 
-### Interim proxy authentication
+  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <arguments>-m app.main</arguments>
+  <workingdirectory>C:\ArgosImporter</workingdirectory>
 
-An identity-aware proxy may provide the first authentication layer before native OIDC is implemented. Treat this only as an interim control unless the application validates a cryptographically protected identity assertion from a trusted proxy and rejects direct access.
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
 
-## Phase 3 — secrets and configuration
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
 
-### Separate safe defaults from production configuration
+  <stoptimeout>30 sec</stoptimeout>
 
-The repository should not carry live infrastructure values as its generic defaults.
+  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>10</keepFiles>
+  </log>
+</service>
+```
+
+Operational requirements:
+
+- Automatic delayed start.
+- Restart on failure.
+- Fixed working directory.
+- Rolling logs in a protected directory.
+- No duplicate service instances.
+- Deployment from a tagged or pinned commit.
+- Clean stop behavior during upgrades and server shutdown.
+
+## Service identity
+
+Do not run the production service under an administrator's personal account.
+
+Prefer a dedicated domain service identity, and evaluate a group-managed service account where all required libraries and remote services are compatible.
+
+The runtime identity needs only the permissions required for:
+
+- Approved OU and user-management operations.
+- AD Connect sync execution, locally or over WinRM.
+- Exchange Online certificate private-key access.
+- Reading application configuration and secrets.
+- Writing protected logs, jobs, and audit data.
+
+Deny interactive logon where practical and document every delegated permission.
+
+## Application authentication
+
+Tailscale determines whether a device or user may reach the server. Argos must separately determine the identity of the operator.
+
+Implement Microsoft Entra ID authentication through OpenID Connect.
+
+Requirements:
+
+- Tenant-only accounts.
+- MFA enforced through Conditional Access.
+- Guest and consumer identities denied unless explicitly approved.
+- Authorization based on Entra application roles or approved groups.
+- Server-side sessions.
+- Secure, HTTP-only, same-site cookies.
+- Configurable idle and absolute session expiration.
+- Login, callback, logout, and forced reauthentication behavior.
+- Validation of issuer, tenant, audience, state, nonce, and token timestamps.
+- Tokens must not be exposed to browser JavaScript.
+- Every UI and API route requires authentication except a minimal liveness endpoint.
+
+A local break-glass administrator should not be enabled by default. If implemented later, it must use a separately protected credential, strong password hashing, explicit enablement, prominent audit events, and documented emergency-only procedures.
+
+## Permission-based authorization
+
+Avoid scattered checks such as `if user.is_admin`. Build one centralized authorization layer using FastAPI dependencies.
+
+Each route should declare a permission, for example:
+
+```python
+@router.post("/users/{username}/unlock")
+async def unlock_user(
+    username: str,
+    operator=Depends(require_permission("user.unlock")),
+):
+    ...
+```
+
+Suggested initial roles:
+
+| Role | Intended access |
+|------|-----------------|
+| `ArgosImporter.Reader` | View jobs, reports, health details, and read-only audits |
+| `ArgosImporter.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
+| `ArgosImporter.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
+
+Suggested permissions include:
+
+```text
+job.view
+report.view
+audit.run
+import.preview
+import.execute
+user.unlock
+user.password_reset
+user.update
+user.disable
+user.rename
+entra.restore
+entra.delete
+license.manage
+sync.trigger
+settings.manage
+role.manage
+audit.export
+```
+
+Rules:
+
+- Read-only routes require an explicit read permission.
+- Mutating routes require a specific operator permission.
+- Destructive routes require a specific administrator permission and retain typed confirmation safeguards.
+- UI controls may be hidden based on permissions, but every API endpoint must independently enforce authorization.
+- Default-deny any route without an explicit authorization classification.
+
+## Audit attribution
+
+Every security-sensitive operation must record:
+
+- Authenticated operator object ID and user principal name.
+- Application role and effective permissions.
+- Source IP as interpreted through a trusted proxy policy.
+- Tailscale identity or device information when safely available.
+- Session and correlation/job identifiers.
+- Target object.
+- Action requested.
+- Dry-run or live mode.
+- Success, failure, and error category.
+- UTC timestamp.
+
+Do not trust arbitrary client-supplied Tailscale identity headers. Only consume identity assertions that are documented, cryptographically protected where applicable, and received through the expected local proxy path.
+
+## Web security controls
+
+Application authentication and RBAC must be accompanied by:
+
+- CSRF protection for state-changing browser requests.
+- Secure cookie settings.
+- Trusted-host validation.
+- Trusted-proxy configuration.
+- Request-body and upload-size limits.
+- Rate limiting for login and destructive operations.
+- `Cache-Control: no-store` on sensitive responses and downloads.
+- HSTS on the external HTTPS endpoint.
+- `X-Content-Type-Options: nosniff`.
+- Frame restrictions.
+- An appropriate Content Security Policy.
+- Generic client-facing errors with detailed server-side logging.
+
+Forwarded headers must only be honored from the expected local Tailscale Serve proxy path. Spoofed forwarded headers from ordinary clients must be rejected or ignored.
+
+## Secrets and configuration
 
 Recommended layout:
 
 ```text
 config.example.yaml         safe documented defaults
 config.yaml                 production file, ignored by Git
-.env                        secrets, ignored by Git
+.env                        transitional secret file, ignored by Git
 ```
 
-At minimum, remove or template:
+Preferred secret-storage order:
 
-- Internal IP addresses and host-specific deployment values where not needed for development.
-- Entra application IDs.
-- Certificate thumbprints.
-- Student pilot allowlists.
-- Any future tenant-specific secret or identifier.
-
-### Secret storage
-
-Preferred order:
-
-1. Windows Credential Manager, DPAPI-protected secret file, managed identity-supported vault, or university-approved secrets manager.
+1. Windows Credential Manager, DPAPI-protected storage, or an approved institutional secrets manager.
 2. A tightly ACL-protected `.env` file as a transitional solution.
 
 Requirements:
 
-- Only the service identity and designated administrators can read secrets.
-- Rotate the AD password and Graph client secret after deployment work.
-- Prefer certificate credentials or managed identities over long-lived client secrets where supported.
-- Never copy production audit data or `.env` into Codex prompts, PRs, CI artifacts, or support bundles.
+- Only the service identity and designated administrators may read secrets.
+- Prefer certificates or managed identities over long-lived client secrets where supported.
+- Rotate credentials after deployment work.
+- Never place `.env`, tokens, production audit data, or private certificates in Codex prompts, PRs, CI artifacts, or support bundles.
 
-## Phase 4 — storage, backup, and retention
+## Storage, backup, and retention
 
-The `data/audit` directory includes sensitive reports and generated documents.
+The `data/audit` directory may contain student and employee information.
 
 - Store it on an encrypted NTFS volume.
 - Restrict ACLs to the service identity and designated administrators.
-- Define a retention period rather than unlimited retention.
-- Back up encrypted data only to an approved institutional target.
+- Define retention periods.
+- Back up only to an approved encrypted institutional target.
 - Test restore procedures.
-- Exclude audit files, uploaded CSVs, logs containing PII, and secrets from GitHub Actions artifacts.
+- Exclude PII, uploaded CSVs, audit files, and secrets from CI artifacts.
 - Consider deleting uploaded source files immediately after parsing when operationally acceptable.
 
-## Phase 5 — reliability and observability
+## Reliability and observability
 
 Add or verify:
 
-- A health endpoint that distinguishes process health from LDAP/Graph/WinRM dependency health.
-- Structured security/audit logs including operator identity, route/action, target object, dry-run/live mode, outcome, timestamp, and correlation/job ID.
-- Windows service monitoring and alerts.
-- Disk-capacity monitoring for `data/audit`.
-- Certificate-expiration monitoring for HTTPS, LDAPS trust, and EXO authentication certificates.
-- Backup status monitoring.
-- A documented emergency stop and credential-revocation procedure.
+- A minimal anonymous liveness endpoint.
+- An authenticated dependency-health endpoint for LDAP, Graph, WinRM, EXO, storage, and certificate status.
+- Structured operational and security logs.
+- Windows service monitoring and alerting.
+- Disk-capacity monitoring.
+- Certificate-expiration monitoring.
+- Backup monitoring.
+- A documented emergency stop, tailnet-revocation, session-revocation, and credential-revocation procedure.
 
 ## Codex implementation backlog
 
-Implement the work in small pull requests rather than one large security rewrite.
+Implement this work as small, reviewable pull requests.
 
-### PR A — configuration safety and deployment documentation
+### PR A — service and configuration safety
 
-- Add this deployment document.
-- Add `config.example.yaml` with no live allowlists or environment identifiers.
-- Ignore production `config.yaml` only after introducing a migration path that does not break existing installs.
-- Add a startup warning when binding to a non-loopback address without an explicit acknowledgement setting.
-- Update README and AGENTS documentation.
-- Add tests for host-binding safety logic.
+- Add `config.example.yaml` with safe defaults.
+- Add startup validation that rejects unsafe production binding unless explicitly acknowledged.
+- Add WinSW service files and install, start, stop, upgrade, rollback, and uninstall scripts.
+- Document service-account permissions.
+- Add tests for host-binding and configuration validation.
 
-### PR B — reverse-proxy awareness and security headers
+### PR B — Tailscale Serve deployment
 
-- Add a trusted-proxy configuration allowlist.
-- Honor forwarded scheme/client address only from trusted proxies.
-- Add configurable security headers.
-- Add request-body limits for uploads.
-- Add no-store response policy for sensitive downloads and API routes.
-- Add tests that reject spoofed forwarded headers from untrusted clients.
+- Add PowerShell scripts to configure, display, reset, and verify Tailscale Serve.
+- Keep Uvicorn on `127.0.0.1:8080`.
+- Add Windows Firewall examples that prevent direct backend access.
+- Document tailnet tags and least-privilege grants without embedding organization-specific secrets.
+- Add a verification script that confirms the backend is local-only and the tailnet HTTPS endpoint is healthy.
 
-### PR C — Entra OIDC login
+### PR C — proxy safety and web hardening
+
+- Add trusted-host and trusted-proxy configuration.
+- Honor forwarded scheme and client address only from trusted proxy paths.
+- Add security headers, no-store policies, CSRF protection, and request-size limits.
+- Add rate limiting for authentication and high-impact operations.
+- Add tests for spoofed forwarding headers and cross-site state-changing requests.
+
+### PR D — Entra OIDC authentication
 
 - Add login, callback, logout, and session middleware.
-- Validate issuer, tenant, audience, nonce, and state.
-- Require authentication for UI and API routes, leaving only a minimal liveness endpoint anonymous.
-- Avoid exposing access or ID tokens to browser JavaScript.
-- Add session expiry and reauthentication behavior.
-- Add tests with mocked OIDC validation.
+- Validate issuer, tenant, audience, state, nonce, timestamps, and signature.
+- Require authentication for all UI/API routes except liveness.
+- Keep tokens server-side.
+- Add idle and absolute expiration.
+- Add mocked OIDC tests.
 
-### PR D — role-based authorization and audit attribution
+### PR E — permission-based RBAC
 
-- Map Entra app roles/groups to Reader, Operator, and Admin.
-- Create reusable FastAPI dependencies for authorization.
-- Classify every endpoint as read-only, mutating, or destructive.
-- Store authenticated operator identity in job metadata and audit logs.
-- Add authorization matrix tests.
+- Define a permission catalog and default Reader, Operator, and Admin mappings.
+- Implement reusable FastAPI authorization dependencies.
+- Classify every endpoint and default-deny unclassified routes.
+- Enforce authorization in APIs independently of the UI.
+- Add a complete authorization-matrix test suite.
 
-### PR E — production service assets
+### PR F — audit attribution and administration
 
-- Add a WinSW/NSSM deployment example without credentials.
-- Add IIS reverse-proxy documentation or scripts.
-- Add firewall-rule examples scoped to approved sources/destinations.
-- Add install, upgrade, rollback, backup, and restore runbooks.
+- Store authenticated operator identity and effective permission with every action.
+- Add session and correlation IDs.
+- Add role-mapping configuration and an administrator view.
+- Add protected audit export.
+- Add tests confirming failed and denied operations are also attributed and logged.
 
 ## Acceptance test checklist
 
-From an off-site device:
+From an off-site managed device:
 
-1. Access is impossible without VPN/private access and MFA.
-2. Direct access to the server IP or port 8080 fails.
-3. Reader can view reports but cannot run imports or mutations.
-4. Operator can preview/dry-run and perform approved imports but cannot change privileged settings or destructive cloud actions.
-5. Admin actions require the Admin role and retain typed confirmations.
-6. LDAPS user lookup and dry-run succeed.
-7. A controlled test account can be created and verified in the target OU.
-8. AD Connect delta sync can be triggered and its result displayed.
-9. Graph and EXO operations succeed without exposing credentials.
-10. Audit records include the authenticated operator.
-11. Sensitive downloads are not cached by the browser/proxy.
-12. Service restart, server reboot, backup, and rollback are tested.
+1. The Argos backend listens only on `127.0.0.1:8080`.
+2. TCP 8080 is not reachable directly through the internet, LAN, or tailnet.
+3. The Tailscale HTTPS hostname is reachable only by approved tailnet identities.
+4. Tailscale Funnel is not enabled.
+5. An unauthenticated user receives no application data and cannot call privileged APIs.
+6. A Reader can view approved reports but cannot mutate users or settings.
+7. An Operator can run approved imports and selected account operations but cannot perform administrator-only actions.
+8. An Admin can perform explicitly granted high-impact actions while typed confirmation remains required.
+9. LDAPS user lookup and dry-run succeed.
+10. A controlled test account can be created and verified in the target OU.
+11. AD Connect delta sync can be triggered and its result displayed.
+12. Graph and EXO operations succeed without exposing credentials.
+13. Audit records contain the authenticated operator, target, action, outcome, and correlation ID.
+14. Spoofed identity and forwarded headers do not change audit attribution or authorization.
+15. Sensitive responses and downloads are not cached.
+16. Service restart, server reboot, Tailscale restart, upgrade, backup, restore, and rollback are tested.
 
 ## Recommended immediate deployment decision
 
-For the first production off-site release:
+For the first secured off-site release:
 
-- Host the app on MVSU-AZURE or a dedicated internal Windows application server.
-- Bind Uvicorn to `127.0.0.1`.
-- Put IIS HTTPS in front of it.
-- Require campus VPN with MFA or an approved identity-aware private-access product.
-- Do not publish the current app directly to the internet.
-- Complete native Entra OIDC and role-based authorization before treating the UI as broadly remotely accessible.
+- Keep Argos on MVSU-AZURE or another approved domain-connected Windows server.
+- Install Argos as an automatic WinSW service under a dedicated domain identity.
+- Bind Uvicorn only to `127.0.0.1:8080`.
+- Use Tailscale Serve for private HTTPS access.
+- Restrict the server using tailnet grants or ACLs.
+- Do not use IIS unless a future institutional requirement specifically calls for it.
+- Do not enable Tailscale Funnel.
+- Complete native Entra OIDC authentication and permission-based RBAC before expanding access beyond a tightly controlled administrator group.
