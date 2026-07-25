@@ -1,12 +1,22 @@
 # Setup guide — off-site access, step by step
 
-Follow this after the off-site security work is merged to `master`. It installs
-the new release **beside** the one you are running today, proves it works, and
-only then cuts over. The running install is never the thing under test, and
-every phase has a stated rollback.
+This installs the new release **beside** the one you are running today, proves
+it works, and only then cuts over. The running install is never the thing under
+test, and every phase has a stated rollback.
+
+You do **not** have to merge first. The test install can run straight off the
+feature branch, so you can validate the release before deciding to merge it.
+Phase 1 covers both routes.
 
 Read [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) once for the design. This
 document is the checklist.
+
+> **Never `git pull` or `git switch` inside the live application directory.**
+> `config.yaml` is tracked in git and this release changes it — the loopback
+> bind and the whole `security` block. Switching branches in the live checkout
+> either fails on your local edits or silently replaces your production config,
+> and the next service restart then binds loopback. Always work in a second
+> directory.
 
 Throughout:
 
@@ -60,12 +70,24 @@ Enabling `security.auth.enabled` is a separate, later decision (Phase 5).
 
 The two instances share nothing but the machine and the directory they talk to.
 
-1. Clone the merged code to a second directory:
+1. Clone to a second directory — **not** a pull or branch switch in the live one:
    ```powershell
    git clone https://github.com/perrylabdevel/argos-ad-importer.git C:\ArgosImporter-next
    cd C:\ArgosImporter-next
-   git checkout master
    ```
+   Then pick the code under test:
+   ```powershell
+   # Testing before the PR is merged (recommended — nothing on master changes)
+   git switch claude/draft-pr-review-implement-4c2nni
+
+   # Or, once the PR is merged
+   git switch master
+   ```
+   If you test the branch first, re-run `git fetch && git switch master` in this
+   same directory after merging; by then the code is identical, so nothing else
+   in this guide changes. Your edited `config.yaml` carries across untouched —
+   git only blocks a switch when the file differs between the two refs, and
+   after the merge it does not.
 2. Build its own virtualenv:
    ```powershell
    python -m venv .venv
