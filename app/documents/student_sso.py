@@ -153,6 +153,15 @@ class StudentSsoDocumentService:
         margin = Layout.MARGIN
         content_width = Layout.CONTENT_WIDTH
 
+        # Vertical rhythm inside a panel, measured from its top edge.
+        PANEL_PAD_TOP = 22.0
+        PANEL_PAD_BOTTOM = 16.0
+        FIELD_VALUE_DROP = 20.0
+        CAPTION_DROP = 19.2
+        CAPTION_LEADING = 13.0
+        FOOTER_RULE_Y = Layout.CARD_INSET_Y + 32.0
+        SECTION_TITLE_DROP = 35.2
+
         # ------------------------------------------------------------------
         # primitives
         # ------------------------------------------------------------------
@@ -255,7 +264,7 @@ class StudentSsoDocumentService:
             pdf.setFillColor(heading)
             pdf.setFont(SERIF, Type.SECTION_TITLE)
             pdf.drawString(margin + 23.7, y, title)
-            return y - 35.2
+            return y - SECTION_TITLE_DROP
 
         def hairline(y: float) -> None:
             pdf.setFillColor(rule)
@@ -296,7 +305,7 @@ class StudentSsoDocumentService:
         def footer(left: str, right: str) -> None:
             baseline = Layout.CARD_INSET_Y + 18
             pdf.setFillColor(rule)
-            pdf.rect(margin, baseline + 14, content_width, 0.8, fill=1, stroke=0)
+            pdf.rect(margin, FOOTER_RULE_Y, content_width, 0.8, fill=1, stroke=0)
             pdf.setFillColor(muted)
             pdf.setFont(SANS, 8.2)
             pdf.drawString(margin, baseline, left)
@@ -341,16 +350,33 @@ class StudentSsoDocumentService:
         ) and y - 30.0
 
         # Credential panel — the two things a student must type exactly.
-        panel_top = y + 12
-        panel_height = 86.0
-        panel(margin, panel_top, content_width, panel_height, strip=False)
-
         column_gap = 24.0
         column_width = (content_width - column_gap) / 2
         left_x = margin + 16.8
         right_x = margin + column_width + column_gap
+        caption_width = column_width - 16.8
 
-        value_y = field("EMAIL ADDRESS", left_x, panel_top - 22.0)
+        username = document.sam_account_name
+        left_caption = f"Your username is just {username} — the part before the @ sign."
+        right_caption = (
+            "Use capital letters for your initials."
+            if document.is_create
+            else "Keep using your current password."
+        )
+
+        # Size the panel to its copy: a long username wraps the caption to a
+        # third line, and a fixed height would push it out of the box.
+        caption_lines = max(
+            len(wrap_lines(left_caption, caption_width, SANS, Type.CAPTION)),
+            len(wrap_lines(right_caption, caption_width, SANS, Type.CAPTION)),
+        )
+        panel_top = y + 12
+        panel_height = PANEL_PAD_TOP + FIELD_VALUE_DROP + CAPTION_DROP + (
+            (caption_lines - 1) * CAPTION_LEADING
+        ) + PANEL_PAD_BOTTOM
+        panel(margin, panel_top, content_width, panel_height, strip=False)
+
+        value_y = field("EMAIL ADDRESS", left_x, panel_top - PANEL_PAD_TOP)
         rich_line(
             [(document.campus_email, MONO_MED)],
             left_x,
@@ -358,18 +384,17 @@ class StudentSsoDocumentService:
             Type.FIELD_VALUE,
             color=heading,
         )
-        username = document.sam_account_name
         paragraph(
-            f"Your username is just {username} — the part before the @ sign.",
+            left_caption,
             left_x,
-            value_y - 19.2,
-            column_width - 16.8,
+            value_y - CAPTION_DROP,
+            caption_width,
             size=Type.CAPTION,
-            leading=13.0,
+            leading=CAPTION_LEADING,
             color=muted,
         )
 
-        value_y = field("TEMPORARY PASSWORD", right_x, panel_top - 22.0)
+        value_y = field("TEMPORARY PASSWORD", right_x, panel_top - PANEL_PAD_TOP)
         if document.is_create:
             rich_line(
                 [
@@ -383,12 +408,12 @@ class StudentSsoDocumentService:
                 color=heading,
             )
             paragraph(
-                "Use capital letters for your initials.",
+                right_caption,
                 right_x,
-                value_y - 19.2,
-                column_width - 16.8,
+                value_y - CAPTION_DROP,
+                caption_width,
                 size=Type.CAPTION,
-                leading=13.0,
+                leading=CAPTION_LEADING,
                 color=muted,
             )
         else:
@@ -396,20 +421,23 @@ class StudentSsoDocumentService:
             pdf.setFont(SANS_MED, 10.4)
             pdf.drawString(right_x, value_y, "Your existing password has not changed.")
             paragraph(
-                "Keep using your current password.",
+                right_caption,
                 right_x,
-                value_y - 19.2,
-                column_width - 16.8,
+                value_y - CAPTION_DROP,
+                caption_width,
                 size=Type.CAPTION,
-                leading=13.0,
+                leading=CAPTION_LEADING,
                 color=muted,
             )
 
-        y = panel_top - panel_height - 22.0
+        y = panel_top - panel_height - 18.0
 
         # Worked example, so the formula is unambiguous.
         example_top = y
-        example_height = 70.0
+        example_label_y = example_top - Layout.PANEL_STRIP - 14.0
+        example_height = (
+            Layout.PANEL_STRIP + 14.0 + FIELD_VALUE_DROP + PANEL_PAD_BOTTOM
+        )
         panel(margin, example_top, content_width, example_height, strip=True)
 
         pdf.setFillColor(muted)
@@ -432,12 +460,12 @@ class StudentSsoDocumentService:
             color=body,
         )
 
-        example_value_y = field("USERNAME", left_x, example_top - 53.6)
+        example_value_y = field("USERNAME", left_x, example_label_y)
         pdf.setFillColor(heading)
         pdf.setFont(MONO_SEMI, Type.FIELD_VALUE)
         pdf.drawString(left_x, example_value_y, "John.Smith")
 
-        field("EMAIL ADDRESS", right_x, example_top - 53.6)
+        field("EMAIL ADDRESS", right_x, example_label_y)
         rich_line(
             [("John.Smith", MONO_SEMI), ("@mvsu.edu", MONO_MED)],
             right_x,
@@ -446,7 +474,7 @@ class StudentSsoDocumentService:
             color=heading,
         )
 
-        y = example_top - example_height - 24.0
+        y = example_top - example_height - 20.0
         y = paragraph(
             "After signing in, follow any prompts to change your password or complete account setup.",
             margin,
@@ -457,18 +485,30 @@ class StudentSsoDocumentService:
         )
 
         # --- 02 -----------------------------------------------------------
-        y -= 16.0
-        hairline(y + 10)
-        y = section("02", "Campus Wi-Fi & University Computers", y - 18.0)
-        y = paragraph(
+        # Section 02 is the last block on the page, so lay it out from the
+        # footer upwards: a long username adds a line here and a line to the
+        # panel caption above, and the copy must not run under the rule.
+        closing = (
             "Use the same MVSU SSO account to connect to campus Wi-Fi and to log in to university "
             f"computers. For these, sign in with your username — {username} — and your password, "
-            "not your full email address.",
+            "not your full email address."
+        )
+        closing_leading = 15.2
+        closing_lines = len(wrap_lines(closing, content_width, SANS, 10.6))
+        block_height = SECTION_TITLE_DROP + (closing_lines - 1) * closing_leading
+        natural_top = y - 12.0
+        # Never lower than the designed rhythm, never so low that copy hits the rule.
+        section_top = max(natural_top, FOOTER_RULE_Y + 8.0 + block_height)
+
+        hairline(section_top + 22.0)
+        y = section("02", "Campus Wi-Fi & University Computers", section_top)
+        y = paragraph(
+            closing,
             margin,
             y,
             content_width,
             size=10.6,
-            leading=15.2,
+            leading=closing_leading,
         )
 
         footer(

@@ -147,6 +147,82 @@ def test_long_short_and_accented_identities_stay_on_the_page(sam: str, email: st
     assert email in page.extract_text().replace("\n", "")
 
 
+def _trace(document: StudentSsoDocument):
+    """Record every panel and text run the renderer draws.
+
+    Reading positions back out of the finished PDF cannot tell which panel a run
+    belongs to, so the containment check instruments the canvas instead.
+    """
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    panels: list[tuple[int, float, float, float, float]] = []
+    texts: list[tuple[int, float, float, str, str, float]] = []
+    original_round, original_draw = rl_canvas.Canvas.roundRect, rl_canvas.Canvas.drawString
+
+    def record_round(self, x, y, w, h, r, **kwargs):
+        panels.append((self._pageNumber, x, y, w, h))
+        return original_round(self, x, y, w, h, r, **kwargs)
+
+    def record_draw(self, x, y, text, **kwargs):
+        texts.append((self._pageNumber, x, y, text, self._fontname, self._fontsize))
+        return original_draw(self, x, y, text, **kwargs)
+
+    rl_canvas.Canvas.roundRect = record_round
+    rl_canvas.Canvas.drawString = record_draw
+    try:
+        StudentSsoDocumentService._render_pdf(document)
+    finally:
+        rl_canvas.Canvas.roundRect = original_round
+        rl_canvas.Canvas.drawString = original_draw
+    return panels, texts
+
+
+@pytest.mark.parametrize(
+    "sam,email,operation",
+    [
+        ("John.Smith", "John.Smith@mvsu.edu", "create"),
+        ("John.Smith", "John.Smith@mvsu.edu", "update"),
+        # A long username wraps the caption to a third line; the panel has to grow.
+        ("Bartholomew.Wolfeschle", "Bartholomew.Wolfeschle@students.mvsu.edu", "create"),
+        ("Lee.Ng", "Lee.Ng@mvsu.edu", "create"),
+    ],
+)
+def test_panel_copy_never_overflows_its_box(sam: str, email: str, operation: str) -> None:
+    """The reported bug: example-box values printed below the panel edge."""
+    panels, texts = _trace(_document(sam_account_name=sam, campus_email=email, operation=operation))
+    assert panels, "no panels were drawn"
+
+    checked = 0
+    for page, px, py, pw, ph in panels:
+        top = py + ph
+        inside = [
+            t for t in texts if t[0] == page and px - 1 <= t[1] <= px + pw + 1 and py <= t[2] <= top
+        ]
+        if not inside:
+            continue
+        checked += 1
+        # Approximate the descender so a clipped tail counts as an overflow.
+        lowest = min(baseline - size * 0.24 for _, _, baseline, _, _, size in inside)
+        assert lowest >= py, (
+            f"copy overflows the panel at y={py:.1f}-{top:.1f} by {py - lowest:.1f}pt"
+        )
+    assert checked >= 2, "expected the credential and example panels to hold copy"
+
+
+def test_credential_panel_grows_for_a_long_username() -> None:
+    """Panel height is derived from its copy, not hardcoded."""
+    short, _ = _trace(_document(sam_account_name="Lee.Ng", campus_email="Lee.Ng@mvsu.edu"))
+    long, _ = _trace(
+        _document(
+            sam_account_name="Bartholomew.Wolfeschle",
+            campus_email="Bartholomew.Wolfeschle@students.mvsu.edu",
+        )
+    )
+    tallest_short = max(h for _, _, _, _, h in short)
+    tallest_long = max(h for _, _, _, _, h in long)
+    assert tallest_long > tallest_short
+
+
 def test_credentials_are_set_in_monospace() -> None:
     """A student has to type these exactly; they must not be proportional."""
     page = _render(_document()).pages[0]
