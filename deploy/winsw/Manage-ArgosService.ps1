@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Start, stop, restart, upgrade, roll back, or uninstall the Argos service.
 

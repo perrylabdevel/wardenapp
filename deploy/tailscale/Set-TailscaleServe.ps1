@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Publish the loopback Argos listener over the tailnet with Tailscale Serve.
 
@@ -25,10 +25,19 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $TailscaleExe)) { throw "Tailscale CLI not found: $TailscaleExe" }
 
-$funnel = & $TailscaleExe funnel status 2>&1 | Out-String
-if ($funnel -notmatch 'No serve config|Funnel is not|not running') {
-    Write-Warning "Funnel status output:`n$funnel"
-    throw 'Tailscale Funnel appears to be configured. Argos must never be exposed to the public internet — run Reset-TailscaleServe.ps1 and disable Funnel first.'
+# 'funnel status' echoes the whole Serve config once Serve is configured, so its
+# text cannot distinguish "no Funnel" from "Funnel on" — checking it would refuse
+# to publish a second endpoint beside an existing one. AllowFunnel in the JSON
+# config is the only reliable signal.
+$serveJson = & $TailscaleExe serve status --json 2>&1 | Out-String
+$parsed = $null
+try { $parsed = $serveJson | ConvertFrom-Json } catch { $parsed = $null }
+if ($null -ne $parsed -and $parsed.PSObject.Properties.Name -contains 'AllowFunnel') {
+    $exposed = @($parsed.AllowFunnel.PSObject.Properties | Where-Object { $_.Value })
+    if ($exposed.Count -gt 0) {
+        Write-Warning "Funnel is enabled for: $($exposed.Name -join ', ')"
+        throw 'Tailscale Funnel is enabled. Argos must never be exposed to the public internet — run Reset-TailscaleServe.ps1 and disable Funnel first.'
+    }
 }
 
 if ($PSCmdlet.ShouldProcess("http://127.0.0.1:$BackendPort", "publish via Tailscale Serve on :$HttpsPort")) {

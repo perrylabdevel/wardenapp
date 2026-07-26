@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Verify that Argos is local-only and that the tailnet HTTPS endpoint is healthy.
 
@@ -50,11 +50,30 @@ foreach ($address in $addresses) {
         $(if ($reachable.TcpTestSucceeded) { "TCP $BackendPort is OPEN on $address — bind to 127.0.0.1 only" } else { "TCP $BackendPort closed on $address" })
 }
 
-# 3. Funnel must be off
+# 3. Funnel must be off.
+# 'funnel status' echoes the whole Serve config once Serve is configured, so its
+# text cannot distinguish "no Funnel" from "Funnel on". AllowFunnel in the JSON
+# config is the only reliable signal.
 if (Test-Path $TailscaleExe) {
-    $funnel = & $TailscaleExe funnel status 2>&1 | Out-String
-    $funnelOff = $funnel -match 'No serve config|Funnel is not|not running'
-    Add-Result 'funnel-disabled' $funnelOff $funnel.Trim()
+    $funnelOn = $false
+    $funnelDetail = 'No Funnel entries in the serve config.'
+    $serveJson = & $TailscaleExe serve status --json 2>&1 | Out-String
+    $parsed = $null
+    try { $parsed = $serveJson | ConvertFrom-Json } catch { $parsed = $null }
+    if ($null -ne $parsed -and $parsed.PSObject.Properties.Name -contains 'AllowFunnel') {
+        $exposed = @($parsed.AllowFunnel.PSObject.Properties | Where-Object { $_.Value })
+        if ($exposed.Count -gt 0) {
+            $funnelOn = $true
+            $funnelDetail = "Funnel is ENABLED for: $($exposed.Name -join ', ') — Argos must never be public."
+        }
+    }
+    elseif ($null -eq $parsed) {
+        # Older CLI without --json: fall back to the text form.
+        $funnelText = & $TailscaleExe funnel status 2>&1 | Out-String
+        $funnelOn = $funnelText -match 'Funnel on'
+        $funnelDetail = $funnelText.Trim()
+    }
+    Add-Result 'funnel-disabled' (-not $funnelOn) $funnelDetail
 
     # 4. Serve must point at the loopback backend
     $serve = & $TailscaleExe serve status 2>&1 | Out-String
@@ -74,13 +93,26 @@ if ($TailnetUrl) {
         Add-Result 'tailnet-livez' $false $_.Exception.Message
     }
 
+    # A refusal is the expected outcome here, and Windows PowerShell 5.1 raises it
+    # as a terminating error (it has no -SkipHttpErrorCheck), so read the status
+    # from either the response or the exception.
+    $status = 0
+    $failureDetail = ''
+    $jobsArgs = @{ Uri = "$TailnetUrl/api/jobs"; UseBasicParsing = $true; TimeoutSec = 15 }
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $jobsArgs['SkipHttpErrorCheck'] = $true }
     try {
-        $jobs = Invoke-WebRequest -Uri "$TailnetUrl/api/jobs" -UseBasicParsing -TimeoutSec 15 -SkipHttpErrorCheck
-        $refused = $jobs.StatusCode -in 401, 403
-        Add-Result 'unauthenticated-refused' $refused "GET /api/jobs returned HTTP $($jobs.StatusCode) without a session"
+        $jobs = Invoke-WebRequest @jobsArgs
+        $status = [int]$jobs.StatusCode
     }
     catch {
-        Add-Result 'unauthenticated-refused' $false $_.Exception.Message
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        else { $failureDetail = $_.Exception.Message }
+    }
+    if ($status -eq 0) {
+        Add-Result 'unauthenticated-refused' $false "no response from $TailnetUrl/api/jobs — $failureDetail"
+    }
+    else {
+        Add-Result 'unauthenticated-refused' ($status -in 401, 403) "GET /api/jobs returned HTTP $status without a session"
     }
 }
 else {

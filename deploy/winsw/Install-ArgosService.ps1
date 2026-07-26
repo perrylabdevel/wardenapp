@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Install (or reinstall) the Argos AD Importer as a WinSW Windows service.
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Windows Firewall rules that keep the Argos backend port off the network.
 
