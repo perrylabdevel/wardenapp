@@ -4,9 +4,9 @@ This installs the new release **beside** the one you are running today, proves
 it works, and only then cuts over. The running install is never the thing under
 test, and every phase has a stated rollback.
 
-You do **not** have to merge first. The test install can run straight off the
-feature branch, so you can validate the release before deciding to merge it.
-Phase 1 covers both routes.
+This work lives on the **`release/entra-signin`** branch. `master` deliberately
+does not carry it yet, so nothing you do here can disturb the current
+production checkout.
 
 Read [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) once for the design. This
 document is the checklist.
@@ -77,17 +77,14 @@ The two instances share nothing but the machine and the directory they talk to.
    ```
    Then pick the code under test:
    ```powershell
-   # Testing before the PR is merged (recommended — nothing on master changes)
-   git switch claude/draft-pr-review-implement-4c2nni
-
-   # Or, once the PR is merged
-   git switch master
+   # The sign-in release branch — what the new importer deploys from.
+   # master deliberately does not carry this work yet.
+   git switch release/entra-signin
    ```
-   If you test the branch first, re-run `git fetch && git switch master` in this
-   same directory after merging; by then the code is identical, so nothing else
-   in this guide changes. Your edited `config.yaml` carries across untouched —
-   git only blocks a switch when the file differs between the two refs, and
-   after the merge it does not.
+   `release/entra-signin` is the integration branch for the sign-in work.
+   Pick up later changes with `git pull` in this same directory; your edited
+   `config.yaml` is not overwritten unless the branch itself changes that file,
+   and git will stop and tell you if it would.
 2. Build its own virtualenv:
    ```powershell
    python -m venv .venv
