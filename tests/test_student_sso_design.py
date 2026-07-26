@@ -103,6 +103,49 @@ def test_document_draws_only_the_brand_families() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_logo_asset_is_present() -> None:
+    from app.documents.theme import LOGO_PATH, logo_available
+
+    assert logo_available(), f"missing institutional lockup at {LOGO_PATH}"
+
+
+def test_lockup_is_embedded_with_its_transparency() -> None:
+    """The asset is white-on-transparent; losing the alpha would box it in white."""
+    reader = _render(_document())
+    for index, page in enumerate(reader.pages):
+        images = [
+            ref.get_object()
+            for ref in (page.get("/Resources", {}).get("/XObject", {}) or {}).values()
+        ]
+        images = [image for image in images if image.get("/Subtype") == "/Image"]
+        assert images, f"page {index + 1} has no logo image"
+        assert any("/SMask" in image for image in images), (
+            f"page {index + 1} logo lost its alpha channel"
+        )
+
+
+def test_masthead_matches_the_reference_lockup_geometry() -> None:
+    """Logo width drives the divider, which drives the eyebrow position."""
+    from app.documents.theme import Layout, LOGO_WIDTH
+
+    page = _render(_document()).pages[0]
+    eyebrow_x = min(x for y, x, _, _ in _runs(page) if y == pytest.approx(693.2, abs=0.5))
+    # margin + logo + gap + divider + gap, exactly as the reference lays it out.
+    assert eyebrow_x == pytest.approx(Layout.MARGIN + LOGO_WIDTH + 16.0 + 16.6, abs=0.5)
+    assert eyebrow_x == pytest.approx(282.6, abs=0.5)
+
+
+def test_wordmark_stands_in_when_the_lockup_is_missing(monkeypatch) -> None:
+    """A missing asset degrades to type rather than failing the document."""
+    from app.documents import theme
+
+    monkeypatch.setattr(theme, "logo_available", lambda: False)
+    reader = _render(_document())
+    texts = {text for _, _, _, text in _runs(reader.pages[0])}
+    assert "MVSU" in texts
+    assert reader.pages[0].extract_text()  # still a usable document
+
+
 def test_document_is_two_letter_pages() -> None:
     reader = _render(_document())
     assert len(reader.pages) == 2

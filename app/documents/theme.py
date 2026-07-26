@@ -20,6 +20,18 @@ from pathlib import Path
 logger = logging.getLogger("argos.documents")
 
 FONT_DIR = Path(__file__).resolve().parent / "fonts"
+ASSET_DIR = Path(__file__).resolve().parent / "assets"
+
+#: Institutional lockup: monogram, banner, and wordmark, white-on-transparent
+#: so it sits directly on the masthead green.
+LOGO_PATH = ASSET_DIR / "mvsu-logo.png"
+#: Drawn size in points, preserving the asset's 4.516 aspect ratio.
+LOGO_WIDTH = 180.8
+LOGO_HEIGHT = 40.0
+
+
+def logo_available() -> bool:
+    return LOGO_PATH.is_file()
 
 
 # ---------------------------------------------------------------------------

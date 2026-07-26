@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -114,6 +115,7 @@ class StudentSsoDocumentService:
         try:
             from reportlab.lib import colors
             from reportlab.lib.pagesizes import letter
+            from reportlab.lib.utils import ImageReader
             from reportlab.pdfbase.pdfmetrics import stringWidth
             from reportlab.pdfgen import canvas
         except ImportError as exc:
@@ -121,7 +123,16 @@ class StudentSsoDocumentService:
                 "ReportLab is not installed; install project requirements to generate student SSO PDFs"
             ) from exc
 
-        from app.documents.theme import Layout, Palette, Type, register_fonts
+        from app.documents.theme import (
+            LOGO_HEIGHT,
+            LOGO_PATH,
+            LOGO_WIDTH,
+            Layout,
+            Palette,
+            Type,
+            logo_available,
+            register_fonts,
+        )
 
         font = register_fonts()
         SANS = font["Sans"]
@@ -225,6 +236,13 @@ class StudentSsoDocumentService:
                 cursor += stringWidth(text, font_name, size)
             return cursor
 
+        def _wordmark(eyebrow_y: float) -> float:
+            """Typeset stand-in for the lockup. Returns the divider x position."""
+            pdf.setFillColor(colors.white)
+            pdf.setFont(SERIF, 21)
+            pdf.drawString(margin, eyebrow_y - 1.5, "MVSU")
+            return margin + stringWidth("MVSU", SERIF, 21) + 16.0
+
         def masthead(*, tall: bool) -> float:
             """Deep green band. Returns the baseline where content may start."""
             band_height = Layout.MASTHEAD_HEIGHT if tall else 96.0
@@ -241,14 +259,36 @@ class StudentSsoDocumentService:
 
             eyebrow_y = height - Layout.CARD_INSET_Y - 58.8
             pdf.setFillColor(colors.white)
-            # Wordmark, then a hairline rule, then the department eyebrow.
-            pdf.setFont(SERIF, 21)
-            pdf.drawString(margin, eyebrow_y - 1.5, "MVSU")
-            divider_x = margin + stringWidth("MVSU", SERIF, 21) + 16
+
+            # Institutional lockup, then a hairline rule, then the department.
+            # The asset is white-on-transparent, so it composites straight onto
+            # the masthead green.
+            divider_x = margin + LOGO_WIDTH + 16.0
+            if logo_available():
+                try:
+                    pdf.drawImage(
+                        ImageReader(str(LOGO_PATH)),
+                        margin,
+                        eyebrow_y - 16.4,
+                        width=LOGO_WIDTH,
+                        height=LOGO_HEIGHT,
+                        mask="auto",
+                        preserveAspectRatio=True,
+                        anchor="sw",
+                    )
+                except Exception as exc:  # pragma: no cover - unreadable asset
+                    logging.getLogger("argos.documents").warning(
+                        "Could not draw the MVSU lockup (%s); using the wordmark", exc
+                    )
+                    divider_x = _wordmark(eyebrow_y)
+            else:
+                divider_x = _wordmark(eyebrow_y)
+
+            pdf.setFillColor(colors.white)
             pdf.rect(divider_x, eyebrow_y - 6.5, 0.8, 27.2, fill=1, stroke=0)
             tracked(
                 "OFFICE OF INFORMATION TECHNOLOGY",
-                divider_x + 16,
+                divider_x + 16.6,
                 eyebrow_y,
                 font_name=SANS_SEMI,
                 size=Type.EYEBROW,
