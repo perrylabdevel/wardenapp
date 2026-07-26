@@ -20,9 +20,12 @@ app/
   azure/graph_client.py  Graph directory, sign-in, licensing, soft-delete
   transform/           Argos CSV parse, name rules, proxy/exo planning, cloud audit analyze
   services/            import, ad_audit, cloud_audit, cloud_remediation, cloud_alias, remediation, user_editor
-  audit/logger.py      Per-job JSON + CSV reports in data/audit/
+  audit/logger.py      Per-job JSON + CSV reports in data/audit/ (+ operator attribution)
+  security/            Entra OIDC sign-in, sessions, RBAC route table, web hardening
   static/              Web UI (import, audit, user editor, settings)
-config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor)
+config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor, security)
+config.example.yaml    Documented template for a fresh install
+deploy/                WinSW service files + Tailscale Serve / firewall / verification scripts
 .env                   AD_BIND_*, AZURE_* (never commit)
 scripts/retry_import.py   CLI retry loop for batch imports
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
@@ -103,13 +106,15 @@ python -m app.main status             # check server
 pytest -q                             # unit tests
 PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
+PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
 ```
 
 Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.
 
 ## API quick reference
 
-- `GET /api/health`, `/api/config`
+- `GET /api/livez` (anonymous liveness), `GET /api/health`, `GET /api/health/dependencies`, `/api/config`
+- `GET /auth/login`, `/auth/callback`, `/auth/logout`; `GET /api/auth/me`, `GET /api/auth/roles`, `POST /api/auth/sessions/revoke-all`
 - `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
@@ -137,9 +142,32 @@ Track work in **GitHub issues**; ship changes via **pull requests** into `master
 - Design docs stay in `docs/FUTURE-*.md`; link `Tracked in #N` once the issue exists
 - Seed backlog: `PYTHONPATH=. python scripts/create_github_issues.py --sync-labels` (requires `gh auth login`)
 
+## Security model (read before adding endpoints)
+
+Authorization is centralized in `app/security/`. There are no `if user.is_admin`
+checks in route handlers.
+
+- **Every new endpoint must be added to `ROUTE_PERMISSIONS`** in
+  `app/security/permissions.py`. A path with no classification is denied — the
+  request never reaches the handler, and
+  `tests/test_security_authz.py::test_every_registered_route_is_classified` fails.
+- Enforcement happens in `SecurityMiddleware` (raw ASGI, so the operator context
+  variable is visible to endpoints and services).
+- Destructive routes also need an entry in `DESTRUCTIVE_ROUTES` and a typed
+  confirmation from the UI (`confirmHighImpact()` in `app/static/js/ui.js`).
+- Sign-in is off by default (`security.auth.enabled: false`); requests then run
+  as a full-rights local development operator. Never run off-site that way.
+- `AuditLogger.create_job()` attributes jobs automatically from request context —
+  do not thread operator identity through service signatures.
+- Startup refuses a non-loopback `server.host` unless explicitly acknowledged.
+
+See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
+[docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) for the rollout checklist.
+
 ## When editing code
 
 - **Minimal diffs** — match existing style (FastAPI, ldap3, dataclasses).
+- **Classify new routes** in `app/security/permissions.py` (see above).
 - **Reload config** on each request (`ImportService.reload_config()`), don't cache stale `config.yaml`.
 - **Never commit** `.env` or audit files with real user data.
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.

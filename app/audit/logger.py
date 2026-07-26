@@ -20,6 +20,7 @@ from app.audit.csv_report import (
     write_summary_csv,
 )
 from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
+from app.security.identity import attribution_snapshot
 
 # Process-wide cache of the assembled history list, keyed by the index file path.
 # Value is (index_mtime, sorted_items). Invalidated when the index file changes.
@@ -87,6 +88,9 @@ class ImportJob:
     licensing: dict[str, Any] | None = None
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     document_summary: dict[str, int] = field(default_factory=dict)
+    #: Who ran this job, and the request that started it (see app.security.identity).
+    operator: dict[str, Any] = field(default_factory=dict)
+    correlation_id: str = ""
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -103,6 +107,8 @@ class ImportJob:
             "licensing": self.licensing,
             "artifacts": self.artifacts,
             "document_summary": self.document_summary,
+            "operator": self.operator,
+            "correlation_id": self.correlation_id,
             "reports": self.report_paths(),
         }
 
@@ -161,6 +167,7 @@ class AuditLogger:
         run_type: str = "import",
         target_ou: str = "",
     ) -> ImportJob:
+        attribution = attribution_snapshot()
         return ImportJob(
             job_id=str(uuid.uuid4()),
             created_at=datetime.now(timezone.utc).isoformat(),
@@ -168,6 +175,8 @@ class AuditLogger:
             run_type=run_type,
             source_files=source_files,
             target_ou=target_ou,
+            operator=attribution.get("operator", {}),
+            correlation_id=attribution.get("correlation_id", ""),
         )
 
     # ---------- paths ----------
@@ -304,6 +313,8 @@ class AuditLogger:
             licensing=payload.get("licensing"),
             artifacts=payload.get("artifacts", []),
             document_summary=payload.get("document_summary", {}),
+            operator=payload.get("operator", {}),
+            correlation_id=payload.get("correlation_id", ""),
         )
 
     # ---------- mutation helpers ----------
@@ -357,6 +368,8 @@ class AuditLogger:
             "summary": payload.get("summary", {}),
             "row_count": row_count,
             "issue_count": issue_count,
+            "operator": (payload.get("operator") or {}).get("user_principal_name", ""),
+            "correlation_id": payload.get("correlation_id", ""),
             "report_urls": {
                 key: f"/api/jobs/{job_id}/report/{report_route_name(key)}" for key in report_keys
             },

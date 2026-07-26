@@ -1,0 +1,228 @@
+# Argos AD Importer — documented example configuration.
+#
+# Copy to config.yaml and adjust. config.yaml holds the live values for this
+# install; secrets never belong in either file — they come from the environment
+# (.env, Windows Credential Manager, or an approved secrets manager).
+#
+# Off-site deployment guidance: docs/OFFSITE-DEPLOYMENT.md
+ad:
+  domain: mvsu.edu
+  base_dn: DC=mvsu,DC=edu
+  servers:
+  - host: MVSU-DC6.mvsu.edu
+    ip: 10.0.0.6
+  - host: mvsu-dc9.mvsu.edu
+    ip: 10.0.0.9
+  - host: MVSU-DC3.mvsu.edu
+    ip: 10.0.1.3
+  use_ssl: true
+  port: 636
+  fallback_port: 389
+  connect_timeout: 10
+domains:
+  student: mvsu.edu
+  staff: mvsu.edu
+student_identity_pilot:
+  enabled: false
+  domain: students.mvsu.edu
+  pattern: initial_lastname_number
+  number_start: 1
+  sam_matches_upn_local: true
+  allowlist_ids: []
+  allowlist_only: true
+ous:
+  student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
+  staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu
+defaults:
+  usage_location: US
+  extension_attribute1:
+    student: Student
+    staff: Staff
+  extension_attribute2:
+    staff: Staff
+sam_account:
+  max_length: 20
+  suffix_reserve: 3
+  default_suffix_strategy: numeric
+import:
+  account_enabled: true
+  force_password_change: false
+  ms_np_allow_dialin: true
+  allow_mixed_batch: false
+  default_batch_mode: strict
+adsync:
+  enabled: true
+  host: MVSU-AZURE
+  execution: winrm
+  winrm_host: MVSU-AZURE.mvsu.edu
+  winrm_use_ssl: false
+  winrm_authentication: Negotiate
+  require_local_host: false
+  default_policy: delta
+  auto_sync_after_import: true
+  powershell_path: powershell.exe
+  timeout_seconds: 300
+  wait_for_completion_seconds: 600
+  wait_poll_seconds: 10
+  wait_max_attempts: 0
+server:
+  host: 127.0.0.1
+  port: 8080
+  auto_stop_existing: true
+  pid_file: data/server.pid
+paths:
+  uploads: data/uploads
+  audit: data/audit
+ad_audit:
+  search_base: DC=mvsu,DC=edu
+  stale_days: 365
+  exclude_machine_accounts: true
+  disabled_ou: OU=DISABLED,DC=mvsu,DC=edu
+  exclude_stale_for_disabled: true
+  include_cloud_sign_in: true
+  scan_cache_seconds: 600
+  graph_cache_seconds: 1800
+  exclude_ous:
+  - OU=DISABLED,DC=mvsu,DC=edu
+  cloud_alias:
+    enabled: true
+    include_disabled: false
+    exo_precheck: true
+    exo_precheck_scan: false
+    batch_max: 200
+    stop_after_failures: 5
+  cloud_audit:
+    enabled: true
+    cloud_only: true
+    include_soft_deleted: true
+    include_stale_onmicrosoft: false
+  non_person:
+    enabled: true
+    mode: exclude
+    strict: false
+    require_ext3_for_person: false
+    treat_vendor_as_person: true
+    sam_denylist:
+    - AAD
+    - ILS_ANONYMOUS_USER
+    upn_denylist: []
+    allowlist: []
+    name_denylist_substrings:
+    - anonymous
+    - service
+    - svc
+    - scanner
+    - printer
+    - room
+    - calendar
+    - shared
+    - mailbox
+    - test
+    - sql
+    - exchange
+    - backup
+    - admin
+    vendor_ext3_prefixes:
+    - 'VENDOR:'
+    - 'SERVICE:'
+    service_ous: []
+name_lookup:
+  enabled: true
+  max_lines: 200
+  max_names_per_line: 10
+  use_scan_cache: true
+  candidate_limit: 25
+  search_base: ''
+user_editor:
+  enabled: true
+  onmicrosoft_domain: mvsu.onmicrosoft.com
+  allow_rename: true
+  allow_proxy_heal: true
+  allow_create: true
+  cloud_check_enabled: true
+  allow_deleted_object_removal: false
+  exo:
+    enabled: true
+    execution: winrm
+    winrm_host: MVSU-AZURE.mvsu.edu
+    app_id: REPLACE-WITH-ENTRA-APP-ID
+    certificate_thumbprint: REPLACE-WITH-CERT-THUMBPRINT
+    organization: mvsu.onmicrosoft.com
+    powershell_path: powershell.exe
+    timeout_seconds: 300
+  editable_attributes:
+  - given_name
+  - surname
+  - display_name
+  - mail
+  - user_principal_name
+  - sam_account_name
+  - extension_attribute1
+  - extension_attribute3
+  - extension_attribute9
+  - country
+  - ms_np_allow_dialin
+reports:
+  retention_max_jobs: 0
+student_sso_documents:
+  enabled: true
+  operations:
+    create: true
+    update: true
+    link: true
+    migrate: true
+    edit: true
+    rename: true
+licensing:
+  enabled: true
+  usage_location: US
+  usage_location_label: United States
+  after_sync_wait_seconds: 20
+  cloud_user_timeout_seconds: 180
+  cloud_user_poll_seconds: 15
+  assign_max_attempts: 0
+  usage_location_settle_seconds: 3
+  student:
+    sku_name: Office A1 Students
+    sku_id: ''
+  staff:
+    sku_name: Office A1 Faculty
+    sku_id: ''
+security:
+  binding:
+    allow_non_loopback: false
+    acknowledge_insecure_binding: false
+  auth:
+    enabled: false
+    tenant_id: ''
+    client_id: ''
+    client_secret_env: ARGOS_OIDC_CLIENT_SECRET
+    redirect_url: https://REPLACE-WITH-TAILNET-HOST.ts.net/auth/callback
+    allowed_tenants: []
+    allow_guests: false
+    role_claim: roles
+    group_role_map: {}
+    role_permissions: {}
+    dev_role: admin
+    session:
+      cookie_name: argos_session
+      cookie_secure: true
+      idle_minutes: 30
+      absolute_hours: 8
+  web:
+    trusted_hosts:
+    - REPLACE-WITH-TAILNET-HOST.ts.net
+    trusted_proxies:
+    - 127.0.0.1
+    - ::1
+    trust_forwarded_headers: true
+    max_body_bytes: 104857600
+    hsts: true
+    csrf_enabled: true
+    rate_limits:
+      login:
+        limit: 10
+        window_seconds: 300
+      destructive:
+        limit: 30
+        window_seconds: 60

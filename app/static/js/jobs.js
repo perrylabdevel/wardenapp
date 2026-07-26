@@ -15,6 +15,7 @@ import {
 import {
   $,
   appendActivityLog,
+  confirmHighImpact,
   escapeHtml,
   resetActivityPane,
   setActivityPhase,
@@ -600,7 +601,7 @@ async function deleteSelectedJob() {
     return;
   }
   const jobId = selectedJobId;
-  await deleteJob(jobId);
+  await deleteJob(jobId, { confirm: "DELETE" });
   closeJobDetail();
   await refreshJobsList();
   showToast(`Deleted job ${jobId.slice(0, 8)}…`, "success");
@@ -789,7 +790,7 @@ function exportFiltered() {
 async function runCloudDeleteFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED");
   if (!rows.length) throw new Error("Select rows with a cloud_id on this page.");
-  if (!dryRun && !window.confirm(`Soft-delete ${rows.length} Entra account(s)?`)) return;
+  if (!dryRun && !confirmHighImpact(`Soft-delete ${rows.length} Entra account(s)?`)) return;
   const actions = rows.map((row) => ({
     action: "DELETE",
     cloud_id: row.cloud_id,
@@ -804,7 +805,7 @@ async function runCloudDeleteFromJobs(dryRun) {
     { id: "run", label: dryRun ? "Dry-run delete" : "Soft-delete in Entra" },
   ]);
   setActivityPhase("run", "active", `${actions.length} account(s)…`);
-  const data = await remediateCloud({ actions, dryRun });
+  const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
   if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
     appendActivityLog(`Queued job ${data.job_id.slice(0, 8)}… — watch Activity / reopen when complete`);
     showToast(`Delete started — job ${data.job_id.slice(0, 8)}…`, "info");
@@ -821,7 +822,7 @@ async function runCloudRestoreFromJobs(dryRun) {
     (row) => row.cloud_id && (row.category || row.status) === "SOFT_DELETED",
   );
   if (!rows.length) throw new Error("Select SOFT_DELETED rows with a cloud_id on this page.");
-  if (!dryRun && !window.confirm(`Restore ${rows.length} soft-deleted Entra account(s)?`)) return;
+  if (!dryRun && !confirmHighImpact(`Restore ${rows.length} soft-deleted Entra account(s)?`)) return;
   const actions = rows.map((row) => ({
     action: "RESTORE",
     cloud_id: row.cloud_id,
@@ -836,7 +837,7 @@ async function runCloudRestoreFromJobs(dryRun) {
     { id: "run", label: dryRun ? "Dry-run restore" : "Restore in Entra" },
   ]);
   setActivityPhase("run", "active", `${actions.length} account(s)…`);
-  const data = await remediateCloud({ actions, dryRun });
+  const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
   if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
     appendActivityLog(`Queued job ${data.job_id.slice(0, 8)}… — watch Activity / reopen when complete`);
     showToast(`Restore started — job ${data.job_id.slice(0, 8)}…`, "info");

@@ -554,7 +554,7 @@ async function handleRemoveDeleted(item, button) {
     return;
   }
   await withLoading(button, async () => {
-    const job = await removeDeletedObject({ objectId: item.id, dryRun: false });
+    const job = await removeDeletedObject({ objectId: item.id, dryRun: false, confirm: typed });
     const row = job.rows?.[0] || {};
     showToast(`${row.status || "?"} — ${(row.messages || []).join(" ")}`, row.status === "REMOVED" ? "success" : "error");
     if (row.status === "REMOVED") await handleCloudCheck($("ue-cloud-check-btn"));

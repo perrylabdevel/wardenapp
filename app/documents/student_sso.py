@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -114,7 +115,7 @@ class StudentSsoDocumentService:
         try:
             from reportlab.lib import colors
             from reportlab.lib.pagesizes import letter
-            from reportlab.lib.units import inch
+            from reportlab.lib.utils import ImageReader
             from reportlab.pdfbase.pdfmetrics import stringWidth
             from reportlab.pdfgen import canvas
         except ImportError as exc:
@@ -122,181 +123,550 @@ class StudentSsoDocumentService:
                 "ReportLab is not installed; install project requirements to generate student SSO PDFs"
             ) from exc
 
+        from app.documents.theme import (
+            LOGO_HEIGHT,
+            LOGO_PATH,
+            LOGO_WIDTH,
+            Layout,
+            Palette,
+            Type,
+            logo_available,
+            register_fonts,
+        )
+
+        font = register_fonts()
+        SANS = font["Sans"]
+        SANS_MED = font["Sans-Medium"]
+        SANS_SEMI = font["Sans-SemiBold"]
+        SANS_BOLD = font["Sans-Bold"]
+        SERIF = font["Serif"]
+        MONO = font["Mono"]
+        MONO_MED = font["Mono-Medium"]
+        MONO_SEMI = font["Mono-SemiBold"]
+
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=letter, pageCompression=1)
+        pdf.setTitle(f"MVSU SSO Account — {document.display_name}")
+        pdf.setAuthor("Mississippi Valley State University — Office of Information Technology")
         width, height = letter
-        green = colors.HexColor("#1f6b3b")
-        gold = colors.HexColor("#d5aa2d")
-        navy = colors.HexColor("#172033")
-        gray = colors.HexColor("#657087")
-        pale_green = colors.HexColor("#eef6f0")
-        pale_gold = colors.HexColor("#fff8df")
-        pale_gray = colors.HexColor("#f7f9fc")
 
-        def wrapped(text: str, x: float, y: float, max_width: float, *, font: str = "Helvetica", size: float = 10.5, leading: float = 14) -> float:
-            words = str(text).split()
+        brand = colors.HexColor(Palette.BRAND)
+        accent = colors.HexColor(Palette.ACCENT)
+        heading = colors.HexColor(Palette.HEADING)
+        body = colors.HexColor(Palette.BODY)
+        muted = colors.HexColor(Palette.MUTED)
+        tint = colors.HexColor(Palette.TINT)
+        tint_strong = colors.HexColor(Palette.TINT_STRONG)
+        border = colors.HexColor(Palette.BORDER)
+        border_soft = colors.HexColor(Palette.BORDER_SOFT)
+        rule = colors.HexColor(Palette.RULE)
+
+        margin = Layout.MARGIN
+        content_width = Layout.CONTENT_WIDTH
+
+        # Vertical rhythm inside a panel, measured from its top edge.
+        PANEL_PAD_TOP = 22.0
+        PANEL_PAD_BOTTOM = 16.0
+        FIELD_VALUE_DROP = 20.0
+        CAPTION_DROP = 19.2
+        CAPTION_LEADING = 13.0
+        FOOTER_RULE_Y = Layout.CARD_INSET_Y + 32.0
+        SECTION_TITLE_DROP = 35.2
+
+        # ------------------------------------------------------------------
+        # primitives
+        # ------------------------------------------------------------------
+
+        def tracked(text: str, x: float, y: float, *, font_name: str, size: float, tracking: float) -> float:
+            """Draw letter-spaced text and return the x position after it."""
+            pdf.setFont(font_name, size)
+            cursor = x
+            for char in text:
+                pdf.drawString(cursor, y, char)
+                cursor += stringWidth(char, font_name, size) + tracking
+            return cursor - tracking
+
+        def tracked_width(text: str, *, font_name: str, size: float, tracking: float) -> float:
+            if not text:
+                return 0.0
+            return stringWidth(text, font_name, size) + tracking * (len(text) - 1)
+
+        def wrap_lines(text: str, max_width: float, font_name: str, size: float) -> list[str]:
+            words = text.split()
             lines: list[str] = []
-            line = ""
+            current = ""
             for word in words:
-                candidate = f"{line} {word}".strip()
-                if line and stringWidth(candidate, font, size) > max_width:
-                    lines.append(line)
-                    line = word
+                candidate = f"{current} {word}".strip()
+                if stringWidth(candidate, font_name, size) <= max_width or not current:
+                    current = candidate
                 else:
-                    line = candidate
-            if line:
-                lines.append(line)
-            pdf.setFont(font, size)
-            pdf.setFillColor(navy)
-            for value in lines:
-                pdf.drawString(x, y, value)
+                    lines.append(current)
+                    current = word
+            if current:
+                lines.append(current)
+            return lines
+
+        def paragraph(
+            text: str,
+            x: float,
+            y: float,
+            max_width: float,
+            *,
+            font_name: str = "",
+            size: float = Type.BODY,
+            leading: float = Type.BODY_LEADING,
+            color=body,
+        ) -> float:
+            """Draw wrapped copy and return the baseline below the last line."""
+            font_name = font_name or SANS
+            pdf.setFillColor(color)
+            pdf.setFont(font_name, size)
+            for line in wrap_lines(text, max_width, font_name, size):
+                pdf.drawString(x, y, line)
                 y -= leading
             return y
 
-        def brand() -> None:
-            pdf.setFillColor(green)
-            pdf.circle(0.82 * inch, height - 0.76 * inch, 0.34 * inch, fill=1, stroke=0)
+        def rich_line(segments: list[tuple[str, str]], x: float, y: float, size: float, color=body) -> float:
+            """One line built from (text, font) runs — for inline mono/bold emphasis."""
+            cursor = x
+            pdf.setFillColor(color)
+            for text, font_name in segments:
+                pdf.setFont(font_name, size)
+                pdf.drawString(cursor, y, text)
+                cursor += stringWidth(text, font_name, size)
+            return cursor
+
+        def _wordmark(eyebrow_y: float) -> float:
+            """Typeset stand-in for the lockup. Returns the divider x position."""
             pdf.setFillColor(colors.white)
-            pdf.setFont("Helvetica-Bold", 13)
-            pdf.drawCentredString(0.82 * inch, height - 0.81 * inch, "MVSU")
-            pdf.setFillColor(green)
-            pdf.setFont("Helvetica-Bold", 14)
-            pdf.drawString(1.3 * inch, height - 0.65 * inch, "MISSISSIPPI VALLEY STATE UNIVERSITY")
-            pdf.setFillColor(gray)
-            pdf.setFont("Helvetica-Bold", 8)
-            pdf.drawString(1.3 * inch, height - 0.85 * inch, "OFFICE OF INFORMATION TECHNOLOGY")
-            pdf.setStrokeColor(green)
-            pdf.setLineWidth(3)
-            pdf.line(0.55 * inch, height - 1.18 * inch, width - 0.55 * inch, height - 1.18 * inch)
+            pdf.setFont(SERIF, 21)
+            pdf.drawString(margin, eyebrow_y - 1.5, "MVSU")
+            return margin + stringWidth("MVSU", SERIF, 21) + 16.0
 
-        def footer(left: str, right: str = "SSO-01") -> None:
-            pdf.setStrokeColor(colors.HexColor("#d8deea"))
-            pdf.setLineWidth(0.5)
-            pdf.line(0.68 * inch, 0.52 * inch, width - 0.68 * inch, 0.52 * inch)
-            pdf.setFillColor(gray)
-            pdf.setFont("Helvetica", 7.5)
-            pdf.drawString(0.68 * inch, 0.35 * inch, left)
-            pdf.drawRightString(width - 0.68 * inch, 0.35 * inch, right)
+        def masthead(*, tall: bool) -> float:
+            """Deep green band. Returns the baseline where content may start."""
+            band_height = Layout.MASTHEAD_HEIGHT if tall else 96.0
+            band_bottom = height - Layout.CARD_INSET_Y - band_height
+            pdf.setFillColor(brand)
+            pdf.rect(
+                Layout.CARD_INSET_X,
+                band_bottom,
+                width - (Layout.CARD_INSET_X * 2),
+                band_height,
+                fill=1,
+                stroke=0,
+            )
 
-        def section_number(number: str, title: str, y: float) -> float:
-            pdf.setFillColor(green)
-            pdf.circle(0.82 * inch, y + 3, 0.16 * inch, fill=1, stroke=0)
+            eyebrow_y = height - Layout.CARD_INSET_Y - 58.8
             pdf.setFillColor(colors.white)
-            pdf.setFont("Helvetica-Bold", 8)
-            pdf.drawCentredString(0.82 * inch, y, number)
-            pdf.setFillColor(green)
-            pdf.setFont("Helvetica-Bold", 15)
-            pdf.drawString(1.08 * inch, y - 2, title)
-            return y - 0.3 * inch
 
-        brand()
-        pdf.setFillColor(green)
-        pdf.setFont("Helvetica-Bold", 28)
-        pdf.drawString(0.68 * inch, height - 1.7 * inch, "MVSU SSO Account")
-        pdf.drawString(0.68 * inch, height - 2.08 * inch, "Login Instructions")
-        y = wrapped(
-            "Your MVSU single sign-on account provides access to university email, campus Wi-Fi, university computers, and other online resources.",
-            0.68 * inch,
-            height - 2.42 * inch,
-            width - 1.36 * inch,
-            size=10,
-            leading=13,
+            # Institutional lockup, then a hairline rule, then the department.
+            # The asset is white-on-transparent, so it composites straight onto
+            # the masthead green.
+            divider_x = margin + LOGO_WIDTH + 16.0
+            if logo_available():
+                try:
+                    pdf.drawImage(
+                        ImageReader(str(LOGO_PATH)),
+                        margin,
+                        eyebrow_y - 16.4,
+                        width=LOGO_WIDTH,
+                        height=LOGO_HEIGHT,
+                        mask="auto",
+                        preserveAspectRatio=True,
+                        anchor="sw",
+                    )
+                except Exception as exc:  # pragma: no cover - unreadable asset
+                    logging.getLogger("argos.documents").warning(
+                        "Could not draw the MVSU lockup (%s); using the wordmark", exc
+                    )
+                    divider_x = _wordmark(eyebrow_y)
+            else:
+                divider_x = _wordmark(eyebrow_y)
+
+            pdf.setFillColor(colors.white)
+            pdf.rect(divider_x, eyebrow_y - 6.5, 0.8, 27.2, fill=1, stroke=0)
+            tracked(
+                "OFFICE OF INFORMATION TECHNOLOGY",
+                divider_x + 16.6,
+                eyebrow_y,
+                font_name=SANS_SEMI,
+                size=Type.EYEBROW,
+                tracking=Type.EYEBROW_TRACKING,
+            )
+            return band_bottom
+
+        def section(number: str, title: str, y: float) -> float:
+            """Mono numeral plus a serif heading. Returns the next baseline."""
+            pdf.setFillColor(accent)
+            pdf.setFont(MONO_SEMI, Type.SECTION_NUMBER)
+            pdf.drawString(margin, y, number)
+            pdf.setFillColor(heading)
+            pdf.setFont(SERIF, Type.SECTION_TITLE)
+            pdf.drawString(margin + 23.7, y, title)
+            return y - SECTION_TITLE_DROP
+
+        def hairline(y: float) -> None:
+            pdf.setFillColor(rule)
+            pdf.rect(margin, y, content_width, 0.8, fill=1, stroke=0)
+
+        def panel(x: float, top: float, panel_width: float, panel_height: float, *, strip: bool = True) -> None:
+            """Rounded tinted panel with an optional darker header strip."""
+            bottom = top - panel_height
+            pdf.saveState()
+            pdf.setFillColor(colors.white)
+            pdf.setStrokeColor(border)
+            pdf.setLineWidth(0.8)
+            pdf.roundRect(x, bottom, panel_width, panel_height, Layout.PANEL_RADIUS, fill=1, stroke=1)
+            if strip:
+                # Clip to the rounded outline so the strip keeps the top corners.
+                path = pdf.beginPath()
+                path.roundRect(x, bottom, panel_width, panel_height, Layout.PANEL_RADIUS)
+                pdf.clipPath(path, stroke=0)
+                pdf.setFillColor(tint)
+                pdf.rect(x, top - Layout.PANEL_STRIP, panel_width, Layout.PANEL_STRIP, fill=1, stroke=0)
+                pdf.setFillColor(border_soft)
+                pdf.rect(x, top - Layout.PANEL_STRIP, panel_width, 0.8, fill=1, stroke=0)
+            pdf.restoreState()
+
+        def field(label: str, x: float, y: float) -> float:
+            """Tracked uppercase micro-label. Returns the value baseline."""
+            pdf.setFillColor(muted)
+            tracked(
+                label,
+                x,
+                y,
+                font_name=SANS_BOLD,
+                size=Type.FIELD_LABEL,
+                tracking=Type.FIELD_LABEL_TRACKING,
+            )
+            return y - 20.0
+
+        def footer(left: str, right: str) -> None:
+            baseline = Layout.CARD_INSET_Y + 18
+            pdf.setFillColor(rule)
+            pdf.rect(margin, FOOTER_RULE_Y, content_width, 0.8, fill=1, stroke=0)
+            pdf.setFillColor(muted)
+            pdf.setFont(SANS, 8.2)
+            pdf.drawString(margin, baseline, left)
+            pdf.drawRightString(width - margin, baseline, right)
+
+        # ------------------------------------------------------------------
+        # page one
+        # ------------------------------------------------------------------
+
+        band_bottom = masthead(tall=True)
+
+        pdf.setFillColor(colors.white)
+        pdf.setFont(SERIF, Type.TITLE)
+        title_y = band_bottom + 118.4
+        pdf.drawString(margin, title_y, "MVSU SSO Account")
+        pdf.drawString(margin, title_y - Type.TITLE_LEADING, "Login Instructions")
+
+        paragraph(
+            "Your MVSU SSO account is used to access multiple university services — including "
+            "email, campus Wi-Fi, university computers, and other MVSU online resources.",
+            margin,
+            band_bottom + 52.8,
+            content_width,
+            size=Type.LEAD,
+            leading=Type.LEAD_LEADING,
+            color=colors.white,
         )
 
-        card_top = y - 10
-        card_height = 1.22 * inch
-        pdf.setFillColor(pale_gray)
-        pdf.roundRect(0.68 * inch, card_top - card_height, width - 1.36 * inch, card_height, 7, fill=1, stroke=0)
-        pdf.setFillColor(gold)
-        pdf.rect(0.68 * inch, card_top - card_height, 5, card_height, fill=1, stroke=0)
-        fields = (
-            ("STUDENT", document.display_name, 0.88, card_top - 0.25 * inch),
-            ("UNIVERSITY ID", document.student_id, 0.88, card_top - 0.72 * inch),
-            ("USERNAME", document.sam_account_name, 3.95, card_top - 0.72 * inch),
-            ("CAMPUS EMAIL", document.campus_email, 0.88, card_top - 1.05 * inch),
+        y = band_bottom - 57.6
+
+        # --- 01 -----------------------------------------------------------
+        y = section("01", "Accessing Your MVSU Email", y)
+        y = rich_line(
+            [
+                ("You can access your MVSU email at ", SANS),
+                ("outlook.office.com", SANS_SEMI),
+                (" and sign in using your MVSU email address.", SANS),
+            ],
+            margin,
+            y,
+            Type.BODY,
+        ) and y - 30.0
+
+        # Credential panel — the two things a student must type exactly.
+        column_gap = 24.0
+        column_width = (content_width - column_gap) / 2
+        left_x = margin + 16.8
+        right_x = margin + column_width + column_gap
+        caption_width = column_width - 16.8
+
+        username = document.sam_account_name
+        left_caption = f"Your username is just {username} — the part before the @ sign."
+        right_caption = (
+            "Use capital letters for your initials."
+            if document.is_create
+            else "Keep using your current password."
         )
-        for label, value, x_in, value_y in fields:
-            pdf.setFillColor(gray)
-            pdf.setFont("Helvetica-Bold", 7)
-            pdf.drawString(x_in * inch, value_y + 11, label)
-            pdf.setFillColor(navy)
-            pdf.setFont("Helvetica-Bold", 10.5)
-            pdf.drawString(x_in * inch, value_y, value)
 
-        y = section_number("01", "Accessing Your MVSU Email", card_top - card_height - 0.4 * inch)
-        y = wrapped("1. Go to outlook.office.com.", 0.9 * inch, y, width - 1.7 * inch)
-        pdf.linkURL("https://outlook.office.com/", (1.48 * inch, y + 12, 2.65 * inch, y + 25), relative=0)
-        y = wrapped(f"2. Sign in with your full campus email address: {document.campus_email}", 0.9 * inch, y - 2, width - 1.7 * inch)
-        y = wrapped(f"3. For campus systems, use the username: {document.sam_account_name}", 0.9 * inch, y - 2, width - 1.7 * inch)
+        # Size the panel to its copy: a long username wraps the caption to a
+        # third line, and a fixed height would push it out of the box.
+        caption_lines = max(
+            len(wrap_lines(left_caption, caption_width, SANS, Type.CAPTION)),
+            len(wrap_lines(right_caption, caption_width, SANS, Type.CAPTION)),
+        )
+        panel_top = y + 12
+        panel_height = PANEL_PAD_TOP + FIELD_VALUE_DROP + CAPTION_DROP + (
+            (caption_lines - 1) * CAPTION_LEADING
+        ) + PANEL_PAD_BOTTOM
+        panel(margin, panel_top, content_width, panel_height, strip=False)
 
-        box_top = y - 8
-        box_height = 0.78 * inch if document.is_create else 0.7 * inch
-        pdf.setFillColor(pale_gold)
-        pdf.roundRect(0.82 * inch, box_top - box_height, width - 1.64 * inch, box_height, 6, fill=1, stroke=0)
-        pdf.setFillColor(gold)
-        pdf.rect(0.82 * inch, box_top - box_height, 4, box_height, fill=1, stroke=0)
+        value_y = field("EMAIL ADDRESS", left_x, panel_top - PANEL_PAD_TOP)
+        rich_line(
+            [(document.campus_email, MONO_MED)],
+            left_x,
+            value_y,
+            Type.FIELD_VALUE,
+            color=heading,
+        )
+        paragraph(
+            left_caption,
+            left_x,
+            value_y - CAPTION_DROP,
+            caption_width,
+            size=Type.CAPTION,
+            leading=CAPTION_LEADING,
+            color=muted,
+        )
+
+        value_y = field("TEMPORARY PASSWORD", right_x, panel_top - PANEL_PAD_TOP)
         if document.is_create:
-            pdf.setFillColor(navy)
-            pdf.setFont("Helvetica-Bold", 10)
-            pdf.drawString(1.02 * inch, box_top - 0.22 * inch, "Initial temporary-password formula")
-            wrapped("University ID + @ + first initial + last initial. Example format: V00140346@JS. The actual password is not printed on this document.", 1.02 * inch, box_top - 0.43 * inch, width - 2.05 * inch, size=9, leading=11)
+            rich_line(
+                [
+                    ("University ID + ", SANS_MED),
+                    ("@", MONO_MED),
+                    (" + First Initial + Last Initial", SANS_MED),
+                ],
+                right_x,
+                value_y,
+                10.4,
+                color=heading,
+            )
+            paragraph(
+                right_caption,
+                right_x,
+                value_y - CAPTION_DROP,
+                caption_width,
+                size=Type.CAPTION,
+                leading=CAPTION_LEADING,
+                color=muted,
+            )
         else:
-            pdf.setFillColor(navy)
-            pdf.setFont("Helvetica-Bold", 10)
-            pdf.drawString(1.02 * inch, box_top - 0.22 * inch, "Your existing password has not changed.")
-            wrapped("Continue using your current password. The initial temporary-password formula does not reset or replace an existing password.", 1.02 * inch, box_top - 0.43 * inch, width - 2.05 * inch, size=9, leading=11)
+            pdf.setFillColor(heading)
+            pdf.setFont(SANS_MED, 10.4)
+            pdf.drawString(right_x, value_y, "Your existing password has not changed.")
+            paragraph(
+                right_caption,
+                right_x,
+                value_y - CAPTION_DROP,
+                caption_width,
+                size=Type.CAPTION,
+                leading=CAPTION_LEADING,
+                color=muted,
+            )
 
-        y = section_number("02", "Campus Wi-Fi & University Computers", box_top - box_height - 0.38 * inch)
-        wrapped(f"When a campus computer or Wi-Fi prompt asks for a username, use {document.sam_account_name} rather than the full email address unless the sign-in screen specifically requests an email.", 0.9 * inch, y, width - 1.7 * inch, size=10)
-        footer("Mississippi Valley State University - Office of Information Technology")
+        y = panel_top - panel_height - 18.0
+
+        # Worked example, so the formula is unambiguous.
+        example_top = y
+        example_label_y = example_top - Layout.PANEL_STRIP - 14.0
+        example_height = (
+            Layout.PANEL_STRIP + 14.0 + FIELD_VALUE_DROP + PANEL_PAD_BOTTOM
+        )
+        panel(margin, example_top, content_width, example_height, strip=True)
+
+        pdf.setFillColor(muted)
+        label_end = tracked(
+            "EXAMPLE",
+            left_x,
+            example_top - 20.4,
+            font_name=SANS_BOLD,
+            size=Type.FIELD_LABEL,
+            tracking=Type.FIELD_LABEL_TRACKING,
+        )
+        rich_line(
+            [
+                ("John Smith — University ID ", SANS),
+                ("V00140346", MONO_MED),
+            ],
+            label_end + 12,
+            example_top - 20.4,
+            10.4,
+            color=body,
+        )
+
+        example_value_y = field("USERNAME", left_x, example_label_y)
+        pdf.setFillColor(heading)
+        pdf.setFont(MONO_SEMI, Type.FIELD_VALUE)
+        pdf.drawString(left_x, example_value_y, "John.Smith")
+
+        field("EMAIL ADDRESS", right_x, example_label_y)
+        rich_line(
+            [("John.Smith", MONO_SEMI), ("@mvsu.edu", MONO_MED)],
+            right_x,
+            example_value_y,
+            Type.FIELD_VALUE,
+            color=heading,
+        )
+
+        y = example_top - example_height - 20.0
+        y = paragraph(
+            "After signing in, follow any prompts to change your password or complete account setup.",
+            margin,
+            y,
+            content_width,
+            size=10.6,
+            leading=14.6,
+        )
+
+        # --- 02 -----------------------------------------------------------
+        # Section 02 is the last block on the page, so lay it out from the
+        # footer upwards: a long username adds a line here and a line to the
+        # panel caption above, and the copy must not run under the rule.
+        closing = (
+            "Use the same MVSU SSO account to connect to campus Wi-Fi and to log in to university "
+            f"computers. For these, sign in with your username — {username} — and your password, "
+            "not your full email address."
+        )
+        closing_leading = 15.2
+        closing_lines = len(wrap_lines(closing, content_width, SANS, 10.6))
+        block_height = SECTION_TITLE_DROP + (closing_lines - 1) * closing_leading
+        natural_top = y - 12.0
+        # Never lower than the designed rhythm, never so low that copy hits the rule.
+        section_top = max(natural_top, FOOTER_RULE_Y + 8.0 + block_height)
+
+        hairline(section_top + 22.0)
+        y = section("02", "Campus Wi-Fi & University Computers", section_top)
+        y = paragraph(
+            closing,
+            margin,
+            y,
+            content_width,
+            size=10.6,
+            leading=closing_leading,
+        )
+
+        footer(
+            "Mississippi Valley State University · Office of Information Technology",
+            f"{document.student_id} · Page 1 of 2",
+        )
         pdf.showPage()
 
-        brand()
-        y = section_number("03", "Need Help?", height - 1.72 * inch)
-        y = wrapped("If you cannot sign in or need help with your MVSU account, contact the IT Help Desk.", 0.9 * inch, y, width - 1.7 * inch)
-        pdf.setFillColor(pale_gray)
-        pdf.roundRect(0.82 * inch, y - 0.78 * inch, 3.15 * inch, 0.62 * inch, 6, fill=1, stroke=0)
-        pdf.roundRect(4.12 * inch, y - 0.78 * inch, 3.15 * inch, 0.62 * inch, 6, fill=1, stroke=0)
-        pdf.setFillColor(green)
-        pdf.setFont("Helvetica-Bold", 8)
-        pdf.drawString(1.02 * inch, y - 0.38 * inch, "EMAIL")
-        pdf.drawString(4.32 * inch, y - 0.38 * inch, "PHONE")
-        pdf.setFillColor(navy)
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(1.02 * inch, y - 0.59 * inch, "helpdesk@mvsu.edu")
-        pdf.linkURL("mailto:helpdesk@mvsu.edu", (1.02 * inch, y - 0.64 * inch, 2.55 * inch, y - 0.42 * inch), relative=0)
-        pdf.drawString(4.32 * inch, y - 0.59 * inch, "662-254-8404")
+        # ------------------------------------------------------------------
+        # page two
+        # ------------------------------------------------------------------
 
-        y -= 1.15 * inch
-        pdf.setFillColor(pale_green)
-        pdf.roundRect(0.82 * inch, y - 1.15 * inch, width - 1.64 * inch, 1.05 * inch, 6, fill=1, stroke=0)
-        pdf.setFillColor(navy)
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawString(1.02 * inch, y - 0.32 * inch, "Include the following information in your support request:")
-        pdf.setFont("Helvetica", 10)
-        pdf.drawString(1.12 * inch, y - 0.58 * inch, "- Full name")
-        pdf.drawString(1.12 * inch, y - 0.82 * inch, "- University ID")
-        pdf.drawString(4.05 * inch, y - 0.58 * inch, "- Contact phone number")
-        pdf.drawString(4.05 * inch, y - 0.82 * inch, "- Description of the issue")
+        band_bottom = masthead(tall=False)
+        y = band_bottom - 57.6
 
-        y -= 1.55 * inch
-        pdf.setFillColor(pale_green)
-        pdf.roundRect(0.82 * inch, y - 0.76 * inch, width - 1.64 * inch, 0.66 * inch, 6, fill=1, stroke=0)
-        pdf.setFillColor(navy)
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawString(1.02 * inch, y - 0.31 * inch, "Response time")
-        wrapped("Most requests receive a response within 2-4 hours during business hours, Monday-Friday, 8:00 a.m.-5:00 p.m.", 1.02 * inch, y - 0.53 * inch, width - 2.05 * inch, size=9, leading=11)
+        y = section("03", "Need Help?", y)
+        y = paragraph(
+            "If you cannot sign in, or you need help with your MVSU account, contact the IT Help Desk.",
+            margin,
+            y,
+            content_width,
+            size=Type.LEAD,
+            leading=Type.LEAD_LEADING,
+        )
 
-        y -= 1.15 * inch
-        pdf.setFillColor(pale_gold)
-        pdf.roundRect(0.82 * inch, y - 0.86 * inch, width - 1.64 * inch, 0.76 * inch, 6, fill=1, stroke=0)
-        pdf.setFillColor(gold)
-        pdf.rect(0.82 * inch, y - 0.86 * inch, 4, 0.76 * inch, fill=1, stroke=0)
-        pdf.setFillColor(navy)
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawString(1.02 * inch, y - 0.32 * inch, "Security reminder")
-        wrapped("Never include your password in an email, text message, or support request. MVSU staff will not ask you to send your password.", 1.02 * inch, y - 0.55 * inch, width - 2.05 * inch, size=9, leading=11)
-        footer(f"Generated {document.generated_at}")
+        y -= 14.0
+        contact_top = y
+        contact_height = 76.0
+        panel(margin, contact_top, content_width, contact_height, strip=False)
+
+        value_y = field("EMAIL", left_x, contact_top - 24.0)
+        pdf.setFillColor(heading)
+        pdf.setFont(MONO_MED, Type.FIELD_VALUE)
+        pdf.drawString(left_x, value_y, "helpdesk@mvsu.edu")
+        pdf.linkURL(
+            "mailto:helpdesk@mvsu.edu",
+            (left_x, value_y - 4, left_x + 150, value_y + 12),
+            relative=0,
+        )
+
+        field("PHONE", right_x, contact_top - 24.0)
+        pdf.setFillColor(heading)
+        pdf.setFont(MONO_MED, Type.FIELD_VALUE)
+        pdf.drawString(right_x, value_y, "662-254-8404")
+
+        y = contact_top - contact_height - 32.0
+
+        y = section("04", "What to Include", y)
+        pdf.setFillColor(body)
+        pdf.setFont(SANS, Type.BODY)
+        bullets = (
+            "Your full name",
+            "Your University ID",
+            "A contact phone number",
+            "A description of the issue",
+        )
+        bullet_y = y
+        for index, item in enumerate(bullets):
+            column_x = margin if index % 2 == 0 else margin + (content_width / 2)
+            line_y = bullet_y - (index // 2) * 22.0
+            pdf.setFillColor(accent)
+            pdf.setFont(MONO_MED, Type.BODY)
+            pdf.drawString(column_x, line_y, "—")
+            pdf.setFillColor(body)
+            pdf.setFont(SANS, Type.BODY)
+            pdf.drawString(column_x + 16, line_y, item)
+        y = bullet_y - 44.0 - 18.0
+
+        y = paragraph(
+            "Most requests receive a response within two to four hours during business hours, "
+            "Monday to Friday, 8:00 a.m. to 5:00 p.m.",
+            margin,
+            y,
+            content_width,
+            size=Type.SMALL,
+            leading=Type.SMALL_LEADING,
+            color=muted,
+        )
+
+        # --- security note --------------------------------------------------
+        y -= 20.0
+        note_top = y
+        note_height = 68.0
+        pdf.saveState()
+        pdf.setFillColor(tint)
+        pdf.setStrokeColor(border)
+        pdf.setLineWidth(0.8)
+        pdf.roundRect(
+            margin,
+            note_top - note_height,
+            content_width,
+            note_height,
+            Layout.PANEL_RADIUS,
+            fill=1,
+            stroke=1,
+        )
+        pdf.setFillColor(brand)
+        pdf.rect(margin, note_top - note_height + 8, 3, note_height - 16, fill=1, stroke=0)
+        pdf.restoreState()
+
+        pdf.setFillColor(heading)
+        pdf.setFont(SANS_SEMI, 10.4)
+        pdf.drawString(left_x, note_top - 24.0, "Never share your password")
+        paragraph(
+            "MVSU staff will never ask for your password. Do not include it in an email, a text "
+            "message, or a support request.",
+            left_x,
+            note_top - 41.0,
+            content_width - 33.6,
+            size=Type.SMALL,
+            leading=13.2,
+            color=body,
+        )
+
+        footer(
+            f"Generated {document.generated_at}",
+            f"{document.student_id} · Page 2 of 2",
+        )
         pdf.save()
         return buffer.getvalue()
 
