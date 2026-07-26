@@ -106,6 +106,7 @@ python -m app.main status             # check server
 pytest -q                             # unit tests
 PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
+PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
 ```
 
 Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.

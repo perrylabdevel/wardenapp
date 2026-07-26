@@ -13,6 +13,7 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
 | [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access: Tailscale Serve, Entra sign-in, RBAC, and the WinSW service |
 | [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout: side-by-side install, Entra sign-in, cutover, rollback |
+| [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md) | Isolated test AD forest and cloud tenant, with a collision-heavy seed generator |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
 ## Features
