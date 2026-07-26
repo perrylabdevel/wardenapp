@@ -1,0 +1,209 @@
+"""The generated SSO document must keep the approved OIT design.
+
+These assert the things that actually go wrong in a PDF: content colliding with
+the footer, fonts silently falling back to Helvetica, and the credential fields
+losing their monospace treatment.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+from app.documents.student_sso import StudentSsoDocument, StudentSsoDocumentService
+from app.documents.theme import FONT_DIR, Layout, Palette, Type, fonts_available, register_fonts
+
+pypdf = pytest.importorskip("pypdf")
+
+
+def _document(**overrides) -> StudentSsoDocument:
+    base = dict(
+        student_id="V00140346",
+        given_name="John",
+        surname="Smith",
+        display_name="John Smith",
+        sam_account_name="John.Smith",
+        campus_email="John.Smith@mvsu.edu",
+        operation="create",
+        generated_at="2026-07-26 22:30 UTC",
+    )
+    base.update(overrides)
+    return StudentSsoDocument(**base)
+
+
+def _render(document: StudentSsoDocument):
+    return pypdf.PdfReader(io.BytesIO(StudentSsoDocumentService._render_pdf(document)))
+
+
+def _runs(page) -> list[tuple[float, float, str, str]]:
+    """(y, x, font, text) for every visible run on the page."""
+    collected: list[tuple[float, float, str, str]] = []
+
+    def visit(text, cm, tm, font_dict, font_size):
+        if not text.strip():
+            return
+        name = font_dict.get("/BaseFont", "?") if isinstance(font_dict, dict) else str(font_dict)
+        collected.append(
+            (round(tm[5] + cm[5], 1), round(tm[4] + cm[4], 1), str(name).split("+")[-1], text.strip())
+        )
+
+    page.extract_text(visitor_text=visit)
+    return collected
+
+
+# ---------------------------------------------------------------------------
+# fonts
+# ---------------------------------------------------------------------------
+
+
+def test_vendored_fonts_are_present() -> None:
+    """A missing font file degrades the design silently — catch it here."""
+    assert FONT_DIR.is_dir()
+    assert fonts_available(), f"missing font files in {FONT_DIR}"
+
+
+def test_every_logical_font_registers() -> None:
+    resolved = register_fonts()
+    assert set(resolved) == {
+        "Sans",
+        "Sans-Medium",
+        "Sans-SemiBold",
+        "Sans-Bold",
+        "Serif",
+        "Mono",
+        "Mono-Medium",
+        "Mono-SemiBold",
+    }
+    # None should have fallen back to a base-14 face.
+    for logical, name in resolved.items():
+        assert name.startswith("MVSU-"), f"{logical} fell back to {name}"
+
+
+def test_register_fonts_is_idempotent() -> None:
+    assert register_fonts() == register_fonts()
+
+
+def test_document_draws_only_the_brand_families() -> None:
+    """ReportLab always declares Helvetica in the page resources; what matters
+    is that nothing is actually *drawn* with it."""
+    reader = _render(_document())
+    drawn = {font for page in reader.pages for _, _, font, _ in _runs(page)}
+    blob = " ".join(drawn)
+    assert "PublicSans" in blob
+    assert "SourceSerif" in blob
+    assert "IBMPlexMono" in blob
+    assert not any("Helvetica" in font or "Times" in font or "Courier" in font for font in drawn), (
+        f"a base-14 fallback was drawn: {sorted(drawn)}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# layout
+# ---------------------------------------------------------------------------
+
+
+def test_document_is_two_letter_pages() -> None:
+    reader = _render(_document())
+    assert len(reader.pages) == 2
+    for page in reader.pages:
+        assert float(page.mediabox.width) == pytest.approx(Layout.PAGE_WIDTH)
+        assert float(page.mediabox.height) == pytest.approx(Layout.PAGE_HEIGHT)
+
+
+def test_masthead_matches_the_approved_positions() -> None:
+    """Eyebrow, title, and first section sit where the design puts them."""
+    page = _render(_document()).pages[0]
+    by_text = {text: (y, x) for y, x, _, text in _runs(page)}
+
+    assert by_text["MVSU SSO Account"][0] == pytest.approx(627.2, abs=0.5)
+    assert by_text["Login Instructions"][0] == pytest.approx(595.2, abs=0.5)
+    assert by_text["01"] == pytest.approx((451.2, Layout.MARGIN), abs=0.5)
+    assert by_text["Accessing Your MVSU Email"][1] == pytest.approx(92.9, abs=0.5)
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_content_never_collides_with_the_footer(operation: str) -> None:
+    """The bug that actually happens: copy running under the footer rule."""
+    reader = _render(_document(operation=operation))
+    for index, page in enumerate(reader.pages):
+        body = [y for y, _, _, _ in _runs(page) if y > 60]
+        assert min(body) > 72.0, f"page {index + 1} content overruns the footer rule"
+
+
+@pytest.mark.parametrize(
+    "sam,email",
+    [
+        ("Bartholomew.Wolfeschle", "Bartholomew.Wolfeschle@students.mvsu.edu"),
+        ("Lee.Ng", "Lee.Ng@mvsu.edu"),
+        ("José.Ramírez", "José.Ramírez@mvsu.edu"),
+    ],
+)
+def test_long_short_and_accented_identities_stay_on_the_page(sam: str, email: str) -> None:
+    reader = _render(_document(sam_account_name=sam, campus_email=email))
+    page = reader.pages[0]
+    body = [y for y, _, _, _ in _runs(page) if y > 60]
+    assert min(body) > 72.0
+    assert email in page.extract_text().replace("\n", "")
+
+
+def test_credentials_are_set_in_monospace() -> None:
+    """A student has to type these exactly; they must not be proportional."""
+    page = _render(_document()).pages[0]
+    for _, _, font, text in _runs(page):
+        if text in {"John.Smith@mvsu.edu", "John.Smith", "V00140346"}:
+            assert "Mono" in font, f"{text!r} rendered in {font}"
+
+
+def test_section_headings_are_serif() -> None:
+    page = _render(_document()).pages[0]
+    headings = {
+        text: font
+        for _, _, font, text in _runs(page)
+        if text in {"MVSU SSO Account", "Accessing Your MVSU Email"}
+    }
+    assert headings
+    for text, font in headings.items():
+        assert "Serif" in font, f"{text!r} rendered in {font}"
+
+
+def test_section_numbers_are_monospace() -> None:
+    page = _render(_document()).pages[0]
+    numbers = [font for _, _, font, text in _runs(page) if text in {"01", "02"}]
+    assert numbers and all("Mono" in font for font in numbers)
+
+
+# ---------------------------------------------------------------------------
+# content
+# ---------------------------------------------------------------------------
+
+
+def test_create_shows_the_password_formula_and_never_a_password() -> None:
+    text = " ".join(page.extract_text() for page in _render(_document()).pages)
+    assert "University ID" in text and "First Initial" in text
+    # The real password is never printed on the document.
+    assert "V00140346@JS" not in text
+
+
+def test_update_does_not_show_a_password_formula() -> None:
+    text = " ".join(page.extract_text() for page in _render(_document(operation="update")).pages)
+    assert "existing password has not changed" in text
+    assert "First Initial" not in text
+
+
+def test_student_identity_appears_on_the_document() -> None:
+    reader = _render(_document())
+    text = " ".join(page.extract_text() for page in reader.pages).replace("\n", "")
+    assert "John.Smith@mvsu.edu" in text
+    assert "V00140346" in text
+
+
+def test_palette_and_scale_are_the_approved_values() -> None:
+    """Sampled from the approved design; changing them is a design decision."""
+    assert Palette.BRAND == "#006F3C"
+    assert Palette.ACCENT == "#1F8A52"
+    assert Palette.HEADING == "#132F1F"
+    assert Palette.BODY == "#3A3C36"
+    assert Type.TITLE == 28.8
+    assert Type.EYEBROW == 9.6
+    assert Layout.MARGIN == 69.2
