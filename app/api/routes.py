@@ -171,12 +171,6 @@ class PasteListPreviewRequest(BaseModel):
     student_identity_pilot: bool = True
 
 
-class MigrateStudentPilotRequest(BaseModel):
-    distinguished_name: str
-    dry_run: bool = True
-    run_adsync: bool = False
-
-
 def should_run_adsync_on_import(
     *,
     dry_run: bool,
@@ -626,20 +620,6 @@ async def create_ad_user(request: UserCreateRequest) -> dict[str, Any]:
     if job.licensing:
         response["licensing"] = job.licensing
     return response
-
-
-@router.post("/ad/users/migrate-student-pilot")
-async def migrate_student_pilot(request: MigrateStudentPilotRequest) -> dict[str, Any]:
-    try:
-        return await asyncio.to_thread(
-            get_student_pilot_migration_service().execute_migration,
-            request.distinguished_name,
-            dry_run=request.dry_run,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/ad/test-connection")
