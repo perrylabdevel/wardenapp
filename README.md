@@ -158,14 +158,17 @@ LDAPS (636) preferred, LDAP (389) fallback.
 
 ## Outstanding work
 
-See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
+See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Most of what is missing
+from `master` is **built and unmerged**, not unbuilt:
 
-- **Off-site deployment & security program — not started.** Warden has no authentication or
-  authorization today; it relies on binding to `127.0.0.1`. Six planned PRs cover service
-  packaging, Tailscale Serve, web hardening, Entra OIDC login, RBAC, and audit attribution
-  ([docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md)).
-- **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare, non-person
-  filter Phases 3–4, name-lookup disambiguation).
+- **`release/entra-signin`** — the entire off-site security program is **implemented**: Entra
+  OIDC sign-in, permission-based RBAC, audit attribution, web hardening, WinSW service files,
+  and Tailscale Serve deployment scripts. Sign-in ships off by default and must be enabled
+  before any off-site access. Outstanding here is merge and rollout, not implementation.
+- **`agent/banner-student-email-api`** — Banner ORDS student email API, application side
+  complete, **blocked on the DBA** implementing the fail-closed adapter stub.
+- **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare,
+  non-person filter Phases 3–4, name-lookup disambiguation).
 - **Student identity pilot broad rollout** — gated on pilot results, not on engineering.
 
 All seven `docs/FUTURE-*.md` feature designs are **implemented** in their main path; the design
