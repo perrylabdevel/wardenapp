@@ -79,7 +79,7 @@ const ACTIVITY_PHASE_META = {
   skipped: { icon: "—", className: "theme-text-faint" },
 };
 
-const ACTIVITY_COLLAPSE_KEY = "argos.activityCollapsed";
+const ACTIVITY_COLLAPSE_KEY = "warden.activityCollapsed";
 
 let activityPhaseTimer = null;
 let activityAutoMinimizeTimer = null;
@@ -853,7 +853,7 @@ const AUDIT_MODE_HINTS = {
   ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
   cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
-  compare: "Argos CSV vs AD — missing accounts and ID/mail mismatches",
+  compare: "source CSV vs AD — missing accounts and ID/mail mismatches",
 };
 
 function auditRowKey(row) {
@@ -1066,7 +1066,7 @@ function updateAuditActionBar() {
     openJobs.onclick = (event) => {
       event.preventDefault();
       if (lastAuditJobId) {
-        window.dispatchEvent(new CustomEvent("argos:open-job", { detail: { jobId: lastAuditJobId } }));
+        window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId: lastAuditJobId } }));
       }
     };
   }
@@ -1187,12 +1187,12 @@ export function setWorkspace(workspace) {
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
       "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
       jobs: "Job history — spreadsheet reports, filters, export, and actions",
-      import: "Upload Argos CSV → preview → import to Active Directory",
+      import: "Upload source CSV → preview → import to Active Directory",
     };
     subtitle.textContent = subtitles[workspace] || subtitles.import;
   }
   if (workspace === "jobs") {
-    window.dispatchEvent(new CustomEvent("argos:workspace-jobs"));
+    window.dispatchEvent(new CustomEvent("warden:workspace-jobs"));
   }
 }
 

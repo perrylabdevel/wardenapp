@@ -96,7 +96,7 @@ def get_process_command_line(pid: int) -> str:
         return ""
 
 
-def is_argos_importer_process(pid: int) -> bool:
+def is_warden_process(pid: int) -> bool:
     if pid == os.getpid():
         return True
     command_line = get_process_command_line(pid).lower()
@@ -104,6 +104,9 @@ def is_argos_importer_process(pid: int) -> bool:
         return False
     markers = (
         "app.main",
+        "warden",
+        # Legacy checkout directory name — keep until the repo/folder is renamed
+        # so upgrades still recognize an already-running instance.
         "argos-ad-importer",
         "uvicorn",
     )
@@ -180,7 +183,7 @@ def ensure_port_available(host: str, port: int, *, auto_stop_existing: bool) -> 
     pid = get_listener_pid(port, host)
     if pid is None:
         return None
-    if not auto_stop_existing or not is_argos_importer_process(pid):
+    if not auto_stop_existing or not is_warden_process(pid):
         raise PortInUseError(host, port, pid, get_process_command_line(pid))
     stop_process(pid)
     time.sleep(0.5)
@@ -202,7 +205,7 @@ def stop_server(config: dict) -> bool:
     remove_pid_file(pid_path)
 
     listener_pid = get_listener_pid(port, host)
-    if listener_pid is not None and is_argos_importer_process(listener_pid):
+    if listener_pid is not None and is_warden_process(listener_pid):
         stopped = stop_process(listener_pid) or stopped
 
     return stopped
@@ -221,7 +224,7 @@ def server_status(config: dict) -> dict[str, str | int | bool | None]:
         "pid_file": str(file_pid) if file_pid else None,
         "listener_pid": listener_pid,
         "listener_command": get_process_command_line(listener_pid) if listener_pid else "",
-        "running": listener_pid is not None and is_argos_importer_process(listener_pid),
+        "running": listener_pid is not None and is_warden_process(listener_pid),
     }
 
 

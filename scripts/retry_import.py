@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from app.services.import_service import ImportService, dicts_to_planned_users
-from app.transform.argos_parser import parse_argos_csv
+from app.transform.source_parser import parse_source_csv
 from app.transform.planner import RowStatus, SuffixStrategy
 
 CSV_PATH = Path(r"C:\Users\admin\Desktop\fall_2026_students.csv")
@@ -19,7 +19,7 @@ SLEEP_SECONDS = 2
 
 def run_once(service: ImportService) -> dict:
     with CSV_PATH.open("rb") as handle:
-        rows, issues = parse_argos_csv(handle, CSV_PATH.name)
+        rows, issues = parse_source_csv(handle, CSV_PATH.name)
     if issues:
         print("Parse issues:", issues)
 

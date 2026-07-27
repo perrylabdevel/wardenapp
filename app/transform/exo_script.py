@@ -159,7 +159,7 @@ def build_batch_alias_fix_script(
     organization: str = "",
     stop_after_failures: int = 5,
 ) -> str:
-    """One EXO session that fixes multiple mailboxes; emits ARGOS markers per mailbox."""
+    """One EXO session that fixes multiple mailboxes; emits WARDEN markers per mailbox."""
     if not plans:
         raise ValueError("At least one mailbox plan is required")
 
@@ -188,18 +188,18 @@ def build_batch_alias_fix_script(
             email_parts.append(f"Remove = @({remove_items})")
         email_addresses = "; ".join(email_parts)
         blocks.append(
-            f"""Write-Output "ARGOS_MAILBOX_START:{plan.identity}"
+            f"""Write-Output "WARDEN_MAILBOX_START:{plan.identity}"
 try {{
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $true
     Set-Mailbox -Identity {identity} -EmailAddresses @{{{email_addresses}}}
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false
-    Write-Output "ARGOS_MAILBOX_OK:{plan.identity}"
+    Write-Output "WARDEN_MAILBOX_OK:{plan.identity}"
 }} catch {{
     try {{ Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false }} catch {{ }}
-    Write-Output "ARGOS_MAILBOX_FAIL:{plan.identity}:$($_.Exception.Message)"
+    Write-Output "WARDEN_MAILBOX_FAIL:{plan.identity}:$($_.Exception.Message)"
     $script:failCount++
     if ($script:failCount -ge {int(stop_after_failures)}) {{
-        throw "Argos batch circuit breaker tripped after {int(stop_after_failures)} consecutive failures."
+        throw "Warden batch circuit breaker tripped after {int(stop_after_failures)} consecutive failures."
     }}
 }}"""
         )
@@ -223,11 +223,11 @@ def parse_batch_alias_output(output: str) -> dict[str, str]:
     results: dict[str, str] = {}
     for line in (output or "").splitlines():
         text = line.strip()
-        if text.startswith("ARGOS_MAILBOX_OK:"):
+        if text.startswith("WARDEN_MAILBOX_OK:"):
             identity = text.split(":", 1)[1].strip()
             results[identity] = "OK"
-        elif text.startswith("ARGOS_MAILBOX_FAIL:"):
-            _, _, rest = text.partition("ARGOS_MAILBOX_FAIL:")
+        elif text.startswith("WARDEN_MAILBOX_FAIL:"):
+            _, _, rest = text.partition("WARDEN_MAILBOX_FAIL:")
             identity, _, message = rest.partition(":")
             results[identity.strip()] = message.strip() or "failed"
     return results
@@ -261,15 +261,15 @@ def build_batch_fetch_mailbox_script(
     for identity in identities:
         identity_q = _ps_quote(identity)
         blocks.append(
-            f"""Write-Output "ARGOS_MAILBOX_START:{identity}"
+            f"""Write-Output "WARDEN_MAILBOX_START:{identity}"
 try {{
     $mbx = Get-Mailbox -Identity {identity_q}
     foreach ($addr in $mbx.EmailAddresses) {{
-        Write-Output "ARGOS_PROXY:{identity}:$addr"
+        Write-Output "WARDEN_PROXY:{identity}:$addr"
     }}
-    Write-Output "ARGOS_MAILBOX_OK:{identity}"
+    Write-Output "WARDEN_MAILBOX_OK:{identity}"
 }} catch {{
-    Write-Output "ARGOS_MAILBOX_FAIL:{identity}:$($_.Exception.Message)"
+    Write-Output "WARDEN_MAILBOX_FAIL:{identity}:$($_.Exception.Message)"
 }}"""
         )
 
@@ -291,13 +291,13 @@ def parse_batch_fetch_output(output: str) -> dict[str, list[str] | str]:
     results: dict[str, list[str] | str] = {}
     for line in (output or "").splitlines():
         text = line.strip()
-        if text.startswith("ARGOS_MAILBOX_START:"):
+        if text.startswith("WARDEN_MAILBOX_START:"):
             identity = text.split(":", 1)[1].strip()
             if identity:
                 results[identity] = []
             continue
-        if text.startswith("ARGOS_PROXY:"):
-            _, _, rest = text.partition("ARGOS_PROXY:")
+        if text.startswith("WARDEN_PROXY:"):
+            _, _, rest = text.partition("WARDEN_PROXY:")
             identity, _, address = rest.partition(":")
             identity = identity.strip()
             address = address.strip()
@@ -305,10 +305,10 @@ def parse_batch_fetch_output(output: str) -> dict[str, list[str] | str]:
             if identity and address and isinstance(bucket, list):
                 bucket.append(address)
             continue
-        if text.startswith("ARGOS_MAILBOX_OK:"):
+        if text.startswith("WARDEN_MAILBOX_OK:"):
             continue
-        if text.startswith("ARGOS_MAILBOX_FAIL:"):
-            _, _, rest = text.partition("ARGOS_MAILBOX_FAIL:")
+        if text.startswith("WARDEN_MAILBOX_FAIL:"):
+            _, _, rest = text.partition("WARDEN_MAILBOX_FAIL:")
             identity, _, message = rest.partition(":")
             identity = identity.strip()
             if identity:

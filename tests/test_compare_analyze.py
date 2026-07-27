@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from app.ad.compare_analyze import compare_argos_to_ad
+from app.ad.compare_analyze import compare_source_to_ad
 from app.ad.user_record import ADUserRecord
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 
 
 def _user(**kwargs: str) -> ADUserRecord:
@@ -25,7 +25,7 @@ def _user(**kwargs: str) -> ADUserRecord:
     return ADUserRecord(**defaults)
 
 
-def _csv_row(**kwargs: str) -> ArgosRow:
+def _csv_row(**kwargs: str) -> SourceRow:
     defaults = {
         "source_file": "fall.csv",
         "line_number": 2,
@@ -37,11 +37,11 @@ def _csv_row(**kwargs: str) -> ArgosRow:
         "school_email": "madison.corley@mvsu.edu",
     }
     defaults.update(kwargs)
-    return ArgosRow(**defaults)
+    return SourceRow(**defaults)
 
 
 def test_csv_match_by_id() -> None:
-    findings, summary = compare_argos_to_ad(
+    findings, summary = compare_source_to_ad(
         [_csv_row()],
         [_user(extension_attribute3="202443911", mail="madison.corley@mvsu.edu")],
         domain="mvsu.edu",
@@ -50,12 +50,12 @@ def test_csv_match_by_id() -> None:
 
 
 def test_csv_missing_ad() -> None:
-    findings, summary = compare_argos_to_ad([_csv_row()], [], domain="mvsu.edu")
+    findings, summary = compare_source_to_ad([_csv_row()], [], domain="mvsu.edu")
     assert summary["CSV_MISSING_AD"] == 1
 
 
 def test_csv_mail_other_id() -> None:
-    findings, summary = compare_argos_to_ad(
+    findings, summary = compare_source_to_ad(
         [_csv_row(student_id="202443911")],
         [_user(extension_attribute3="202356909", mail="madison.corley@mvsu.edu")],
         domain="mvsu.edu",
@@ -64,7 +64,7 @@ def test_csv_mail_other_id() -> None:
 
 
 def test_ad_only_not_in_csv() -> None:
-    findings, summary = compare_argos_to_ad(
+    findings, summary = compare_source_to_ad(
         [_csv_row(student_id="111")],
         [_user(extension_attribute3="222")],
         domain="mvsu.edu",

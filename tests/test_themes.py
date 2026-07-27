@@ -6,7 +6,7 @@ from pathlib import Path
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "app" / "static"
 THEMES_DIR = STATIC_DIR / "themes"
-PALETTE_FILES = ("argos-midnight.json", "mvsu-valley.json")
+PALETTE_FILES = ("warden-midnight.json", "mvsu-valley.json")
 REQUIRED_TOKEN_KEYS = (
     "bg-0",
     "bg-1",

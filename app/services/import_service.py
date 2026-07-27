@@ -13,7 +13,7 @@ from app.azure.licensing import assign_license_for_user, license_label_for_user_
 from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
-from app.transform.argos_parser import ArgosRow, ParseIssue, dedupe_rows, summarize_batch_formats
+from app.transform.source_parser import SourceRow, ParseIssue, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
@@ -36,7 +36,7 @@ class MixedBatchError(ValueError):
         )
 
 
-def resolve_row_user_type(row: ArgosRow, *, batch_mode: str, default_user_type: str) -> str:
+def resolve_row_user_type(row: SourceRow, *, batch_mode: str, default_user_type: str) -> str:
     """Mixed mode routes each row by its source file's detected CSV format."""
     if batch_mode == "mixed":
         return row.csv_format
@@ -413,7 +413,7 @@ class ImportService:
         return mode
 
     @staticmethod
-    def build_batch_summary(rows: list[ArgosRow], *, batch_mode: str = "strict") -> dict[str, Any]:
+    def build_batch_summary(rows: list[SourceRow], *, batch_mode: str = "strict") -> dict[str, Any]:
         formats = summarize_batch_formats(rows)
         return {
             "batch_mode": batch_mode,
@@ -427,7 +427,7 @@ class ImportService:
 
     def preview_rows(
         self,
-        rows: list[ArgosRow],
+        rows: list[SourceRow],
         *,
         user_type: str = "student",
         suffix_strategy: SuffixStrategy = SuffixStrategy.NUMERIC,
@@ -479,7 +479,7 @@ class ImportService:
         import_cfg = self.config["import"]
         ms_np_allow_dialin = import_cfg.get("ms_np_allow_dialin", True)
 
-        name_groups: dict[tuple[str, str], list[ArgosRow]] = defaultdict(list)
+        name_groups: dict[tuple[str, str], list[SourceRow]] = defaultdict(list)
         for row in unique_rows:
             name_groups[(row.fname.strip().lower(), row.lname.strip().lower())].append(row)
 
@@ -754,9 +754,9 @@ class ImportService:
                         payload["distinguished_name"] = target_dn
                         payload["messages"] = [
                             *user.messages,
-                            "Linked Argos identifiers to existing AD account"
+                            "Linked source identifiers to existing AD account"
                             if action == RowAction.LINK
-                            else "Updated existing AD account from Argos",
+                            else "Updated existing AD account from the source export",
                         ]
                     except Exception as exc:
                         payload["status"] = RowStatus.FAILED.value

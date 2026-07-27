@@ -3,17 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Argos AD Importer</title>
+  <title>Warden</title>
   <script src="/static/themes/boot.js?v=2"></script>
   <script>
     (function () {
-      var KEY = "argos-theme-v1";
+      var KEY = "warden-theme-v1";
+      var LEGACY_KEY = "argos-theme-v1";
       var saved = {};
-      try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+      try { saved = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY) || "{}"); } catch (e) {}
       var mode = saved.mode || "system";
-      var paletteId = saved.paletteId || "argos-midnight";
+      var paletteId = saved.paletteId || "warden-midnight";
+      if (paletteId === "argos-midnight") paletteId = "warden-midnight";
       var dark = mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      if (window.__ARGOS_THEMES__) window.__ARGOS_THEMES__.applyTheme(paletteId, dark ? "dark" : "light");
+      if (window.__WARDEN_THEMES__) window.__WARDEN_THEMES__.applyTheme(paletteId, dark ? "dark" : "light");
       document.documentElement.dataset.themeMode = mode;
     })();
   </script>
@@ -55,8 +57,8 @@
           </svg>
         </span>
         <div class="min-w-0">
-          <h1 class="text-lg font-semibold tracking-tight">Argos AD Importer</h1>
-          <p id="app-subtitle" class="app-subtitle truncate text-xs">Upload Argos CSV → preview → import to Active Directory</p>
+          <h1 class="text-lg font-semibold tracking-tight">Warden</h1>
+          <p id="app-subtitle" class="app-subtitle truncate text-xs">Upload source CSV → preview → import to Active Directory</p>
         </div>
       </div>
       <div id="status-bar" class="flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -194,7 +196,7 @@
             </div>
 
             <div id="import-csv-panel" class="lg:col-span-2 xl:col-span-3">
-              <label class="field-label" for="csv-files">Argos CSV files</label>
+              <label class="field-label" for="csv-files">source CSV files</label>
               <div id="drop-zone" class="drop-zone">
                 <input id="csv-files" type="file" accept=".csv" multiple class="sr-only" />
                 <svg class="drop-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -361,7 +363,7 @@
 
             <div id="audit-controls-compare" class="hidden flex flex-wrap items-end gap-2">
               <div class="min-w-[14rem] flex-1">
-                <label class="field-label" for="compare-csv-files">Argos CSV</label>
+                <label class="field-label" for="compare-csv-files">source CSV</label>
                 <div id="compare-drop-zone" class="drop-zone py-3">
                   <input id="compare-csv-files" type="file" accept=".csv" class="sr-only" />
                   <p class="text-xs text-slate-300">
@@ -548,7 +550,7 @@
 
           <section id="user-editor-create-panel" class="panel hidden shrink-0 p-3 lg:p-4">
             <h2 class="mb-2 text-sm font-semibold text-slate-200">Create user</h2>
-            <p class="mb-3 text-xs text-slate-400">Single on-prem account with the same rules as Argos import — password is generated server-side and never shown in the UI.</p>
+            <p class="mb-3 text-xs text-slate-400">Single on-prem account with the same rules as source import — password is generated server-side and never shown in the UI.</p>
             <div id="ue-create-template-banner" class="mb-3 hidden rounded-md border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs text-sky-100">
               <span class="font-medium">Template:</span>
               <span id="ue-create-template-label">—</span>

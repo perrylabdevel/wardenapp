@@ -23,16 +23,16 @@ def test_batch_script_contains_mailbox_markers() -> None:
         organization="mvsu.onmicrosoft.com",
         stop_after_failures=3,
     )
-    assert "ARGOS_MAILBOX_START:a@mvsu.edu" in script
-    assert "ARGOS_MAILBOX_START:b@mvsu.edu" in script
+    assert "WARDEN_MAILBOX_START:a@mvsu.edu" in script
+    assert "WARDEN_MAILBOX_START:b@mvsu.edu" in script
     assert script.count("Set-Mailbox") >= 4
 
 
 def test_parse_batch_alias_output() -> None:
-    output = """ARGOS_MAILBOX_START:a@mvsu.edu
-ARGOS_MAILBOX_OK:a@mvsu.edu
-ARGOS_MAILBOX_START:b@mvsu.edu
-ARGOS_MAILBOX_FAIL:b@mvsu.edu:Mailbox not found
+    output = """WARDEN_MAILBOX_START:a@mvsu.edu
+WARDEN_MAILBOX_OK:a@mvsu.edu
+WARDEN_MAILBOX_START:b@mvsu.edu
+WARDEN_MAILBOX_FAIL:b@mvsu.edu:Mailbox not found
 """
     parsed = parse_batch_alias_output(output)
     assert parsed["a@mvsu.edu"] == "OK"

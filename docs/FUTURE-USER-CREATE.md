@@ -3,25 +3,25 @@
 > **Implemented** (phases 1–4). Operator guide: **Users → Create user** at bottom of tab. This file is the original design spec.
 
 **Status:** implemented (phases 1–4)  
-**Related:** [USER-EDITOR.md](USER-EDITOR.md) (rename to **Users** tab), `app/services/import_service.py` (batch Argos create), `app/ad/client.py`
+**Related:** [USER-EDITOR.md](USER-EDITOR.md) (rename to **Users** tab), `app/services/import_service.py` (batch roster create), `app/ad/client.py`
 
 ## Problem
 
-Operators sometimes need a **single AD account** outside the Argos CSV import flow — guest student, one-off staff, test account, or re-create after a bad delete. Today creation only happens via **Import** (batch) or manually in ADUC.
+Operators sometimes need a **single AD account** outside the source CSV import flow — guest student, one-off staff, test account, or re-create after a bad delete. Today creation only happens via **Import** (batch) or manually in ADUC.
 
 The **Users** workspace already covers edit/heal/rename/cloud for existing accounts. Adding **Create user** there keeps one mental model: find → inspect → fix, or create → license → sync.
 
 ## Goals
 
 1. **Guided create form** in the Users tab (student vs staff preset).
-2. **Same business rules** as Argos import (password formula, `c=US`, `msNPAllowDialin`, OU, extension attributes).
+2. **Same business rules** as source import (password formula, `c=US`, `msNPAllowDialin`, OU, extension attributes).
 3. **Preview → live create** with audit job (`run_type: user_create`).
 4. Optional **AD sync + M365 license** in the same flow as import.
 5. **Collision checks** before create (ID, mail, SAM) using existing reconcile lookups.
 
 ## Non-goals (v1)
 
-- Bulk non-Argos CSV upload (stay on Import).
+- Bulk non-source CSV upload (stay on Import).
 - Creating cloud-only Entra users without AD (hybrid tenant assumes on-prem anchor).
 - Automatic Canvas provisioning beyond license + alias correctness.
 
@@ -55,7 +55,7 @@ POST /api/ad/users/plan-create   → { user_type, given_name, surname, student_i
 POST /api/ad/users/create        → { planned_row, dry_run, run_adsync?, assign_license? }
 ```
 
-Reuse `plan_user_reconcile`-style collision logic with a synthetic `ArgosRow`, or a slim `plan_manual_create()` in `app/transform/`.
+Reuse `plan_user_reconcile`-style collision logic with a synthetic `SourceRow`, or a slim `plan_manual_create()` in `app/transform/`.
 
 ### Service (`UserEditorService` or `UserCreateService`)
 

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from app.services.import_service import dicts_to_planned_users
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.planner import RowStatus, SuffixStrategy, plan_user
 
 
-def _row(**kwargs: str) -> ArgosRow:
+def _row(**kwargs: str) -> SourceRow:
     defaults = {
         "source_file": "test.csv",
         "line_number": 2,
@@ -17,7 +17,7 @@ def _row(**kwargs: str) -> ArgosRow:
         "school_email": "",
     }
     defaults.update(kwargs)
-    return ArgosRow(**defaults)
+    return SourceRow(**defaults)
 
 
 def test_plan_user_skips_when_base_mail_exists() -> None:

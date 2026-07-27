@@ -2,13 +2,13 @@
 
 ## Goal
 
-Allow authorized operators to use Argos AD Importer away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
+Allow authorized operators to use Warden away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
 
 The preferred deployment uses the existing Tailscale tailnet, an open-source Windows service wrapper, and native application authentication and authorization. IIS is not required.
 
 ## Recommended architecture
 
-Run Argos on **MVSU-AZURE** or another domain-connected Windows server permanently connected to the MVSU internal network.
+Run Warden on **MVSU-AZURE** or another domain-connected Windows server permanently connected to the MVSU internal network.
 
 ```text
 Off-site administrator
@@ -20,7 +20,7 @@ Tailscale Serve on the Windows server
         |
         | http://127.0.0.1:8080
         v
-Argos AD Importer Windows service
+Warden Windows service
         |
         +--> Entra ID OIDC authentication
         +--> application permission/RBAC enforcement
@@ -34,13 +34,13 @@ Argos AD Importer Windows service
 This design separates responsibilities:
 
 - **Tailscale** provides private network reachability, HTTPS termination, device identity, and tailnet access policy.
-- **Argos** authenticates the human operator and decides what that operator may do.
+- **Warden** authenticates the human operator and decides what that operator may do.
 - **WinSW** keeps the Python application running as an automatic Windows service.
 - **Uvicorn** listens only on loopback and is not directly reachable from the LAN, tailnet, or internet.
 
 ## Immediate target configuration
 
-### Argos listener
+### Warden listener
 
 ```yaml
 server:
@@ -62,9 +62,9 @@ Use **Tailscale Serve**, not Tailscale Funnel. No inbound public firewall rule o
 
 ### Tailnet policy
 
-Restrict access to designated administrative users or groups. Use a tagged server identity such as `tag:argos-server` and permit only required HTTPS access.
+Restrict access to designated administrative users or groups. Use a tagged server identity such as `tag:warden-server` and permit only required HTTPS access.
 
-Tailscale access is a network control, not a substitute for application authorization. Anyone allowed to reach the service must still authenticate inside Argos.
+Tailscale access is a network control, not a substitute for application authorization. Anyone allowed to reach the service must still authenticate inside Warden.
 
 ## Windows service design
 
@@ -73,12 +73,12 @@ Use **WinSW** as the preferred open-source Windows service wrapper. NSSM is an a
 Example layout:
 
 ```text
-C:\Services\ArgosImporter\
-    ArgosImporter.exe
-    ArgosImporter.xml
+C:\Services\Warden\
+    Warden.exe
+    Warden.xml
     logs\
 
-C:\ArgosImporter\
+C:\Warden\
     app\
     .venv\
     config.yaml
@@ -90,19 +90,19 @@ Example WinSW configuration:
 
 ```xml
 <service>
-  <id>ArgosImporter</id>
-  <name>Argos AD Importer</name>
-  <description>Argos AD Importer FastAPI service</description>
-  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <id>Warden</id>
+  <name>Warden</name>
+  <description>Warden FastAPI service</description>
+  <executable>C:\Warden\.venv\Scripts\python.exe</executable>
   <arguments>-m app.main</arguments>
-  <workingdirectory>C:\ArgosImporter</workingdirectory>
+  <workingdirectory>C:\Warden</workingdirectory>
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
   <onfailure action="restart" delay="10 sec" />
   <onfailure action="restart" delay="30 sec" />
   <onfailure action="restart" delay="60 sec" />
   <stoptimeout>30 sec</stoptimeout>
-  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <logpath>C:\Services\Warden\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>10</keepFiles>
@@ -130,7 +130,7 @@ The runtime identity needs only the permissions required for approved OU/user op
 
 ## Application authentication
 
-Tailscale determines whether a device or user may reach the server. Argos must separately determine the identity of the operator.
+Tailscale determines whether a device or user may reach the server. Warden must separately determine the identity of the operator.
 
 Implement Microsoft Entra ID authentication through OpenID Connect.
 
@@ -167,9 +167,9 @@ Suggested initial roles:
 
 | Role | Intended access |
 |------|-----------------|
-| `ArgosImporter.Reader` | View jobs, reports, health details, and read-only audits |
-| `ArgosImporter.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
-| `ArgosImporter.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
+| `Warden.Reader` | View jobs, reports, health details, and read-only audits |
+| `Warden.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
+| `Warden.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
 
 Suggested permissions:
 
@@ -345,8 +345,8 @@ Implement this work as small, reviewable pull requests.
 
 ## Recommended immediate deployment decision
 
-- Keep Argos on MVSU-AZURE or another approved domain-connected Windows server.
-- Install Argos as an automatic WinSW service under a dedicated domain identity.
+- Keep Warden on MVSU-AZURE or another approved domain-connected Windows server.
+- Install Warden as an automatic WinSW service under a dedicated domain identity.
 - Bind Uvicorn only to `127.0.0.1:8080`.
 - Use Tailscale Serve for private HTTPS access.
 - Restrict the server using tailnet grants or ACLs.

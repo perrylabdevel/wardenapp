@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import io
 
-from app.transform.argos_parser import (
+from app.transform.source_parser import (
     CsvFormat,
     communication_fields,
     detect_csv_format,
-    parse_argos_csv,
+    parse_source_csv,
 )
 from app.transform.names import institutional_email
 
@@ -33,7 +33,7 @@ def test_detect_student_csv_format() -> None:
 
 
 def test_parse_staff_csv_maps_columns_and_institutional_email() -> None:
-    rows, issues = parse_argos_csv(io.StringIO(STAFF_CSV), "emails.csv")
+    rows, issues = parse_source_csv(io.StringIO(STAFF_CSV), "emails.csv")
     assert issues == []
     assert len(rows) == 3
 
@@ -54,7 +54,7 @@ def test_parse_staff_csv_maps_columns_and_institutional_email() -> None:
 
 
 def test_parse_student_csv_still_works() -> None:
-    rows, issues = parse_argos_csv(io.StringIO(STUDENT_CSV), "students.csv")
+    rows, issues = parse_source_csv(io.StringIO(STUDENT_CSV), "students.csv")
     assert issues == []
     assert len(rows) == 1
     assert rows[0].csv_format == "student"
@@ -66,7 +66,7 @@ def test_parse_student_csv_preserves_communication_fields_as_strings() -> None:
         '"TERM","ID","FNAME","LNAME","UCID","PHONE_AREA_CODE1","PHONE_NUMBER1","FINAID","WORK1"\n'
         '202710,202542109,Adriana,Gates,ucid,066,0123456,Y,Student Worker\n'
     )
-    rows, issues = parse_argos_csv(io.StringIO(csv_text), "students.csv")
+    rows, issues = parse_source_csv(io.StringIO(csv_text), "students.csv")
 
     assert issues == []
     assert communication_fields(rows[0]) == {
@@ -78,7 +78,7 @@ def test_parse_student_csv_preserves_communication_fields_as_strings() -> None:
 
 
 def test_parse_student_csv_missing_communication_fields_defaults_empty() -> None:
-    rows, issues = parse_argos_csv(io.StringIO(STUDENT_CSV), "students.csv")
+    rows, issues = parse_source_csv(io.StringIO(STUDENT_CSV), "students.csv")
 
     assert issues == []
     assert communication_fields(rows[0]) == {
@@ -91,7 +91,7 @@ def test_parse_student_csv_missing_communication_fields_defaults_empty() -> None
 
 def test_parse_staff_csv_cp1252_encoding() -> None:
     csv_bytes = STAFF_CSV.encode("cp1252")
-    rows, issues = parse_argos_csv(io.BytesIO(csv_bytes), "staff_cp1252.csv")
+    rows, issues = parse_source_csv(io.BytesIO(csv_bytes), "staff_cp1252.csv")
     assert issues == []
     assert len(rows) == 3
 
@@ -101,7 +101,7 @@ def test_parse_staff_csv_cp1252_nonbreaking_space() -> None:
         '"ID","LAST_NAME","FIRST_NAME","EMAIL_ADDRESS","UCID"\n'
         '201646050,Azeem,"Zahir\xa0","zahir.azeem@mvsu.edu",abc\n'
     )
-    rows, issues = parse_argos_csv(io.BytesIO(csv_text.encode("cp1252")), "nbsp.csv")
+    rows, issues = parse_source_csv(io.BytesIO(csv_text.encode("cp1252")), "nbsp.csv")
     assert issues == []
     assert rows[0].fname == "Zahir\xa0".strip() or rows[0].fname == "Zahir"
     assert institutional_email("name@mvsu.edu", "mvsu.edu") == "name@mvsu.edu"

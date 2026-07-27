@@ -16,7 +16,7 @@ issues:
     milestone: ""
     body: |
       ## Problem
-      Operators receive name-only lists (no Argos ID) and need quick "who exists in AD?" triage.
+      Operators receive name-only lists (no source ID) and need quick "who exists in AD?" triage.
 
       ## Design
       See [docs/FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NAME-LOOKUP.md).

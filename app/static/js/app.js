@@ -204,7 +204,7 @@ async function refreshServerStatus() {
 async function handleServerRestart(button) {
   if (
     !window.confirm(
-      "Restart the Argos AD Importer server? In-flight imports and background jobs may be interrupted.",
+      "Restart the Warden server? In-flight imports and background jobs may be interrupted.",
     )
   ) {
     return;
@@ -335,7 +335,7 @@ async function loadJobById(jobId) {
 async function handleAdCompare(button) {
   await withLoading(button, async () => {
     const input = $("compare-csv-files");
-    if (!input?.files?.length) throw new Error("Select an Argos CSV file to compare.");
+    if (!input?.files?.length) throw new Error("Select an source CSV file to compare.");
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const userType = $("user-type")?.value || "student";
     const refresh = Boolean($("audit-refresh-cache")?.checked);
@@ -1081,7 +1081,7 @@ async function handleAssignLicenses(button) {
   });
 }
 
-// Mirrors detect_csv_format() in app/transform/argos_parser.py.
+// Mirrors detect_csv_format() in app/transform/source_parser.py.
 const STUDENT_COLUMNS = ["ID", "FNAME", "LNAME", "UCID"];
 const STAFF_COLUMNS = ["ID", "FIRST_NAME", "LAST_NAME", "UCID"];
 
@@ -1314,8 +1314,8 @@ function wireEvents() {
     btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
   });
   wireJobsDashboard();
-  window.addEventListener("argos:workspace-jobs", () => onJobsWorkspaceShown());
-  window.addEventListener("argos:open-job", (event) => {
+  window.addEventListener("warden:workspace-jobs", () => onJobsWorkspaceShown());
+  window.addEventListener("warden:open-job", (event) => {
     const jobId = event.detail?.jobId;
     if (jobId) {
       openJobInJobsWorkspace(jobId).catch((err) => showToast(String(err), "error"));

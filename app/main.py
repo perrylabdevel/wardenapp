@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
         finally:
             remove_pid_file(pid_path)
 
-    application = FastAPI(title="Argos AD Importer", version="0.1.0", lifespan=lifespan)
+    application = FastAPI(title="Warden", version="0.1.0", lifespan=lifespan)
     application.include_router(router)
     application.mount("/static", StaticFiles(directory=static_dir), name="static")
     docs_dir = project_root() / "docs"
@@ -92,9 +92,9 @@ def start_server() -> None:
 
     stopped_pid = ensure_port_available(host, port, auto_stop_existing=auto_stop)
     if stopped_pid:
-        print(f"Stopped previous Argos AD Importer instance (PID {stopped_pid}).", flush=True)
+        print(f"Stopped previous Warden instance (PID {stopped_pid}).", flush=True)
 
-    print(f"Starting Argos AD Importer at http://{host}:{port}", flush=True)
+    print(f"Starting Warden at http://{host}:{port}", flush=True)
     print("Stop with: python -m app.main stop", flush=True)
 
     uvicorn.run(
@@ -106,7 +106,7 @@ def start_server() -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Argos AD Importer server")
+    parser = argparse.ArgumentParser(description="Warden server")
     parser.add_argument(
         "command",
         nargs="?",
@@ -119,9 +119,9 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "stop":
         if stop_server(config):
-            print("Argos AD Importer stopped.")
+            print("Warden stopped.")
         else:
-            print("No running Argos AD Importer instance found.")
+            print("No running Warden instance found.")
         return
 
     if args.command == "status":

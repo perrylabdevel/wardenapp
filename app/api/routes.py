@@ -28,7 +28,7 @@ from app.services.import_service import ImportService, MixedBatchError, dicts_to
 from app.services.remediation_service import RemediationService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
-from app.transform.argos_parser import parse_argos_csv, summarize_batch_formats
+from app.transform.source_parser import parse_source_csv, summarize_batch_formats
 from app.transform.planner import SuffixStrategy
 
 router = APIRouter(prefix="/api")
@@ -80,7 +80,7 @@ async def _read_and_parse_csv(
     content = await upload.read()
     source_name = upload.filename or "upload.csv"
     domain = _email_domain_for_user_type(user_type)
-    rows, issues = parse_argos_csv(io.BytesIO(content), source_name, email_domain=domain)
+    rows, issues = parse_source_csv(io.BytesIO(content), source_name, email_domain=domain)
     if rows:
         # A file whose detected format differs from the requested user_type
         # (e.g. a staff CSV in a mixed batch) normalizes assigned emails against
@@ -88,7 +88,7 @@ async def _read_and_parse_csv(
         detected = rows[0].csv_format
         detected_domain = _email_domain_for_user_type(detected)
         if detected != user_type and detected_domain != domain:
-            rows, issues = parse_argos_csv(
+            rows, issues = parse_source_csv(
                 io.BytesIO(content), source_name, email_domain=detected_domain
             )
     return rows, issues, source_name
@@ -706,7 +706,7 @@ async def remediate_cloud_alias(request: CloudAliasRemediationRequest) -> dict[s
 
 
 @router.post("/ad/compare")
-async def compare_argos_ad(
+async def compare_source_ad(
     files: list[UploadFile] = File(...),
     search_base: str | None = Query(default=None),
     user_type: str = Query(default="student"),

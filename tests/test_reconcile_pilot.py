@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.ad.client import ADUserSummary
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.reconcile import plan_user_reconcile
 from app.transform.planner import SuffixStrategy
 from app.transform.student_pilot import StudentPilotConfig
@@ -60,7 +60,7 @@ class FakeADClient:
         raise ValueError("no identity")
 
 
-def _row(**kwargs: str) -> ArgosRow:
+def _row(**kwargs: str) -> SourceRow:
     defaults = {
         "source_file": "paste",
         "line_number": 1,
@@ -72,7 +72,7 @@ def _row(**kwargs: str) -> ArgosRow:
         "school_email": "",
     }
     defaults.update(kwargs)
-    return ArgosRow(**defaults)
+    return SourceRow(**defaults)
 
 
 def test_pilot_plan_allocates_students_domain() -> None:

@@ -13,7 +13,7 @@ AD Audit and Full cloud audit are meant to help operators triage **people** — 
 | What we already skip | What still floods findings |
 |----------------------|----------------------------|
 | Machine accounts (`sAMAccountName` ends with `$`) when `exclude_machine_accounts: true` | Service / integration accounts (`AAD`, `ILS_ANONYMOUS_USER`, `SQLService`, …) |
-| OUs in `ad_audit.exclude_ous` (e.g. `DISABLED`) | Vendor rows with synthetic IDs (`VENDOR:erin.hartley`) — person-shaped but not Argos people |
+| OUs in `ad_audit.exclude_ous` (e.g. `DISABLED`) | Vendor rows with synthetic IDs (`VENDOR:erin.hartley`) — person-shaped but not roster people |
 | — | Display names with no person tokens (`Conference Room`, `Printer`, `Test Account`) |
 | — | Mail/SAM with no overlap to `givenName` / `sn` / `displayName` |
 
@@ -25,7 +25,7 @@ Operators waste time on **NON_PERSON** (or borderline) rows in stale, duplicate,
 |---------|----------------------------------------|
 | `ILS_ANONYMOUS_USER` | Integration; description says ILS Server; in `User Accounts` OU |
 | `AAD` | Azure AD Connect / sync service identity |
-| `VENDOR:erin.hartley` | Vendor staff pattern — may be a real human but not an Argos student/staff row |
+| `VENDOR:erin.hartley` | Vendor staff pattern — may be a real human but not an roster student/staff row |
 | DirsyncTesting pattern accounts | Often test mailboxes; may be person-named but out of operator scope |
 
 ## Goals

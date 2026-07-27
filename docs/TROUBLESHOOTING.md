@@ -8,7 +8,7 @@ ERROR: [Errno 10048] ... only one usage of each socket address ...
 
 Another process is listening on the configured port (often a previous `python -m app.main`).
 
-**Automatic fix (default):** `auto_stop_existing: true` in `config.yaml` stops a prior Argos AD Importer instance on startup.
+**Automatic fix (default):** `auto_stop_existing: true` in `config.yaml` stops a prior Warden instance on startup.
 
 ```bash
 python -m app.main stop    # stop cleanly via PID file + port
@@ -82,7 +82,7 @@ Expected when `firstname.lastname@mvsu.edu` (or the assigned `SCHOOL`/`EMAIL_ADD
 
 ## SCHOOL column vs Active Directory
 
-The Argos `SCHOOL` column holds the **assigned** `@mvsu.edu` address. That does not mean the AD account exists yet. The importer checks AD:
+The source `SCHOOL` column holds the **assigned** `@mvsu.edu` address. That does not mean the AD account exists yet. The importer checks AD:
 
 - Student ID or mail/UPN already in AD → skipped by default (flagged for review, see above)
 - `SCHOOL` filled but account missing in AD → create using that email (Carlos Mendez scenario)

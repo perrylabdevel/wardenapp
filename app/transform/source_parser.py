@@ -28,7 +28,7 @@ REQUIRED_COLUMNS = STUDENT_REQUIRED_COLUMNS
 
 
 @dataclass
-class ArgosRow:
+class SourceRow:
     source_file: str
     line_number: int
     term: str
@@ -50,7 +50,7 @@ class ParseIssue:
     student_id: str = ""
 
 
-def communication_fields(row: ArgosRow) -> dict[str, str]:
+def communication_fields(row: SourceRow) -> dict[str, str]:
     """Project the future-dispatch fields without exposing arbitrary source columns."""
     return {
         field: str(row.raw.get(source_column) or "").strip()
@@ -59,7 +59,7 @@ def communication_fields(row: ArgosRow) -> dict[str, str]:
 
 
 def _decode_csv_bytes(data: bytes) -> str:
-    """Argos exports are usually UTF-8 but Excel on Windows often saves cp1252."""
+    """Source exports are usually UTF-8 but Excel on Windows often saves cp1252."""
     for encoding in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return data.decode(encoding)
@@ -88,13 +88,13 @@ def detect_csv_format(fieldnames: list[str] | None) -> CsvFormat | None:
     return None
 
 
-def parse_argos_csv(
+def parse_source_csv(
     handle: BinaryIO | TextIO,
     source_file: str,
     *,
     email_domain: str = "mvsu.edu",
-) -> tuple[list[ArgosRow], list[ParseIssue]]:
-    rows: list[ArgosRow] = []
+) -> tuple[list[SourceRow], list[ParseIssue]]:
+    rows: list[SourceRow] = []
     issues: list[ParseIssue] = []
 
     text = _open_text(handle)
@@ -150,7 +150,7 @@ def parse_argos_csv(
             continue
 
         rows.append(
-            ArgosRow(
+            SourceRow(
                 source_file=source_file,
                 line_number=line_number,
                 term=term,
@@ -167,7 +167,7 @@ def parse_argos_csv(
     return rows, issues
 
 
-def summarize_batch_formats(rows: list[ArgosRow]) -> dict[str, list[str]]:
+def summarize_batch_formats(rows: list[SourceRow]) -> dict[str, list[str]]:
     """Map csv_format -> ordered unique list of source file names."""
     formats: dict[str, list[str]] = {}
     for row in rows:
@@ -177,9 +177,9 @@ def summarize_batch_formats(rows: list[ArgosRow]) -> dict[str, list[str]]:
     return formats
 
 
-def dedupe_rows(rows: list[ArgosRow]) -> tuple[list[ArgosRow], list[ParseIssue]]:
+def dedupe_rows(rows: list[SourceRow]) -> tuple[list[SourceRow], list[ParseIssue]]:
     seen: set[str] = set()
-    unique: list[ArgosRow] = []
+    unique: list[SourceRow] = []
     issues: list[ParseIssue] = []
 
     for row in rows:

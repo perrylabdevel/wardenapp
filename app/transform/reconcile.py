@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 
 from app.ad.client import ADClient, ADUserSummary
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.names import (
     build_email,
     build_password,
@@ -20,7 +20,7 @@ from app.transform.planner import (
     RowStatus,
     SuffixStrategy,
     _sam_suffixes,
-    planned_user_from_argos,
+    planned_user_from_source,
 )
 from app.transform.student_pilot import StudentPilotConfig
 
@@ -62,7 +62,7 @@ def _normalize_id(value: str) -> str:
     return (value or "").strip().upper()
 
 
-def _assigned_email_label(row: ArgosRow) -> str:
+def _assigned_email_label(row: SourceRow) -> str:
     return "EMAIL_ADDRESS" if row.csv_format == "staff" else "SCHOOL"
 
 
@@ -83,7 +83,7 @@ def _is_staff_account(user: ADUserSummary) -> bool:
 
 
 def _resolve_identity(
-    row: ArgosRow,
+    row: SourceRow,
     *,
     domain: str,
     sam_max_length: int,
@@ -112,7 +112,7 @@ def _resolve_identity(
 
 
 def _resolve_pilot_identity(
-    row: ArgosRow,
+    row: SourceRow,
     client: ADClient,
     *,
     pilot_domain: str,
@@ -145,7 +145,7 @@ def _pick_ad_match(
 
 def _suggest_action_and_status(
     *,
-    row: ArgosRow,
+    row: SourceRow,
     ad_by_id: ADUserSummary | None,
     ad_by_mail: ADUserSummary | None,
     ad_by_sam: ADUserSummary | None,
@@ -154,12 +154,12 @@ def _suggest_action_and_status(
 ) -> tuple[RowAction, RowStatus, list[str], list[str]]:
     flags: list[str] = []
     messages: list[str] = []
-    argos_id = _normalize_id(row.student_id)
+    source_id = _normalize_id(row.student_id)
 
     if ad_by_id:
         flags.append("ID_EXISTS_IN_AD")
         ad_id = _normalize_id(ad_by_id.extension_attribute3)
-        if ad_id == argos_id:
+        if ad_id == source_id:
             messages.append("ID already exists in Active Directory")
             return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
         messages.append(
@@ -170,14 +170,14 @@ def _suggest_action_and_status(
     if ad_by_mail:
         ad_id = _normalize_id(ad_by_mail.extension_attribute3)
         flags.append("MAIL_EXISTS_IN_AD")
-        if ad_id and ad_id != argos_id:
+        if ad_id and ad_id != source_id:
             flags.append("ID_MISMATCH")
             messages.append(
                 f"Mail/UPN {target_email} belongs to AD user with ID {ad_by_mail.extension_attribute3}; "
-                f"Argos ID is {row.student_id} — suggested UPDATE (default action is SKIP)"
+                f"source ID is {row.student_id} — suggested UPDATE (default action is SKIP)"
             )
             return RowAction.UPDATE, RowStatus.NEEDS_REVIEW, flags, messages
-        if ad_id == argos_id:
+        if ad_id == source_id:
             messages.append("Mail/UPN already assigned to this ID in AD — suggested LINK (default action is SKIP)")
             return RowAction.LINK, RowStatus.NEEDS_REVIEW, flags, messages
         messages.append(
@@ -211,7 +211,7 @@ def _extension_attrs_for_create(
 
 
 def plan_user_reconcile(
-    row: ArgosRow,
+    row: SourceRow,
     client: ADClient,
     *,
     user_type: str,
@@ -294,7 +294,7 @@ def plan_user_reconcile(
             )
             sam_account_name = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
     except ValueError as exc:
-        return planned_user_from_argos(
+        return planned_user_from_source(
             row,
             source_file=row.source_file,
             line_number=row.line_number,
@@ -332,7 +332,7 @@ def plan_user_reconcile(
         if ad_by_mail and ad_by_mail.dn != pilot_migrate_target.dn:
             flags.append("MAIL_EXISTS_IN_AD")
             messages.append(f"Pilot mail {target_email} is already assigned to another account")
-            return planned_user_from_argos(
+            return planned_user_from_source(
                 row,
                 source_file=row.source_file,
                 line_number=row.line_number,
@@ -362,7 +362,7 @@ def plan_user_reconcile(
         if ad_by_sam and ad_by_sam.dn != pilot_migrate_target.dn:
             flags.append("SAM_EXISTS_IN_AD")
             messages.append(f"Pilot sAMAccountName '{sam_account_name}' is already in use")
-            return planned_user_from_argos(
+            return planned_user_from_source(
                 row,
                 source_file=row.source_file,
                 line_number=row.line_number,
@@ -391,7 +391,7 @@ def plan_user_reconcile(
             )
         if old_primary:
             messages.append(f"Will keep {old_primary} as secondary mail alias")
-        return planned_user_from_argos(
+        return planned_user_from_source(
             row,
             source_file=row.source_file,
             line_number=row.line_number,
@@ -456,7 +456,7 @@ def plan_user_reconcile(
                 status = RowStatus.READY
                 break
         else:
-            return planned_user_from_argos(
+            return planned_user_from_source(
                 row,
                 source_file=row.source_file,
                 line_number=row.line_number,
@@ -487,7 +487,7 @@ def plan_user_reconcile(
     mail = target_email
     sam = sam_account_name
 
-    return planned_user_from_argos(
+    return planned_user_from_source(
         row,
         source_file=row.source_file,
         line_number=row.line_number,

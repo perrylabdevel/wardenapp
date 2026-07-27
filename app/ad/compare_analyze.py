@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.ad.user_record import ADUserRecord, normalize_key
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.names import display_name, normalize_school_email
 
 
@@ -14,7 +14,7 @@ def _normalize_id(value: str) -> str:
 def _csv_finding(
     *,
     category: str,
-    row: ArgosRow,
+    row: SourceRow,
     ad_user: ADUserRecord | None = None,
     details: str = "",
 ) -> dict[str, Any]:
@@ -91,8 +91,8 @@ def _index_ad_users(users: list[ADUserRecord]) -> tuple[dict[str, list[ADUserRec
     return by_id, by_mail
 
 
-def compare_argos_to_ad(
-    csv_rows: list[ArgosRow],
+def compare_source_to_ad(
+    csv_rows: list[SourceRow],
     ad_users: list[ADUserRecord],
     *,
     domain: str,
@@ -102,9 +102,9 @@ def compare_argos_to_ad(
     findings: list[dict[str, Any]] = []
 
     for row in csv_rows:
-        argos_id = _normalize_id(row.student_id)
+        source_id = _normalize_id(row.student_id)
         school_email = normalize_school_email(row.school_email, domain) if row.school_email else ""
-        matches = by_id.get(argos_id, [])
+        matches = by_id.get(source_id, [])
 
         if len(matches) > 1:
             for user in matches:
@@ -113,7 +113,7 @@ def compare_argos_to_ad(
                         category="CSV_DUPLICATE_ID_IN_AD",
                         row=row,
                         ad_user=user,
-                        details=f"Argos ID {row.student_id} matches {len(matches)} AD accounts",
+                        details=f"source ID {row.student_id} matches {len(matches)} AD accounts",
                     )
                 )
             continue

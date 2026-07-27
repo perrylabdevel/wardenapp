@@ -91,18 +91,18 @@ Required for unattended **Fix cloud alias** (`user_editor.exo.execution: winrm`)
 Run as **three separate commands** in the same session:
 
 ```powershell
-$cert = New-SelfSignedCertificate -Subject "CN=Argos-EXO-Automation" -CertStoreLocation "Cert:\LocalMachine\My" -KeyExportPolicy NonExportable -KeySpec Signature -KeyLength 2048 -KeyAlgorithm RSA -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(2)
+$cert = New-SelfSignedCertificate -Subject "CN=Warden-EXO-Automation" -CertStoreLocation "Cert:\LocalMachine\My" -KeyExportPolicy NonExportable -KeySpec Signature -KeyLength 2048 -KeyAlgorithm RSA -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(2)
 
 $cert.Thumbprint
 
-New-Item -ItemType Directory -Path C:\temp -Force | Out-Null; Export-Certificate -Cert $cert -FilePath C:\temp\argos-exo.cer
+New-Item -ItemType Directory -Path C:\temp -Force | Out-Null; Export-Certificate -Cert $cert -FilePath C:\temp\warden-exo.cer
 ```
 
-Grant the AD bind account **Read** on the private key: `certlm.msc` → Personal → Certificates → Argos-EXO-Automation → Manage Private Keys.
+Grant the AD bind account **Read** on the private key: `certlm.msc` → Personal → Certificates → Warden-EXO-Automation → Manage Private Keys.
 
 ### 2. Entra app registration
 
-1. **Certificates & secrets** → upload `C:\temp\argos-exo.cer` (public key only)
+1. **Certificates & secrets** → upload `C:\temp\warden-exo.cer` (public key only)
 2. **API permissions** → Office 365 Exchange Online → Application → **Exchange.ManageAsApp** → **Grant admin consent**
 3. **Roles and administrators** → **Exchange Recipient Administrator** → assign the **app** (service principal)
 

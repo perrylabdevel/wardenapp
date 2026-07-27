@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.planner import RowStatus
 from app.transform.reconcile import RowAction, _suggest_action_and_status, default_action
 
 
-def _row(**kwargs: str) -> ArgosRow:
+def _row(**kwargs: str) -> SourceRow:
     defaults = {
         "source_file": "test.csv",
         "line_number": 2,
@@ -17,7 +17,7 @@ def _row(**kwargs: str) -> ArgosRow:
         "school_email": "john.doe@mvsu.edu",
     }
     defaults.update(kwargs)
-    return ArgosRow(**defaults)
+    return SourceRow(**defaults)
 
 
 def test_id_mismatch_suggests_update() -> None:

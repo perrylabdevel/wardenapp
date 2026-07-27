@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "defaultPalette": "argos-midnight",
+  "defaultPalette": "warden-midnight",
   "defaultMode": "system",
   "palettes": [
     {
-      "id": "argos-midnight",
-      "name": "Argos Midnight",
+      "id": "warden-midnight",
+      "name": "Warden Midnight",
       "description": "Default sky-on-slate operator UI (shipped 2026-07)",
       "source": "builtin",
       "swatches": [

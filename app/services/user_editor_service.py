@@ -879,7 +879,7 @@ class UserEditorService:
             raise ValueError("user_type must be 'student' or 'staff'.")
 
         from app.services.import_service import ImportService
-        from app.transform.argos_parser import ArgosRow, CsvFormat
+        from app.transform.source_parser import SourceRow, CsvFormat
 
         fname = given_name.strip()
         lname = surname.strip()
@@ -888,7 +888,7 @@ class UserEditorService:
             raise ValueError("Given name, surname, and ID are required.")
 
         override = mail_override.strip()
-        row = ArgosRow(
+        row = SourceRow(
             source_file="manual",
             line_number=1,
             term="",

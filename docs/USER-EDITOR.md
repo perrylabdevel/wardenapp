@@ -23,7 +23,7 @@ Apostrophes in names work when the account exists in AD (e.g. `alyssa.smith@mvsu
 
 ## Create user
 
-Use **+ Create user** in the Users tab for a single on-prem account outside the Argos CSV import flow.
+Use **+ Create user** in the Users tab for a single on-prem account outside the source CSV import flow.
 
 1. Choose **Student** or **Staff** — sets target OU and extensionAttribute1 from `config.yaml`.
 2. Enter given name, surname, ID, optional UCID.

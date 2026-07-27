@@ -1,10 +1,18 @@
-# Agent guide — Argos AD Importer
+# Agent guide — Warden
 
 Read this file first in a new chat. It replaces re-explaining this project from conversation history.
 
 ## What this is
 
-Cross-platform **Python/FastAPI** web app that imports **Argos CSV** student exports into **on-premises Active Directory** (`mvsu.edu`, hybrid with Azure AD Connect). Operators upload CSVs, preview changes, run dry-run or live import, and optionally trigger AD sync on **MVSU-AZURE**.
+**Warden** is a cross-platform **Python/FastAPI** web console for **Active Directory account maintenance** at MVSU (`mvsu.edu`, hybrid with Azure AD Connect / Entra ID). It covers the full account lifecycle:
+
+- **Import** — upload **source CSV** student/staff exports, preview, dry-run or live create, optional AD sync on **MVSU-AZURE**
+- **Audit** — on-prem hygiene scans, full cloud (Entra) audit, cloud alias drift, source CSV vs AD compare, name lookup
+- **Remediate** — on-prem moves/disables, Entra soft-delete, EXO batch alias fixes
+- **User editor** — find, inspect, create, edit, rename, proxy-heal, license, and purge single accounts
+- **Jobs** — retained history of every run with a spreadsheet-style report grid
+
+It began as a one-way CSV importer; the name and module layout still carry some of that history (`services/import_service.py`, `transform/source_parser.py`).
 
 **Repo path:** `C:\Users\admin\Projects\argos-ad-importer`
 
@@ -18,7 +26,7 @@ app/
   ad/sync.py           Azure AD Connect sync (PowerShell, Windows only)
   ad/exo.py            Exchange Online script execution (WinRM)
   azure/graph_client.py  Graph directory, sign-in, licensing, soft-delete
-  transform/           Argos CSV parse, name rules, proxy/exo planning, cloud audit analyze
+  transform/           source CSV parse, name rules, proxy/exo planning, cloud audit analyze
   services/            import, ad_audit, cloud_audit, cloud_remediation, cloud_alias, remediation, user_editor
   audit/logger.py      Per-job JSON + CSV reports in data/audit/
   static/              Web UI (import, audit, user editor, settings)
@@ -30,9 +38,9 @@ scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/hi
 
 ## Business rules (do not change without user approval)
 
-### Argos CSV → AD mapping
+### Source CSV → AD mapping
 
-| Argos | AD attribute | Rule |
+| Source | AD attribute | Rule |
 |-------|--------------|------|
 | `FNAME` | `givenName` | trim |
 | `LNAME` | `sn` | trim |
@@ -51,7 +59,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 
 | Condition | Suggested | Default action / status |
 |-----------|-----------|-------------------------|
-| `extensionAttribute3` matches Argos ID | SKIP | **SKIP**, status `DUPLICATE_ID` |
+| `extensionAttribute3` matches source ID | SKIP | **SKIP**, status `DUPLICATE_ID` |
 | `extensionAttribute3` found but identifier differs | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `ID_EXISTS_IN_AD` |
 | `mail`/UPN in AD with a different ID | UPDATE | **SKIP**, status `NEEDS_REVIEW`, flags `MAIL_EXISTS_IN_AD`, `ID_MISMATCH` |
 | `mail`/UPN in AD with the same ID | LINK | **SKIP**, status `NEEDS_REVIEW`, flag `MAIL_EXISTS_IN_AD` |
@@ -105,7 +113,7 @@ PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 ```
 
-Port conflicts: startup auto-stops a prior Argos instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.
+Port conflicts: startup auto-stops a prior Warden instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.
 
 ## API quick reference
 
@@ -147,7 +155,7 @@ Track work in **GitHub issues**; ship changes via **pull requests** into `master
 
 ## Status (as of 2026-07-19)
 
-- **Import:** Argos CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
+- **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** via cloud remediation
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
