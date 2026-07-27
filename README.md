@@ -14,7 +14,10 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Source CSV → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
-| [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access architecture and implementation backlog |
+| [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access: Tailscale Serve, Entra sign-in, RBAC, and the WinSW service |
+| [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout beside a live install (`release/entra-signin` branch) |
+| [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md) | Clean build on Windows Server 2025 in console mode (pilot host) |
+| [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md) | Isolated test AD forest and cloud tenant, with a collision-heavy seed generator |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
 ## Features
@@ -73,7 +76,7 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 ## Setup
 
 ```bash
-cd argos-ad-importer
+cd warden
 python -m venv .venv
 source .venv/Scripts/activate   # Windows Git Bash
 pip install -r requirements.txt
@@ -93,6 +96,8 @@ AZURE_CLIENT_SECRET=
 ```
 
 Edit `config.yaml` — DC list, `ous.student` / `ous.staff`, `user_editor.exo` for cloud alias fix.
+Start from [`config.example.yaml`](config.example.yaml) for a fresh install; it documents every
+section including the `security` block.
 
 ## Run
 
@@ -108,7 +113,8 @@ Open http://127.0.0.1:8080
 
 | Area | Endpoints |
 |------|-----------|
-| Health / config | `GET /api/health`, `/api/config`, `GET/PUT /api/config/settings` |
+| Health / config | `GET /api/livez` (anonymous), `GET /api/health`, `/api/health/dependencies`, `/api/config`, `GET/PUT /api/config/settings` |
+| Sign-in | `GET /auth/login`, `/auth/callback`, `/auth/logout`, `GET /api/auth/me`, `GET /api/auth/roles` |
 | Import | `POST /api/preview`, `POST /api/import`, `POST /api/jobs/{id}/assign-licenses` |
 | AD audit | `POST /api/ad/audit`, `/api/ad/compare`, `/api/ad/remediate` |
 | Cloud audit | `POST /api/ad/audit/cloud`, `POST /api/ad/remediate/cloud` |
@@ -150,26 +156,59 @@ LDAPS (636) preferred, LDAP (389) fallback.
 
 ## Safety
 
-- Bind `127.0.0.1` by default
+- Binds `127.0.0.1` only. Startup **refuses** any other listener address unless
+  `security.binding.allow_non_loopback` *and*
+  `security.binding.acknowledge_insecure_binding` are both set in `config.yaml`
 - Dry-run before live import and user-editor mutations
 - Duplicate `extensionAttribute3` skipped on import
 - Audit logs contain PII — protect `data/audit/`
-- For remote use, follow [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md); never expose port 8080 directly to the internet
+- For remote use, follow [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md); never expose port 8080 directly to the internet — publish it with Tailscale Serve, never Tailscale Funnel
+
+## Access control
+
+Sign-in is **off by default** (`security.auth.enabled: false`), which is only
+appropriate for a development install on the console of the machine itself. In
+that mode every request runs as a local development operator with full rights.
+
+Turn it on before anyone reaches Warden from off-site:
+
+1. Deploy from the **`release/entra-signin`** branch (see [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)).
+2. Register an Entra app with app roles `Warden.Reader`,
+   `Warden.Operator`, `Warden.Admin`.
+3. Set `WARDEN_OIDC_CLIENT_SECRET` as a **machine-scoped environment variable**
+   (not in `.env` — the security layer does not read OIDC secrets from `.env`).
+   Optionally set `WARDEN_OIDC_CLIENT_ID` the same way, or put `client_id` in
+   `config.yaml`.
+4. Set `security.auth.enabled: true`, `tenant_id`, `redirect_url`, and
+   `security.web.trusted_hosts` in `config.yaml`.
+5. Publish via Tailscale Serve; never bind `:8080` to the network or enable Funnel.
+
+Once enabled, every UI and API route requires a session except `GET /api/livez`
+and the sign-in endpoints, each endpoint enforces a specific permission
+regardless of what the UI shows, destructive actions require a typed
+confirmation, and every job records the operator and a correlation id.
+Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md).
+
+## Implemented features (design docs retained)
+
+- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — Jobs workspace
+- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
+- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — service / non-person account filter in audits
+- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
+- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
+- [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
+- [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW (on `release/entra-signin`)
 
 ## Outstanding work
 
-See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Most of what is missing
-from `master` is **built and unmerged**, not unbuilt:
+See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
 
-- **`release/entra-signin`** — the entire off-site security program is **implemented**: Entra
-  OIDC sign-in, permission-based RBAC, audit attribution, web hardening, WinSW service files,
-  and Tailscale Serve deployment scripts. Sign-in ships off by default and must be enabled
-  before any off-site access. Outstanding here is merge and rollout, not implementation.
+- **Enable sign-in.** The security layer is merged but ships **off by default**; it must be
+  turned on before any off-site access (see Access control above).
 - **`agent/banner-student-email-api`** — Banner ORDS student email API, application side
   complete, **blocked on the DBA** implementing the fail-closed adapter stub.
 - **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare,
-  non-person filter Phases 3–4, name-lookup disambiguation).
+  non-person filter Phases 3-4, name-lookup disambiguation).
 - **Student identity pilot broad rollout** — gated on pilot results, not on engineering.
-
-All seven `docs/FUTURE-*.md` feature designs are **implemented** in their main path; the design
-docs are retained for history and each carries its own deferred-items status line.
+- **Vendor Tailwind locally** so the CSP can drop the CDN allowance and `unsafe-eval`.

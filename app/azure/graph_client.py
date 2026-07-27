@@ -8,6 +8,7 @@ import httpx
 import msal
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
+GRAPH_BETA_ROOT = "https://graph.microsoft.com/beta"
 GRAPH_SCOPES = ["https://graph.microsoft.com/.default"]
 SIGN_IN_FIELDS = (
     "lastSuccessfulSignInDateTime",
@@ -359,6 +360,55 @@ class GraphDirectoryClient:
     def restore_deleted_user(self, object_id: str) -> dict[str, Any]:
         """Restore a soft-deleted user from the Entra recycle bin."""
         return self._request("POST", f"/directory/deletedItems/{object_id.strip()}/restore")
+
+    def list_phone_authentication_methods(self, user_id: str) -> list[dict[str, Any]]:
+        payload = self._request("GET", f"/users/{user_id.strip()}/authentication/phoneMethods")
+        return list(payload.get("value", []))
+
+    def list_authentication_methods(self, user_id: str) -> list[dict[str, Any]]:
+        payload = self._request("GET", f"/users/{user_id.strip()}/authentication/methods")
+        return list(payload.get("value", []))
+
+    def get_sign_in_preferences(self, user_id: str) -> dict[str, Any]:
+        """Read the user's MFA method preferences.
+
+        Only exposed on the beta endpoint; returns {} when unavailable so callers
+        can degrade to a weaker risk assessment rather than failing the request.
+        """
+        try:
+            return self._request(
+                "GET",
+                f"{GRAPH_BETA_ROOT}/users/{user_id.strip()}/authentication/signInPreferences",
+            )
+        except RuntimeError:
+            return {}
+
+    def create_phone_authentication_method(
+        self,
+        user_id: str,
+        *,
+        phone_number: str,
+        phone_type: str = "mobile",
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/users/{user_id.strip()}/authentication/phoneMethods",
+            json_body={"phoneNumber": phone_number, "phoneType": phone_type},
+        )
+
+    def update_phone_authentication_method(
+        self,
+        user_id: str,
+        phone_method_id: str,
+        *,
+        phone_number: str,
+        phone_type: str = "mobile",
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH",
+            f"/users/{user_id.strip()}/authentication/phoneMethods/{phone_method_id.strip()}",
+            json_body={"phoneNumber": phone_number, "phoneType": phone_type},
+        )
 
     def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
         text = query.strip()

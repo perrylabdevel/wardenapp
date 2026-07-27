@@ -14,7 +14,7 @@ Read this file first in a new chat. It replaces re-explaining this project from 
 
 It began as a one-way CSV importer; the name and module layout still carry some of that history (`services/import_service.py`, `transform/source_parser.py`).
 
-**Repo path:** `C:\Users\admin\Projects\argos-ad-importer`
+**Repo path:** `C:\Users\admin\Projects\warden`
 
 ## Architecture
 
@@ -28,11 +28,16 @@ app/
   azure/graph_client.py  Graph directory, sign-in, licensing, soft-delete
   transform/           source CSV parse, name rules, proxy/exo planning, cloud audit analyze
   services/            import, ad_audit, cloud_audit, cloud_remediation, cloud_alias, remediation, user_editor
-  audit/logger.py      Per-job JSON + CSV reports in data/audit/
+  audit/logger.py      Per-job JSON + CSV reports in data/audit/ (+ operator attribution)
+  security/            Entra OIDC sign-in, sessions, RBAC route table, web hardening
   static/              Web UI (import, audit, user editor, settings)
-config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor)
+config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor, security)
+config.example.yaml    Documented template for a fresh install
+deploy/                WinSW service files + Tailscale Serve / firewall / verification scripts
 .env                   AD_BIND_*, AZURE_* (never commit)
 scripts/retry_import.py   CLI retry loop for batch imports
+scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
+scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
 ```
 
@@ -98,12 +103,12 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | Service account | `AD_BIND_USER` in `.env` (Global Domain Account) |
 | AD sync host | **MVSU-AZURE** (`execution: winrm` from other machines) |
 | Dev machine | `AN1-IT-TECH` — LDAP import works; sync via WinRM to MVSU-AZURE |
-| Web UI | `http://127.0.0.1:8080` |
+| Web UI | `http://127.0.0.1:8080` (loopback only; publish off-site via Tailscale Serve) |
 
 ## Commands
 
 ```bash
-cd C:/Users/admin/Projects/argos-ad-importer
+cd C:/Users/admin/Projects/warden
 source .venv/Scripts/activate
 python -m app.main                    # start server (replaces stale instance)
 python -m app.main stop               # stop server
@@ -111,13 +116,17 @@ python -m app.main status             # check server
 pytest -q                             # unit tests
 PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
+PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
+PYTHONPATH=. python scripts/check_graph_permissions.py [upn]   # decode Graph token roles, probe phoneMethods
+PYTHONPATH=. python scripts/read_entra_audit.py --hours 4 --target UPN --verbose   # Entra audit triage
 ```
 
 Port conflicts: startup auto-stops a prior Warden instance when `server.auto_stop_existing: true` (default). Otherwise use `python -m app.main stop` or change `server.port` in `config.yaml`.
 
 ## API quick reference
 
-- `GET /api/health`, `/api/config`
+- `GET /api/livez` (anonymous liveness), `GET /api/health`, `GET /api/health/dependencies`, `/api/config`
+- `GET /auth/login`, `/auth/callback`, `/auth/logout`; `GET /api/auth/me`, `GET /api/auth/roles`, `POST /api/auth/sessions/revoke-all`
 - `GET /api/config/settings`, `PUT /api/config/settings` (operator-editable `config.yaml` fields from Settings UI)
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
@@ -128,7 +137,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
 - `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
-- `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `POST /api/ad/users/remove-deleted-object`
+- `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params incl. `batch_mode=strict|mixed`; mixed uploads rejected with `400 MIXED_BATCH` unless `import.allow_mixed_batch`)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
@@ -138,22 +147,47 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 
 ## Development workflow
 
-Track work in **GitHub issues**; ship changes via **pull requests** into `master`. See [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md).
+Track work in **GitHub issues**; ship changes via **pull requests** into `master`
+(or into `release/entra-signin` while the sign-in release is in flight). See
+[docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md).
 
 - Open an issue for bugs, features, and ops tasks (templates in `.github/ISSUE_TEMPLATE/`)
 - Branch `feature/<name>` → PR with `Fixes #N` and a short test plan
 - Design docs stay in `docs/FUTURE-*.md`; link `Tracked in #N` once the issue exists
 - Seed backlog: `PYTHONPATH=. python scripts/create_github_issues.py --sync-labels` (requires `gh auth login`)
 
+## Security model (read before adding endpoints)
+
+Authorization is centralized in `app/security/`. There are no `if user.is_admin`
+checks in route handlers.
+
+- **Every new endpoint must be added to `ROUTE_PERMISSIONS`** in
+  `app/security/permissions.py`. A path with no classification is denied — the
+  request never reaches the handler, and
+  `tests/test_security_authz.py::test_every_registered_route_is_classified` fails.
+- Enforcement happens in `SecurityMiddleware` (raw ASGI, so the operator context
+  variable is visible to endpoints and services).
+- Destructive routes also need an entry in `DESTRUCTIVE_ROUTES` and a typed
+  confirmation from the UI (`confirmHighImpact()` in `app/static/js/ui.js`).
+- Sign-in is off by default (`security.auth.enabled: false`); requests then run
+  as a full-rights local development operator. Never run off-site that way.
+- `AuditLogger.create_job()` attributes jobs automatically from request context —
+  do not thread operator identity through service signatures.
+- Startup refuses a non-loopback `server.host` unless explicitly acknowledged.
+
+See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
+[docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) for the rollout checklist.
+
 ## When editing code
 
 - **Minimal diffs** — match existing style (FastAPI, ldap3, dataclasses).
+- **Classify new routes** in `app/security/permissions.py` (see above).
 - **Reload config** on each request (`ImportService.reload_config()`), don't cache stale `config.yaml`.
 - **Never commit** `.env` or audit files with real user data.
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 
-## Status (as of 2026-07-19)
+## Status (as of 2026-07-27)
 
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
@@ -167,6 +201,8 @@ Track work in **GitHub issues**; ship changes via **pull requests** into `master
 - **Non-person filter:** shared classifier (`app/transform/person_classify.py`) keeps service/integration accounts out of AD + cloud audit findings; `ad_audit.non_person` config (exclude or report mode, strict, allow/denylists) editable in Settings; summary `NON_PERSON_EXCLUDED` or `NON_PERSON` rows. See [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md).
 - **Mixed batch:** strict mode (default) rejects student+staff CSV mixes at preview (`400 MIXED_BATCH` with per-file breakdown); `import.allow_mixed_batch` (Settings) enables per-row routing by file format (own OU / email domain / `extensionAttribute1`), preview `batch_summary`, per-row type badges. Compare rejects mixed uploads. See [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md).
 - **`@students.mvsu.edu` pilot:** import toggle, paste list, allowlist, dual-role reconcile, staff ext2, MIGRATE on legacy duplicates, User editor migration panel ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
+- **Off-site access (release/entra-signin):** loopback bind guard, Tailscale Serve publishing, Entra OIDC sign-in, permission-based RBAC, CSRF and destructive confirmation, operator attribution on every job, WinSW service scripts, deployment verification. See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md), [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md), [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md).
+- **Test environment:** isolated AD forest guide + `scripts/seed_test_data.py` collision-heavy CSV generator. See [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md).
 
 ## More docs
 
@@ -183,4 +219,8 @@ Track work in **GitHub issues**; ship changes via **pull requests** into `master
 - [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) — issues, PRs, labels, backlog seed script
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — errors and fixes
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
+- [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) — off-site rollout beside a live install
+- [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md) — clean Server 2025 pilot (console mode)
+- [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md) — isolated test forest + seed generator
+- [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Tailscale Serve, Entra sign-in, RBAC design
 - [README.md](README.md) — operator setup

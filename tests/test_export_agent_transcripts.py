@@ -14,8 +14,8 @@ from scripts.export_agent_transcripts import (
 
 
 def test_workspace_slug_windows_path() -> None:
-    root = Path(r"C:\Users\admin\Projects\argos-ad-importer")
-    assert workspace_slug(root) == "c-Users-admin-Projects-argos-ad-importer"
+    root = Path(r"C:\Users\admin\Projects\warden")
+    assert workspace_slug(root) == "c-Users-admin-Projects-warden"
 
 
 def test_parse_user_and_assistant_blocks() -> None:

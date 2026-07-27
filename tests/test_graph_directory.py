@@ -58,7 +58,9 @@ def test_iter_all_users_reuses_one_http_client(mock_token, mock_client_cls) -> N
     graph = GraphDirectoryClient("tenant", "client", "secret")
     users = graph.iter_all_users()
     assert [user["id"] for user in users] == ["1", "2"]
-    mock_token.assert_called_once()
+    # One client for the whole scan, but a fresh token per page so a long scan
+    # cannot expire mid-pagination.
+    assert mock_token.call_count == 2
     mock_client_cls.assert_called_once()
     assert client.get.call_count == 2
     assert client.get.call_args_list[1].kwargs["params"] is None

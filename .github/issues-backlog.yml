@@ -7,7 +7,7 @@
 # After creating issues, add "Tracked in #N" to the linked FUTURE doc header.
 
 github:
-  repo: perrylabdevel/argos-ad-importer
+  repo: perrylabdevel/warden
   branch: master
 
 issues:
@@ -19,7 +19,7 @@ issues:
       Operators receive name-only lists (no source ID) and need quick "who exists in AD?" triage.
 
       ## Design
-      See [docs/FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NAME-LOOKUP.md).
+      See [docs/FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NAME-LOOKUP.md).
 
       ## Acceptance criteria
       - Paste box → read-only lookup job (`run_type: name_lookup`)
@@ -34,7 +34,7 @@ issues:
       Service, integration, and vendor-pattern accounts flood audit findings meant for people.
 
       ## Design
-      See [docs/FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NON-PERSON-FILTER.md).
+      See [docs/FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NON-PERSON-FILTER.md).
 
       ## Acceptance criteria
       - Shared classifier for on-prem and cloud audit rows
@@ -48,7 +48,7 @@ issues:
       A single preview/import run uses one global `user_type`; mixed-format multi-file uploads can mis-plan rows.
 
       ## Design
-      See [docs/FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-MIXED-BATCH.md).
+      See [docs/FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-MIXED-BATCH.md).
 
       ## Acceptance criteria
       - Strict mode (default): reject mixed formats at preview with clear per-file breakdown
@@ -62,13 +62,13 @@ issues:
       Jobs dashboard Phases 1–3 are implemented. Phase 4 polish remains.
 
       ## Design
-      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 4.
+      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 4.
 
       ## Tasks
       - [ ] Sidebar → Jobs deep link for large jobs
       - [ ] Running-job badge + poll while job is in progress
       - [ ] Optional `GET /api/jobs/stats` snapshot
-      - [ ] Mark design doc fully implemented in [AGENTS.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/AGENTS.md) / [README.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/README.md)
+      - [ ] Mark design doc fully implemented in [AGENTS.md](https://github.com/perrylabdevel/warden/blob/master/AGENTS.md) / [README.md](https://github.com/perrylabdevel/warden/blob/master/README.md)
 
   - title: "Enhancement: Jobs workspace Phase 5 (optional)"
     labels: [enhancement]
@@ -77,7 +77,7 @@ issues:
       Optional later improvements for the Jobs workspace.
 
       ## Design
-      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 5.
+      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) — Phase 5.
 
       ## Ideas
       - Job-index CSV export
@@ -112,7 +112,7 @@ issues:
       After backlog issues are created, add `Tracked in #N` to the header of each `docs/FUTURE-*.md` that has an open issue.
 
       ## Docs
-      - [FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NAME-LOOKUP.md) → #1
-      - [FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-NON-PERSON-FILTER.md) → #3
-      - [FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-MIXED-BATCH.md) → #4
-      - [FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) → #5 / #6
+      - [FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NAME-LOOKUP.md) → #1
+      - [FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NON-PERSON-FILTER.md) → #3
+      - [FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-MIXED-BATCH.md) → #4
+      - [FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-JOBS-DASHBOARD.md) → #5 / #6

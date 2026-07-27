@@ -128,6 +128,8 @@ _JOB_INDEX_COLUMNS = [
     "source_files",
     "target_ou",
     "summary",
+    "operator",
+    "correlation_id",
 ]
 
 
@@ -191,6 +193,8 @@ def job_index_to_csv(items: list[dict[str, Any]]) -> str:
                 "; ".join(str(name) for name in item.get("source_files") or []),
                 item.get("target_ou", ""),
                 _compact_index_summary(item.get("summary")),
+                item.get("operator", ""),
+                item.get("correlation_id", ""),
             ]
         )
     return buffer.getvalue()

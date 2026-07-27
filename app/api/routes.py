@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
+import shutil
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,6 +21,8 @@ from app.audit.logger import (
 )
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
+from app.security import runtime
+from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
 from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
@@ -127,6 +131,8 @@ def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
         "licensing": job.licensing,
         "artifacts": getattr(job, "artifacts", []),
         "document_summary": getattr(job, "document_summary", {}),
+        "operator": getattr(job, "operator", {}),
+        "correlation_id": getattr(job, "correlation_id", ""),
         "reports": reports,
         "report_urls": {
             key: f"/api/jobs/{job.job_id}/report/{report_route_name(key)}" for key in reports
@@ -229,6 +235,15 @@ class UserCloudFixRequest(BaseModel):
     dry_run: bool = True
 
 
+class UserAuthPhoneRequest(BaseModel):
+    distinguished_name: str = ""
+    cloud_id: str = ""
+    phone_number: str
+    phone_type: str = "mobile"
+    dry_run: bool = True
+    acknowledge_risk: bool = False
+
+
 class CloudAliasRemediationRequest(BaseModel):
     rows: list[dict[str, Any]]
     dry_run: bool = True
@@ -284,12 +299,53 @@ class AdSyncWaitRequest(BaseModel):
     timeout_seconds: float | None = None
 
 
+@router.get("/livez")
+def livez() -> dict[str, str]:
+    """Minimal anonymous liveness probe. Returns no application data."""
+    return {"status": "ok"}
+
+
 @router.get("/health")
 def health(request: Request) -> dict[str, str | float]:
     return {
         "status": "ok",
         "started_at": float(getattr(request.app.state, "started_at", 0.0)),
     }
+
+
+@router.get("/health/dependencies")
+def health_dependencies() -> dict[str, Any]:
+    """Authenticated dependency health: LDAP, AD sync, cloud, and storage."""
+    config = load_yaml_config(project_root() / "config.yaml")
+    checks: dict[str, Any] = {}
+
+    def _check(name: str, probe) -> None:
+        try:
+            checks[name] = {"status": "ok", **(probe() or {})}
+        except Exception as exc:
+            checks[name] = {"status": "error", "detail": str(exc)}
+
+    _check("ldap", lambda: {"detail": get_service().test_connection()})
+    _check("adsync", lambda: {"detail": get_service().get_adsync_status()})
+
+    audit_dir = project_root() / config["paths"]["audit"]
+    _check(
+        "storage",
+        lambda: {
+            "path": str(audit_dir),
+            "writable": os.access(audit_dir, os.W_OK),
+            "free_bytes": shutil.disk_usage(audit_dir).free,
+        },
+    )
+
+    security = runtime.security_config()
+    checks["auth"] = {
+        "status": "ok" if security.auth.enabled else "disabled",
+        "provider": "entra-oidc",
+        "active_sessions": session_store.active_count(),
+    }
+    overall = "ok" if all(item.get("status") != "error" for item in checks.values()) else "degraded"
+    return {"status": overall, "checks": checks}
 
 
 @router.get("/server/status")
@@ -433,6 +489,39 @@ async def cloud_check_ad_user(request: UserCloudCheckRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/users/auth-phone")
+async def get_auth_phone(distinguished_name: str = "", cloud_id: str = "") -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_user_editor_service().get_auth_phone,
+            distinguished_name,
+            cloud_id=cloud_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/users/auth-phone")
+async def set_auth_phone(request: UserAuthPhoneRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().set_auth_phone,
+            request.distinguished_name,
+            cloud_id=request.cloud_id,
+            phone_number=request.phone_number,
+            phone_type=request.phone_type,
+            dry_run=request.dry_run,
+            acknowledge_risk=request.acknowledge_risk,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.post("/ad/users/fix-cloud-alias")

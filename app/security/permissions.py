@@ -1,0 +1,323 @@
+"""Permission catalog, role mappings, and the route authorization table.
+
+Authorization lives in one place. Routes are classified here — not with scattered
+``if user.is_admin`` checks — so an endpoint that nobody classified is denied by
+default instead of being silently public.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable
+
+# ---------------------------------------------------------------------------
+# Permission catalog
+# ---------------------------------------------------------------------------
+
+# Read-only
+JOB_VIEW = "job.view"
+REPORT_VIEW = "report.view"
+AUDIT_RUN = "audit.run"
+SETTINGS_VIEW = "settings.view"
+SERVER_VIEW = "server.view"
+SYNC_VIEW = "sync.view"
+USER_VIEW = "user.view"
+
+# Operator
+IMPORT_PREVIEW = "import.preview"
+IMPORT_EXECUTE = "import.execute"
+USER_UNLOCK = "user.unlock"
+USER_PASSWORD_RESET = "user.password_reset"
+USER_UPDATE = "user.update"
+USER_DISABLE = "user.disable"
+USER_RENAME = "user.rename"
+CLOUD_REMEDIATE = "cloud.remediate"
+SYNC_TRIGGER = "sync.trigger"
+AUDIT_EXPORT = "audit.export"
+
+# Administrator
+ENTRA_RESTORE = "entra.restore"
+ENTRA_DELETE = "entra.delete"
+LICENSE_MANAGE = "license.manage"
+SETTINGS_MANAGE = "settings.manage"
+ROLE_MANAGE = "role.manage"
+SERVER_RESTART = "server.restart"
+JOB_DELETE = "job.delete"
+
+ALL_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        JOB_VIEW,
+        REPORT_VIEW,
+        AUDIT_RUN,
+        SETTINGS_VIEW,
+        SERVER_VIEW,
+        SYNC_VIEW,
+        USER_VIEW,
+        IMPORT_PREVIEW,
+        IMPORT_EXECUTE,
+        USER_UNLOCK,
+        USER_PASSWORD_RESET,
+        USER_UPDATE,
+        USER_DISABLE,
+        USER_RENAME,
+        CLOUD_REMEDIATE,
+        SYNC_TRIGGER,
+        AUDIT_EXPORT,
+        ENTRA_RESTORE,
+        ENTRA_DELETE,
+        LICENSE_MANAGE,
+        SETTINGS_MANAGE,
+        ROLE_MANAGE,
+        SERVER_RESTART,
+        JOB_DELETE,
+    }
+)
+
+# ---------------------------------------------------------------------------
+# Roles
+# ---------------------------------------------------------------------------
+
+ROLE_READER = "Warden.Reader"
+ROLE_OPERATOR = "Warden.Operator"
+ROLE_ADMIN = "Warden.Admin"
+
+_READER_PERMISSIONS = frozenset(
+    {JOB_VIEW, REPORT_VIEW, AUDIT_RUN, SETTINGS_VIEW, SERVER_VIEW, SYNC_VIEW, USER_VIEW}
+)
+
+_OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
+    IMPORT_PREVIEW,
+    IMPORT_EXECUTE,
+    USER_UNLOCK,
+    USER_PASSWORD_RESET,
+    USER_UPDATE,
+    USER_DISABLE,
+    USER_RENAME,
+    CLOUD_REMEDIATE,
+    # Staged live import runs create → sync → license from the browser, so an
+    # operator who may import must also be able to trigger the sync it needs.
+    SYNC_TRIGGER,
+    AUDIT_EXPORT,
+}
+
+DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
+    ROLE_READER: _READER_PERMISSIONS,
+    ROLE_OPERATOR: frozenset(_OPERATOR_PERMISSIONS),
+    ROLE_ADMIN: ALL_PERMISSIONS,
+}
+
+# Short aliases accepted in config and in Entra app-role values.
+#
+# The argosimporter.* entries are the pre-rename role values. They stay accepted
+# so an Entra app registration created before the Warden rename keeps working:
+# renaming an app role in Entra does not update role assignments already granted
+# to users, so dropping these would lock out every existing operator.
+ROLE_ALIASES: dict[str, str] = {
+    "reader": ROLE_READER,
+    "operator": ROLE_OPERATOR,
+    "admin": ROLE_ADMIN,
+    "warden.reader": ROLE_READER,
+    "warden.operator": ROLE_OPERATOR,
+    "warden.admin": ROLE_ADMIN,
+    "argosimporter.reader": ROLE_READER,
+    "argosimporter.operator": ROLE_OPERATOR,
+    "argosimporter.admin": ROLE_ADMIN,
+}
+
+
+def normalize_role(value: str) -> str:
+    """Map an Entra role claim value onto a known Warden role, or "" if unknown."""
+    return ROLE_ALIASES.get(str(value or "").strip().lower(), "")
+
+
+def permissions_for_roles(
+    roles: Iterable[str],
+    *,
+    overrides: dict[str, Any] | None = None,
+) -> frozenset[str]:
+    """Resolve the effective permission set for a set of normalized roles."""
+    table: dict[str, frozenset[str]] = dict(DEFAULT_ROLE_PERMISSIONS)
+    for role, names in (overrides or {}).items():
+        normalized = normalize_role(role) or str(role)
+        if isinstance(names, str):
+            names = [names]
+        granted = {str(name).strip() for name in (names or []) if str(name).strip()}
+        unknown = granted - ALL_PERMISSIONS
+        if unknown:
+            raise ValueError(
+                f"Unknown permissions for role {normalized}: {', '.join(sorted(unknown))}"
+            )
+        table[normalized] = frozenset(granted)
+
+    effective: set[str] = set()
+    for role in roles:
+        effective |= table.get(role, frozenset())
+    return frozenset(effective)
+
+
+# ---------------------------------------------------------------------------
+# Route classification
+# ---------------------------------------------------------------------------
+
+#: No session required. Only a minimal liveness probe and the login endpoints.
+ANONYMOUS = "@anonymous"
+
+#: A valid session is required, but no specific permission.
+AUTHENTICATED = "@authenticated"
+
+#: (method, path template) -> permission / sentinel.
+ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
+    # --- unauthenticated surface (deliberately tiny) ---
+    ("GET", "/api/livez"): ANONYMOUS,
+    ("GET", "/favicon.ico"): ANONYMOUS,
+    ("GET", "/auth/login"): ANONYMOUS,
+    ("GET", "/auth/callback"): ANONYMOUS,
+    ("GET", "/auth/logout"): ANONYMOUS,
+    ("POST", "/auth/logout"): ANONYMOUS,
+    # The app shell (CSS/JS/theme files) carries no application data and must
+    # load before sign-in so the login redirect can render.
+    ("GET", "/static"): ANONYMOUS,
+    # --- authenticated, no specific permission ---
+    ("GET", "/"): AUTHENTICATED,
+    ("GET", "/docs"): AUTHENTICATED,
+    ("GET", "/api/health"): AUTHENTICATED,
+    ("GET", "/api/auth/me"): AUTHENTICATED,
+    # --- server / configuration ---
+    ("GET", "/api/health/dependencies"): SERVER_VIEW,
+    ("GET", "/api/server/status"): SERVER_VIEW,
+    ("POST", "/api/server/restart"): SERVER_RESTART,
+    ("GET", "/api/config"): SETTINGS_VIEW,
+    ("GET", "/api/config/settings"): SETTINGS_VIEW,
+    ("PUT", "/api/config/settings"): SETTINGS_MANAGE,
+    ("GET", "/api/auth/roles"): ROLE_MANAGE,
+    ("POST", "/api/auth/sessions/revoke-all"): ROLE_MANAGE,
+    # --- directory reads ---
+    ("GET", "/api/ad/users/search"): USER_VIEW,
+    ("GET", "/api/ad/users/detail"): USER_VIEW,
+    ("POST", "/api/ad/users/cloud-check"): USER_VIEW,
+    ("GET", "/api/ad/users/auth-phone"): USER_VIEW,
+    ("POST", "/api/ad/users/auth-phone"): USER_UPDATE,
+    ("GET", "/api/ad/test-connection"): SERVER_VIEW,
+    ("GET", "/api/ad/discover"): AUDIT_RUN,
+    # --- user mutations ---
+    ("PUT", "/api/ad/users/edit"): USER_UPDATE,
+    ("POST", "/api/ad/users/heal-proxies"): USER_UPDATE,
+    ("POST", "/api/ad/users/rename"): USER_RENAME,
+    ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
+    ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
+    ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
+    ("GET", "/api/ad/users/create-template"): IMPORT_PREVIEW,
+    ("POST", "/api/ad/users/plan-create"): IMPORT_PREVIEW,
+    ("POST", "/api/ad/users/create"): IMPORT_EXECUTE,
+    # --- sync ---
+    ("GET", "/api/ad/sync/status"): SYNC_VIEW,
+    ("POST", "/api/ad/sync/wait"): SYNC_VIEW,
+    ("POST", "/api/ad/sync"): SYNC_TRIGGER,
+    # --- audits ---
+    ("POST", "/api/ad/audit"): AUDIT_RUN,
+    ("POST", "/api/ad/name-lookup"): AUDIT_RUN,
+    ("POST", "/api/ad/audit/cloud"): AUDIT_RUN,
+    ("POST", "/api/ad/audit/cloud-alias"): AUDIT_RUN,
+    ("POST", "/api/ad/compare"): AUDIT_RUN,
+    # --- remediation ---
+    ("POST", "/api/ad/remediate"): USER_DISABLE,
+    ("POST", "/api/ad/remediate/cloud-alias"): CLOUD_REMEDIATE,
+    ("POST", "/api/ad/remediate/cloud"): ENTRA_DELETE,
+    ("GET", "/api/ad/remediate/cloud/status"): JOB_VIEW,
+    # --- import pipeline ---
+    ("POST", "/api/upload"): IMPORT_PREVIEW,
+    ("POST", "/api/preview"): IMPORT_PREVIEW,
+    ("POST", "/api/preview/paste-list"): IMPORT_PREVIEW,
+    ("POST", "/api/import"): IMPORT_EXECUTE,
+    # --- jobs ---
+    ("GET", "/api/jobs"): JOB_VIEW,
+    ("GET", "/api/jobs/stats"): JOB_VIEW,
+    ("GET", "/api/jobs/{job_id}"): JOB_VIEW,
+    ("GET", "/api/jobs/{job_id}/rows"): JOB_VIEW,
+    ("GET", "/api/jobs/export"): AUDIT_EXPORT,
+    ("GET", "/api/jobs/{job_id}/export"): AUDIT_EXPORT,
+    ("GET", "/api/jobs/{job_id}/report/{report_type}"): REPORT_VIEW,
+    # Student SSO packets carry initial credentials — not a reader-level download.
+    ("GET", "/api/jobs/{job_id}/artifacts/{artifact_id}"): IMPORT_EXECUTE,
+    ("DELETE", "/api/jobs/{job_id}"): JOB_DELETE,
+    ("POST", "/api/jobs/{job_id}/assign-licenses"): LICENSE_MANAGE,
+}
+
+#: Routes that additionally require a typed confirmation from the operator.
+#: The UI collects the phrase; the API refuses without it regardless of the UI.
+DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
+    # One endpoint covers both soft-delete and restore, so the phrase is generic.
+    ("POST", "/api/ad/remediate/cloud"): "CONFIRM",
+    ("POST", "/api/ad/users/remove-deleted-object"): "PURGE",
+    ("DELETE", "/api/jobs/{job_id}"): "DELETE",
+    ("POST", "/api/server/restart"): "RESTART",
+    ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",
+}
+
+#: Path prefixes served as static assets: the app shell, not application data.
+ANONYMOUS_PATH_PREFIXES: tuple[str, ...] = ("/static/",)
+
+#: Mounted sub-applications, matched by prefix rather than by exact path.
+MOUNT_PREFIXES: tuple[str, ...] = ("/static", "/docs")
+
+
+def route_permission(method: str, path: str) -> str | None:
+    """Return the classification for a route, or None when unclassified (deny)."""
+    return ROUTE_PERMISSIONS.get((method.upper(), path))
+
+
+def confirmation_phrase(method: str, path: str) -> str | None:
+    return DESTRUCTIVE_ROUTES.get((method.upper(), path))
+
+
+# ---------------------------------------------------------------------------
+# Request path -> classified route template
+# ---------------------------------------------------------------------------
+
+
+def _template_regex(template: str) -> re.Pattern[str]:
+    parts = []
+    for segment in template.split("/"):
+        if segment.startswith("{") and segment.endswith("}"):
+            parts.append(r"[^/]+")
+        else:
+            parts.append(re.escape(segment))
+    return re.compile("^" + "/".join(parts) + "$")
+
+
+def _build_matchers() -> list[tuple[re.Pattern[str], str]]:
+    templates = {path for _, path in ROUTE_PERMISSIONS}
+    # Literal paths must win over parameterized ones of the same shape
+    # (/api/jobs/export is not a job id).
+    ordered = sorted(templates, key=lambda t: (t.count("{"), -len(t)))
+    return [(_template_regex(template), template) for template in ordered]
+
+
+_MATCHERS: list[tuple[re.Pattern[str], str]] | None = None
+
+
+def match_route_template(path: str) -> str | None:
+    """Map a concrete request path onto a classified route template.
+
+    Matching is done against this table rather than the web framework's route
+    tree so that authorization never depends on framework internals.
+    """
+    global _MATCHERS
+    if _MATCHERS is None:
+        _MATCHERS = _build_matchers()
+    for prefix in MOUNT_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return prefix
+    for pattern, template in _MATCHERS:
+        if pattern.match(path):
+            return template
+    return None
+
+
+def unclassified_routes(routes: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Registered (method, path) pairs that carry no authorization decision."""
+    return [
+        (method, path)
+        for method, path in routes
+        if (method.upper(), path) not in ROUTE_PERMISSIONS
+    ]

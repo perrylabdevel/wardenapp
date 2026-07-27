@@ -1,5 +1,22 @@
 # Troubleshooting
 
+## Sign-in and off-site access
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Startup names missing `client_secret` but value is in `.env` | OIDC secrets are read from `os.environ` only | `[Environment]::SetEnvironmentVariable('WARDEN_OIDC_CLIENT_SECRET', '...', 'Machine')` then restart |
+| HTTP 400 "Invalid host header" | `trusted_hosts` omits the Host you used | Add the tailnet hostname **and** `127.0.0.1` / `localhost` for console access |
+| Sign-in loops in the browser | `redirect_url` ≠ Entra redirect URI (character for character, including port) | Fix one to match the other exactly |
+| Signed in, everything 403 | No Warden app role on your account | Enterprise applications → Users and groups → assign a role → sign out and back in |
+| HTTP 401 on API calls | Sign-in enabled; no session cookie | Sign in via the HTTPS tailnet URL, not loopback HTTP |
+| HTTP 403 "Missing or invalid CSRF token" | Stale tab from before sign-in | Reload the page |
+| HTTP 428 on delete/restart/purge | Destructive route needs typed confirmation | Use the UI or send `X-Warden-Confirm` with the phrase from the error |
+| Everyone signed out at once | Sessions live in process memory; process restarted | Expected — sign in again |
+| `Test-WardenDeployment.ps1` parser errors | UTF-8 script without BOM on PowerShell 5.1 | Use current `release/entra-signin` scripts |
+| `pytest` ~34 errors at startup | `auth.enabled: true` in `config.yaml` but no `WARDEN_OIDC_CLIENT_SECRET` in the shell | Export the machine variable before running tests |
+
+Full rollout troubleshooting: [SETUP-GUIDE.md](SETUP-GUIDE.md#troubleshooting).
+
 ## Port 8080 already in use
 
 ```
@@ -157,6 +174,60 @@ See [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth).
 No further cloud action needed when EXO verifies healthy.
 
 Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` in `.env`. App needs `User.Read.All` and `Directory.Read.All` (application permissions, admin consent).
+
+## User editor: auth phone returns 502 / Graph `accessDenied`
+
+**Symptom:** The Authentication phone panel fails to load, and the server log shows:
+
+```
+GET https://graph.microsoft.com/v1.0/users/{id}/authentication/phoneMethods "HTTP/1.1 403 Forbidden"
+GET /api/ad/users/auth-phone ... 502 Bad Gateway
+```
+
+**Cause:** The Graph app registration is missing the `UserAuthenticationMethod.ReadWrite.All`
+**application** permission. Warden reads existing phone methods before planning a change, so both
+load and update fail at the same call.
+
+**Diagnose** — decodes the `roles` claim from a real client-credentials token, so it reports what
+the tenant actually granted rather than what the portal appears to show:
+
+```bash
+PYTHONPATH=. python scripts/check_graph_permissions.py alex.morgan@mvsu.edu
+```
+
+**Fix:** On the app registration whose client ID is `AZURE_CLIENT_ID`, add Microsoft Graph →
+**Application permissions** → `UserAuthenticationMethod.ReadWrite.All`, then **Grant admin consent**.
+Re-run the script; the role should appear in the token and the probe should return `200`.
+
+If the role is present but a specific user still returns 403, that user likely holds a privileged
+directory role. Verify against an ordinary student or staff account first.
+
+## User editor: auth phone reports FAILED with `DirectoryUniquenessException`
+
+**Symptom:** The update returns `FAILED` and the Entra audit log records:
+
+```
+UserManagement/Update user   FAILURE
+reason: Microsoft.Online.DirectoryServices.DirectoryUniquenessException
+AlternativeSecurityId: [{"IdentityProvider":"phone","Key":"KzE2NjIyMDI3MjQz"}]
+                    -> [{"IdentityProvider":"phone","Key":"KzE2NjIyMDI3MjQ0"}]
+```
+
+The `Key` values are base64 — decode them to see which numbers Entra compared.
+
+**Cause:** Entra treats a phone method as an alternative sign-in identity. When the number has
+`smsSignInState: ready`, it must be unique within the tenant, so a number already registered
+elsewhere is rejected. This is a tenant data conflict, not a Warden or permission problem — the
+write is refused atomically and the stored number is left unchanged.
+
+**Confirm the real stored value** (Warden re-reads Entra after every attempt, but to check directly):
+
+```bash
+PYTHONPATH=. python scripts/read_entra_audit.py --hours 1 --target UPN --verbose
+```
+
+**Fix:** Find the account holding the number and remove or change it there first, or choose a
+different number. Note that a number freed from one account may not be immediately reusable.
 
 ## User editor: apostrophe names (O'Brien, A'Kayla)
 

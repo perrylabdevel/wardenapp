@@ -4,19 +4,18 @@ Single index of what is designed, what is built, and what is genuinely left.
 Compiled 2026-07 by auditing `docs/FUTURE-*.md`, `docs/OFFSITE-DEPLOYMENT.md`,
 `.github/issues-backlog.yml`, **and every unmerged branch** against the code.
 
-**Read this first:** most of what looks "missing" from `master` is not unbuilt — it is
-**built and unmerged**. Two substantial feature lines live on branches that have never
-landed. Judge the project by the branches, not by `master`.
+**Read this first:** most of what once looked "missing" was never unbuilt — it was built
+and unmerged. `release/entra-signin` has now been merged into the rebrand branch. One
+feature line remains on an unmerged branch, blocked externally.
 
 ---
 
-## 1. Built but unmerged
+## 1. Merged here
 
-### `release/entra-signin` — off-site security program, **implemented**
+### Off-site security program — **implemented and merged**
 
 The entire six-PR program from [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) (PR A
-through PR F) is implemented on this branch, along with several features beyond it.
-That branch's own doc states: *"The plan below is implemented in this repository."*
+through PR F), merged from `release/entra-signin`.
 
 | Area | Where |
 |------|-------|
@@ -33,10 +32,10 @@ That branch's own doc states: *"The plan below is implemented in this repository
 | Tailscale Serve, firewall, verification scripts | `deploy/tailscale/` |
 | Documented example configuration | `config.example.yaml` |
 
-Test coverage on that branch: `test_security_oidc.py`, `test_security_authz.py`,
-`test_security_web.py`, `test_security_config.py`, `test_security_audit_attribution.py`.
+Test coverage: `test_security_oidc.py`, `test_security_authz.py`, `test_security_web.py`,
+`test_security_config.py`, `test_security_audit_attribution.py`.
 
-Also on this branch, beyond the original plan: Entra MFA authentication-phone editing
+Also merged, beyond the original plan: Entra MFA authentication-phone editing
 with a lockout guard (`app/transform/auth_phone.py`), a Server 2025 console-mode setup
 guide, a test-environment guide with a collision-heavy seed generator
 (`scripts/seed_test_data.py`), and the student SSO document rebuilt to the approved OIT
@@ -51,7 +50,23 @@ design.
 - CSP still permits the Tailwind CDN and `unsafe-eval`. Vendoring Tailwind locally is
   the follow-up that lets `script-src` tighten to `'self'`.
 
-**Outstanding here is merge and rollout, not implementation.**
+**Outstanding here is rollout and enabling sign-in, not implementation.**
+
+**Rename follow-ups that need action outside this repo:**
+
+- **Entra app roles** are now `Warden.Reader` / `Warden.Operator` / `Warden.Admin`. The
+  old `ArgosImporter.*` values stay accepted in `ROLE_ALIASES` — renaming an app role in
+  Entra does not update assignments already granted, so removing them would lock out
+  every existing operator. Rename the roles in the app registration when convenient; no
+  rush, and no outage either way.
+- **OIDC environment variables** are now `WARDEN_OIDC_CLIENT_ID` / `WARDEN_OIDC_CLIENT_SECRET`,
+  with the `ARGOS_*` names read as a fallback so an already-provisioned host keeps working.
+- **Tailnet tag** referenced in docs is now `tag:warden-server`; update the tailnet ACL to
+  match before relying on it.
+- **Service account** in deployment templates is now `MVSU\\svc-warden`. If the account was
+  already created as `svc-argos`, either rename it or edit the template.
+- **Session and CSRF cookies** are renamed, so existing sessions are invalidated on
+  upgrade — operators sign in again once.
 
 ### `agent/banner-student-email-api` — Banner ORDS email API, **blocked on the DBA**
 
@@ -64,10 +79,10 @@ Blocked externally, not by us. The shipped `MVSU_BANNER_EMAIL_IMPL` package is a
 awaiting DBA confirmation of the email type code and the allowed-domain whitelist.
 See [BANNER-STUDENT-EMAIL-API.md](BANNER-STUDENT-EMAIL-API.md) on that branch.
 
-### `claude/draft-pr-review-implement-4c2nni` — redundant
+### `claude/draft-pr-review-implement-4c2nni` — redundant, safe to delete
 
-Fully contained in `release/entra-signin` (verified with `git merge-base --is-ancestor`).
-Every commit is an ancestor of the release branch. Safe to delete once the release lands.
+Fully contained in `release/entra-signin` (verified with `git merge-base --is-ancestor`),
+which is now merged here. Nothing on it is unique.
 
 ---
 
@@ -126,12 +141,14 @@ in the same batch; scheduled/automatic scans; bulk deleted-object purging.
   but the repository has zero open issues. Several entries are stale: the favicon 404 is
   fixed, and the pilot migrate button and Jobs Phases 4–5 are implemented. Prune before
   running `scripts/create_github_issues.py`.
-- **Rebrand coverage** — the Argos → Warden rename was applied to `master` only
-  (~305 references). `release/entra-signin` carries ~631, including file names that must
-  also be renamed: `deploy/winsw/ArgosImporter.xml`,
-  `deploy/winsw/Install-ArgosService.ps1`, `deploy/winsw/Manage-ArgosService.ps1`,
-  `deploy/tailscale/Set-ArgosFirewall.ps1`, `deploy/tailscale/Test-ArgosDeployment.ps1`.
-  The rename must be re-run over that branch's files before or after it merges.
-- **Repository rename** — the GitHub repo, the local checkout directory, and URLs in
-  `.github/` and `AGENTS.md` still read `argos-ad-importer`. Renaming on GitHub is a
-  manual step; those links 404 until it lands.
+- **Rebrand coverage** — complete across everything merged here, including the files
+  `release/entra-signin` brought in. One deliberate exception: `app/server_process.py`
+  still matches the legacy `argos-ad-importer` string when detecting a running instance,
+  so an install in a not-yet-renamed checkout directory is still recognized. Drop it once
+  every install directory is renamed.
+- **`agent/banner-student-email-api` needs the rename applied** when it merges — it was
+  branched before the rebrand and still carries `Argos` naming (including a
+  `## Argos configuration` section in its DBA handoff doc).
+- **Local checkout directory** — the GitHub repo is now `perrylabdevel/warden` and links
+  are updated. Rename the working copy on disk (`C:\\Users\\admin\\Projects\\warden`) to
+  match the paths now documented in AGENTS.md.

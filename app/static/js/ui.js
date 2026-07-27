@@ -47,6 +47,22 @@ export function $(id) {
   return document.getElementById(id);
 }
 
+/**
+ * Two-step confirmation for high-impact actions.
+ *
+ * The API refuses these calls without the typed phrase, so this is the UI half
+ * of a control the server enforces on its own.
+ */
+export function confirmHighImpact(message, { phrase = "CONFIRM" } = {}) {
+  if (!window.confirm(message)) return false;
+  const typed = window.prompt(`Type ${phrase} to proceed:`);
+  if ((typed || "").trim().toUpperCase() !== phrase) {
+    showToast("Cancelled — confirmation did not match", "info");
+    return false;
+  }
+  return true;
+}
+
 export function showToast(message, type = "info", durationMs = 4500) {
   const container = $("toast-container");
   const toast = document.createElement("div");

@@ -14,6 +14,15 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
 from app.config import ensure_data_dirs, load_yaml_config, project_root
+from app.security import runtime as security_runtime
+from app.security.middleware import SecurityMiddleware
+from app.security.permissions import unclassified_routes
+from app.security.routes import auth_api_router, auth_router
+from app.security.settings import (
+    SecurityConfigError,
+    validate_auth_config,
+    validate_server_binding,
+)
 from app.server_process import (
     ensure_port_available,
     pid_file_path,
@@ -28,11 +37,48 @@ static_dir = project_root() / "app" / "static"
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
+def registered_api_routes(application: FastAPI) -> list[tuple[str, str]]:
+    """(METHOD, path) for every route in the OpenAPI schema.
+
+    The generated schema is the stable way to enumerate routes across FastAPI
+    versions; mounts and non-schema routes are classified by hand instead.
+    """
+    try:
+        schema = application.openapi()
+    except Exception:  # pragma: no cover - schema generation should not block boot
+        return []
+    return [
+        (method.upper(), path)
+        for path, operations in (schema.get("paths") or {}).items()
+        for method in operations
+        if method.lower() in {"get", "post", "put", "patch", "delete"}
+    ]
+
+
+def apply_security_startup_checks(config: dict) -> list[str]:
+    """Install the security config and refuse to serve an unsafe configuration.
+
+    Raises SecurityConfigError when the listener is exposed beyond loopback
+    without an acknowledged exception, or when OIDC is enabled but incomplete.
+    """
+    warnings = validate_server_binding(config)
+    security = security_runtime.configure(config)
+    warnings.extend(validate_auth_config(security))
+    warnings.extend(
+        f"Route {method} {path} has no authorization classification and will be denied."
+        for method, path in unclassified_routes(registered_api_routes(app))
+    )
+    for warning in warnings:
+        logging.getLogger("warden.security").warning(warning)
+    return warnings
+
+
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         config = load_yaml_config(project_root() / "config.yaml")
         ensure_data_dirs(config)
+        apply_security_startup_checks(config)
         pid_path = pid_file_path(config)
         write_pid_file(pid_path, os.getpid())
         _app.state.started_at = time.time()
@@ -43,6 +89,11 @@ def create_app() -> FastAPI:
 
     application = FastAPI(title="Warden", version="0.1.0", lifespan=lifespan)
     application.include_router(router)
+    application.include_router(auth_router)
+    application.include_router(auth_api_router)
+    application.add_middleware(
+        SecurityMiddleware, config_provider=security_runtime.security_config
+    )
     application.mount("/static", StaticFiles(directory=static_dir), name="static")
     docs_dir = project_root() / "docs"
     if docs_dir.is_dir():
@@ -90,6 +141,9 @@ def start_server() -> None:
     port = int(server_cfg.get("port", 8080))
     auto_stop = server_cfg.get("auto_stop_existing", True)
 
+    # Fail before binding, not after the socket is already open.
+    apply_security_startup_checks(config)
+
     stopped_pid = ensure_port_available(host, port, auto_stop_existing=auto_stop)
     if stopped_pid:
         print(f"Stopped previous Warden instance (PID {stopped_pid}).", flush=True)
@@ -136,7 +190,7 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         start_server()
-    except RuntimeError as exc:
+    except (RuntimeError, SecurityConfigError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)
 

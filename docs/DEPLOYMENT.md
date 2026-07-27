@@ -10,21 +10,53 @@
 
 ## Production checklist (MVSU-AZURE)
 
-1. Clone/copy repo to server
-2. Python 3.11+, `pip install -r requirements.txt`
+The sign-in and off-site access release lives on **`release/entra-signin`**
+(`master` does not carry it yet). For a first install or side-by-side upgrade,
+follow [SETUP-GUIDE.md](SETUP-GUIDE.md). For a clean domain-joined pilot host
+run in console mode, see [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+
+1. Clone the repo and `git switch release/entra-signin`
+2. Python 3.11+, `python -m venv .venv`, `pip install -r requirements.txt`
 3. Copy `.env.example` → `.env` with service account credentials
-4. Verify `config.yaml` OUs, DC list, `user_editor.exo` block
-5. `python -m app.main` or run as Windows Service / scheduled task
-6. Confirm `GET /api/ad/test-connection` and `/api/ad/discover`
-7. Dry-run import before live
-8. After live import, use **Force Delta Sync** or enable `adsync.auto_sync_after_import`
+4. Verify `config.yaml` — OUs, DC list, `user_editor.exo`, and the `security:` block
+5. Confirm `server.host: 127.0.0.1` (startup refuses a routable bind otherwise)
+6. Smoke test: `python -m app.main`, then `GET /api/health/dependencies`
+7. Install as a WinSW service (`deploy/winsw/`) or run in console mode for a pilot
+8. Publish with Tailscale Serve (`deploy/tailscale/Set-TailscaleServe.ps1`) — never bind `:8080` wide or use Funnel
+9. Enable Entra sign-in before any off-site use (Phase 5 of the setup guide)
+10. Dry-run import before live; after live import use **Force Delta Sync** or `adsync.auto_sync_after_import`
 
-## Security (v1)
+## Security and remote access
 
-- HTTP binds `127.0.0.1` only — use RDP tunnel or reverse proxy for remote access
-- No UI authentication in v1
-- Credentials in `.env` only
-- Audit logs in `data/audit/` contain student PII — protect accordingly
+Warden binds **loopback only** (`127.0.0.1:8080`). Remote operators reach it
+through **Tailscale Serve** on HTTPS, never by opening TCP 8080 to the LAN or
+internet.
+
+| Layer | What it does |
+|-------|----------------|
+| Tailscale | Private reachability, HTTPS termination, tailnet ACLs |
+| Entra OIDC | Operator sign-in, MFA (via Conditional Access), app roles |
+| Warden RBAC | Per-route permissions; destructive actions need typed confirmation |
+| WinSW / console | Keeps the Python process running |
+
+Sign-in is **off by default** (`security.auth.enabled: false`) for console-only
+development. Never publish the app off-site with sign-in disabled — every
+request then runs as a full-rights local operator.
+
+**Secrets:**
+
+- `.env` — `AD_BIND_*`, `AZURE_*` (Graph daemon app for audit, licensing, EXO)
+- Machine environment — `WARDEN_OIDC_CLIENT_SECRET` (and optionally
+  `WARDEN_OIDC_CLIENT_ID`). The security layer reads OIDC secrets from
+  `os.environ` only; putting them in `.env` does not work.
+
+Full design: [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md). Step-by-step rollout:
+[SETUP-GUIDE.md](SETUP-GUIDE.md). Verification script:
+`deploy/tailscale/Test-WardenDeployment.ps1` (runs under Windows PowerShell 5.1
+or PowerShell 7).
+
+Audit logs in `data/audit/` contain student PII — restrict ACLs to the service
+identity and named administrators; back up only to approved encrypted targets.
 
 ## Service account permissions
 
@@ -79,6 +111,7 @@ AZURE_CLIENT_SECRET=
 | `User.Read.All` | User editor cloud check, cloud audit scan, mailbox proxy read |
 | `Directory.Read.All` | Deleted-object conflict scan |
 | `User.ReadWrite.All` | Entra soft-delete (cloud remediation), usage location on license assign, deleted-object purge |
+| `UserAuthenticationMethod.ReadWrite.All` | User editor — update Entra MFA authentication phone |
 | `Organization.Read.All` | M365 licensing — list subscribed SKUs |
 | `LicenseAssignment.ReadWrite.All` | M365 licensing — assign/remove licenses |
 
@@ -136,8 +169,7 @@ Certificate expires in ~2 years — renew before expiry.
 
 ## Future hardening
 
-- API key or Windows integrated auth
-- Run behind IIS/nginx with TLS
-- Install as Windows Service
+- Vendoring Tailwind locally so Content-Security-Policy can drop `unsafe-eval`
+- Separate `usageLocation` attribute if the AD schema is extended for M365
 - Email summary after import
-- Separate `usageLocation` if schema extended for M365
+- Dedicated `svc-warden` domain identity with OU-scoped delegation (see setup guides)
