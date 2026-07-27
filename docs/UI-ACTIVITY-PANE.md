@@ -1,7 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** phase 1–2 implemented; **minimize/expand mini-bar + collapsed log + Clear when done** (2026-07-17)  
-**Related:** `app/static/js/ui.js`, `app/static/index.html` (`#activity-pane`)
+**Status:** implemented (phases 1–2 + minimize/expand mini-bar + collapsed log + Clear when done, 2026-07-17). Used across Import, AD Audit, Users, Jobs, Settings, and Name lookup for long-running work (live import, AD sync, cloud remediation, license assign, batch EXO fix).
 
 ## Problem
 

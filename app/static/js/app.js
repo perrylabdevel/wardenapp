@@ -31,7 +31,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=28";
+} from "./api.js?v=29";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -77,7 +77,7 @@ import {
 } from "./ui.js?v=42";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
-import { wireUserEditor } from "./user-editor.js?v=9";
+import { wireUserEditor } from "./user-editor.js?v=11";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,

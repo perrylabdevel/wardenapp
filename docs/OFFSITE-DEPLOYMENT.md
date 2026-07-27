@@ -1,5 +1,9 @@
 # Off-site deployment plan
 
+> **Release branch:** `release/entra-signin` (`master` does not carry this work
+> yet). Operator checklist: [SETUP-GUIDE.md](SETUP-GUIDE.md). Clean pilot host:
+> [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+
 ## Goal
 
 Allow authorized operators to use Argos AD Importer away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
@@ -306,13 +310,17 @@ working; it must be turned on before any off-site access.
 ### PR B — Tailscale Serve deployment
 
 - `deploy/tailscale/Set-TailscaleServe.ps1` publishes `http://127.0.0.1:8080`
-  and refuses to run when Funnel is configured.
+  and refuses to run when Funnel is enabled (checks `AllowFunnel` in
+  `serve status --json`, not the text of `funnel status`, which echoes the
+  Serve config once Serve exists).
 - `Reset-TailscaleServe.ps1` clears Serve and Funnel for emergency revocation.
 - `Set-ArgosFirewall.ps1` blocks inbound TCP 8080 as defense in depth. Loopback
   is unaffected, so the local Serve proxy keeps working.
 - `Test-ArgosDeployment.ps1` verifies loopback liveness, that no routable
   address answers on the backend port, that Funnel is off, that Serve points at
   loopback, and that the tailnet endpoint refuses unauthenticated API calls.
+  Runs under Windows PowerShell 5.1 and PowerShell 7 (deploy scripts ship with
+  a UTF-8 BOM so 5.1 parses them correctly).
 
 ### PR C — proxy safety and web hardening
 
@@ -439,9 +447,11 @@ are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
    `ArgosImporter.Admin`, and assign them to operators.
 3. Require MFA for the application through Conditional Access.
 4. Set `ARGOS_OIDC_CLIENT_ID` and `ARGOS_OIDC_CLIENT_SECRET` in the service
-   environment (never in `config.yaml`).
+   environment (never in `config.yaml` or `.env` — the security layer reads OIDC
+   secrets from `os.environ` only).
 5. In `config.yaml` set `security.auth.enabled: true`, `tenant_id`,
-   `redirect_url`, and `security.web.trusted_hosts` to the tailnet hostname.
+   `redirect_url`, and `security.web.trusted_hosts` to the tailnet hostname
+   (include `127.0.0.1` and `localhost` if operators also use console access).
 6. Restart the service and confirm `GET /api/jobs` returns 401 without a session.
 
 ### Emergency procedures

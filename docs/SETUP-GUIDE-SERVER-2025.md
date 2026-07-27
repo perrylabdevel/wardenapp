@@ -3,6 +3,9 @@
 A clean build of Argos on a new domain-joined Windows Server 2025 host, run as a
 foreground console process rather than a Windows service.
 
+For upgrading **beside a live install** on MVSU-AZURE, use
+[SETUP-GUIDE.md](SETUP-GUIDE.md) instead.
+
 This is **not** the same job as [SETUP-GUIDE.md](SETUP-GUIDE.md). That guide
 installs a new release beside an existing one on MVSU-AZURE and cuts over. This
 one assumes an empty machine with no live instance to protect, which removes the

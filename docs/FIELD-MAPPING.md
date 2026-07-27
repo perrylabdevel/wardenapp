@@ -71,7 +71,10 @@ domains:
   staff: mvsu.edu
 ```
 
-Future: `@students.mvsu.edu` with `jsmith1`-style locals for an allowlisted pilot — see [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
+**`@students.mvsu.edu` pilot (implemented):** when `student_identity_pilot.enabled`
+is true and the row is on the allowlist, students get
+`initial_lastname_number@students.mvsu.edu` instead of `firstname.lastname@mvsu.edu`.
+See [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
 
 ## sAMAccountName truncation example
 

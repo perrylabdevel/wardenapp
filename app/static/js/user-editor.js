@@ -9,13 +9,15 @@ import {
   fetchAdUserDetail,
   fetchCreateTemplate,
   fixCloudAlias,
+  getAuthPhone,
   healAdUserProxies,
   migrateStudentPilot,
   planAdUserCreate,
   removeDeletedObject,
   renameAdUser,
   searchAdUsers,
-} from "./api.js?v=25";
+  setAuthPhone,
+} from "./api.js?v=29";
 import { $, showToast, withLoading } from "./ui.js?v=39";
 
 let currentUser = null;
@@ -412,7 +414,127 @@ export async function loadUser({ dn = "", cloudId = "" } = {}) {
     const cloudResult = await cloudCheckAdUser({ cloudId: user.cloud_id });
     renderCloudCheck(cloudResult);
   }
+  await loadAuthPhone(user).catch((err) => renderAuthPhoneError(String(err)));
   return user;
+}
+
+const RISK_STYLES = {
+  critical: { border: "border-rose-500/50", bg: "bg-rose-500/10", text: "text-rose-200", label: "Lockout risk" },
+  warning: { border: "border-amber-500/50", bg: "bg-amber-500/10", text: "text-amber-200", label: "Live MFA change" },
+  info: { border: "border-slate-600", bg: "bg-slate-800/40", text: "text-slate-300", label: "Low risk" },
+};
+
+function renderAuthPhoneRisk(risk) {
+  const box = $("ue-auth-phone-risk");
+  const title = $("ue-auth-phone-risk-title");
+  const list = $("ue-auth-phone-risk-list");
+  const ackWrap = $("ue-auth-phone-ack-wrap");
+  const ack = $("ue-auth-phone-ack");
+  if (!box || !title || !list) return;
+
+  if (ack) ack.checked = false;
+  if (!risk || !(risk.warnings || []).length) {
+    box.classList.add("hidden");
+    ackWrap?.classList.add("hidden");
+    ackWrap?.classList.remove("flex");
+    return;
+  }
+
+  const style = RISK_STYLES[risk.severity] || RISK_STYLES.info;
+  box.className = `mb-3 rounded-md border p-2 text-xs ${style.border} ${style.bg}`;
+  title.className = `font-semibold ${style.text}`;
+  title.textContent = style.label;
+  list.className = `mt-1 list-disc space-y-0.5 pl-4 ${style.text}`;
+  list.replaceChildren(
+    ...risk.warnings.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }),
+  );
+
+  const needsAck = Boolean(risk.requires_acknowledgement);
+  ackWrap?.classList.toggle("hidden", !needsAck);
+  ackWrap?.classList.toggle("flex", needsAck);
+}
+
+function renderAuthPhone(data) {
+  const status = $("ue-auth-phone-status");
+  const current = $("ue-auth-phone-current");
+  const sms = $("ue-auth-phone-sms");
+  const result = $("ue-auth-phone-result");
+  result?.classList.add("hidden");
+  const mobile = (data.phones || []).find((row) => row.phone_type === "mobile");
+  if (status) status.textContent = mobile?.phone_number ? "Loaded" : "No mobile phone";
+  if (current) current.textContent = mobile?.phone_number || "—";
+  if (sms) sms.textContent = mobile?.sms_sign_in_state || "—";
+  renderAuthPhoneRisk(data.risk);
+}
+
+function renderAuthPhoneError(message) {
+  const status = $("ue-auth-phone-status");
+  const current = $("ue-auth-phone-current");
+  const sms = $("ue-auth-phone-sms");
+  if (status) status.textContent = "Unavailable";
+  if (current) current.textContent = "—";
+  if (sms) sms.textContent = "—";
+  renderAuthPhoneRisk(null);
+  const result = $("ue-auth-phone-result");
+  if (result) {
+    result.textContent = message;
+    result.classList.remove("hidden");
+  }
+}
+
+async function loadAuthPhone(user) {
+  const data = await getAuthPhone({
+    distinguishedName: user.distinguished_name || "",
+    cloudId: user.cloud_id || "",
+  });
+  renderAuthPhone(data);
+}
+
+async function handleAuthPhone(dryRun, button) {
+  if (!currentUser) throw new Error("Load a user first.");
+  const phoneNumber = $("ue-auth-phone-input")?.value.trim();
+  if (!phoneNumber) throw new Error("Enter a mobile number.");
+  const ackWrap = $("ue-auth-phone-ack-wrap");
+  const needsAck = ackWrap && !ackWrap.classList.contains("hidden");
+  const acknowledged = Boolean($("ue-auth-phone-ack")?.checked);
+  if (!dryRun && needsAck && !acknowledged) {
+    throw new Error("Confirm the number belongs to this user before applying the change.");
+  }
+  if (!dryRun && !window.confirm(`Set this user's Entra MFA phone to ${phoneNumber}? It takes effect immediately.`)) return;
+  await withLoading(button, async () => {
+    const data = await setAuthPhone({
+      distinguishedName: currentUser.distinguished_name || "",
+      cloudId: currentUser.cloud_id || "",
+      phoneNumber,
+      dryRun,
+      acknowledgeRisk: acknowledged,
+    });
+    const row = data.rows?.[0] || {};
+    const message = (row.messages || []).join(" ") || row.status || "Done";
+    const failed = row.status === "FAILED";
+    const result = $("ue-auth-phone-result");
+    if (result) {
+      result.textContent = `${row.status || "?"} — ${message}`;
+      result.classList.remove("hidden");
+      result.classList.toggle("text-rose-400", failed);
+      result.classList.toggle("text-slate-300", !failed);
+    }
+    if (failed) {
+      showToast(`${row.status} — ${message}`, "error");
+    } else {
+      showToast(dryRun ? "Dry-run complete" : "Authentication phone updated", dryRun ? "info" : "success");
+    }
+    if (!dryRun) {
+      // Re-read from Entra either way so the panel always shows the real stored value.
+      await loadAuthPhone(currentUser);
+      if (!failed) $("ue-auth-phone-input").value = "";
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Updating…" });
 }
 
 async function handleSearch(button) {
@@ -804,5 +926,11 @@ export function wireUserEditor() {
   });
   $("ue-cloud-fix-btn")?.addEventListener("click", (e) => {
     handleCloudFix(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-auth-phone-dry-btn")?.addEventListener("click", (e) => {
+    handleAuthPhone(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-auth-phone-btn")?.addEventListener("click", (e) => {
+    handleAuthPhone(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 }

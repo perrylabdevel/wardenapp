@@ -11,6 +11,10 @@ production checkout.
 Read [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) once for the design. This
 document is the checklist.
 
+For a **clean build** on a new domain-joined host (no live instance to protect),
+see [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md) instead — console
+mode first, WinSW last.
+
 > **Never `git pull` or `git switch` inside the live application directory.**
 > `config.yaml` is tracked in git and this release changes it — the loopback
 > bind and the whole `security` block. Switching branches in the live checkout
@@ -158,6 +162,7 @@ tailscale serve status
 Then verify from your workstation, on the tailnet:
 
 ```powershell
+# Windows PowerShell 5.1 (default on Server) or PowerShell 7 both work.
 .\deploy\tailscale\Test-ArgosDeployment.ps1 -BackendPort 8081 -TailnetUrl https://<host>:8443
 ```
 
@@ -274,6 +279,12 @@ Secrets go in the environment, never in `config.yaml`:
 [Environment]::SetEnvironmentVariable('ARGOS_OIDC_CLIENT_SECRET', '<secret value>', 'Machine')
 ```
 
+> **OIDC secrets are not read from `.env`.** `load_security_config()` reads
+> `ARGOS_OIDC_CLIENT_SECRET` from `os.environ` only. `.env` covers
+> `AD_BIND_*` and `AZURE_*` (Graph) but not sign-in. If startup names a missing
+> `client_secret` while the value sits in `.env`, move it to the machine
+> environment as above.
+
 In `C:\ArgosImporter-next\config.yaml`:
 
 ```yaml
@@ -285,7 +296,13 @@ security:
   web:
     trusted_hosts:
     - '<host>'
+    - '127.0.0.1'
+    - 'localhost'
 ```
+
+Include the loopback entries so console access and the deployment verification
+script still work. Without them, `http://127.0.0.1:8081` returns HTTP 400
+"Invalid host header."
 
 Restart and watch the log:
 
@@ -427,7 +444,10 @@ Finish the hardening that only makes sense once you are live:
 | Service will not start; log says `server.host is '0.0.0.0'` | The binding guard is doing its job | Set `server.host: 127.0.0.1`. Publish via Tailscale Serve, not by binding wide. |
 | Service will not start; log names missing `client_id`/`redirect_url` | `security.auth.enabled: true` with an incomplete config | Fill the named field, or set `enabled: false` to get back in. |
 | Browser loops between Argos and Microsoft | `redirect_url` does not exactly match the Entra registration | They must match character for character, including port. |
-| HTTP 400 "Invalid host header" | `security.web.trusted_hosts` does not list the hostname you used | Add the exact hostname, or set `['*']` temporarily to confirm that is the cause. |
+| HTTP 400 "Invalid host header" | `security.web.trusted_hosts` does not list the hostname you used | Add the exact hostname **and** `127.0.0.1` / `localhost` for console access |
+| Sign-in works over HTTPS but loops on `http://127.0.0.1` | Session cookie is `Secure`; redirect URI is the HTTPS tailnet URL | Sign in via `https://<host>` (or `:8443` during side-by-side test), not loopback |
+| Startup says `client_secret` missing but it is in `.env` | OIDC secrets are not loaded from `.env` | Set `ARGOS_OIDC_CLIENT_SECRET` as a machine environment variable |
+| `Test-ArgosDeployment.ps1` parser errors on Server | Old copies lacked UTF-8 BOM for PowerShell 5.1 | Use the current `release/entra-signin` scripts (BOM added in-tree) |
 | Signed in, but everything returns 403 | Your account has no Argos app role | Assign a role in Enterprise applications → Users and groups, then sign out and back in. |
 | Sign-in refused with "no Argos application role" | Same as above, caught at sign-in | As above. |
 | HTTP 428 on delete/restart/purge | Typed confirmation missing | Use the UI, or send `X-Argos-Confirm` with the phrase in the error message. |

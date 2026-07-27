@@ -1,6 +1,6 @@
 # Performance & caching plan
 
-> **Status (2026-07-17):** **P0-1** and **P0-2** addressed — `data/audit/_index.json` + `{job_id}-rows.json.gz` sidecars; `/api/jobs` no longer parses full row payloads. **P1-4** / **P1-5** partially addressed — `scan_cache_seconds` and `graph_cache_seconds` TTLs in `config.yaml`. **P0-3** (refetch full history after every action) and **P2-6** (DOM table virtualization) remain open. Re-measure before further work.
+> **Status (2026-07-27):** **P0-1** and **P0-2** addressed — `data/audit/_index.json` + `{job_id}-rows.json.gz` sidecars; `/api/jobs` no longer parses full row payloads. **P1-4** / **P1-5** partially addressed — `scan_cache_seconds` and `graph_cache_seconds` TTLs in `config.yaml`. **Jobs workspace** (2026-07) adds client-side paging/filtering on large report grids, which mitigates DOM cost for big jobs without full virtualization. **P0-3** (refetch full history after every action) and **P2-6** (DOM table virtualization) remain open. Re-measure before further work.
 
 Goal: fix the slowdowns Alex is seeing — report history getting slower as it
 grows, and large root-OU audits being slow — plus the related bottlenecks found

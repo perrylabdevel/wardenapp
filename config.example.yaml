@@ -141,6 +141,8 @@ user_editor:
   allow_create: true
   cloud_check_enabled: true
   allow_deleted_object_removal: false
+  auth_phone:
+    enabled: true
   exo:
     enabled: true
     execution: winrm
@@ -210,8 +212,12 @@ security:
       idle_minutes: 30
       absolute_hours: 8
   web:
+    # Tailnet hostname for HTTPS access. Include loopback entries so console
+    # access and deploy/tailscale/Test-ArgosDeployment.ps1 still work.
     trusted_hosts:
     - REPLACE-WITH-TAILNET-HOST.ts.net
+    - 127.0.0.1
+    - localhost
     trusted_proxies:
     - 127.0.0.1
     - ::1

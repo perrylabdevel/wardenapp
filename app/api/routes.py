@@ -235,6 +235,15 @@ class UserCloudFixRequest(BaseModel):
     dry_run: bool = True
 
 
+class UserAuthPhoneRequest(BaseModel):
+    distinguished_name: str = ""
+    cloud_id: str = ""
+    phone_number: str
+    phone_type: str = "mobile"
+    dry_run: bool = True
+    acknowledge_risk: bool = False
+
+
 class CloudAliasRemediationRequest(BaseModel):
     rows: list[dict[str, Any]]
     dry_run: bool = True
@@ -480,6 +489,39 @@ async def cloud_check_ad_user(request: UserCloudCheckRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/users/auth-phone")
+async def get_auth_phone(distinguished_name: str = "", cloud_id: str = "") -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_user_editor_service().get_auth_phone,
+            distinguished_name,
+            cloud_id=cloud_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ad/users/auth-phone")
+async def set_auth_phone(request: UserAuthPhoneRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().set_auth_phone,
+            request.distinguished_name,
+            cloud_id=request.cloud_id,
+            phone_number=request.phone_number,
+            phone_type=request.phone_type,
+            dry_run=request.dry_run,
+            acknowledge_risk=request.acknowledge_risk,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.post("/ad/users/fix-cloud-alias")

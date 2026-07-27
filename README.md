@@ -12,7 +12,8 @@ Cross-platform web application for importing Argos CSV exports into on-premises 
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
 | [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access: Tailscale Serve, Entra sign-in, RBAC, and the WinSW service |
-| [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout: side-by-side install, Entra sign-in, cutover, rollback |
+| [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout beside a live install (`release/entra-signin` branch) |
+| [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md) | Clean build on Windows Server 2025 in console mode (pilot host) |
 | [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md) | Isolated test AD forest and cloud tenant, with a collision-heavy seed generator |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
 
@@ -168,11 +169,16 @@ that mode every request runs as a local development operator with full rights.
 
 Turn it on before anyone reaches Argos from off-site:
 
-1. Register an Entra app with app roles `ArgosImporter.Reader`,
+1. Deploy from the **`release/entra-signin`** branch (see [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)).
+2. Register an Entra app with app roles `ArgosImporter.Reader`,
    `ArgosImporter.Operator`, `ArgosImporter.Admin`.
-2. Export `ARGOS_OIDC_CLIENT_ID` and `ARGOS_OIDC_CLIENT_SECRET` to the service.
-3. Set `security.auth.enabled: true`, `tenant_id`, `redirect_url`, and
+3. Set `ARGOS_OIDC_CLIENT_SECRET` as a **machine-scoped environment variable**
+   (not in `.env` — the security layer does not read OIDC secrets from `.env`).
+   Optionally set `ARGOS_OIDC_CLIENT_ID` the same way, or put `client_id` in
+   `config.yaml`.
+4. Set `security.auth.enabled: true`, `tenant_id`, `redirect_url`, and
    `security.web.trusted_hosts` in `config.yaml`.
+5. Publish via Tailscale Serve; never bind `:8080` to the network or enable Funnel.
 
 Once enabled, every UI and API route requires a session except `GET /api/livez`
 and the sign-in endpoints, each endpoint enforces a specific permission
@@ -180,11 +186,13 @@ regardless of what the UI shows, destructive actions require a typed
 confirmation, and every job records the operator and a correlation id.
 Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md).
 
-## Planned features
+## Implemented features (design docs retained)
 
+- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — Jobs workspace
 - [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
 - [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads
-- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — smart filter for service / non-person accounts in audits
-- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` / `jsmith1` student identity pilot
-
-**Implemented** (design docs retained for history): [FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md), [FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md), [FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md)
+- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — service / non-person account filter in audits
+- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
+- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
+- [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
+- [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW (on `release/entra-signin`)

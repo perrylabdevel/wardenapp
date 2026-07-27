@@ -1,5 +1,9 @@
 # Test environment — isolated AD forest and cloud tenant
 
+> Deploy the sign-in release from **`release/entra-signin`** when testing OIDC
+> and RBAC. Tier 2 (OIDC against production Entra) is safe without a sandbox
+> tenant — see below.
+
 How to build somewhere to exercise Argos without risking production Active
 Directory, the production tenant, or real student data.
 

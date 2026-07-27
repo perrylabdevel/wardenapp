@@ -677,6 +677,37 @@ export async function cloudCheckAdUser({ distinguishedName = "", cloudId = "" } 
   return parseJson(response);
 }
 
+export async function getAuthPhone({ distinguishedName = "", cloudId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (cloudId) params.set("cloud_id", cloudId);
+  else if (distinguishedName) params.set("distinguished_name", distinguishedName);
+  const response = await fetch(`/api/ad/users/auth-phone?${params.toString()}`);
+  return parseJson(response);
+}
+
+export async function setAuthPhone({
+  distinguishedName = "",
+  cloudId = "",
+  phoneNumber,
+  phoneType = "mobile",
+  dryRun,
+  acknowledgeRisk = false,
+}) {
+  const response = await fetch("/api/ad/users/auth-phone", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      cloud_id: cloudId,
+      phone_number: phoneNumber,
+      phone_type: phoneType,
+      dry_run: dryRun,
+      acknowledge_risk: acknowledgeRisk,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",

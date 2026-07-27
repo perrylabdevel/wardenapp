@@ -187,6 +187,8 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/ad/users/search"): USER_VIEW,
     ("GET", "/api/ad/users/detail"): USER_VIEW,
     ("POST", "/api/ad/users/cloud-check"): USER_VIEW,
+    ("GET", "/api/ad/users/auth-phone"): USER_VIEW,
+    ("POST", "/api/ad/users/auth-phone"): USER_UPDATE,
     ("GET", "/api/ad/test-connection"): SERVER_VIEW,
     ("GET", "/api/ad/discover"): AUDIT_RUN,
     # --- user mutations ---

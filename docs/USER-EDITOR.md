@@ -10,6 +10,7 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 |------|--------|
 | AD bind credentials | `.env` — `AD_BIND_USER`, `AD_BIND_PASSWORD` |
 | Graph (cloud check) | `.env` — `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` + `User.Read.All`, `Directory.Read.All` |
+| Auth phone (MFA mobile) | Same Graph app + `UserAuthenticationMethod.ReadWrite.All` (application permission, admin consent) |
 | EXO alias fix (unattended) | `config.yaml` → `user_editor.exo` + certificate on MVSU-AZURE — see [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth) |
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
 
@@ -74,6 +75,46 @@ Read-only Graph comparison plus optional **Exchange Online mailbox verification*
 
 **Check cloud** button in the detail card. No audit job (read-only).
 
+### Authentication phone (Entra MFA)
+
+Updates the user's **MFA mobile number** in Entra via Microsoft Graph `authentication/phoneMethods`. This is separate from on-prem LDAP attributes and from the Argos CSV `PHONE_NUMBER1` contact field.
+
+Works for hybrid accounts (load by DN — the app resolves the Entra object by UPN/mail) and cloud-only accounts (load by `cloud_id`).
+
+1. Load a user in **Users**.
+2. The **Authentication phone** panel shows the current mobile MFA number and SMS sign-in state.
+3. Enter the new number as `6625551212` or `+1 6625551212`.
+4. **Dry-run update** shows the planned create/update without writing.
+5. **Update auth phone** applies the change in Entra.
+
+Audit: `run_type: user_auth_phone`. Requires `user_editor.auth_phone.enabled: true` and Graph permission `UserAuthenticationMethod.ReadWrite.All`.
+
+#### Why this needs care
+
+A phone method written through Graph is **pre-verified**. The number becomes the live SMS and
+voice target the moment it is saved — Entra never asks the user to confirm it. A wrong number
+hands MFA for that account to whoever owns the phone. App-only Graph also bypasses the portal
+restriction that stops an admin from editing their **own** authentication methods, so Argos can
+change your own account in ways the Entra portal will not.
+
+The panel therefore reads the user's full method list and sign-in preferences first and shows a
+risk banner:
+
+| Severity | Meaning | Gate |
+|----------|---------|------|
+| **Lockout risk** (critical) | Phone is the *only* registered MFA method. A wrong number leaves the user unable to sign in at all. | Checkbox required |
+| **Live MFA change** (warning) | Challenges currently land on the phone, so the new number takes over immediately. | Checkbox required |
+| **Low risk** (info) | An app method (for example Authenticator push) is system-preferred, so challenges should not reach the phone. | None |
+
+Dry-run lists the same warnings, so review it before applying. The acknowledgement is enforced
+server-side as well — a live request without `acknowledge_risk` is rejected, not just hidden in the UI.
+
+Password and email methods are deliberately **not** counted as fallbacks: password is the first
+factor, and email is self-service password reset only.
+
+`signInPreferences` is only exposed on the Graph **beta** endpoint. If it is unavailable the
+assessment degrades to the method list alone, which still catches the lockout case.
+
 ### Fix cloud alias (Exchange Online)
 
 For stale `@mvsu.onmicrosoft.com` aliases only (rename misspellings, Canvas routing).
@@ -104,6 +145,8 @@ PUT  /api/ad/users/edit
 POST /api/ad/users/heal-proxies
 POST /api/ad/users/rename
 POST /api/ad/users/cloud-check
+GET  /api/ad/users/auth-phone?dn=...|cloud_id=...
+POST /api/ad/users/auth-phone
 POST /api/ad/users/fix-cloud-alias
 POST /api/ad/users/remove-deleted-object
 ```
