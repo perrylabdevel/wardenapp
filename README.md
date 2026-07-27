@@ -15,7 +15,7 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
 | [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) | Secure off-site access: Tailscale Serve, Entra sign-in, RBAC, and the WinSW service |
-| [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout beside a live install (`release/entra-signin` branch) |
+| [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) | Step-by-step off-site rollout beside a live install |
 | [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md) | Clean build on Windows Server 2025 in console mode (pilot host) |
 | [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md) | Isolated test AD forest and cloud tenant, with a collision-heavy seed generator |
 | [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md) | Issues, PRs, labels, backlog seed script |
@@ -172,7 +172,7 @@ that mode every request runs as a local development operator with full rights.
 
 Turn it on before anyone reaches Warden from off-site:
 
-1. Deploy from the **`release/entra-signin`** branch (see [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)).
+1. Deploy from the branch carrying this work (see [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md)).
 2. Register an Entra app with app roles `Warden.Reader`,
    `Warden.Operator`, `Warden.Admin`.
 3. Set `WARDEN_OIDC_CLIENT_SECRET` as a **machine-scoped environment variable**
@@ -198,7 +198,7 @@ Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-D
 - [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
-- [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW (on `release/entra-signin`)
+- [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW
 
 ## Outstanding work
 

@@ -4,7 +4,8 @@ This installs the new release **beside** the one you are running today, proves
 it works, and only then cuts over. The running install is never the thing under
 test, and every phase has a stated rollback.
 
-This work lives on the **`release/entra-signin`** branch. `master` deliberately
+This work lives on the **`claude/ad-system-argos-rebrand-pkjr92`** branch, which carries the sign-in
+release *and* the Warden rename. `master` deliberately
 does not carry it yet, so nothing you do here can disturb the current
 production checkout.
 
@@ -83,9 +84,11 @@ The two instances share nothing but the machine and the directory they talk to.
    ```powershell
    # The sign-in release branch — what the new importer deploys from.
    # master deliberately does not carry this work yet.
-   git switch release/entra-signin
+   git switch claude/ad-system-argos-rebrand-pkjr92
    ```
-   `release/entra-signin` is the integration branch for the sign-in work.
+   `claude/ad-system-argos-rebrand-pkjr92` is the current integration branch: it merges
+   `release/entra-signin` and renames the project to Warden. Once it lands on
+   `master`, switch this step to `master`.
    Pick up later changes with `git pull` in this same directory; your edited
    `config.yaml` is not overwritten unless the branch itself changes that file,
    and git will stop and tell you if it would.
@@ -123,7 +126,16 @@ The two instances share nothing but the machine and the directory they talk to.
    ```powershell
    Invoke-WebRequest http://127.0.0.1:8081/api/livez -UseBasicParsing
    ```
-   Stop it with Ctrl+C.
+   Stop it with Ctrl+C, then **confirm it actually died** — closing the window
+   instead of interrupting leaves the process running, holding every `.pyd` in
+   `.venv` open, and it will block teardown later:
+   ```powershell
+   Get-CimInstance Win32_Process -Filter "Name LIKE '%python%'" |
+       Where-Object { $_.ExecutablePath -like 'C:\Warden-next\*' } |
+       Select-Object ProcessId, ExecutablePath
+   ```
+   No output means it stopped cleanly. Any row is a survivor:
+   `Stop-Process -Id <ProcessId> -Force`.
 6. Install it as its own service:
    ```powershell
    cd C:\Warden-next
@@ -141,11 +153,28 @@ The two instances share nothing but the machine and the directory they talk to.
 
 **Verify:** the live instance still answers exactly as it did this morning.
 
-**Rollback:**
+**Rollback / teardown:**
+
+Run this from `C:\` — **not** from inside `C:\Warden-next`. Windows will not delete
+a directory that is any running process's current directory, including your own
+shell's, and the failure message blames "another process" without naming yours.
+
 ```powershell
-.\deploy\winsw\Manage-WardenService.ps1 -Action Uninstall -ServiceId WardenNext -AppRoot C:\Warden-next
-Remove-Item -Recurse C:\Warden-next, C:\Services\WardenNext
+Set-Location C:\
+C:\Warden-next\deploy\winsw\Manage-WardenService.ps1 -Action Uninstall `
+    -ServiceId WardenNext -AppRoot C:\Warden-next
+Remove-Item -Recurse -Force C:\Warden-next, C:\Services\WardenNext -ErrorAction SilentlyContinue
 ```
+
+The uninstall step is safe to run even if you stopped before installing the service
+at step 6 — it reports that nothing is installed and moves on. It also kills a
+foreground instance left over from the step 5 smoke test, which otherwise holds
+every `.pyd` in `.venv` open and blocks the removal.
+
+If the directory itself still will not delete after that, nothing in it is running
+any more — it is an empty folder held by an Explorer window or another terminal.
+Close those, or leave it: it disappears on the next reboot and costs nothing until
+then. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md#folder-in-use-when-removing-a-test-instance).
 
 ---
 
@@ -447,7 +476,7 @@ Finish the hardening that only makes sense once you are live:
 | HTTP 400 "Invalid host header" | `security.web.trusted_hosts` does not list the hostname you used | Add the exact hostname **and** `127.0.0.1` / `localhost` for console access |
 | Sign-in works over HTTPS but loops on `http://127.0.0.1` | Session cookie is `Secure`; redirect URI is the HTTPS tailnet URL | Sign in via `https://<host>` (or `:8443` during side-by-side test), not loopback |
 | Startup says `client_secret` missing but it is in `.env` | OIDC secrets are not loaded from `.env` | Set `WARDEN_OIDC_CLIENT_SECRET` as a machine environment variable |
-| `Test-WardenDeployment.ps1` parser errors on Server | Old copies lacked UTF-8 BOM for PowerShell 5.1 | Use the current `release/entra-signin` scripts (BOM added in-tree) |
+| `Test-WardenDeployment.ps1` parser errors on Server | Old copies lacked UTF-8 BOM for PowerShell 5.1 | Use the current `claude/ad-system-argos-rebrand-pkjr92` scripts (BOM added in-tree) |
 | Signed in, but everything returns 403 | Your account has no Warden app role | Assign a role in Enterprise applications → Users and groups, then sign out and back in. |
 | Sign-in refused with "no Warden application role" | Same as above, caught at sign-in | As above. |
 | HTTP 428 on delete/restart/purge | Typed confirmation missing | Use the UI, or send `X-Warden-Confirm` with the phrase in the error message. |

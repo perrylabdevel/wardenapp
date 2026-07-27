@@ -232,3 +232,50 @@ different number. Note that a number freed from one account may not be immediate
 ## User editor: apostrophe names (O'Brien, A'Kayla)
 
 LDAP search handles apostrophes when the account **exists in AD**. Search by UPN (`alyssa.smith@mvsu.edu`) is most reliable.
+
+## "Folder in use" when removing a test instance
+
+Removing a side-by-side install (`C:\Warden-next`) fails with
+*"The action can't be completed because the folder or a file in it is open in another
+program"* or *"The process cannot access the file … because it is being used by another
+process."*
+
+Read the error carefully — it points at which of three causes you have.
+
+**1. Files inside `.venv` fail with "Access is denied"** — specifically
+`.venv\Scripts\python.exe` and every `.pyd`. That is a **running instance**: Windows locks
+a live executable and the DLLs it has loaded. A foreground smoke test that was closed by
+shutting the window rather than Ctrl+C is the usual source.
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name LIKE '%python%'" |
+    Where-Object { $_.ExecutablePath -like 'C:\Warden-next\*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+If `watchfiles` appears among the locked files, it was started with `--reload`, which runs
+a parent **and** a child — run the command twice and confirm the second returns nothing.
+
+Do not try `python -m app.main stop` here. It needs the app's own interpreter, not
+whatever `python` your profile puts on PATH (a conda base environment has no `fastapi`),
+and once any files have been deleted it can no longer find `config.yaml` to locate the PID
+file. Killing the process is the correct move at that point.
+
+**2. Only the top-level directory fails** and nothing inside it does. Something has that
+folder as its **current directory**. Your own shell counts:
+
+```powershell
+Get-Location      # if this is the folder, that is the cause
+Set-Location C:\
+```
+
+**3. Neither** — it is an empty directory held by an Explorer window, a VS Code workspace,
+or another terminal tab. Close those and retry. `resmon` → **CPU** tab → **Associated
+Handles**, searching the folder name, names the holder outright.
+
+If none of that clears it, stop chasing it. An emptied test instance has no code, no venv,
+no service, and nothing listening — it is inert, and the next reboot removes it.
+
+**Service teardown does not require a service.** `Manage-WardenService.ps1 -Action
+Uninstall` is idempotent: it reports that nothing is installed and continues, so teardown
+works on an instance you never finished installing.

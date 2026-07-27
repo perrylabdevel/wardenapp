@@ -29,7 +29,14 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $ServiceRoot) { $ServiceRoot = "C:\Services\$ServiceId" }
 $exe = Join-Path $ServiceRoot "$ServiceId.exe"
-if (-not (Test-Path $exe)) { throw "Service wrapper not found: $exe. Run Install-WardenService.ps1 first." }
+
+# Uninstall must be idempotent: tearing down an instance that was never fully
+# installed, or re-running teardown after a partial one, has to succeed rather
+# than block the cleanup it is part of. Every other action genuinely needs the
+# wrapper.
+if (-not (Test-Path $exe) -and $Action -ne 'Uninstall') {
+    throw "Service wrapper not found: $exe. Run Install-WardenService.ps1 first."
+}
 
 function Invoke-Winsw([string]$verb) {
     & $exe $verb
@@ -71,7 +78,31 @@ switch ($Action) {
     }
     'Uninstall' {
         if ($PSCmdlet.ShouldProcess($ServiceId, 'stop and uninstall')) {
-            Invoke-Winsw 'stop'; Wait-ForStopped; Invoke-Winsw 'uninstall'
+            $registered = Get-Service -Name $ServiceId -ErrorAction SilentlyContinue
+            if (Test-Path $exe) {
+                Invoke-Winsw 'stop'; Wait-ForStopped; Invoke-Winsw 'uninstall'
+            }
+            elseif ($registered) {
+                # Wrapper deleted but the service still registered — clean up
+                # with the service controller directly.
+                Write-Host "Wrapper missing; removing registered service $ServiceId with sc.exe."
+                & sc.exe stop $ServiceId | Out-Null
+                Wait-ForStopped
+                & sc.exe delete $ServiceId | Out-Null
+            }
+            else {
+                Write-Host "Service $ServiceId is not installed — nothing to uninstall."
+            }
+        }
+
+        # A foreground smoke test (Phase 1 step 5) leaves a python.exe holding
+        # every .pyd in the venv, which silently blocks the directory removal
+        # that follows teardown.
+        $stray = Get-CimInstance Win32_Process -Filter "Name LIKE '%python%'" |
+            Where-Object { $_.ExecutablePath -like (Join-Path $AppRoot '*') }
+        foreach ($proc in $stray) {
+            Write-Host "Stopping stray instance PID $($proc.ProcessId) running from $AppRoot."
+            Stop-Process -Id $proc.ProcessId -Force
         }
     }
     { $_ -in 'Upgrade', 'Rollback' } {
