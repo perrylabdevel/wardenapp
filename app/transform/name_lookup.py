@@ -39,7 +39,7 @@ _BOILERPLATE_PREFIXES = (
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
 _EMAIL_RE = re.compile(r"^[\w.'%+\-]+@[\w\-]+(?:\.[\w\-]+)+$")
 _ANGLE_EMAIL_RE = re.compile(r"^(?P<name>[^<>]*?)\s*<(?P<email>[^<>\s]+@[^<>\s]+)>$")
-# Campus ID: V-prefixed or 9-digit numeric (Argos / paste-list compatible).
+# Campus ID: V-prefixed or 9-digit numeric (source export / paste-list compatible).
 _CAMPUS_ID_RE = re.compile(r"^(?:V\d+|\d{9})$", re.IGNORECASE)
 _ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)-(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
 _ID_PARENS_RE = re.compile(r"^(?P<name>.+?)\s*\(\s*(?P<id>(?:V\d+|\d{9}))\s*\)$", re.IGNORECASE)

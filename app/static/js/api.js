@@ -2,6 +2,8 @@
  * API layer — keep fetch calls here for easy swap to React Query / tRPC in Option B.
  */
 
+import { confirmHeaders } from "./security.js";
+
 async function parseJson(response) {
   const raw = await response.text();
   let data;
@@ -31,8 +33,11 @@ export async function fetchServerStatus() {
   return parseJson(response);
 }
 
-export async function restartServer() {
-  const response = await fetch("/api/server/restart", { method: "POST" });
+export async function restartServer({ confirm = "" } = {}) {
+  const response = await fetch("/api/server/restart", {
+    method: "POST",
+    headers: confirmHeaders(confirm),
+  });
   return parseJson(response);
 }
 
@@ -218,10 +223,10 @@ export async function runRemediation({ actions, dryRun, targetOu }) {
   return parseJson(response);
 }
 
-export async function remediateCloud({ actions, dryRun }) {
+export async function remediateCloud({ actions, dryRun, confirm = "" }) {
   const response = await fetch("/api/ad/remediate/cloud", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
     body: JSON.stringify({ actions, dry_run: dryRun }),
   });
   return parseJson(response);
@@ -286,8 +291,11 @@ export function jobsIndexExportUrl({ runType = "", mode = "", q = "" } = {}) {
   return `/api/jobs/export${query ? `?${query}` : ""}`;
 }
 
-export async function deleteJob(jobId) {
-  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+export async function deleteJob(jobId, { confirm = "" } = {}) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    method: "DELETE",
+    headers: confirmHeaders(confirm),
+  });
   return parseJson(response);
 }
 
@@ -669,6 +677,37 @@ export async function cloudCheckAdUser({ distinguishedName = "", cloudId = "" } 
   return parseJson(response);
 }
 
+export async function getAuthPhone({ distinguishedName = "", cloudId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (cloudId) params.set("cloud_id", cloudId);
+  else if (distinguishedName) params.set("distinguished_name", distinguishedName);
+  const response = await fetch(`/api/ad/users/auth-phone?${params.toString()}`);
+  return parseJson(response);
+}
+
+export async function setAuthPhone({
+  distinguishedName = "",
+  cloudId = "",
+  phoneNumber,
+  phoneType = "mobile",
+  dryRun,
+  acknowledgeRisk = false,
+}) {
+  const response = await fetch("/api/ad/users/auth-phone", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      cloud_id: cloudId,
+      phone_number: phoneNumber,
+      phone_type: phoneType,
+      dry_run: dryRun,
+      acknowledge_risk: acknowledgeRisk,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",
@@ -682,10 +721,10 @@ export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryR
   return parseJson(response);
 }
 
-export async function removeDeletedObject({ objectId, dryRun }) {
+export async function removeDeletedObject({ objectId, dryRun, confirm = "" }) {
   const response = await fetch("/api/ad/users/remove-deleted-object", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
     body: JSON.stringify({ object_id: objectId, dry_run: dryRun }),
   });
   return parseJson(response);

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from app.transform.argos_parser import ArgosRow, CsvFormat
+from app.transform.source_parser import SourceRow, CsvFormat
 
 _ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)-(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
 
@@ -70,8 +70,8 @@ def parse_paste_list_line(line_number: int, raw_line: str) -> PasteListLine:
     )
 
 
-def parse_paste_list(text: str) -> tuple[list[ArgosRow], list[dict[str, str]]]:
-    rows: list[ArgosRow] = []
+def parse_paste_list(text: str) -> tuple[list[SourceRow], list[dict[str, str]]]:
+    rows: list[SourceRow] = []
     issues: list[dict[str, str]] = []
 
     for line_number, raw_line in enumerate(text.splitlines(), start=1):
@@ -88,7 +88,7 @@ def parse_paste_list(text: str) -> tuple[list[ArgosRow], list[dict[str, str]]]:
             )
             continue
         rows.append(
-            ArgosRow(
+            SourceRow(
                 source_file="paste_list",
                 line_number=parsed.line_number,
                 term="",

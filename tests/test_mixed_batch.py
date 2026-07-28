@@ -13,7 +13,7 @@ from app.services.import_service import (
     MixedBatchError,
     resolve_row_user_type,
 )
-from app.transform.argos_parser import ArgosRow, summarize_batch_formats
+from app.transform.source_parser import SourceRow, summarize_batch_formats
 
 _CONFIG: dict[str, Any] = {
     "domains": {"student": "mvsu.edu", "staff": "staff.mvsu.edu"},
@@ -67,8 +67,8 @@ def _config(**import_overrides: Any) -> dict[str, Any]:
     return config
 
 
-def _row(student_id: str, csv_format: str, source_file: str) -> ArgosRow:
-    return ArgosRow(
+def _row(student_id: str, csv_format: str, source_file: str) -> SourceRow:
+    return SourceRow(
         source_file=source_file,
         line_number=2,
         term="",
@@ -263,7 +263,7 @@ class _StubPreviewService:
 
     build_batch_summary = staticmethod(ImportService.build_batch_summary)
 
-    def preview_rows(self, rows: list[ArgosRow], **kwargs: Any) -> tuple[list, list]:
+    def preview_rows(self, rows: list[SourceRow], **kwargs: Any) -> tuple[list, list]:
         mode = self.resolve_batch_mode(kwargs.get("batch_mode"))
         formats = summarize_batch_formats(rows)
         if mode != "mixed" and len(formats) > 1:

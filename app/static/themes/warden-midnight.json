@@ -1,6 +1,6 @@
 {
-  "id": "argos-midnight",
-  "name": "Argos Midnight",
+  "id": "warden-midnight",
+  "name": "Warden Midnight",
   "description": "Default sky-on-slate operator UI (shipped 2026-07)",
   "source": "builtin",
   "swatches": [

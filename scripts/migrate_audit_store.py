@@ -9,7 +9,7 @@ without running this (it self-heals the index and reads both old and new
 layouts); this script just reclaims the disk and pre-warms the index.
 
 Usage:
-    cd C:/Users/admin/Projects/argos-ad-importer
+    cd C:/Users/admin/Projects/warden
     .venv/Scripts/activate
     PYTHONPATH=. python scripts/migrate_audit_store.py
 """

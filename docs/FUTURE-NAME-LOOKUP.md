@@ -13,7 +13,7 @@ Operators periodically receive email requests like:
 > “Please confirm whether these people have accounts:  
 > John Smith, Mary Jane Williams, Carlos Mendez”
 
-These lists usually have **names only** — no Argos `ID`, no UCID, sometimes no email. Today the app can only reconcile against a full Argos CSV (ID required) or run a broad AD audit scan. There is no quick “paste a block of names → tell me who exists” workflow.
+These lists usually have **names only** — no source `ID`, no UCID, sometimes no email. Today the app can only reconcile against a full source CSV (ID required) or run a broad AD audit scan. There is no quick “paste a block of names → tell me who exists” workflow.
 
 Additional difficulty: pasted text is messy. One line may contain **one person** or **several**, and a single “name” may be compound (`Mary Jane Smith`).
 
@@ -94,7 +94,7 @@ class NameLookupQuery:
 | Pattern | Example | Parse rule |
 |---------|---------|------------|
 | First Last | `John Smith` | given=`John`, sn=`Smith` |
-| First Middle Last | `Mary Jane Williams` | given=`Mary Jane`, sn=`Williams` (compound first — same as Argos import) |
+| First Middle Last | `Mary Jane Williams` | given=`Mary Jane`, sn=`Williams` (compound first — same as source import) |
 | Last, First | `Williams, Mary Jane` | split on first comma |
 | Last, First M. | `Smith, John A.` | given=`John A.`, sn=`Smith` |
 | Email only | `john.smith@mvsu.edu` | lookup by mail/UPN directly (skip name parse) |
@@ -151,7 +151,7 @@ Do **not** auto-split `Smith, John` mid-line without comma pairing logic (that i
 Mary Jane Smith Jones
 ```
 
-Treat as **one person** (compound first + compound last per Argos rules), not two people. Matching uses full tokens and derived `first.last` SAM hint.
+Treat as **one person** (compound first + compound last per import rules), not two people. Matching uses full tokens and derived `first.last` SAM hint.
 
 ### Parse errors
 

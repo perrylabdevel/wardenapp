@@ -4,7 +4,7 @@
 
 **Status:** implemented (Phase 1 strict detection + UI warning + API 400, Phase 2 per-row `user_type` in `preview_rows` behind `allow_mixed_batch` with `batch_summary` + per-row type badges. Phase 3 partially done: `/api/ad/compare` rejects mixed uploads instead of per-file compare; deferred: per-file compare `user_type`, results-table type filter dropdown, splitting one file containing both column sets)  
 **Tracked in:** #4  
-**Related:** `app/transform/argos_parser.py` (`detect_csv_format`, `summarize_batch_formats`), `app/services/import_service.py` (`preview_rows`, `resolve_batch_mode`, `MixedBatchError`), `app/api/routes.py` (`/api/preview` `batch_mode` param), import UI user-type dropdown + mixed-batch banner.
+**Related:** `app/transform/source_parser.py` (`detect_csv_format`, `summarize_batch_formats`), `app/services/import_service.py` (`preview_rows`, `resolve_batch_mode`, `MixedBatchError`), `app/api/routes.py` (`/api/preview` `batch_mode` param), import UI user-type dropdown + mixed-batch banner.
 
 ## Problem
 
@@ -72,10 +72,10 @@ Live import: `planned_rows` already carry `user_type` per row; `execute_import` 
 
 ### 1. Parser (no change to detection)
 
-`detect_csv_format()` and `ArgosRow.csv_format` already exist. Add helper:
+`detect_csv_format()` and `SourceRow.csv_format` already exist. Add helper:
 
 ```python
-def summarize_batch_formats(rows: list[ArgosRow]) -> dict[str, list[str]]:
+def summarize_batch_formats(rows: list[SourceRow]) -> dict[str, list[str]]:
     """Map csv_format -> list of source_file names."""
 ```
 
@@ -84,7 +84,7 @@ def summarize_batch_formats(rows: list[ArgosRow]) -> dict[str, list[str]]:
 Replace single `user_type` parameter with resolution per row:
 
 ```python
-def _resolve_user_type(row: ArgosRow, *, batch_mode: str, default_user_type: str) -> str:
+def _resolve_user_type(row: SourceRow, *, batch_mode: str, default_user_type: str) -> str:
     if batch_mode == "mixed":
         return row.csv_format  # "student" | "staff"
     if batch_mode == "strict":

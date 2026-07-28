@@ -1,0 +1,61 @@
+<!--
+  WinSW service definition template for the Warden.
+
+  This file is a TEMPLATE. Install-WardenService.ps1 substitutes the
+  double-brace placeholders below from its parameters and writes the result next
+  to the WinSW executable, so one template can install several independent
+  instances:
+
+      .\Install-WardenService.ps1 -WinSwExe ... `
+          -ServiceId Warden     -AppRoot C:\Warden
+      .\Install-WardenService.ps1 -WinSwExe ... `
+          -ServiceId WardenNext -AppRoot C:\Warden-next `
+          -ServiceRoot C:\Services\WardenNext -DisplayName 'Warden (next)'
+
+  Each instance listens on the port in its own config.yaml and keeps its own pid
+  file and data directory, so instances never stop one another. Uvicorn binds
+  loopback; remote access is published by Tailscale Serve, never by binding this
+  listener to the network.
+-->
+<service>
+  <id>{{SERVICE_ID}}</id>
+  <name>{{DISPLAY_NAME}}</name>
+  <description>Warden FastAPI service (loopback only, published via Tailscale Serve)</description>
+
+  <executable>{{APP_ROOT}}\.venv\Scripts\python.exe</executable>
+  <arguments>-m app.main</arguments>
+  <workingdirectory>{{APP_ROOT}}</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>30 sec</stoptimeout>
+  <stopparentprocessfirst>true</stopparentprocessfirst>
+
+  <logpath>{{SERVICE_ROOT}}\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>10</keepFiles>
+  </log>
+
+  <!-- Secrets come from the environment, not from config.yaml. Prefer machine
+       or service-account scoped variables over values written here. -->
+  <env name="PYTHONUNBUFFERED" value="1" />
+  <env name="PYTHONPATH" value="{{APP_ROOT}}" />
+
+  <!-- Run under a dedicated domain service identity, never an administrator's
+       personal account. Set with:
+         sc.exe config {{SERVICE_ID}} obj= "MVSU\svc-warden" password= "<from vault>"
+       or configure <serviceaccount> below and protect this file's ACL. -->
+  <!--
+  <serviceaccount>
+    <username>MVSU\svc-warden</username>
+    <allowservicelogon>true</allowservicelogon>
+  </serviceaccount>
+  -->
+</service>

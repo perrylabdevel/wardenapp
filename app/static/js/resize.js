@@ -111,6 +111,6 @@ export function initResizers() {
     resizerId: "results-resizer",
     panelId: "results-panel",
     workspaceId: "workspace-import",
-    storageKey: "argos.resultsHeight",
+    storageKey: "warden.resultsHeight",
   });
 }

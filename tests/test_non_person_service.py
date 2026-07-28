@@ -141,7 +141,11 @@ def _cloud_service(monkeypatch, tmp_path, raw_users, *, non_person: dict[str, An
     svc.cloud_cfg = {"enabled": True, "cloud_only": True, "include_stale_onmicrosoft": False}
     svc.onmicrosoft_domain = "mvsu.onmicrosoft.com"
     monkeypatch.setattr(svc, "reload_config", lambda: None)
-    monkeypatch.setattr(svc, "_load_users_cached", lambda *, refresh: raw_users)
+    monkeypatch.setattr(
+        svc,
+        "_load_graph_audit_cache",
+        lambda *, refresh: {"active": raw_users, "deleted": []},
+    )
     return svc
 
 

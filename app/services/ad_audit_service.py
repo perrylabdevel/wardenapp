@@ -6,13 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.ad.audit_analyze import analyze_users, non_person_finding
-from app.ad.compare_analyze import compare_argos_to_ad
+from app.ad.compare_analyze import compare_source_to_ad
 from app.ad.client import ADClient, build_ad_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
-from app.transform.argos_parser import ArgosRow
+from app.transform.source_parser import SourceRow
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
 from app.transform.name_lookup import (
     build_ldap_candidate_filter,
@@ -369,7 +369,7 @@ class AdAuditService:
 
     def run_compare(
         self,
-        csv_rows: list[ArgosRow],
+        csv_rows: list[SourceRow],
         *,
         source_files: list[str],
         search_base: str | None = None,
@@ -393,7 +393,7 @@ class AdAuditService:
         raw_users = self._scan_users_cached(resolved_base, exclude_machine_accounts, scan_ttl)
         users, _excluded_count = self._filter_scanned_users(raw_users)
 
-        findings, summary = compare_argos_to_ad(csv_rows, users, domain=domain)
+        findings, summary = compare_source_to_ad(csv_rows, users, domain=domain)
         job.rows = findings
         job.summary = summary
         compare_note = "fresh LDAP scan (cache bypassed)" if refresh else "LDAP scan may use cache"

@@ -31,7 +31,8 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=28";
+} from "./api.js?v=29";
+import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
   applyAuditFilters,
@@ -40,6 +41,7 @@ import {
   bindAuditSelectionHandlers,
   collectSettingsUpdates,
   configureAuditPanel,
+  confirmHighImpact,
   displayAuditJobResult,
   displayJobResult,
   formatImportResultSummary,
@@ -75,7 +77,7 @@ import {
 } from "./ui.js?v=42";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
-import { wireUserEditor } from "./user-editor.js?v=9";
+import { wireUserEditor } from "./user-editor.js?v=11";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
@@ -202,17 +204,16 @@ async function refreshServerStatus() {
 }
 
 async function handleServerRestart(button) {
-  if (
-    !window.confirm(
-      "Restart the Argos AD Importer server? In-flight imports and background jobs may be interrupted.",
-    )
-  ) {
+  if (!confirmHighImpact(
+    "Restart the Warden server? In-flight imports and background jobs may be interrupted.",
+    { phrase: "RESTART" },
+  )) {
     return;
   }
   await withLoading(
     button,
     async () => {
-      const result = await restartServer();
+      const result = await restartServer({ confirm: "RESTART" });
       showToast("Server is restarting…", "info");
       setDebugOutput(result);
       await waitForServerRestart(result.previous_started_at);
@@ -335,7 +336,7 @@ async function loadJobById(jobId) {
 async function handleAdCompare(button) {
   await withLoading(button, async () => {
     const input = $("compare-csv-files");
-    if (!input?.files?.length) throw new Error("Select an Argos CSV file to compare.");
+    if (!input?.files?.length) throw new Error("Select an source CSV file to compare.");
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const userType = $("user-type")?.value || "student";
     const refresh = Boolean($("audit-refresh-cache")?.checked);
@@ -497,12 +498,9 @@ async function waitForCloudRemediation(jobId, total, dryRun) {
 async function handleCloudDelete(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudRemediation();
   if (!selected.length) throw new Error("Select at least one cloud audit row with an Entra object ID.");
-  if (
-    !dryRun
-    && !window.confirm(
-      `Soft-delete ${selected.length} Entra account(s)? They move to Deleted users for ~30 days.`,
-    )
-  ) return;
+  if (!dryRun && !confirmHighImpact(
+    `Soft-delete ${selected.length} Entra account(s)? They move to Deleted users for ~30 days.`,
+  )) return;
 
   const title = dryRun ? "Cloud delete dry-run" : "Live delete in Entra";
   resetActivityPane(title, [
@@ -514,7 +512,7 @@ async function handleCloudDelete(dryRun, button) {
     setActivityPhase("run", "active", `Submitting ${actions.length} account(s)…`);
     appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} delete for ${actions.length} account(s)…`);
 
-    const data = await remediateCloud({ actions, dryRun });
+    const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
     let result = data;
     if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
       result = await waitForCloudRemediation(data.job_id, actions.length, dryRun);
@@ -560,10 +558,9 @@ async function handleCloudDelete(dryRun, button) {
 async function handleCloudRestore(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudRestore();
   if (!selected.length) throw new Error("Select at least one SOFT_DELETED cloud audit row with an Entra object ID.");
-  if (
-    !dryRun
-    && !window.confirm(`Restore ${selected.length} soft-deleted Entra account(s) from the recycle bin?`)
-  ) return;
+  if (!dryRun && !confirmHighImpact(
+    `Restore ${selected.length} soft-deleted Entra account(s) from the recycle bin?`,
+  )) return;
 
   const title = dryRun ? "Cloud restore dry-run" : "Restore in Entra";
   resetActivityPane(title, [
@@ -575,7 +572,7 @@ async function handleCloudRestore(dryRun, button) {
     setActivityPhase("run", "active", `Submitting ${actions.length} account(s)…`);
     appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} restore for ${actions.length} account(s)…`);
 
-    const data = await remediateCloud({ actions, dryRun });
+    const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
     let result = data;
     if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
       result = await waitForCloudRemediation(data.job_id, actions.length, dryRun);
@@ -1081,7 +1078,7 @@ async function handleAssignLicenses(button) {
   });
 }
 
-// Mirrors detect_csv_format() in app/transform/argos_parser.py.
+// Mirrors detect_csv_format() in app/transform/source_parser.py.
 const STUDENT_COLUMNS = ["ID", "FNAME", "LNAME", "UCID"];
 const STAFF_COLUMNS = ["ID", "FIRST_NAME", "LAST_NAME", "UCID"];
 
@@ -1314,8 +1311,8 @@ function wireEvents() {
     btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
   });
   wireJobsDashboard();
-  window.addEventListener("argos:workspace-jobs", () => onJobsWorkspaceShown());
-  window.addEventListener("argos:open-job", (event) => {
+  window.addEventListener("warden:workspace-jobs", () => onJobsWorkspaceShown());
+  window.addEventListener("warden:open-job", (event) => {
     const jobId = event.detail?.jobId;
     if (jobId) {
       openJobInJobsWorkspace(jobId).catch((err) => showToast(String(err), "error"));
@@ -1423,8 +1420,30 @@ function wireEvents() {
   });
 }
 
+installFetchInterceptor();
+
+async function showSignedInOperator() {
+  const target = $("operator-identity");
+  if (!target) return;
+  try {
+    const identity = await fetchIdentity();
+    if (!identity) return;
+    const roles = (identity.roles || []).map((role) => role.replace("Warden.", "")).join(", ");
+    if (identity.auth_enabled) {
+      target.textContent = `${identity.user_principal_name}${roles ? ` · ${roles}` : ""}`;
+      target.title = `Signed in — permissions: ${(identity.permissions || []).join(", ")}`;
+    } else {
+      target.textContent = "Sign-in disabled — local development";
+      target.title = "security.auth.enabled is false in config.yaml";
+    }
+  } catch {
+    // Identity is informational chrome; never block the app on it.
+  }
+}
+
 async function init() {
   initThemeManager();
+  await showSignedInOperator();
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();

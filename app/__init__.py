@@ -1,1 +1,1 @@
-"""Argos to Active Directory import application."""
+"""Warden — Active Directory maintenance application."""

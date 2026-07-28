@@ -1,5 +1,22 @@
 # Troubleshooting
 
+## Sign-in and off-site access
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Startup names missing `client_secret` but value is in `.env` | OIDC secrets are read from `os.environ` only | `[Environment]::SetEnvironmentVariable('WARDEN_OIDC_CLIENT_SECRET', '...', 'Machine')` then restart |
+| HTTP 400 "Invalid host header" | `trusted_hosts` omits the Host you used | Add the tailnet hostname **and** `127.0.0.1` / `localhost` for console access |
+| Sign-in loops in the browser | `redirect_url` ≠ Entra redirect URI (character for character, including port) | Fix one to match the other exactly |
+| Signed in, everything 403 | No Warden app role on your account | Enterprise applications → Users and groups → assign a role → sign out and back in |
+| HTTP 401 on API calls | Sign-in enabled; no session cookie | Sign in via the HTTPS tailnet URL, not loopback HTTP |
+| HTTP 403 "Missing or invalid CSRF token" | Stale tab from before sign-in | Reload the page |
+| HTTP 428 on delete/restart/purge | Destructive route needs typed confirmation | Use the UI or send `X-Warden-Confirm` with the phrase from the error |
+| Everyone signed out at once | Sessions live in process memory; process restarted | Expected — sign in again |
+| `Test-WardenDeployment.ps1` parser errors | UTF-8 script without BOM on PowerShell 5.1 | Use current `master` scripts |
+| `pytest` ~34 errors at startup | `auth.enabled: true` in `config.yaml` but no `WARDEN_OIDC_CLIENT_SECRET` in the shell | Export the machine variable before running tests |
+
+Full rollout troubleshooting: [SETUP-GUIDE.md](SETUP-GUIDE.md#troubleshooting).
+
 ## Port 8080 already in use
 
 ```
@@ -8,7 +25,7 @@ ERROR: [Errno 10048] ... only one usage of each socket address ...
 
 Another process is listening on the configured port (often a previous `python -m app.main`).
 
-**Automatic fix (default):** `auto_stop_existing: true` in `config.yaml` stops a prior Argos AD Importer instance on startup.
+**Automatic fix (default):** `auto_stop_existing: true` in `config.yaml` stops a prior Warden instance on startup.
 
 ```bash
 python -m app.main stop    # stop cleanly via PID file + port
@@ -82,7 +99,7 @@ Expected when `firstname.lastname@mvsu.edu` (or the assigned `SCHOOL`/`EMAIL_ADD
 
 ## SCHOOL column vs Active Directory
 
-The Argos `SCHOOL` column holds the **assigned** `@mvsu.edu` address. That does not mean the AD account exists yet. The importer checks AD:
+The source `SCHOOL` column holds the **assigned** `@mvsu.edu` address. That does not mean the AD account exists yet. The importer checks AD:
 
 - Student ID or mail/UPN already in AD → skipped by default (flagged for review, see above)
 - `SCHOOL` filled but account missing in AD → create using that email (Carlos Mendez scenario)
@@ -158,6 +175,139 @@ No further cloud action needed when EXO verifies healthy.
 
 Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` in `.env`. App needs `User.Read.All` and `Directory.Read.All` (application permissions, admin consent).
 
+## User editor: auth phone returns 502 / Graph `accessDenied`
+
+**Symptom:** The Authentication phone panel fails to load, and the server log shows:
+
+```
+GET https://graph.microsoft.com/v1.0/users/{id}/authentication/phoneMethods "HTTP/1.1 403 Forbidden"
+GET /api/ad/users/auth-phone ... 502 Bad Gateway
+```
+
+**Cause:** The Graph app registration is missing the `UserAuthenticationMethod.ReadWrite.All`
+**application** permission. Warden reads existing phone methods before planning a change, so both
+load and update fail at the same call.
+
+**Diagnose** — decodes the `roles` claim from a real client-credentials token, so it reports what
+the tenant actually granted rather than what the portal appears to show:
+
+```bash
+PYTHONPATH=. python scripts/check_graph_permissions.py alex.morgan@mvsu.edu
+```
+
+**Fix:** On the app registration whose client ID is `AZURE_CLIENT_ID`, add Microsoft Graph →
+**Application permissions** → `UserAuthenticationMethod.ReadWrite.All`, then **Grant admin consent**.
+Re-run the script; the role should appear in the token and the probe should return `200`.
+
+If the role is present but a specific user still returns 403, that user likely holds a privileged
+directory role. Verify against an ordinary student or staff account first.
+
+## User editor: auth phone reports FAILED with `DirectoryUniquenessException`
+
+**Symptom:** The update returns `FAILED` and the Entra audit log records:
+
+```
+UserManagement/Update user   FAILURE
+reason: Microsoft.Online.DirectoryServices.DirectoryUniquenessException
+AlternativeSecurityId: [{"IdentityProvider":"phone","Key":"KzE2NjIyMDI3MjQz"}]
+                    -> [{"IdentityProvider":"phone","Key":"KzE2NjIyMDI3MjQ0"}]
+```
+
+The `Key` values are base64 — decode them to see which numbers Entra compared.
+
+**Cause:** Entra treats a phone method as an alternative sign-in identity. When the number has
+`smsSignInState: ready`, it must be unique within the tenant, so a number already registered
+elsewhere is rejected. This is a tenant data conflict, not a Warden or permission problem — the
+write is refused atomically and the stored number is left unchanged.
+
+**Confirm the real stored value** (Warden re-reads Entra after every attempt, but to check directly):
+
+```bash
+PYTHONPATH=. python scripts/read_entra_audit.py --hours 1 --target UPN --verbose
+```
+
+**Fix:** Find the account holding the number and remove or change it there first, or choose a
+different number. Note that a number freed from one account may not be immediately reusable.
+
 ## User editor: apostrophe names (O'Brien, A'Kayla)
 
 LDAP search handles apostrophes when the account **exists in AD**. Search by UPN (`alyssa.smith@mvsu.edu`) is most reliable.
+
+## "Folder in use" when removing a test instance
+
+Removing a side-by-side install (`C:\Warden-next`) fails with
+*"The action can't be completed because the folder or a file in it is open in another
+program"* or *"The process cannot access the file … because it is being used by another
+process."*
+
+Read the error carefully — it points at which of three causes you have.
+
+**1. Files inside `.venv` fail with "Access is denied"** — specifically
+`.venv\Scripts\python.exe` and every `.pyd`. That is a **running instance**: Windows locks
+a live executable and the DLLs it has loaded. A foreground smoke test that was closed by
+shutting the window rather than Ctrl+C is the usual source.
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name LIKE '%python%'" |
+    Where-Object { $_.ExecutablePath -like 'C:\Warden-next\*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+If `watchfiles` appears among the locked files, it was started with `--reload`, which runs
+a parent **and** a child — run the command twice and confirm the second returns nothing.
+
+Do not try `python -m app.main stop` here. It needs the app's own interpreter, not
+whatever `python` your profile puts on PATH (a conda base environment has no `fastapi`),
+and once any files have been deleted it can no longer find `config.yaml` to locate the PID
+file. Killing the process is the correct move at that point.
+
+**2. Only the top-level directory fails** and nothing inside it does. Something has that
+folder as its **current directory**. Your own shell counts:
+
+```powershell
+Get-Location      # if this is the folder, that is the cause
+Set-Location C:\
+```
+
+**3. Neither** — the top-level directory is empty and still will not delete, and no process
+has it as a current directory. Something holds an open handle to it. Common holders on a
+developer workstation, none of which are obvious from Task Manager:
+
+- **Editor language servers.** A `cursor-server` / VS Code node host and its
+  markdown / HTML / JSON language servers keep handles on a folder that was once an open
+  workspace, long after the workspace is closed.
+- **Hung agent or terminal shells.** A `Get-ChildItem -Recurse` over a large tree
+  (`C:\Program Files`, `C:\Services`, or the folder itself) launched from an editor-agent
+  shell can hang indefinitely and leak a directory handle. If one command enumerates
+  several paths, it locks all of them at once — so two unrelated folders can share a single
+  holder.
+- Explorer windows and other terminal tabs, the usual suspects.
+
+Do not guess. Name the holder:
+
+```powershell
+handle64.exe -accepteula -nobanner -u "C:\Warden-next"
+```
+
+Each row is a holding process and PID; `Stop-Process -Id <pid> -Force` on those releases the
+folder. Re-run the command to confirm *"No matching handles found"* before deleting. Handle
+is a single self-contained executable from Sysinternals
+(<https://download.sysinternals.com/files/Handle.zip>) — download it on a machine without
+TLS interception if this one blocks it, since nothing else reports handles reliably.
+`resmon` → **CPU** → **Associated Handles** shows the same information interactively, but
+cannot be scripted.
+
+Note that `Rename-Item` failing on the folder with the same sharing violation confirms a
+genuine open kernel handle rather than a stale cache or a permissions problem.
+
+> **A crash-looping python is a red herring here.** A python process that appears and
+> disappears in Task Manager looks like the cause but usually is not — the handle belongs to
+> one of the holders above. Killing python PIDs will not release the folder. Run `handle64`
+> before spending time on the restart-loop theory.
+
+If none of that clears it, stop chasing it. An emptied test instance has no code, no venv,
+no service, and nothing listening — it is inert, and the next reboot removes it.
+
+**Service teardown does not require a service.** `Manage-WardenService.ps1 -Action
+Uninstall` is idempotent: it reports that nothing is installed and continues, so teardown
+works on an instance you never finished installing.

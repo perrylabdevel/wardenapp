@@ -5,12 +5,12 @@ from app.transform.exo_script import build_batch_fetch_mailbox_script, parse_bat
 
 
 def test_parse_batch_fetch_output_collects_proxies() -> None:
-    output = """ARGOS_MAILBOX_START:alyssa.smith@mvsu.edu
-ARGOS_PROXY:alyssa.smith@mvsu.edu:SMTP:alyssa.smith@mvsu.edu
-ARGOS_PROXY:alyssa.smith@mvsu.edu:smtp:alyssa.smith@mvsu.onmicrosoft.com
-ARGOS_MAILBOX_OK:alyssa.smith@mvsu.edu
-ARGOS_MAILBOX_START:missing@mvsu.edu
-ARGOS_MAILBOX_FAIL:missing@mvsu.edu:Mailbox not found
+    output = """WARDEN_MAILBOX_START:alyssa.smith@mvsu.edu
+WARDEN_PROXY:alyssa.smith@mvsu.edu:SMTP:alyssa.smith@mvsu.edu
+WARDEN_PROXY:alyssa.smith@mvsu.edu:smtp:alyssa.smith@mvsu.onmicrosoft.com
+WARDEN_MAILBOX_OK:alyssa.smith@mvsu.edu
+WARDEN_MAILBOX_START:missing@mvsu.edu
+WARDEN_MAILBOX_FAIL:missing@mvsu.edu:Mailbox not found
 """
     parsed = parse_batch_fetch_output(output)
     assert parsed["alyssa.smith@mvsu.edu"] == [
@@ -27,7 +27,7 @@ def test_batch_fetch_script_contains_identities() -> None:
         certificate_thumbprint="THUMB",
         organization="mvsu.onmicrosoft.com",
     )
-    assert "ARGOS_MAILBOX_START:a@mvsu.edu" in script
+    assert "WARDEN_MAILBOX_START:a@mvsu.edu" in script
     assert "Get-Mailbox -Identity 'b@mvsu.edu'" in script
 
 

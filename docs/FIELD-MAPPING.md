@@ -1,10 +1,10 @@
-# Field mapping — Argos CSV to Active Directory
+# Field mapping — source CSV → Active Directory
 
 ## Source file format
 
 The importer auto-detects **student** vs **staff** CSV layouts from the header row.
 
-### Student export (Argos enrollment)
+### Student export (SIS enrollment)
 
 | Column | Required | Example | Notes |
 |--------|----------|---------|-------|
@@ -29,7 +29,7 @@ The importer auto-detects **student** vs **staff** CSV layouts from the header r
 
 Personal/non-`@mvsu.edu` values in `EMAIL_ADDRESS` are ignored; the importer derives `firstname.lastname@mvsu.edu` instead.
 
-Other Argos columns are ignored in v1.
+Other source columns are ignored in v1.
 
 ## Generated AD attributes
 
@@ -55,7 +55,7 @@ When `FNAME` or `LNAME` contains multiple words (e.g. `Mary Jane`, `Smith Jones`
 
 | Field | Rule | Example |
 |-------|------|---------|
-| `givenName`, `sn`, `displayName` | Full Argos value preserved | `Mary Jane Smith Jones` |
+| `givenName`, `sn`, `displayName` | Full source value preserved | `Mary Jane Smith Jones` |
 | `sAMAccountName`, email local part | **First** given name + **last** surname | `mary.jones` |
 | Password initials | First letter of first given + first letter of last surname | `@MJ` |
 
@@ -71,7 +71,10 @@ domains:
   staff: mvsu.edu
 ```
 
-Future: `@students.mvsu.edu` with `jsmith1`-style locals for an allowlisted pilot — see [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
+**`@students.mvsu.edu` pilot (implemented):** when `student_identity_pilot.enabled`
+is true and the row is on the allowlist, students get
+`initial_lastname_number@students.mvsu.edu` instead of `firstname.lastname@mvsu.edu`.
+See [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
 
 ## sAMAccountName truncation example
 
@@ -97,7 +100,7 @@ Initials use first character of normalized first/last name (Unicode combining ma
 
 ## Legacy manual template
 
-Previously built `AD_UPLOAD_TEMPLATE_*.csv` by hand. The app replaces that step — upload Argos export directly.
+Previously built `AD_UPLOAD_TEMPLATE_*.csv` by hand. The app replaces that step — upload source export directly.
 
 Template columns for reference:
 

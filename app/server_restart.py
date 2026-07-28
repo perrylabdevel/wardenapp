@@ -1,4 +1,4 @@
-"""Detached supervisor: stop Argos AD Importer and start a fresh process."""
+"""Detached supervisor: stop Warden and start a fresh process."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def run_restart(*, delay_seconds: float = 1.5) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Restart Argos AD Importer in a new process")
+    parser = argparse.ArgumentParser(description="Restart Warden in a new process")
     parser.add_argument(
         "--delay",
         type=float,

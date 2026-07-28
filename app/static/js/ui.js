@@ -47,6 +47,22 @@ export function $(id) {
   return document.getElementById(id);
 }
 
+/**
+ * Two-step confirmation for high-impact actions.
+ *
+ * The API refuses these calls without the typed phrase, so this is the UI half
+ * of a control the server enforces on its own.
+ */
+export function confirmHighImpact(message, { phrase = "CONFIRM" } = {}) {
+  if (!window.confirm(message)) return false;
+  const typed = window.prompt(`Type ${phrase} to proceed:`);
+  if ((typed || "").trim().toUpperCase() !== phrase) {
+    showToast("Cancelled — confirmation did not match", "info");
+    return false;
+  }
+  return true;
+}
+
 export function showToast(message, type = "info", durationMs = 4500) {
   const container = $("toast-container");
   const toast = document.createElement("div");
@@ -79,7 +95,7 @@ const ACTIVITY_PHASE_META = {
   skipped: { icon: "—", className: "theme-text-faint" },
 };
 
-const ACTIVITY_COLLAPSE_KEY = "argos.activityCollapsed";
+const ACTIVITY_COLLAPSE_KEY = "warden.activityCollapsed";
 
 let activityPhaseTimer = null;
 let activityAutoMinimizeTimer = null;
@@ -853,7 +869,7 @@ const AUDIT_MODE_HINTS = {
   ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
   cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
-  compare: "Argos CSV vs AD — missing accounts and ID/mail mismatches",
+  compare: "source CSV vs AD — missing accounts and ID/mail mismatches",
 };
 
 function auditRowKey(row) {
@@ -1066,7 +1082,7 @@ function updateAuditActionBar() {
     openJobs.onclick = (event) => {
       event.preventDefault();
       if (lastAuditJobId) {
-        window.dispatchEvent(new CustomEvent("argos:open-job", { detail: { jobId: lastAuditJobId } }));
+        window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId: lastAuditJobId } }));
       }
     };
   }
@@ -1187,12 +1203,12 @@ export function setWorkspace(workspace) {
       settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
       "user-editor": "Look up AD or cloud-only users — edit, heal, rename, cloud alias fix",
       jobs: "Job history — spreadsheet reports, filters, export, and actions",
-      import: "Upload Argos CSV → preview → import to Active Directory",
+      import: "Upload source CSV → preview → import to Active Directory",
     };
     subtitle.textContent = subtitles[workspace] || subtitles.import;
   }
   if (workspace === "jobs") {
-    window.dispatchEvent(new CustomEvent("argos:workspace-jobs"));
+    window.dispatchEvent(new CustomEvent("warden:workspace-jobs"));
   }
 }
 

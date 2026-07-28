@@ -1,6 +1,6 @@
 from pathlib import Path
 html = Path("app/static/index.html").read_text(encoding="utf-8")
-old_head = """  <title>Argos AD Importer</title>
+old_head = """  <title>Warden</title>
   <script src=\"https://cdn.tailwindcss.com\"></script>
   <script>
     tailwind.config = {

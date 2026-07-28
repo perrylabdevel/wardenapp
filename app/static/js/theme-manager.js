@@ -1,13 +1,20 @@
 /**
  * Theme manager — palette + light/dark/system mode (Phase 1).
  */
-const STORAGE_KEY = "argos-theme-v1";
+const STORAGE_KEY = "warden-theme-v1";
+// Pre-rename key/palette id — read once so saved preferences survive the upgrade.
+const LEGACY_STORAGE_KEY = "argos-theme-v1";
+const LEGACY_PALETTE_IDS = { "argos-midnight": "warden-midnight" };
 
 function readState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw);
+    const state = JSON.parse(raw);
+    if (state.paletteId && LEGACY_PALETTE_IDS[state.paletteId]) {
+      state.paletteId = LEGACY_PALETTE_IDS[state.paletteId];
+    }
+    return state;
   } catch {
     return {};
   }
@@ -21,7 +28,7 @@ export function getThemeState() {
   const saved = readState();
   return {
     mode: saved.mode || "system",
-    paletteId: saved.paletteId || "argos-midnight",
+    paletteId: saved.paletteId || "warden-midnight",
   };
 }
 
@@ -31,7 +38,7 @@ export function resolveMode(mode) {
 }
 
 export function applyTheme(paletteId, mode) {
-  const boot = window.__ARGOS_THEMES__;
+  const boot = window.__WARDEN_THEMES__;
   if (!boot) return resolveMode(mode);
   const resolved = mode === "light" || mode === "dark" ? mode : resolveMode(mode);
   boot.applyTheme(paletteId, resolved);

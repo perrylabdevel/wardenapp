@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Operator docs
-    url: https://github.com/perrylabdevel/argos-ad-importer/blob/master/docs/TROUBLESHOOTING.md
+    url: https://github.com/perrylabdevel/warden/blob/master/docs/TROUBLESHOOTING.md
     about: Known errors, AD quirks, and deployment notes
   - name: Agent guide (AGENTS.md)
-    url: https://github.com/perrylabdevel/argos-ad-importer/blob/master/AGENTS.md
+    url: https://github.com/perrylabdevel/warden/blob/master/AGENTS.md
     about: Architecture, business rules, and API reference for developers

@@ -10,7 +10,7 @@ Today student (and staff) accounts are planned as:
 | Field | Current rule |
 |-------|----------------|
 | `sAMAccountName` | `firstname.lastname` (≤20, numeric suffix on collision) |
-| `mail` / `userPrincipalName` | `{sam}@mvsu.edu` (or Argos assigned `SCHOOL` / `EMAIL_ADDRESS`) |
+| `mail` / `userPrincipalName` | `{sam}@mvsu.edu` (or source-assigned `SCHOOL` / `EMAIL_ADDRESS`) |
 | `extensionAttribute1` | **Either** `Student` **or** `Staff` from `user_type` |
 
 That creates two operational pains:
@@ -31,7 +31,7 @@ IT wants to **pilot ~20 hand-picked students** on a new student identity scheme,
 | `mail` / primary SMTP | Same as UPN — **receives email** at this address | same |
 | `sAMAccountName` | Prefer **same local part** as UPN (fits SAM ≤20 for typical names) | `jsmith1` |
 | Password | **Unchanged** — `{ID}@{FInitial}{LInitial}` | unchanged |
-| Dedup key | Still `extensionAttribute3` = Argos `ID` | unchanged |
+| Dedup key | Still `extensionAttribute3` = source `ID` | unchanged |
 
 **Login vs mail (non-negotiable):** operators and students **always sign in with the assigned UPN**. Mailbox primary address matches that UPN for new pilot creates. Secondary addresses (aliases) may receive mail but are never the login.
 
@@ -39,9 +39,9 @@ IT wants to **pilot ~20 hand-picked students** on a new student identity scheme,
 
 **Domain string:** `students.mvsu.edu`. **Confirmed:** on-prem AD and the Entra tenant already accept either UPN (`@mvsu.edu` or `@students.mvsu.edu`). Pilot users **will receive email** at the new `@students.mvsu.edu` address (EXO/routing for that domain is assumed ready with the tenant setup).
 
-### Alignment with Argos `EXT`
+### Alignment with source `EXT`
 
-Student CSV already has an optional `EXT` column (e.g. `lhale1`) that the app **ignores** today and derives `firstname.lastname` instead. Pilot naming is closer to that Argos style. Open question: whether pilot should **prefer Argos `EXT` when present and unique**, or always compute `{f}{lastname}{n}` in-app (recommended for v1 — deterministic and AD-authoritative).
+Student CSV already has an optional `EXT` column (e.g. `lhale1`) that the app **ignores** today and derives `firstname.lastname` instead. Pilot naming is closer to that that style. Open question: whether pilot should **prefer source `EXT` when present and unique**, or always compute `{f}{lastname}{n}` in-app (recommended for v1 — deterministic and AD-authoritative).
 
 ## Dual-role attributes (`extensionAttribute1` / `2`)
 
@@ -62,8 +62,8 @@ One value per create; a dual-role person typically becomes **two** AD users (stu
 |-----------|---------|-------------|
 | `extensionAttribute1` | Student affiliation flag | Set to `Student` on **student** creates (pilot and legacy) |
 | `extensionAttribute2` | Staff affiliation flag | Set to `Staff` on **staff** creates; leave empty on pure students |
-| `extensionAttribute3` | Campus ID (unchanged) | Argos `ID` |
-| `extensionAttribute9` | UCID (unchanged) | Argos `UCID` |
+| `extensionAttribute3` | Campus ID (unchanged) | source `ID` |
+| `extensionAttribute9` | UCID (unchanged) | source `UCID` |
 
 **Dual-role reality (two accounts):** student object has `ext1=Student`, staff object has `ext2=Staff` (and ideally does **not** overwrite `ext1` with Staff). Same `extensionAttribute3` may exist on both objects — reconcile and audit must treat that as **expected** when domains differ, not always as a hard error.
 
@@ -86,11 +86,11 @@ Suggested placement:
 2. **Users → Create** — same toggle (or inherits Settings default) so manual creates match import.
 3. **Settings** — optional persisted default (`student_identity_pilot.enabled`) so the Import toggle can start On or Off; Import can still override for one preview/import.
 
-While the toggle is **On**, optionally restrict to an **allowlist of Argos IDs** (~20 hand-picks) so a full CSV cannot accidentally create everyone on the new domain. When the toggle is **Off**, ignore the allowlist entirely.
+While the toggle is **On**, optionally restrict to an **allowlist of source IDs** (~20 hand-picks) so a full CSV cannot accidentally create everyone on the new domain. When the toggle is **Off**, ignore the allowlist entirely.
 
 ### Paste list import (pilot roster)
 
-Operators will often receive a **plain-text roster** (email, spreadsheet copy, or notes) — not an Argos CSV. The pilot UI should accept a **paste box** that turns each line into a planned student row and runs the normal preview → dry-run → live import path with **pilot naming On**.
+Operators will often receive a **plain-text roster** (email, spreadsheet copy, or notes) — not an source CSV. The pilot UI should accept a **paste box** that turns each line into a planned student row and runs the normal preview → dry-run → live import path with **pilot naming On**.
 
 **Example input** (initial ~20 test students):
 
@@ -138,7 +138,7 @@ Keanna Cobb-202356889
 
 | Step | Behavior |
 |------|----------|
-| Paste → **Preview** | Build synthetic `ArgosRow`-like records; run `plan_user_reconcile` with **pilot toggle On** |
+| Paste → **Preview** | Build synthetic `SourceRow`-like records; run `plan_user_reconcile` with **pilot toggle On** |
 | Allowlist | If `allowlist_only: true`, only IDs in `allowlist_ids` get pilot naming; others on the paste list → `SKIP` / `NOT_ON_ALLOWLIST` |
 | Seed allowlist | **Import from paste** button can append parsed IDs into Settings allowlist (operator confirm) |
 | Password | `{ID}@{FInitial}{LInitial}` per existing rules (`V00191090@TC`, `202354414@SM`, etc.) |
@@ -197,7 +197,7 @@ student_identity_pilot:
     - "202356889" # Keanna Cobb
 ```
 
-Cross-check IDs against Argos before live create; paste import does not validate that the name matches an official export.
+Cross-check IDs against the authoritative roster before live create; paste import does not validate that the name matches an official export.
 
 ```
 [ Import options ]
@@ -259,9 +259,9 @@ Pilot **new creates** do not need a `@mvsu.edu` alias unless one already existed
 |-----------|----------|
 | Base `jsmith` free → try `jsmith1` | Use `jsmith1` if SAM + UPN + mail free |
 | `jsmith1` taken | Try `jsmith2`, … until free (respect SAM max length) |
-| Same Argos ID already in AD with `@mvsu.edu` | **SKIP** / `NEEDS_REVIEW` — pilot does not auto-migrate; operator decides rename vs leave |
-| Same Argos ID already on a **staff** account | Expected dual-role; student create still allowed if student SAM/UPN free; flag `DUAL_ROLE_ID` |
-| Argos `SCHOOL` is `@mvsu.edu` but row is allowlisted | Prefer **pilot identity** over `SCHOOL` for create (flag `IGNORES_SCHOOL_FOR_PILOT`) unless config says otherwise |
+| Same source ID already in AD with `@mvsu.edu` | **SKIP** / `NEEDS_REVIEW` — pilot does not auto-migrate; operator decides rename vs leave |
+| Same source ID already on a **staff** account | Expected dual-role; student create still allowed if student SAM/UPN free; flag `DUAL_ROLE_ID` |
+| Source `SCHOOL` is `@mvsu.edu` but row is allowlisted | Prefer **pilot identity** over `SCHOOL` for create (flag `IGNORES_SCHOOL_FOR_PILOT`) unless config says otherwise |
 | Local part would exceed 20 chars | Truncate surname portion, keep trailing digits (same spirit as today’s suffix reserve) |
 
 LDAP uniqueness checks: search `sAMAccountName`, `mail`, `userPrincipalName` (and optionally proxyAddresses) forest-wide before allocate.
@@ -271,7 +271,7 @@ LDAP uniqueness checks: search `sAMAccountName`, `mail`, `userPrincipalName` (an
 | Area | Change |
 |------|--------|
 | Import + Users UI | Master **toggle** (pilot vs legacy); optional allowlist editor; **paste roster** textarea (pilot) |
-| `app/transform/paste_roster.py` | Parse `Name-{ID}` lines → synthetic Argos rows |
+| `app/transform/paste_roster.py` | Parse `Name-{ID}` lines → synthetic source rows |
 | `config.yaml` + Settings | Persist toggle default + domain + allowlist |
 | Preview / import API | Accept `student_identity_pilot: true|false` (or read config) so each run is explicit |
 | `app/transform/names.py` | `build_pilot_student_local(fname, lname, n)` + length helpers |
@@ -349,7 +349,7 @@ On **staff** create:
 | Primary mail | Same as UPN (pilot creates receive mail there) |
 | Post-migrate old `@mvsu.edu` | Secondary `smtp:` alias only |
 | SAM | Same as UPN local part (`jsmith1`) |
-| Argos `SCHOOL` when toggle On | Prefer pilot identity over `SCHOOL` |
+| Source `SCHOOL` when toggle On | Prefer pilot identity over `SCHOOL` |
 | Dual-role accounts | Treat student vs staff objects independently |
 | Existing `@mvsu.edu` student with same ID | SKIP / review during pilot; migrate path later |
 
@@ -364,7 +364,7 @@ On **staff** create:
 
 ## Related
 
-- [FIELD-MAPPING.md](FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; Argos `EXT` unused today  
+- [FIELD-MAPPING.md](FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; source `EXT` unused today  
 - [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md) — student vs staff batch routing  
 - [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md) — read-only name paste (no import); share delimiter/parsing ideas  
 - [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — manual create should share pilot planner  

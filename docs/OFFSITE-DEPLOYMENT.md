@@ -1,14 +1,17 @@
 # Off-site deployment plan
 
+> **Shipped on `master`.** Operator checklist: [SETUP-GUIDE.md](SETUP-GUIDE.md).
+> Clean pilot host: [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+
 ## Goal
 
-Allow authorized operators to use Argos AD Importer away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
+Allow authorized operators to use Warden away from the MVSU network while keeping Active Directory, audit data, credentials, and destructive administrative endpoints private.
 
 The preferred deployment uses the existing Tailscale tailnet, an open-source Windows service wrapper, and native application authentication and authorization. IIS is not required.
 
 ## Recommended architecture
 
-Run Argos on **MVSU-AZURE** or another domain-connected Windows server permanently connected to the MVSU internal network.
+Run Warden on **MVSU-AZURE** or another domain-connected Windows server permanently connected to the MVSU internal network.
 
 ```text
 Off-site administrator
@@ -20,7 +23,7 @@ Tailscale Serve on the Windows server
         |
         | http://127.0.0.1:8080
         v
-Argos AD Importer Windows service
+Warden Windows service
         |
         +--> Entra ID OIDC authentication
         +--> application permission/RBAC enforcement
@@ -34,13 +37,13 @@ Argos AD Importer Windows service
 This design separates responsibilities:
 
 - **Tailscale** provides private network reachability, HTTPS termination, device identity, and tailnet access policy.
-- **Argos** authenticates the human operator and decides what that operator may do.
+- **Warden** authenticates the human operator and decides what that operator may do.
 - **WinSW** keeps the Python application running as an automatic Windows service.
 - **Uvicorn** listens only on loopback and is not directly reachable from the LAN, tailnet, or internet.
 
 ## Immediate target configuration
 
-### Argos listener
+### Warden listener
 
 ```yaml
 server:
@@ -62,9 +65,9 @@ Use **Tailscale Serve**, not Tailscale Funnel. No inbound public firewall rule o
 
 ### Tailnet policy
 
-Restrict access to designated administrative users or groups. Use a tagged server identity such as `tag:argos-server` and permit only required HTTPS access.
+Restrict access to designated administrative users or groups. Use a tagged server identity such as `tag:warden-server` and permit only required HTTPS access.
 
-Tailscale access is a network control, not a substitute for application authorization. Anyone allowed to reach the service must still authenticate inside Argos.
+Tailscale access is a network control, not a substitute for application authorization. Anyone allowed to reach the service must still authenticate inside Warden.
 
 ## Windows service design
 
@@ -73,12 +76,12 @@ Use **WinSW** as the preferred open-source Windows service wrapper. NSSM is an a
 Example layout:
 
 ```text
-C:\Services\ArgosImporter\
-    ArgosImporter.exe
-    ArgosImporter.xml
+C:\Services\Warden\
+    Warden.exe
+    Warden.xml
     logs\
 
-C:\ArgosImporter\
+C:\Warden\
     app\
     .venv\
     config.yaml
@@ -86,23 +89,24 @@ C:\ArgosImporter\
     data\
 ```
 
-Example WinSW configuration:
+The shipped definition, `deploy/winsw/Warden.xml`, is a template:
+`Install-WardenService.ps1` substitutes `{{SERVICE_ID}}`, `{{DISPLAY_NAME}}`,
+`{{APP_ROOT}}`, and `{{SERVICE_ROOT}}` from its parameters and writes the
+rendered file next to the WinSW executable. One template therefore installs
+several independent instances (see [Side-by-side validation](#side-by-side-validation)).
 
 ```xml
 <service>
-  <id>ArgosImporter</id>
-  <name>Argos AD Importer</name>
-  <description>Argos AD Importer FastAPI service</description>
-  <executable>C:\ArgosImporter\.venv\Scripts\python.exe</executable>
+  <id>{{SERVICE_ID}}</id>
+  <name>{{DISPLAY_NAME}}</name>
+  <executable>{{APP_ROOT}}\.venv\Scripts\python.exe</executable>
   <arguments>-m app.main</arguments>
-  <workingdirectory>C:\ArgosImporter</workingdirectory>
+  <workingdirectory>{{APP_ROOT}}</workingdirectory>
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
   <onfailure action="restart" delay="10 sec" />
-  <onfailure action="restart" delay="30 sec" />
-  <onfailure action="restart" delay="60 sec" />
   <stoptimeout>30 sec</stoptimeout>
-  <logpath>C:\Services\ArgosImporter\logs</logpath>
+  <logpath>{{SERVICE_ROOT}}\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>10</keepFiles>
@@ -130,7 +134,7 @@ The runtime identity needs only the permissions required for approved OU/user op
 
 ## Application authentication
 
-Tailscale determines whether a device or user may reach the server. Argos must separately determine the identity of the operator.
+Tailscale determines whether a device or user may reach the server. Warden must separately determine the identity of the operator.
 
 Implement Microsoft Entra ID authentication through OpenID Connect.
 
@@ -163,35 +167,32 @@ async def unlock_user(
     ...
 ```
 
-Suggested initial roles:
+Roles (implemented in `app/security/permissions.py`):
 
 | Role | Intended access |
 |------|-----------------|
-| `ArgosImporter.Reader` | View jobs, reports, health details, and read-only audits |
-| `ArgosImporter.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
-| `ArgosImporter.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
+| `Warden.Reader` | View jobs, reports, health details, and read-only audits |
+| `Warden.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
+| `Warden.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
 
-Suggested permissions:
+Permission catalog, grouped by the lowest role that holds it:
 
 ```text
-job.view
-report.view
-audit.run
-import.preview
-import.execute
-user.unlock
-user.password_reset
-user.update
-user.disable
-user.rename
-entra.restore
-entra.delete
-license.manage
-sync.trigger
-settings.manage
-role.manage
-audit.export
+Reader     job.view  report.view  audit.run  settings.view
+           server.view  sync.view  user.view
+
+Operator   import.preview  import.execute  user.unlock  user.password_reset
+           user.update  user.disable  user.rename  cloud.remediate
+           sync.trigger  audit.export
+
+Admin      entra.restore  entra.delete  license.manage  settings.manage
+           role.manage  server.restart  job.delete
 ```
+
+Roles are strictly nested: Admin holds every permission, Operator holds every
+Reader permission. `GET /api/auth/roles` returns the live mapping together with
+the full route matrix, and role overrides may be set in
+`security.auth.role_permissions` (an unknown permission name fails startup).
 
 Rules:
 
@@ -271,82 +272,256 @@ The `data/audit` directory may contain student and employee information.
 - Backup monitoring.
 - A documented emergency stop, tailnet-revocation, session-revocation, and credential-revocation procedure.
 
-## Codex implementation backlog
+## Implementation status
 
-Implement this work as small, reviewable pull requests.
+The plan below is implemented in this repository. Sign-in is **off by default**
+(`security.auth.enabled: false`) so a console-only development install keeps
+working; it must be turned on before any off-site access.
+
+> **A loopback bind does not make an instance private while Tailscale Serve is
+> configured.** Serve proxies *from* the tailnet *into* `127.0.0.1`, so
+> `server.host: 127.0.0.1` stops LAN access but not tailnet access — the two controls
+> defend against different things. An instance started on a port that Serve already
+> publishes is reachable tailnet-wide the moment it binds, and with
+> `security.auth.enabled: false` every one of those requests runs as
+> `Warden.Admin`. Serve configuration also **persists across reboots and app restarts**,
+> so a mapping left over from earlier testing silently applies to whatever next listens
+> on that port.
+>
+> Before starting any instance with sign-in disabled, check what is published:
+>
+> ```powershell
+> tailscale serve status
+> ```
+>
+> Either pick a port that Serve does not map, or clear the mapping
+> (`tailscale serve --https=<port> off`). This applies to test instances too: they are
+> typically wired to the same `.env` and the same live AD credentials as production.
+
+| Area | Where |
+|------|-------|
+| Permission catalog, roles, route table | `app/security/permissions.py` |
+| Operator identity and audit attribution context | `app/security/identity.py` |
+| Server-side sessions and login state | `app/security/sessions.py` |
+| Entra OIDC code flow with PKCE | `app/security/oidc.py` |
+| Sign-in, sign-out, role administration API | `app/security/routes.py` |
+| Proxy trust, authz, CSRF, headers, limits | `app/security/middleware.py` |
+| Config parsing and startup validation | `app/security/settings.py` |
+| Structured security events | `app/security/events.py` |
+| WinSW service files and lifecycle scripts | `deploy/winsw/` |
+| Tailscale Serve, firewall, verification scripts | `deploy/tailscale/` |
+| Documented example configuration | `config.example.yaml` |
 
 ### PR A — service and configuration safety
 
-- Add `config.example.yaml` with safe defaults.
-- Add startup validation that rejects unsafe production binding unless explicitly acknowledged.
-- Add WinSW service files and install, start, stop, upgrade, rollback, and uninstall scripts.
-- Document service-account permissions.
-- Add tests for host-binding and configuration validation.
+- `config.example.yaml` carries safe documented defaults.
+- `validate_server_binding()` refuses to start on a non-loopback listener unless
+  both `security.binding.allow_non_loopback` and
+  `security.binding.acknowledge_insecure_binding` are set. The check runs before
+  the socket is opened and again during application startup.
+- `deploy/winsw/Warden.xml` plus `Install-WardenService.ps1` and
+  `Manage-WardenService.ps1` (start, stop, restart, status, upgrade, rollback,
+  uninstall). Upgrade and rollback deploy a pinned git ref and then run the
+  deployment verification script.
+- Service-account guidance is in the service definition and in this document.
+- Tests: `tests/test_security_config.py`.
 
 ### PR B — Tailscale Serve deployment
 
-- Add PowerShell scripts to configure, display, reset, and verify Tailscale Serve.
-- Keep Uvicorn on `127.0.0.1:8080`.
-- Add Windows Firewall examples preventing direct backend access.
-- Document tailnet tags and least-privilege grants without organization secrets.
-- Add a verification script confirming the backend is local-only and the tailnet HTTPS endpoint is healthy.
+- `deploy/tailscale/Set-TailscaleServe.ps1` publishes `http://127.0.0.1:8080`
+  and refuses to run when Funnel is enabled (checks `AllowFunnel` in
+  `serve status --json`, not the text of `funnel status`, which echoes the
+  Serve config once Serve exists).
+- `Reset-TailscaleServe.ps1` clears Serve and Funnel for emergency revocation.
+- `Set-WardenFirewall.ps1` blocks inbound TCP 8080 as defense in depth. Loopback
+  is unaffected, so the local Serve proxy keeps working.
+- `Test-WardenDeployment.ps1` verifies loopback liveness, that no routable
+  address answers on the backend port, that Funnel is off, that Serve points at
+  loopback, and that the tailnet endpoint refuses unauthenticated API calls.
+  Runs under Windows PowerShell 5.1 and PowerShell 7 (deploy scripts ship with
+  a UTF-8 BOM so 5.1 parses them correctly).
 
 ### PR C — proxy safety and web hardening
 
-- Add trusted-host and trusted-proxy configuration.
-- Honor forwarded scheme and client address only from trusted proxy paths.
-- Add security headers, no-store policies, CSRF protection, and request-size limits.
-- Add rate limiting for authentication and high-impact operations.
-- Add tests for spoofed forwarding headers and cross-site state-changing requests.
+- Forwarded scheme and client address are honored **only** when the socket peer
+  is in `security.web.trusted_proxies`; a spoofed header from any other peer is
+  ignored and attribution falls back to the socket address.
+- `security.web.trusted_hosts` rejects unexpected Host headers.
+- Security headers on every response: CSP, `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`,
+  `Cross-Origin-Opener-Policy`, and HSTS on HTTPS.
+- `Cache-Control: no-store` on API responses and on every download.
+- Double-submit CSRF on state-changing requests, bound to the server-side session.
+- `Content-Length` limit, login rate limiting, and destructive-operation rate
+  limiting.
+- Tests: `tests/test_security_web.py`.
 
 ### PR D — Entra OIDC authentication
 
-- Add login, callback, logout, and session middleware.
-- Validate issuer, tenant, audience, state, nonce, timestamps, and signature.
-- Require authentication for all UI/API routes except liveness.
-- Keep tokens server-side.
-- Add idle and absolute expiration.
-- Add mocked OIDC tests.
+- Authorization-code flow with PKCE, single-use state, and nonce.
+- The ID token is validated for signature (tenant JWKS), issuer, audience,
+  tenant, nonce, and timestamps before a session exists.
+- Tokens stay server-side; the browser receives an opaque session id in an
+  HTTP-only, Secure, SameSite=Lax cookie.
+- Idle and absolute session expiry, sign-out, and bulk session revocation.
+- Guest and external identities are refused unless `allow_guests` is set.
+- A sign-in with no mapped Warden role is refused outright.
+- Tests: `tests/test_security_oidc.py` (mocked tenant, real RSA signatures).
 
 ### PR E — permission-based RBAC
 
-- Define a permission catalog and default Reader, Operator, and Admin mappings.
-- Implement reusable FastAPI authorization dependencies.
-- Classify every endpoint and default-deny unclassified routes.
-- Enforce authorization in APIs independently of the UI.
-- Add a complete authorization-matrix test suite.
+- One route table classifies every endpoint. A path with no classification never
+  reaches a handler.
+- `tests/test_security_authz.py::test_every_registered_route_is_classified`
+  fails the build when a new endpoint is added without a decision, and startup
+  logs the same finding.
+- Route matching uses this table's own path templates rather than the web
+  framework's route tree, so authorization does not depend on framework internals.
+- Enforcement is in the middleware, ahead of the endpoint, so hiding a UI control
+  is never what protects an operation.
 
 ### PR F — audit attribution and administration
 
-- Store authenticated operator identity and effective permissions with every action.
-- Add session and correlation IDs.
-- Add role-mapping configuration and an administrator view.
-- Add protected audit export.
-- Test that failed and denied operations are also attributed and logged.
+- Every job records the operator object id, UPN, display name, roles, effective
+  permissions, session id, source IP, Tailscale identity when trustworthy, and a
+  correlation id. `AuditLogger.create_job()` reads them from a request-scoped
+  context, so no service signature had to change.
+- The job index and its CSV export carry operator and correlation id.
+- `X-Correlation-ID` is returned on every response.
+- Denied, unauthenticated, and failed operations emit structured security events
+  with the same attribution.
+- `GET /api/auth/roles` returns the role/permission mapping and the full route
+  matrix; `POST /api/auth/sessions/revoke-all` is the emergency session cut-off.
+- Tests: `tests/test_security_audit_attribution.py`.
+
+## Deliberate refinements to the original plan
+
+- **`sync.trigger` is an operator permission**, not administrator-only. Staged
+  live import drives create → sync → license from the browser, so an operator
+  who may import must be able to trigger the sync that import depends on.
+- **Student SSO artifact downloads require `import.execute`**, not `report.view`.
+  Those packets contain initial credentials and are not reader-level material.
+- **`/static` is anonymous.** The app shell must load before sign-in so the login
+  redirect can render. It contains no application data.
+- **Cloud remediation uses the phrase `CONFIRM`** because one endpoint serves
+  both soft-delete and restore.
+- **`config.yaml` stays tracked in Git.** It holds no secrets, and the running
+  install depends on it. Secrets come from the environment; `config.example.yaml`
+  is the documented template.
+- **CSP still allows the Tailwind CDN and `unsafe-eval`.** The UI loads Tailwind
+  from `cdn.tailwindcss.com` and its JIT compiler needs eval. Vendoring Tailwind
+  locally is the follow-up that lets `script-src` tighten to `'self'`.
+- **CSRF is enforced only when a session exists.** With sign-in disabled there is
+  no session to bind a token to; this is one more reason not to run that way
+  off-site.
+
+## Side-by-side validation
+
+A new release can run beside the current one on the same host so the running
+install is never the thing under test. Instances are independent because the
+port, pid file, and data directory all come from each install's own
+`config.yaml`, and startup only ever stops a listener on *its own* port
+(`ensure_port_available()` in `app/server_process.py`).
+
+| | Current | Under test |
+|---|---------|-----------|
+| Application root | `C:\Warden` | `C:\Warden-next` |
+| Service id | `Warden` | `WardenNext` |
+| `server.port` | 8080 | 8081 |
+| `server.pid_file` | `data/server.pid` | `data/server.pid` (its own tree) |
+| `paths.audit` | `data/audit` | `data/audit` (its own tree) |
+| Tailnet endpoint | `https://<host>` | `https://<host>:8443` |
+
+```powershell
+.\deploy\winsw\Install-WardenService.ps1 -WinSwExe C:\Downloads\WinSW-x64.exe `
+    -ServiceId WardenNext -DisplayName 'Warden (next)' `
+    -AppRoot C:\Warden-next -ServiceRoot C:\Services\WardenNext
+
+.\deploy\tailscale\Set-TailscaleServe.ps1 -BackendPort 8081 -HttpsPort 8443
+.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8081
+```
+
+Three constraints while both are running:
+
+- **Only one instance performs live writes at a time.** Both bind the same
+  directory with the same service account; the isolation is process-level, not
+  directory-level. Use dry-run and read-only audits on the test instance, and
+  schedule any live write test for a window when nobody is importing.
+- **Do not point both instances at one `paths.audit` directory.** Concurrent
+  writers to `_index.json` can drop entries. Keep the trees separate and copy
+  the old `data/audit` across at cutover; the index rebuilds if absent.
+- **The test instance needs its own virtualenv** — this release adds
+  `pyjwt[crypto]`.
+
+Step-by-step operator instructions, including the cutover and rollback points,
+are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
+
+## Operating notes
+
+### Enabling sign-in
+
+1. Register an Entra application with redirect URI
+   `https://<tailnet-host>/auth/callback` (Web platform).
+2. Define app roles `Warden.Reader`, `Warden.Operator`, and
+   `Warden.Admin`, and assign them to operators.
+3. Require MFA for the application through Conditional Access.
+4. Set `WARDEN_OIDC_CLIENT_ID` and `WARDEN_OIDC_CLIENT_SECRET` in the service
+   environment (never in `config.yaml` or `.env` — the security layer reads OIDC
+   secrets from `os.environ` only).
+5. In `config.yaml` set `security.auth.enabled: true`, `tenant_id`,
+   `redirect_url`, and `security.web.trusted_hosts` to the tailnet hostname
+   (include `127.0.0.1` and `localhost` if operators also use console access).
+6. Restart the service and confirm `GET /api/jobs` returns 401 without a session.
+
+### Emergency procedures
+
+| Situation | Action |
+|-----------|--------|
+| Revoke remote access | `deploy/tailscale/Reset-TailscaleServe.ps1` |
+| Revoke every operator session | `POST /api/auth/sessions/revoke-all` with `X-Warden-Confirm: REVOKE` |
+| Stop the service | `Manage-WardenService.ps1 -Action Stop` |
+| Roll back a release | `Manage-WardenService.ps1 -Action Rollback -Ref <tag>` |
+| Verify the deployment | `deploy/tailscale/Test-WardenDeployment.ps1 -TailnetUrl https://<host>` |
+
+Restarting the service invalidates all sessions by design: sessions live in
+process memory.
 
 ## Acceptance test checklist
 
-1. Backend listens only on `127.0.0.1:8080`.
-2. TCP 8080 is not directly reachable through the internet, LAN, or tailnet.
-3. Tailscale HTTPS hostname is reachable only by approved tailnet identities.
-4. Tailscale Funnel is not enabled.
-5. Unauthenticated users receive no application data.
-6. Reader cannot mutate users or settings.
-7. Operator cannot perform administrator-only actions.
-8. Admin high-impact actions still require typed confirmation.
-9. LDAPS lookup and dry-run succeed.
-10. Controlled account creation succeeds in the target OU.
-11. AD Connect delta sync succeeds.
-12. Graph and EXO operations succeed without exposing credentials.
-13. Audit records contain operator, target, action, outcome, and correlation ID.
-14. Spoofed identity and forwarded headers do not alter authorization or attribution.
-15. Sensitive responses and downloads are not cached.
-16. Service restart, server reboot, Tailscale restart, upgrade, backup, restore, and rollback are tested.
+"Automated" items run in `pytest`; "script" items run from
+`deploy/tailscale/Test-WardenDeployment.ps1`. The rest need a live environment.
+
+| # | Check | Covered by |
+|---|-------|-----------|
+| 1 | Backend listens only on `127.0.0.1:8080` | Automated + script |
+| 2 | TCP 8080 not reachable from internet, LAN, or tailnet | Script |
+| 3 | Tailnet hostname reachable only by approved identities | Manual (tailnet ACL review) |
+| 4 | Tailscale Funnel is not enabled | Script |
+| 5 | Unauthenticated users receive no application data | Automated |
+| 6 | Reader cannot mutate users or settings | Automated |
+| 7 | Operator cannot perform administrator-only actions | Automated |
+| 8 | Admin high-impact actions require typed confirmation | Automated |
+| 9 | LDAPS lookup and dry-run succeed | Manual (live directory) |
+| 10 | Controlled account creation succeeds in the target OU | Manual (live directory) |
+| 11 | AD Connect delta sync succeeds | Manual (live directory) |
+| 12 | Graph and EXO operations succeed without exposing credentials | Manual (live tenant) |
+| 13 | Audit records contain operator, target, action, outcome, correlation id | Automated |
+| 14 | Spoofed identity and forwarded headers do not alter authz or attribution | Automated |
+| 15 | Sensitive responses and downloads are not cached | Automated |
+| 16 | Restart, reboot, Tailscale restart, upgrade, backup, restore, rollback | Manual + `Manage-WardenService.ps1` |
+
+Run the automated set with:
+
+```bash
+pytest -q tests/test_security_config.py tests/test_security_authz.py \
+         tests/test_security_web.py tests/test_security_oidc.py \
+         tests/test_security_audit_attribution.py
+```
 
 ## Recommended immediate deployment decision
 
-- Keep Argos on MVSU-AZURE or another approved domain-connected Windows server.
-- Install Argos as an automatic WinSW service under a dedicated domain identity.
+- Keep Warden on MVSU-AZURE or another approved domain-connected Windows server.
+- Install Warden as an automatic WinSW service under a dedicated domain identity.
 - Bind Uvicorn only to `127.0.0.1:8080`.
 - Use Tailscale Serve for private HTTPS access.
 - Restrict the server using tailnet grants or ACLs.

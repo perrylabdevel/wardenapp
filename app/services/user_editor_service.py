@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.ad.client import ADClient, build_ad_config
 from app.audit.logger import ImportJob, build_audit_logger
@@ -12,6 +12,9 @@ from app.transform.proxy import (
     expected_proxy_addresses,
     merge_proxy_addresses,
 )
+
+if TYPE_CHECKING:
+    from app.transform.auth_phone import AuthPhoneRisk
 
 # API field name -> LDAP attribute name
 FIELD_TO_LDAP: dict[str, str] = {
@@ -311,6 +314,171 @@ class UserEditorService:
             exo_proxy_addresses=exo_proxy_addresses,
             exo_error=exo_error,
         )
+
+    def _resolve_entra_user(
+        self,
+        user_dn: str = "",
+        *,
+        cloud_id: str = "",
+    ) -> tuple[str, dict[str, Any]]:
+        if cloud_id.strip():
+            user = self.get_cloud_user(cloud_id=cloud_id.strip())
+            entra_id = str(user.get("cloud_id") or cloud_id).strip()
+            if not entra_id:
+                raise ValueError("Cloud user is missing an Entra object id.")
+            return entra_id, user
+        if user_dn.strip():
+            with self._ad_client() as client:
+                user = client.get_user_detail(user_dn.strip())
+            graph = self._graph_client()
+            if graph is None:
+                raise ValueError(
+                    "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                    "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+                )
+            cloud_user = graph.get_user_by_identity(
+                upn=str(user.get("user_principal_name") or ""),
+                mail=str(user.get("mail") or ""),
+            )
+            if not cloud_user or not cloud_user.get("id"):
+                raise ValueError("No matching Entra ID user found by UPN or mail.")
+            user["cloud_id"] = str(cloud_user["id"])
+            return str(cloud_user["id"]), user
+        raise ValueError("distinguished_name or cloud_id is required.")
+
+    def get_auth_phone(self, user_dn: str = "", *, cloud_id: str = "") -> dict[str, Any]:
+        from app.transform.auth_phone import summarize_auth_phones
+
+        self.reload_config()
+        self._editor_enabled()
+        auth_cfg = self.editor_cfg.get("auth_phone", {}) or {}
+        if not auth_cfg.get("enabled", True):
+            raise ValueError("Authentication phone editing is disabled (user_editor.auth_phone.enabled).")
+
+        entra_id, user = self._resolve_entra_user(user_dn, cloud_id=cloud_id)
+        graph = self._graph_client()
+        if graph is None:
+            raise ValueError(
+                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+            )
+        methods = graph.list_phone_authentication_methods(entra_id)
+        return {
+            "cloud_id": entra_id,
+            "display_name": user.get("display_name", ""),
+            "user_principal_name": user.get("user_principal_name", ""),
+            "phones": summarize_auth_phones(methods),
+            "risk": self._assess_auth_phone_risk(graph, entra_id).to_dict(),
+        }
+
+    def _assess_auth_phone_risk(self, graph: Any, entra_id: str) -> AuthPhoneRisk:
+        """Read all MFA methods + sign-in preferences to judge the blast radius."""
+        from app.transform.auth_phone import assess_auth_phone_risk
+
+        try:
+            all_methods = graph.list_authentication_methods(entra_id)
+        except Exception:
+            all_methods = []
+        preferences = graph.get_sign_in_preferences(entra_id)
+        return assess_auth_phone_risk(all_methods, preferences)
+
+    def set_auth_phone(
+        self,
+        user_dn: str = "",
+        *,
+        cloud_id: str = "",
+        phone_number: str,
+        phone_type: str = "mobile",
+        dry_run: bool = True,
+        acknowledge_risk: bool = False,
+    ) -> ImportJob:
+        from app.transform.auth_phone import PhoneType, plan_auth_phone_update
+
+        self.reload_config()
+        self._editor_enabled()
+        auth_cfg = self.editor_cfg.get("auth_phone", {}) or {}
+        if not auth_cfg.get("enabled", True):
+            raise ValueError("Authentication phone editing is disabled (user_editor.auth_phone.enabled).")
+
+        resolved_type: PhoneType = phone_type if phone_type in {"mobile", "alternateMobile", "office"} else "mobile"
+        entra_id, user = self._resolve_entra_user(user_dn, cloud_id=cloud_id)
+        graph = self._graph_client()
+        if graph is None:
+            raise ValueError(
+                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+            )
+
+        risk = self._assess_auth_phone_risk(graph, entra_id)
+        # A live write is pre-verified by Entra and takes effect instantly, so an
+        # unacknowledged high-risk change is refused before the job is created.
+        if not dry_run and risk.requires_acknowledgement and not acknowledge_risk:
+            raise ValueError(
+                f"This change is {risk.severity}: " + " ".join(risk.warnings) +
+                " Re-run with the risk acknowledgement to proceed."
+            )
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="user_auth_phone",
+            target_ou="Entra ID",
+        )
+        methods = graph.list_phone_authentication_methods(entra_id)
+        plan = plan_auth_phone_update(methods, phone_number=phone_number, phone_type=resolved_type)
+        row: dict[str, Any] = {
+            "action": "SET_AUTH_PHONE",
+            "status": "DRY_AUTH_PHONE" if dry_run else "UPDATED",
+            "cloud_id": entra_id,
+            "distinguished_name": user.get("distinguished_name", user_dn),
+            "display_name": user.get("display_name", ""),
+            "extension_attribute3": user.get("extension_attribute3", ""),
+            "phone_type": plan.phone_type,
+            "phone_number": plan.phone_number,
+            "previous_phone_number": plan.current_phone_number,
+            "plan": plan.to_dict(),
+            "risk": risk.to_dict(),
+            "messages": [],
+        }
+
+        if plan.action == "noop":
+            row["status"] = "SKIPPED"
+            row["messages"] = ["Authentication phone already matches the requested number."]
+        elif dry_run:
+            row["messages"] = [
+                f"Would {plan.action} {plan.phone_type} authentication phone "
+                f"({plan.current_phone_number or 'none'} -> {plan.phone_number})",
+                *risk.warnings,
+            ]
+        else:
+            try:
+                if plan.action == "create":
+                    graph.create_phone_authentication_method(
+                        entra_id,
+                        phone_number=plan.phone_number,
+                        phone_type=plan.phone_type,
+                    )
+                else:
+                    graph.update_phone_authentication_method(
+                        entra_id,
+                        plan.method_id,
+                        phone_number=plan.phone_number,
+                        phone_type=plan.phone_type,
+                    )
+                row["messages"] = [f"Set {plan.phone_type} authentication phone to {plan.phone_number}"]
+            except Exception as exc:
+                row["status"] = "FAILED"
+                row["messages"] = [str(exc)]
+
+        job.rows = [row]
+        job.summary = {
+            row["status"]: 1,
+            "PHONE_TYPE": plan.phone_type,
+            "RISK": risk.severity,
+        }
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
 
     def fix_cloud_alias(self, user_dn: str = "", *, dry_run: bool, cloud_id: str = "") -> ImportJob:
         """Repair stale onmicrosoft aliases on the cloud mailbox (Phase 3)."""
@@ -879,7 +1047,7 @@ class UserEditorService:
             raise ValueError("user_type must be 'student' or 'staff'.")
 
         from app.services.import_service import ImportService
-        from app.transform.argos_parser import ArgosRow, CsvFormat
+        from app.transform.source_parser import SourceRow, CsvFormat
 
         fname = given_name.strip()
         lname = surname.strip()
@@ -888,7 +1056,7 @@ class UserEditorService:
             raise ValueError("Given name, surname, and ID are required.")
 
         override = mail_override.strip()
-        row = ArgosRow(
+        row = SourceRow(
             source_file="manual",
             line_number=1,
             term="",

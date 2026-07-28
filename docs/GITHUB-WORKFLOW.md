@@ -1,6 +1,6 @@
 # GitHub workflow
 
-How we track and ship work on **argos-ad-importer**.
+How we track and ship work on **warden**.
 
 ## Principles
 
@@ -14,9 +14,9 @@ How we track and ship work on **argos-ad-importer**.
 
 ## Branching
 
-- `main` — stable operator-facing builds
+- `master` — stable operator-facing builds (includes Entra sign-in, RBAC, and deployment tooling)
 - `feature/<short-name>` — one theme per branch (e.g. `feature/students-domain-pilot`)
-- Open a PR into `main` when the branch is ready; use **Fixes #N** in the description to auto-close issues on merge
+- Open a PR into `master` when the branch is ready; use **Fixes #N** in the description to auto-close issues on merge
 
 ## Pull requests
 
