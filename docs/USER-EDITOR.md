@@ -14,6 +14,33 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 | EXO alias fix (unattended) | `config.yaml` → `user_editor.exo` + certificate on MVSU-AZURE — see [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth) |
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
 
+## Directory (browse)
+
+The Users tab opens on **Directory** — a filterable grid of AD accounts, so you can find someone
+without already knowing the exact spelling of an identifier. Clicking a row loads that account in
+the detail card, exactly as a search would.
+
+| Filter | Notes |
+|--------|-------|
+| Search box | Substring across display name, SAM, mail/UPN, and ID — **partial IDs work here**, unlike Find |
+| Status | Enabled / disabled |
+| Type | Student / staff / other, from `extensionAttribute1` then OU |
+| OU | Subtree of the selected OU |
+| Last sign-in | No sign-in in 90 / 180 / 365 days — includes accounts that never signed in |
+| Missing | No mail, or no ID (`extensionAttribute3`) |
+| Service accounts | Off by default; shows accounts the non-person classifier excludes |
+| Excluded OUs | Off by default; shows OUs hidden by `ad_audit.exclude_ous` — **needed to see accounts in the DISABLED OU** |
+
+Columns sort, drag to reorder, and resize; the layout is remembered per browser.
+
+The grid reads the **same cached AD scan** the audit and name-lookup paths use
+(`ad_audit.scan_cache_seconds`, default 600). The toolbar shows how many accounts were scanned and
+how long ago, so you can tell a cached sweep from a live one; **Refresh** forces a new scan.
+Browsing therefore also warms the cache for the next audit.
+
+Requires the `user.browse` permission (Reader and above by default). Read-only — every change
+still happens in the detail card behind its usual dry-run and confirmation.
+
 ## Find user
 
 Search by student ID (`extensionAttribute3`), SAM, mail/UPN, display name, or proxy address.

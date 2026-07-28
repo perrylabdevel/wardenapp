@@ -10,7 +10,7 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 |-----|----------|
 | [AGENTS.md](AGENTS.md) | AI agents — start here in a new chat |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Outstanding / unimplemented work |
-| [docs/USER-EDITOR.md](docs/USER-EDITOR.md) | Single-user edit, proxy heal, cloud alias fix |
+| [docs/USER-EDITOR.md](docs/USER-EDITOR.md) | Directory browse, single-user edit, proxy heal, cloud alias fix |
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Source CSV → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
@@ -41,6 +41,8 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 
 ### User editor
 
+- **Directory** — browse and filter every AD account (status, type, OU, stale sign-in, missing
+  mail/ID) in a sortable grid; click a row to open it. Partial IDs match here, unlike search
 - Find user by ID, SAM, mail/UPN, display name (LDAP; Graph fallback for cloud-only)
 - **Create user** — manual single-account create with same rules as source import
 - Edit attributes with dry-run / live
@@ -120,7 +122,7 @@ Open http://127.0.0.1:8080
 | Cloud audit | `POST /api/ad/audit/cloud`, `POST /api/ad/remediate/cloud` |
 | Cloud alias | `POST /api/ad/audit/cloud-alias`, `POST /api/ad/remediate/cloud-alias` |
 | AD sync | `GET /api/ad/sync/status`, `POST /api/ad/sync` |
-| User editor | `GET /api/ad/users/search`, `/detail`, `/create-template`; `POST /plan-create`, `/create`, `/heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object`; `PUT /edit` |
+| User editor | `GET /api/ad/users/directory`, `/search`, `/detail`, `/create-template`; `POST /plan-create`, `/create`, `/heal-proxies`, `/rename`, `/cloud-check`, `/fix-cloud-alias`, `/remove-deleted-object`; `PUT /edit` |
 | Jobs | `GET /api/jobs`, `/stats`, `/export`, `/{id}`, `/{id}/rows`, `/{id}/export`, `/{id}/report/{type}`; `DELETE /api/jobs/{id}` |
 
 Full list in [AGENTS.md](AGENTS.md).
@@ -198,6 +200,7 @@ Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-D
 - [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
+- [docs/FUTURE-USERS-DIRECTORY.md](docs/FUTURE-USERS-DIRECTORY.md) — Users directory grid (Phase 1); deep links and folding Find into Users still designed only
 - [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW
 
 ## Outstanding work

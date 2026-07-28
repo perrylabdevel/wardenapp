@@ -113,7 +113,21 @@ fetch `description`.
 ### Name lookup ([FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md))
 
 Phases 1–3 shipped. Deferred: operator candidate-pick disambiguation for `NEEDS_REVIEW`
-rows (view-only today).
+rows (view-only today) — [FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md) Phase 3 proposes
+folding this workspace into Users, which gives that disambiguation a natural home.
+
+### Users directory ([FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md))
+
+Phase 1 shipped: browsable, filterable account grid at **Users → Directory**, served from the
+shared TTL scan cache, with the grid helpers extracted to `app/static/js/grid.js` and a separable
+`user.browse` permission. Deferred:
+
+- **Phase 2** — deep links (`?workspace=users&dn=…`), a recently-viewed list, and an
+  unsaved-change guard. There is still no dirty tracking in `user-editor.js`, so switching modes
+  or loading another user discards typed edits silently; a grid in front makes that easier to hit.
+- **Phase 3** — folding the Find (name lookup) workspace into Users as a paste-list sheet over the
+  grid, plus multi-select bulk actions. Needs a decision on whether the lookup route moves from
+  `AUDIT_RUN` to `USER_VIEW`, since one merged screen would otherwise span two permissions.
 
 ### Student identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md))
 

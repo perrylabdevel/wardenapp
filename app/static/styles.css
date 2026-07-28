@@ -501,12 +501,12 @@ body::before {
 /* ---------- Tables ---------- */
 .table-wrap { scroll-padding-top: 2.5rem; }
 
-.jobs-sheet {
+.data-sheet {
   border-collapse: separate;
   border-spacing: 0;
 }
-.jobs-sheet th,
-.jobs-sheet td {
+.data-sheet th,
+.data-sheet td {
   border-bottom: 1px solid rgba(51, 65, 85, 0.55);
   border-right: 1px solid rgba(51, 65, 85, 0.35);
   padding: 0.35rem 0.5rem;
@@ -515,14 +515,14 @@ body::before {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.jobs-sheet th {
+.data-sheet th {
   font-weight: 600;
   color: rgb(203 213 225);
   cursor: pointer;
   user-select: none;
 }
-.jobs-sheet th.jobs-col-check,
-.jobs-sheet td.jobs-col-check {
+.data-sheet th.grid-col-check,
+.data-sheet td.grid-col-check {
   position: sticky;
   left: 0;
   z-index: 11;
@@ -531,17 +531,17 @@ body::before {
   background: rgba(11, 17, 32, 0.98);
   cursor: default;
 }
-.jobs-sheet th.jobs-col-frozen,
-.jobs-sheet td.jobs-col-frozen {
+.data-sheet th.grid-col-frozen,
+.data-sheet td.grid-col-frozen {
   position: sticky;
   left: 2rem;
   z-index: 11;
   background: rgba(11, 17, 32, 0.98);
 }
-.jobs-sheet tbody tr:hover td {
+.data-sheet tbody tr:hover td {
   background: rgba(30, 41, 59, 0.55);
 }
-.jobs-sheet tbody tr.jobs-row-selected td {
+.data-sheet tbody tr.grid-row-selected td {
   background: rgba(14, 165, 233, 0.12);
 }
 .jobs-list-item {
@@ -614,10 +614,10 @@ body::before {
 .jobs-compare-delta-down { color: rgb(125 211 252); }
 /* th is already position: sticky (thead rule below), which anchors the
    absolutely-positioned resize handle — no extra positioning needed. */
-.jobs-sheet th.jobs-col-drop-target {
+.data-sheet th.grid-col-drop-target {
   background: rgba(56, 189, 248, 0.18);
 }
-.jobs-col-resize {
+.grid-col-resize {
   position: absolute;
   top: 0;
   right: 0;
@@ -626,7 +626,7 @@ body::before {
   cursor: col-resize;
   user-select: none;
 }
-.jobs-col-resize:hover {
+.grid-col-resize:hover {
   background: rgba(56, 189, 248, 0.35);
 }
 
@@ -1035,11 +1035,11 @@ body.is-resizing-rows {
 .status-pill-unknown { background: var(--surface-subtle); color: var(--text-dim); border-color: var(--border-strong); }
 .status-pill-checking, .status-pill-running { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--border-strong)); }
 
-.jobs-sheet th, .jobs-sheet td, .jobs-compare-table th, .jobs-compare-table td { border-color: var(--border); }
-.jobs-sheet th, .jobs-compare-table thead th, .jobs-compare-table tr.jobs-compare-section th { color: var(--text-dim); }
-.jobs-sheet th.jobs-col-check, .jobs-sheet td.jobs-col-check, .jobs-sheet th.jobs-col-frozen, .jobs-sheet td.jobs-col-frozen { background: var(--table-sticky-bg); }
-.jobs-sheet tbody tr:hover td, .jobs-list-item:hover { background: var(--surface-hover); }
-.jobs-sheet tbody tr.jobs-row-selected td, .jobs-list-item-active { background: var(--accent-soft); }
+.data-sheet th, .data-sheet td, .jobs-compare-table th, .jobs-compare-table td { border-color: var(--border); }
+.data-sheet th, .jobs-compare-table thead th, .jobs-compare-table tr.jobs-compare-section th { color: var(--text-dim); }
+.data-sheet th.grid-col-check, .data-sheet td.grid-col-check, .data-sheet th.grid-col-frozen, .data-sheet td.grid-col-frozen { background: var(--table-sticky-bg); }
+.data-sheet tbody tr:hover td, .jobs-list-item:hover { background: var(--surface-hover); }
+.data-sheet tbody tr.grid-row-selected td, .jobs-list-item-active { background: var(--accent-soft); }
 .jobs-list-item-active { border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
 .jobs-running-badge { background: color-mix(in srgb, var(--warning) 15%, var(--panel-solid)); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); color: var(--warning); }
 .jobs-compare-badge { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); color: var(--accent); }

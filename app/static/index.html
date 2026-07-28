@@ -39,7 +39,7 @@
     };
   </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body class="app-body h-full overflow-hidden font-sans antialiased">
 
@@ -533,11 +533,87 @@
 
         <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col overflow-y-auto">
           <div class="mb-2 flex flex-wrap gap-2 px-1">
-            <button type="button" id="user-editor-mode-find" class="btn btn-primary user-editor-mode-btn">Find user</button>
+            <button type="button" id="user-editor-mode-directory" class="btn btn-primary user-editor-mode-btn">Directory</button>
+            <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
             <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
           </div>
 
-          <section id="user-editor-find-panel" class="panel shrink-0 p-3 lg:p-4">
+          <section id="user-editor-directory-panel" class="panel flex min-h-0 shrink-0 flex-col p-3 lg:p-4" style="height: 58vh; min-height: 260px;">
+            <div class="mb-2 flex flex-wrap items-center gap-2">
+              <h2 class="mr-1 text-sm font-semibold text-slate-200">Directory</h2>
+              <span id="ue-dir-count" class="text-xs text-slate-400">—</span>
+              <div class="ml-auto flex flex-wrap items-center gap-2">
+                <span id="ue-dir-cache" class="text-[11px] text-slate-500">—</span>
+                <button type="button" id="ue-dir-refresh-btn" class="btn btn-secondary text-xs" title="Re-scan Active Directory instead of using the cached sweep">Refresh</button>
+                <button type="button" id="ue-dir-reset-cols-btn" class="btn btn-secondary text-xs" title="Reset column order and widths">Reset columns</button>
+              </div>
+            </div>
+
+            <div class="mb-2 flex flex-wrap items-center gap-2">
+              <input id="ue-dir-q" type="search" class="field-input field-input-compact w-52" placeholder="Search name, ID, SAM, mail…" aria-label="Filter the directory" />
+              <select id="ue-dir-status" class="field-input field-input-compact" aria-label="Account status">
+                <option value="all">All accounts</option>
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+              </select>
+              <select id="ue-dir-type" class="field-input field-input-compact" aria-label="User type">
+                <option value="all">All types</option>
+                <option value="student">Student</option>
+                <option value="staff">Staff</option>
+                <option value="other">Other</option>
+              </select>
+              <select id="ue-dir-ou" class="field-input field-input-compact max-w-[16rem]" aria-label="Organizational unit">
+                <option value="">All OUs</option>
+              </select>
+              <select id="ue-dir-stale" class="field-input field-input-compact" aria-label="Last sign-in">
+                <option value="">Any sign-in</option>
+                <option value="90">No sign-in in 90 days</option>
+                <option value="180">No sign-in in 180 days</option>
+                <option value="365">No sign-in in 365 days</option>
+              </select>
+              <select id="ue-dir-missing" class="field-input field-input-compact" aria-label="Missing attribute">
+                <option value="">Any attributes</option>
+                <option value="mail">Missing mail</option>
+                <option value="id">Missing ID (ext3)</option>
+              </select>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Accounts the non-person classifier treats as service accounts">
+                <input id="ue-dir-non-person" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+                Service accounts
+              </label>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="OUs hidden by ad_audit.exclude_ous — normally includes DISABLED">
+                <input id="ue-dir-excluded-ous" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+                Excluded OUs
+              </label>
+            </div>
+
+            <div id="ue-dir-notice" class="mb-2 hidden rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-100"></div>
+
+            <div class="table-wrap min-h-0 flex-1 overflow-auto">
+              <table id="ue-dir-sheet" class="data-sheet min-w-full text-left text-[11px]">
+                <thead id="ue-dir-sheet-head"></thead>
+                <tbody id="ue-dir-sheet-body">
+                  <tr>
+                    <td class="px-3 py-14 text-center text-slate-500">Loading directory…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span id="ue-dir-page-label">No rows</span>
+              <div class="ml-auto flex items-center gap-2">
+                <select id="ue-dir-page-size" class="field-input field-input-compact" aria-label="Rows per page">
+                  <option value="50">50 / page</option>
+                  <option value="100" selected>100 / page</option>
+                  <option value="250">250 / page</option>
+                </select>
+                <button type="button" id="ue-dir-prev-btn" class="btn btn-secondary text-xs" disabled>Prev</button>
+                <button type="button" id="ue-dir-next-btn" class="btn btn-secondary text-xs" disabled>Next</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="user-editor-find-panel" class="panel hidden shrink-0 p-3 lg:p-4">
             <h2 class="mb-2 text-sm font-semibold text-slate-200">Find user</h2>
             <p class="mb-3 text-xs text-slate-400">Search on-prem AD and Entra cloud-only accounts by ID, SAM, mail/UPN, or display name.</p>
             <div class="flex flex-wrap gap-2">
@@ -954,7 +1030,7 @@
                 </div>
 
                 <div class="table-wrap jobs-sheet-wrap min-h-0 flex-1 overflow-auto">
-                  <table id="jobs-sheet" class="jobs-sheet min-w-full text-left text-[11px]">
+                  <table id="jobs-sheet" class="data-sheet min-w-full text-left text-[11px]">
                     <thead id="jobs-sheet-head"></thead>
                     <tbody id="jobs-sheet-body"></tbody>
                   </table>
@@ -1318,6 +1394,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=52"></script>
+  <script type="module" src="/static/js/app.js?v=53"></script>
 </body>
 </html>

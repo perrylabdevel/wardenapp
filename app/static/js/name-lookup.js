@@ -3,7 +3,7 @@
  * Read-only: renders FOUND / NOT_FOUND / AMBIGUOUS / PARSE_ERROR rows.
  */
 
-import { runNameLookup } from "./api.js?v=29";
+import { runNameLookup } from "./api.js?v=30";
 import {
   $,
   escapeHtml,

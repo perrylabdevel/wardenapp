@@ -589,6 +589,40 @@ export async function assignJobLicensesUntilComplete(jobId, {
   throw new Error(`License assignment did not complete after ${attempt} attempt(s).`);
 }
 
+export async function fetchAdDirectory({
+  q = "",
+  status = "all",
+  userType = "all",
+  ou = "",
+  staleDays = null,
+  missing = "",
+  sort = "display_name",
+  order = "asc",
+  offset = 0,
+  limit = 100,
+  includeNonPerson = false,
+  includeExcludedOus = false,
+  refresh = false,
+} = {}) {
+  const params = new URLSearchParams({
+    status,
+    user_type: userType,
+    sort,
+    order,
+    offset: String(offset),
+    limit: String(limit),
+  });
+  if (q) params.set("q", q);
+  if (ou) params.set("ou", ou);
+  if (staleDays !== null && staleDays !== "") params.set("stale_days", String(staleDays));
+  if (missing) params.set("missing", missing);
+  if (includeNonPerson) params.set("include_non_person", "true");
+  if (includeExcludedOus) params.set("include_excluded_ous", "true");
+  if (refresh) params.set("refresh", "true");
+  const response = await fetch(`/api/ad/users/directory?${params.toString()}`);
+  return parseJson(response);
+}
+
 export async function searchAdUsers(query) {
   const params = new URLSearchParams({ q: query });
   const response = await fetch(`/api/ad/users/search?${params.toString()}`);

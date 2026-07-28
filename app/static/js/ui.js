@@ -1210,6 +1210,9 @@ export function setWorkspace(workspace) {
   if (workspace === "jobs") {
     window.dispatchEvent(new CustomEvent("warden:workspace-jobs"));
   }
+  if (workspace === "user-editor") {
+    window.dispatchEvent(new CustomEvent("warden:workspace-user-editor"));
+  }
 }
 
 export function configureAuditPanel(config) {

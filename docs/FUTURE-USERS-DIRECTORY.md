@@ -104,6 +104,7 @@ Search…            Status ▾   Type ▾   OU ▾   Stale ▾   Missing ▾   
 | `stale_days` | Accounts whose last sign-in is older than N days, or never |
 | `missing` | `mail` \| `id` — accounts lacking that attribute |
 | `include_non_person` | Default `false`; when false, `person_classify` removes service accounts |
+| `include_excluded_ous` | Default `false`; when false, `ad_audit.exclude_ous` applies (see below) |
 | `sort`, `order` | Column key and `asc`/`desc` |
 | `offset`, `limit` | Paging; `limit` capped at 500 |
 | `refresh` | Bypass the TTL cache and re-scan |
@@ -121,9 +122,14 @@ Response carries the page plus the cache state the toolbar renders:
   "cache_age_seconds": 243,
   "search_base": "DC=mvsu,DC=edu",
   "non_person_excluded": 96,
-  "facets": { "ou": [...], "user_type": [...] }
+  "excluded_ou_count": 312,
+  "facets": { "ou": [...], "user_type": [...] },
+  "ou_dns": { "MVSU Students / process": "OU=process,OU=MVSU Students,DC=mvsu,DC=edu" }
 }
 ```
+
+`ou_dns` maps the readable OU label the grid shows back to a filterable DN, so the OU dropdown can
+send a real subtree filter rather than a display string.
 
 `DirectoryService` (`app/services/directory_service.py`) composes `AdAuditService` for the cached
 scan rather than duplicating the cache, filters and sorts in Python over the cached
@@ -154,10 +160,14 @@ override in `config.yaml` without also breaking single-user search.
 - `wireColumnDrag` / `wireColumnResize`
 - `cellText`
 
-These were keyed on a job's `run_type` (`jobs.cols.v1.<run_type>`). They are now keyed on a
-generic grid id, with Jobs passing `jobs.<run_type>` so **existing saved layouts keep working**.
-Jobs is refactored onto the shared module in the same change with no behavior change; Directory
-passes `directory`.
+Callers pass the full `localStorage` key rather than a bare name, so Jobs keeps emitting
+`jobs.cols.v1.<run_type>` — the exact key it used before the extraction — and **column layouts
+operators already saved keep working**. Directory passes `directory.cols.v1`. Jobs is refactored
+onto the shared module in the same change with no behavior change.
+
+The grid CSS moved with it: the shared rules are now `.data-sheet` / `.grid-col-*` /
+`.grid-row-selected` instead of `.jobs-sheet` / `.jobs-col-*`, since a directory table carrying
+`jobs-` class names is exactly the kind of thing that misleads the next reader.
 
 ---
 

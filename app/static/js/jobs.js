@@ -11,7 +11,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=29";
+} from "./api.js?v=30";
 import {
   $,
   appendActivityLog,
@@ -24,6 +24,14 @@ import {
   startActivityPhaseTimer,
   withLoading,
 } from "./ui.js?v=42";
+import {
+  applySavedColumnOrder as applyGridColumnOrder,
+  cellText,
+  clearColPrefs,
+  savedColumnWidth,
+  wireColumnDrag as wireGridColumnDrag,
+  wireColumnResize as wireGridColumnResize,
+} from "./grid.js?v=1";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],
@@ -114,39 +122,16 @@ function rowKey(row, indexInPage) {
 }
 
 // ---------- column prefs (order + widths, persisted per run_type) ----------
+//
+// Behavior lives in grid.js, shared with the Users directory. The key shape is
+// unchanged so saved layouts survive the extraction.
 
 function colPrefsKey(runType) {
   return `jobs.cols.v1.${runType || "default"}`;
 }
 
-function loadColPrefs(runType) {
-  try {
-    return JSON.parse(localStorage.getItem(colPrefsKey(runType))) || {};
-  } catch {
-    return {};
-  }
-}
-
-function saveColPrefs(runType, prefs) {
-  try {
-    localStorage.setItem(colPrefsKey(runType), JSON.stringify(prefs));
-  } catch {
-    /* storage unavailable — column prefs just won't persist */
-  }
-}
-
 function applySavedColumnOrder(runType, cols) {
-  const order = loadColPrefs(runType).order;
-  if (!Array.isArray(order) || !order.length) return cols;
-  const known = order.filter((col) => cols.includes(col));
-  const rest = cols.filter((col) => !known.includes(col));
-  return [...known, ...rest];
-}
-
-function savedColumnWidth(runType, col) {
-  const widths = loadColPrefs(runType).widths || {};
-  const width = Number(widths[col]);
-  return Number.isFinite(width) && width >= 48 ? Math.round(width) : 0;
+  return applyGridColumnOrder(colPrefsKey(runType), cols);
 }
 
 function columnsFor(runType, rows) {
@@ -169,13 +154,6 @@ function columnsFor(runType, rows) {
     }
   }
   return applySavedColumnOrder(runType, keys.slice(0, 12));
-}
-
-function cellText(value) {
-  if (value == null) return "";
-  if (Array.isArray(value)) return value.join("; ");
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
 }
 
 function filteredJobs() {
@@ -371,14 +349,14 @@ function renderSheet() {
   const cols = columnsFor(runType, pageRows);
   const sortMark = (key) => (sortKey === key ? (sortOrder === "asc" ? " ▲" : " ▼") : "");
   const widthStyle = (col) => {
-    const width = savedColumnWidth(runType, col);
+    const width = savedColumnWidth(colPrefsKey(runType), col);
     return width ? ` style="width:${width}px;min-width:${width}px;max-width:${width}px"` : "";
   };
 
   head.innerHTML = `<tr>
-    <th class="jobs-col-check"></th>
+    <th class="grid-col-check"></th>
     ${cols.map((col) => (
-      `<th class="${FROZEN_COLS.has(col) ? "jobs-col-frozen" : ""}" data-sort="${escapeHtml(col)}" data-col="${escapeHtml(col)}"${widthStyle(col)} draggable="true" title="Click to sort · drag to reorder">${escapeHtml(col)}${sortMark(col)}<span class="jobs-col-resize" title="Drag to resize"></span></th>`
+      `<th class="${FROZEN_COLS.has(col) ? "grid-col-frozen" : ""}" data-sort="${escapeHtml(col)}" data-col="${escapeHtml(col)}"${widthStyle(col)} draggable="true" title="Click to sort · drag to reorder">${escapeHtml(col)}${sortMark(col)}<span class="grid-col-resize" title="Drag to resize"></span></th>`
     )).join("")}
   </tr>`;
 
@@ -393,8 +371,8 @@ function renderSheet() {
       pageOffset = 0;
       loadRows().catch((err) => showToast(String(err), "error"));
     });
-    wireColumnDrag(th, runType, cols);
-    wireColumnResize(th, runType);
+    wireGridColumnDrag(th, colPrefsKey(runType), cols, renderSheet);
+    wireGridColumnResize(th, colPrefsKey(runType), $("jobs-sheet"));
   });
 
   body.innerHTML = "";
@@ -404,14 +382,14 @@ function renderSheet() {
     pageRows.forEach((row, index) => {
       const key = rowKey(row, index);
       const tr = document.createElement("tr");
-      if (selectedKeys.has(key)) tr.classList.add("jobs-row-selected");
+      if (selectedKeys.has(key)) tr.classList.add("grid-row-selected");
       const checked = selectedKeys.has(key) ? " checked" : "";
       tr.innerHTML = `
-        <td class="jobs-col-check">
+        <td class="grid-col-check">
           <input type="checkbox" class="jobs-row-check theme-control rounded" data-row-key="${escapeHtml(key)}"${checked} />
         </td>
         ${cols.map((col) => {
-          const frozen = FROZEN_COLS.has(col) ? " jobs-col-frozen" : "";
+          const frozen = FROZEN_COLS.has(col) ? " grid-col-frozen" : "";
           const text = cellText(row[col]);
           return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)} title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
         }).join("")}
@@ -419,7 +397,7 @@ function renderSheet() {
       tr.querySelector(".jobs-row-check")?.addEventListener("change", (event) => {
         if (event.target.checked) selectedKeys.add(key);
         else selectedKeys.delete(key);
-        tr.classList.toggle("jobs-row-selected", event.target.checked);
+        tr.classList.toggle("grid-row-selected", event.target.checked);
         updateActionVisibility();
       });
       // stash row for actions
@@ -440,79 +418,8 @@ function renderSheet() {
   updateActionVisibility();
 }
 
-function wireColumnDrag(th, runType, cols) {
-  th.addEventListener("dragstart", (event) => {
-    event.dataTransfer.setData("text/plain", th.dataset.col || "");
-    event.dataTransfer.effectAllowed = "move";
-  });
-  th.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    th.classList.add("jobs-col-drop-target");
-  });
-  th.addEventListener("dragleave", () => th.classList.remove("jobs-col-drop-target"));
-  th.addEventListener("drop", (event) => {
-    event.preventDefault();
-    th.classList.remove("jobs-col-drop-target");
-    const from = event.dataTransfer.getData("text/plain");
-    const to = th.dataset.col || "";
-    if (!from || !to || from === to || !cols.includes(from)) return;
-    const order = cols.filter((col) => col !== from);
-    order.splice(order.indexOf(to), 0, from);
-    const prefs = loadColPrefs(runType);
-    prefs.order = order;
-    saveColPrefs(runType, prefs);
-    renderSheet();
-  });
-}
-
-function wireColumnResize(th, runType) {
-  const handle = th.querySelector(".jobs-col-resize");
-  if (!handle) return;
-  const col = th.dataset.col || "";
-  const table = $("jobs-sheet");
-  const applyWidth = (width) => {
-    table?.querySelectorAll(`[data-col="${CSS.escape(col)}"]`).forEach((cell) => {
-      cell.style.width = `${width}px`;
-      cell.style.minWidth = `${width}px`;
-      cell.style.maxWidth = `${width}px`;
-    });
-  };
-  handle.addEventListener("click", (event) => event.stopPropagation());
-  handle.addEventListener("mousedown", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const startX = event.clientX;
-    const startWidth = th.getBoundingClientRect().width;
-    let width = Math.round(startWidth);
-    const onMove = (move) => {
-      width = Math.max(48, Math.round(startWidth + move.clientX - startX));
-      applyWidth(width);
-    };
-    const onUp = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      const prefs = loadColPrefs(runType);
-      prefs.widths = { ...(prefs.widths || {}), [col]: width };
-      saveColPrefs(runType, prefs);
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  });
-  // A drag on the resize handle must never start a column-reorder drag.
-  handle.addEventListener("dragstart", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-  });
-}
-
 function resetColumnPrefs() {
-  const runType = selectedMeta?.run_type || "";
-  try {
-    localStorage.removeItem(colPrefsKey(runType));
-  } catch {
-    /* ignore */
-  }
+  clearColPrefs(colPrefsKey(selectedMeta?.run_type || ""));
   renderSheet();
   showToast("Column layout reset for this job type", "info");
 }

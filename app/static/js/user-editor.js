@@ -17,8 +17,9 @@ import {
   renameAdUser,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=29";
+} from "./api.js?v=30";
 import { $, showToast, withLoading } from "./ui.js?v=39";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=1";
 
 let currentUser = null;
 let createPlan = null;
@@ -803,18 +804,21 @@ async function handleUseAsTemplate(button) {
   }, { loadingLabel: "Loading template…" });
 }
 
+const USER_EDITOR_MODES = [
+  ["directory", "user-editor-directory-panel", "user-editor-mode-directory"],
+  ["find", "user-editor-find-panel", "user-editor-mode-find"],
+  ["create", "user-editor-create-panel", "user-editor-mode-create"],
+];
+
 function setUserEditorMode(mode) {
-  const findPanel = $("user-editor-find-panel");
-  const createPanel = $("user-editor-create-panel");
-  const findBtn = $("user-editor-mode-find");
-  const createBtn = $("user-editor-mode-create");
-  const isCreate = mode === "create";
-  findPanel?.classList.toggle("hidden", isCreate);
-  createPanel?.classList.toggle("hidden", !isCreate);
-  findBtn?.classList.toggle("btn-primary", !isCreate);
-  findBtn?.classList.toggle("btn-secondary", isCreate);
-  createBtn?.classList.toggle("btn-primary", isCreate);
-  createBtn?.classList.toggle("btn-secondary", !isCreate);
+  const active = USER_EDITOR_MODES.some(([name]) => name === mode) ? mode : "directory";
+  for (const [name, panelId, buttonId] of USER_EDITOR_MODES) {
+    const isActive = name === active;
+    $(panelId)?.classList.toggle("hidden", !isActive);
+    $(buttonId)?.classList.toggle("btn-primary", isActive);
+    $(buttonId)?.classList.toggle("btn-secondary", !isActive);
+  }
+  if (active === "directory") onDirectoryShown();
 }
 
 async function handleCreatePreview(button) {
@@ -861,7 +865,27 @@ async function handleCreateLive(button) {
   }, { loadingLabel: "Creating…" });
 }
 
+/** First view of the Users workspace loads the directory — never at app boot. */
+export function onUserEditorWorkspaceShown() {
+  if (!$("user-editor-directory-panel")?.classList.contains("hidden")) {
+    onDirectoryShown();
+  }
+}
+
 export function wireUserEditor() {
+  wireDirectory({
+    onSelect: ({ dn }) => {
+      // A directory row is an entry point to the detail card, not a mode of its
+      // own — land on Find so the loaded account is in its usual place.
+      setUserEditorMode("find");
+      clearCreateTemplate();
+      loadUser({ dn }).catch((err) => showToast(String(err), "error"));
+    },
+  });
+  $("user-editor-mode-directory")?.addEventListener("click", () => {
+    setUserEditorMode("directory");
+    clearCreateTemplate();
+  });
   $("user-editor-mode-find")?.addEventListener("click", () => {
     setUserEditorMode("find");
     clearCreateTemplate();
