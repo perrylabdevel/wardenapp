@@ -145,9 +145,10 @@ issues:
     labels: [blocked, feature]
     body: |
       ## Context
-      The application side is complete on `agent/banner-student-email-api`. The shipped
-      `MVSU_BANNER_EMAIL_IMPL` package is a **fail-closed adapter stub that raises** until
-      the DBA implements two procedures.
+      The application side is complete on `claude/banner-warden-rename` (draft PR #11
+      will be superseded when this branch merges). The shipped `MVSU_BANNER_EMAIL_IMPL`
+      package is a **fail-closed adapter stub that raises** until the DBA implements
+      two procedures.
 
       ## Blocked on
       - DBA implements the read and write procedures against an Ellucian-supported interface
@@ -157,4 +158,3 @@ issues:
 
       ## Acceptance criteria
       - Test matrix exercised in Banner TEST with Registrar-selected test people
-      - Branch rebranded to Warden naming before merge (it predates the rename)

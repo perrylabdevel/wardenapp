@@ -21,3 +21,12 @@
 - name: enhancement
   color: 84b6eb
   description: Improvement to existing behavior
+- name: security
+  color: e11d48
+  description: Authentication, authorization, and web hardening
+- name: deployment
+  color: 0e8a16
+  description: Rollout, hosting, and production configuration
+- name: blocked
+  color: 6e7781
+  description: Waiting on an external dependency
