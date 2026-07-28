@@ -22,6 +22,9 @@ SETTINGS_VIEW = "settings.view"
 SERVER_VIEW = "server.view"
 SYNC_VIEW = "sync.view"
 USER_VIEW = "user.view"
+# Browsing the whole directory exposes far more PII than looking one person up,
+# so it is separable from USER_VIEW even though both are reader-tier by default.
+USER_BROWSE = "user.browse"
 
 # Operator
 IMPORT_PREVIEW = "import.preview"
@@ -53,6 +56,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         SERVER_VIEW,
         SYNC_VIEW,
         USER_VIEW,
+        USER_BROWSE,
         IMPORT_PREVIEW,
         IMPORT_EXECUTE,
         USER_UNLOCK,
@@ -82,7 +86,16 @@ ROLE_OPERATOR = "Warden.Operator"
 ROLE_ADMIN = "Warden.Admin"
 
 _READER_PERMISSIONS = frozenset(
-    {JOB_VIEW, REPORT_VIEW, AUDIT_RUN, SETTINGS_VIEW, SERVER_VIEW, SYNC_VIEW, USER_VIEW}
+    {
+        JOB_VIEW,
+        REPORT_VIEW,
+        AUDIT_RUN,
+        SETTINGS_VIEW,
+        SERVER_VIEW,
+        SYNC_VIEW,
+        USER_VIEW,
+        USER_BROWSE,
+    }
 )
 
 _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
@@ -192,6 +205,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/roles"): ROLE_MANAGE,
     ("POST", "/api/auth/sessions/revoke-all"): ROLE_MANAGE,
     # --- directory reads ---
+    ("GET", "/api/ad/users/directory"): USER_BROWSE,
     ("GET", "/api/ad/users/search"): USER_VIEW,
     ("GET", "/api/ad/users/detail"): USER_VIEW,
     ("POST", "/api/ad/users/cloud-check"): USER_VIEW,

@@ -25,7 +25,9 @@ from app.transform.name_lookup import (
 
 # Process-wide TTL caches so an audit followed by a compare (or a repeat audit)
 # reuses one expensive AD scan / Graph fetch instead of redoing them.
-_SCAN_CACHE: dict[tuple[str, bool], tuple[float, list[ADUserRecord]]] = {}
+# Scan entries are (expires_at, users, scanned_at) — the scan time is what the
+# directory toolbar renders as "scanned N minutes ago".
+_SCAN_CACHE: dict[tuple[str, bool], tuple[float, list[ADUserRecord], float]] = {}
 _SCAN_LOCK = threading.Lock()
 _GRAPH_CACHE: dict[str, tuple[float, tuple[dict[str, Any], list[dict[str, str]]]]] = {}
 _GRAPH_LOCK = threading.Lock()
@@ -37,6 +39,21 @@ def clear_caches() -> None:
         _SCAN_CACHE.clear()
     with _GRAPH_LOCK:
         _GRAPH_CACHE.clear()
+
+
+def cached_scan_age_seconds(search_base: str, exclude_machine_accounts: bool) -> int | None:
+    """Age of the cached scan, or None when no fresh entry exists.
+
+    The directory view reports this so an operator can see whether they are
+    looking at a live sweep or a cached one before acting on it.
+    """
+    key = (search_base, exclude_machine_accounts)
+    now = time.monotonic()
+    with _SCAN_LOCK:
+        hit = _SCAN_CACHE.get(key)
+        if hit and hit[0] > now:
+            return max(0, int(now - hit[2]))
+    return None
 
 
 class AdAuditService:
@@ -147,8 +164,14 @@ class AdAuditService:
             users = client.scan_users(search_base, exclude_machine_accounts=exclude_machine_accounts)
         if ttl > 0:
             with _SCAN_LOCK:
-                _SCAN_CACHE[key] = (now + ttl, users)
+                _SCAN_CACHE[key] = (now + ttl, users, time.monotonic())
         return users
+
+    def cached_user_scan(
+        self, search_base: str, exclude_machine_accounts: bool, ttl: int
+    ) -> list[ADUserRecord]:
+        """Public entry point to the shared scan cache (used by directory browse)."""
+        return self._scan_users_cached(search_base, exclude_machine_accounts, ttl)
 
     def _load_cloud_sign_in_cached(
         self, audit_cfg: dict[str, Any], ttl: int | None = None

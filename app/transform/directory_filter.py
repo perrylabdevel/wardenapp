@@ -1,0 +1,249 @@
+"""Directory browse — row shaping, filtering, sorting, and facets.
+
+Pure logic over an already-fetched AD scan (``list[ADUserRecord]``), so the whole
+filter surface is testable without LDAP. ``DirectoryService`` owns the config,
+the scan cache, and paging; everything here is a plain transform.
+
+See docs/FUTURE-USERS-DIRECTORY.md.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from app.ad.user_record import ADUserRecord, is_under_ou, ou_from_dn
+
+#: Sortable column keys. Anything outside this set falls back to display name,
+#: so a hand-edited query string cannot sort on an attribute we never return.
+SORT_KEYS: frozenset[str] = frozenset(
+    {
+        "display_name",
+        "sam_account_name",
+        "user_principal_name",
+        "mail",
+        "extension_attribute3",
+        "user_type",
+        "ou",
+        "enabled",
+        "last_logon",
+        "when_created",
+    }
+)
+
+DEFAULT_SORT = "display_name"
+
+STATUS_VALUES: frozenset[str] = frozenset({"all", "enabled", "disabled"})
+USER_TYPE_VALUES: frozenset[str] = frozenset({"all", "student", "staff", "other"})
+MISSING_VALUES: frozenset[str] = frozenset({"", "mail", "id"})
+
+#: Fields the free-text box searches. Substring, case-insensitive — deliberately
+#: broader than ``ADClient.search_users``, which matches identifiers exactly and
+#: so returns nothing for a partial student ID.
+_SEARCH_FIELDS = (
+    "display_name",
+    "sam_account_name",
+    "user_principal_name",
+    "mail",
+    "extension_attribute3",
+)
+
+
+@dataclass(frozen=True)
+class DirectoryFilters:
+    q: str = ""
+    status: str = "all"
+    user_type: str = "all"
+    ou: str = ""
+    stale_days: int | None = None
+    missing: str = ""
+
+    @property
+    def is_empty(self) -> bool:
+        return (
+            not self.q
+            and self.status == "all"
+            and self.user_type == "all"
+            and not self.ou
+            and self.stale_days is None
+            and not self.missing
+        )
+
+
+@dataclass(frozen=True)
+class UserTypeRules:
+    """How to label an account student / staff / other."""
+
+    student_ou: str = ""
+    staff_ou: str = ""
+    student_ext1: tuple[str, ...] = ("student",)
+    staff_ext1: tuple[str, ...] = ("staff",)
+
+
+def infer_user_type(user: ADUserRecord, rules: UserTypeRules) -> str:
+    """Label an account from extensionAttribute1, falling back to its OU.
+
+    Mirrors ``UserEditorService._infer_user_type`` with one deliberate
+    difference: that method defaults to "student" because it is priming a create
+    form and needs *some* answer. A browse column must not invent a type, so
+    unknown accounts are labelled "other" and stay findable under that filter.
+    """
+    ext1 = (user.extension_attribute1 or "").strip().casefold()
+    if ext1:
+        if ext1 in rules.staff_ext1:
+            return "staff"
+        if ext1 in rules.student_ext1:
+            return "student"
+    if rules.staff_ou and is_under_ou(user.dn, rules.staff_ou):
+        return "staff"
+    if rules.student_ou and is_under_ou(user.dn, rules.student_ou):
+        return "student"
+    return "other"
+
+
+def _iso(value: Any) -> str:
+    return value.isoformat() if value is not None else ""
+
+
+def build_rows(users: list[ADUserRecord], rules: UserTypeRules) -> list[dict[str, Any]]:
+    """Shape scan records into grid rows (the API response shape)."""
+    rows: list[dict[str, Any]] = []
+    for user in users:
+        rows.append(
+            {
+                "distinguished_name": user.dn,
+                "display_name": user.display_name,
+                "sam_account_name": user.sam_account_name,
+                "user_principal_name": user.user_principal_name,
+                "mail": user.mail,
+                "extension_attribute3": user.extension_attribute3,
+                "extension_attribute1": user.extension_attribute1,
+                "user_type": infer_user_type(user, rules),
+                "ou": user.ou or ou_from_dn(user.dn),
+                "enabled": user.enabled,
+                "last_logon": _iso(user.last_logon),
+                "last_logon_days": user.days_since_logon,
+                "when_created": _iso(user.when_created),
+                "created_days": user.days_since_created,
+            }
+        )
+    return rows
+
+
+def _matches(row: dict[str, Any], filters: DirectoryFilters) -> bool:
+    if filters.status == "enabled" and not row["enabled"]:
+        return False
+    if filters.status == "disabled" and row["enabled"]:
+        return False
+
+    if filters.user_type != "all" and row["user_type"] != filters.user_type:
+        return False
+
+    if filters.ou and not is_under_ou(row["distinguished_name"], filters.ou):
+        return False
+
+    if filters.stale_days is not None:
+        days = row["last_logon_days"]
+        # Never signed in counts as stale — otherwise the accounts most worth
+        # finding are the ones the filter silently drops.
+        if days is not None and days < filters.stale_days:
+            return False
+
+    if filters.missing == "mail" and row["mail"]:
+        return False
+    if filters.missing == "id" and row["extension_attribute3"]:
+        return False
+
+    if filters.q:
+        needle = filters.q.casefold()
+        if not any(needle in str(row[field] or "").casefold() for field in _SEARCH_FIELDS):
+            return False
+
+    return True
+
+
+def filter_rows(rows: list[dict[str, Any]], filters: DirectoryFilters) -> list[dict[str, Any]]:
+    if filters.is_empty:
+        return list(rows)
+    return [row for row in rows if _matches(row, filters)]
+
+
+def sort_rows(rows: list[dict[str, Any]], sort_key: str, order: str) -> list[dict[str, Any]]:
+    key = sort_key if sort_key in SORT_KEYS else DEFAULT_SORT
+    reverse = str(order or "asc").strip().casefold() == "desc"
+
+    def is_blank(row: dict[str, Any]) -> bool:
+        value = row.get(key)
+        return value is None or (isinstance(value, str) and not value)
+
+    def sort_value(row: dict[str, Any]) -> Any:
+        value = row.get(key)
+        if isinstance(value, bool):
+            return not value
+        return str(value).casefold()
+
+    # Blanks are held out of the sort and appended, so they stay last in both
+    # directions — a column of empty mail addresses at the top of a descending
+    # sort is never what was meant.
+    populated = [row for row in rows if not is_blank(row)]
+    blanks = [row for row in rows if is_blank(row)]
+    return sorted(populated, key=sort_value, reverse=reverse) + blanks
+
+
+def build_facets(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Distinct OU / user-type values with counts, for the filter dropdowns.
+
+    Built from the *unfiltered* row set so choosing one filter never empties the
+    other dropdown.
+    """
+    ou_counts: dict[str, int] = {}
+    type_counts: dict[str, int] = {}
+    for row in rows:
+        ou_counts[row["ou"]] = ou_counts.get(row["ou"], 0) + 1
+        type_counts[row["user_type"]] = type_counts.get(row["user_type"], 0) + 1
+
+    def as_list(counts: dict[str, int]) -> list[dict[str, Any]]:
+        return [
+            {"value": value, "count": count}
+            for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+            if value
+        ]
+
+    return {"ou": as_list(ou_counts), "user_type": as_list(type_counts)}
+
+
+def ou_dn_index(users: list[ADUserRecord]) -> dict[str, str]:
+    """Map the readable OU label shown in the grid back to a filterable OU DN."""
+    index: dict[str, str] = {}
+    for user in users:
+        label = user.ou or ou_from_dn(user.dn)
+        if not label or label in index:
+            continue
+        parts = [piece.strip() for piece in user.dn.split(",")]
+        ou_start = next((i for i, piece in enumerate(parts) if piece.upper().startswith("OU=")), None)
+        if ou_start is not None:
+            index[label] = ",".join(parts[ou_start:])
+    return index
+
+
+def normalize_filters(
+    *,
+    q: str = "",
+    status: str = "all",
+    user_type: str = "all",
+    ou: str = "",
+    stale_days: int | None = None,
+    missing: str = "",
+) -> DirectoryFilters:
+    """Coerce query-string input into a valid filter set (unknown values → 'all')."""
+    status_value = str(status or "all").strip().casefold()
+    type_value = str(user_type or "all").strip().casefold()
+    missing_value = str(missing or "").strip().casefold()
+    return DirectoryFilters(
+        q=str(q or "").strip(),
+        status=status_value if status_value in STATUS_VALUES else "all",
+        user_type=type_value if type_value in USER_TYPE_VALUES else "all",
+        ou=str(ou or "").strip(),
+        stale_days=stale_days if stale_days is not None and stale_days >= 0 else None,
+        missing=missing_value if missing_value in MISSING_VALUES else "",
+    )

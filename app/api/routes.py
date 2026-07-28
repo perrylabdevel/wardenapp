@@ -28,6 +28,7 @@ from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
+from app.services.directory_service import DirectoryService, build_filters as build_directory_filters
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
@@ -52,6 +53,10 @@ def get_remediation_service() -> RemediationService:
 
 def get_user_editor_service() -> UserEditorService:
     return UserEditorService()
+
+
+def get_directory_service() -> DirectoryService:
+    return DirectoryService()
 
 
 def get_student_pilot_migration_service() -> StudentPilotMigrationService:
@@ -385,6 +390,50 @@ def update_config_settings(request: SettingsUpdateRequest) -> dict[str, Any]:
         return get_service().update_settings(request.updates)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ad/users/directory")
+async def list_ad_directory(
+    q: str = Query(default=""),
+    status: str = Query(default="all"),
+    user_type: str = Query(default="all"),
+    ou: str = Query(default=""),
+    stale_days: int | None = Query(default=None, ge=0),
+    missing: str = Query(default=""),
+    sort: str = Query(default="display_name"),
+    order: str = Query(default="asc"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    include_non_person: bool = Query(default=False),
+    include_excluded_ous: bool = Query(default=False),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """Read-only directory browse (docs/FUTURE-USERS-DIRECTORY.md)."""
+    service = get_directory_service()
+    filters = build_directory_filters(
+        q=q,
+        status=status,
+        user_type=user_type,
+        ou=ou,
+        stale_days=stale_days,
+        missing=missing,
+    )
+    try:
+        return await asyncio.to_thread(
+            service.list_users,
+            filters=filters,
+            sort=sort,
+            order=order,
+            offset=offset,
+            limit=limit,
+            include_non_person=include_non_person,
+            include_excluded_ous=include_excluded_ous,
+            refresh=refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/ad/users/search")
