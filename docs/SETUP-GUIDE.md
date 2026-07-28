@@ -112,6 +112,21 @@ The two instances share nothing but the machine and the directory they talk to.
    Confirm the `security:` block exists (copy it from `config.example.yaml` if
    your old config predates it) and that `security.auth.enabled` is `false` for
    now.
+
+   Do **not** copy the live `config.yaml` over the new one. A production config
+   predating this release has `server.host: 0.0.0.0`, which this release refuses
+   to boot on unless both `security.binding.allow_non_loopback` and
+   `security.binding.acknowledge_insecure_binding` are set, and copying it also
+   discards the new `security:` block. Start from the config the branch ships and
+   change only the port.
+
+   Then confirm the chosen port is not already published to your tailnet:
+   ```powershell
+   tailscale serve status
+   ```
+   Serve mappings persist across reboots, and a leftover mapping from earlier
+   testing will expose the new instance tailnet-wide as soon as it binds — with
+   `auth.enabled: false`, as `Warden.Admin`. See `docs/OFFSITE-DEPLOYMENT.md`.
 4. Copy secrets across:
    ```powershell
    Copy-Item C:\Warden\.env C:\Warden-next\.env

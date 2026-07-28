@@ -279,6 +279,26 @@ The plan below is implemented in this repository. Sign-in is **off by default**
 (`security.auth.enabled: false`) so a console-only development install keeps
 working; it must be turned on before any off-site access.
 
+> **A loopback bind does not make an instance private while Tailscale Serve is
+> configured.** Serve proxies *from* the tailnet *into* `127.0.0.1`, so
+> `server.host: 127.0.0.1` stops LAN access but not tailnet access — the two controls
+> defend against different things. An instance started on a port that Serve already
+> publishes is reachable tailnet-wide the moment it binds, and with
+> `security.auth.enabled: false` every one of those requests runs as
+> `Warden.Admin`. Serve configuration also **persists across reboots and app restarts**,
+> so a mapping left over from earlier testing silently applies to whatever next listens
+> on that port.
+>
+> Before starting any instance with sign-in disabled, check what is published:
+>
+> ```powershell
+> tailscale serve status
+> ```
+>
+> Either pick a port that Serve does not map, or clear the mapping
+> (`tailscale serve --https=<port> off`). This applies to test instances too: they are
+> typically wired to the same `.env` and the same live AD credentials as production.
+
 | Area | Where |
 |------|-------|
 | Permission catalog, roles, route table | `app/security/permissions.py` |

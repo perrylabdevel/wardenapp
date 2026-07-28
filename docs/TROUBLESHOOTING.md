@@ -269,9 +269,41 @@ Get-Location      # if this is the folder, that is the cause
 Set-Location C:\
 ```
 
-**3. Neither** — it is an empty directory held by an Explorer window, a VS Code workspace,
-or another terminal tab. Close those and retry. `resmon` → **CPU** tab → **Associated
-Handles**, searching the folder name, names the holder outright.
+**3. Neither** — the top-level directory is empty and still will not delete, and no process
+has it as a current directory. Something holds an open handle to it. Common holders on a
+developer workstation, none of which are obvious from Task Manager:
+
+- **Editor language servers.** A `cursor-server` / VS Code node host and its
+  markdown / HTML / JSON language servers keep handles on a folder that was once an open
+  workspace, long after the workspace is closed.
+- **Hung agent or terminal shells.** A `Get-ChildItem -Recurse` over a large tree
+  (`C:\Program Files`, `C:\Services`, or the folder itself) launched from an editor-agent
+  shell can hang indefinitely and leak a directory handle. If one command enumerates
+  several paths, it locks all of them at once — so two unrelated folders can share a single
+  holder.
+- Explorer windows and other terminal tabs, the usual suspects.
+
+Do not guess. Name the holder:
+
+```powershell
+handle64.exe -accepteula -nobanner -u "C:\Warden-next"
+```
+
+Each row is a holding process and PID; `Stop-Process -Id <pid> -Force` on those releases the
+folder. Re-run the command to confirm *"No matching handles found"* before deleting. Handle
+is a single self-contained executable from Sysinternals
+(<https://download.sysinternals.com/files/Handle.zip>) — download it on a machine without
+TLS interception if this one blocks it, since nothing else reports handles reliably.
+`resmon` → **CPU** → **Associated Handles** shows the same information interactively, but
+cannot be scripted.
+
+Note that `Rename-Item` failing on the folder with the same sharing violation confirms a
+genuine open kernel handle rather than a stale cache or a permissions problem.
+
+> **A crash-looping python is a red herring here.** A python process that appears and
+> disappears in Task Manager looks like the cause but usually is not — the handle belongs to
+> one of the holders above. Killing python PIDs will not release the folder. Run `handle64`
+> before spending time on the restart-loop theory.
 
 If none of that clears it, stop chasing it. An emptied test instance has no code, no venv,
 no service, and nothing listening — it is inert, and the next reboot removes it.
