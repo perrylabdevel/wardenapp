@@ -82,7 +82,7 @@ import {
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=14";
+} from "./user-editor.js?v=15";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,

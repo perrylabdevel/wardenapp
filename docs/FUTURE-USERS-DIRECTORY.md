@@ -2,10 +2,10 @@
 
 > **Implemented** (2026-07). Operator guide: **Users** — Directory, Find, Paste list, Create.
 
-**Status:** all three phases implemented, with one deferral. Phase 1 — cached directory list,
-filter toolbar, sortable/paged grid, row → detail. Phase 2 — deep links, recently viewed,
-unsaved-change guard; **master–detail relayout deferred** (see below). Phase 3 — paste list folded
-into Users with candidate disambiguation, `user.lookup_batch`, and bulk actions.
+**Status:** fully implemented. Phase 1 — cached directory list, filter toolbar, sortable/paged
+grid, row → detail. Phase 2 — deep links, recently viewed, unsaved-change guard, master–detail
+layout. Phase 3 — paste list folded into Users with candidate disambiguation, `user.lookup_batch`,
+and bulk actions.
 **Related:** `app/services/directory_service.py`, `app/api/routes.py`,
 `app/static/js/directory.js`, `app/static/js/grid.js`,
 [USER-EDITOR.md](USER-EDITOR.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md),
@@ -199,25 +199,30 @@ that matter:
 
 The create form is guarded separately, since a half-filled create form is worth the same warning.
 
-### Still open from this phase
-
-The **master–detail relayout** is not built:
+### Master–detail layout (implemented)
 
 ```
 Users
-├─ left:  Directory grid + filters   ← default landing; search box filters the same grid
-└─ right: detail card (edit / heal / rename / cloud / auth phone / create)
+├─ left  (#user-editor-master)         Directory / Find / Paste list / Create
+└─ right (#user-editor-detail-column)  detail card, or a placeholder when nothing is loaded
 ```
 
-The Users workspace is a vertical stack of sections, and the detail card lays its own fields out
-`lg:grid-cols-2`. Halving its width makes that inner grid cramped, so a true two-column split
-means redesigning the detail card as well — a much larger, mostly cosmetic change than the three
-functional items above, and one worth doing on its own rather than bundled with them.
+This was originally deferred on the theory that the detail card's `lg:grid-cols-2` field layout
+would need redesigning to survive half the width. **That concern was overstated.** Measured at
+1600px the columns are 650px each, and the card's inner grid resolves cleanly into a field column
+plus a read-only/actions column — it reads better than the full-width stack did.
 
-What the layout was meant to fix — scrolling past a tall grid to reach the detail card — is
-partly addressed already: the grid is capped at 58vh and switching to Find hides it. Collapsing
-the Directory panel when an account loads would close most of the remaining gap at a fraction of
-the risk, and is the cheaper next step if the two-column layout is not wanted for its own sake.
+The real constraint turned out to be the breakpoint, not the card. At `lg` (1024px) the columns
+land at 362px with a 156px text input, which is too tight. **The split is therefore `xl`
+(1280px)**; below that the two columns stack full-width, which is the pre-existing behavior.
+
+The behavioral change matters more than the layout: **clicking a directory row no longer switches
+mode.** It previously called `setUserEditorMode("find")`, which hid the grid — so working through
+a filtered list meant losing the list on every click. The grid now stays put and the account opens
+beside it. The same applies to picking a lookup candidate and to opening a deep link.
+
+Create is the one exception: it hides the detail column and takes the full row, because it is a
+form to fill in rather than a list to work through.
 
 ## Phase 3 — fold Find into Users, and bulk actions (implemented)
 
@@ -284,8 +289,8 @@ grid would have meant rebuilding it afterwards.
 
 ## What remains
 
-- **Master–detail relayout** (from Phase 2) — the only piece of this design not built. See that
-  section for why, and for the cheaper alternative.
+- **A draggable divider** between the two columns. They are an even split today; `resize.js` only
+  does vertical splitters, so a horizontal one is new work.
 - **Cloud-only accounts in the grid.** The scan is LDAP, so cloud-only Entra accounts are still
   reachable only through Find, which falls back to Graph. A cloud tab or a merged source column
   would close that, at the cost of a second expensive scan to cache.

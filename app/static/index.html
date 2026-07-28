@@ -454,7 +454,7 @@
           </section>
         </div>
 
-        <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col overflow-y-auto">
+        <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col overflow-y-auto xl:overflow-hidden">
           <div class="mb-2 flex flex-wrap gap-2 px-1">
             <button type="button" id="user-editor-mode-directory" class="btn btn-primary user-editor-mode-btn">Directory</button>
             <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
@@ -467,7 +467,9 @@
             <div id="user-editor-recent-list" class="flex flex-wrap gap-1.5"></div>
           </div>
 
-          <section id="user-editor-directory-panel" class="panel flex min-h-0 shrink-0 flex-col p-3 lg:p-4" style="height: 58vh; min-height: 260px;">
+          <div id="user-editor-split" class="flex min-h-0 flex-1 flex-col gap-3 xl:flex-row xl:overflow-hidden">
+            <div id="user-editor-master" class="flex min-h-0 flex-1 flex-col gap-3 xl:min-w-0 xl:overflow-y-auto">
+          <section id="user-editor-directory-panel" class="panel flex min-h-0 flex-1 flex-col p-3 lg:p-4" style="min-height: 320px;">
             <div class="mb-2 flex flex-wrap items-center gap-2">
               <h2 class="mr-1 text-sm font-semibold text-slate-200">Directory</h2>
               <span id="ue-dir-count" class="text-xs text-slate-400">—</span>
@@ -719,6 +721,11 @@
             </div>
           </section>
 
+            </div>
+            <div id="user-editor-detail-column" class="flex min-h-0 flex-1 flex-col gap-3 xl:min-w-0 xl:overflow-y-auto">
+              <div id="user-editor-detail-empty" class="panel flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
+                Select an account from the directory, a search result, or a lookup candidate to edit it here.
+              </div>
           <section id="user-editor-detail" class="panel hidden shrink-0 p-3 lg:p-4">
             <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -918,6 +925,8 @@
               <button type="button" id="ue-edit-btn" class="btn btn-primary">Apply changes</button>
             </div>
           </section>
+            </div>
+          </div>
         </div>
 
         <div id="workspace-jobs" class="hidden min-h-0 flex-1 flex-col gap-3">
@@ -1410,6 +1419,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=55"></script>
+  <script type="module" src="/static/js/app.js?v=56"></script>
 </body>
 </html>

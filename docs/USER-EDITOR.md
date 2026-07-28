@@ -33,6 +33,11 @@ the detail card, exactly as a search would.
 
 Columns sort, drag to reorder, and resize; the layout is remembered per browser.
 
+On a wide screen (1280px and up) the grid sits on the **left** and the account you click opens on
+the **right** — the list stays put, so you can work through a filtered set without losing your
+place. Narrower screens stack the two full-width. **+ Create user** takes the whole width, since
+it is a form rather than a list.
+
 ### Bulk actions
 
 Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is

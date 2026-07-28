@@ -185,10 +185,17 @@ export function openUsersMode(mode) {
   setUserEditorMode(mode, { guard: true });
 }
 
-/** Open the account named in the query string, if there is one. */
+/** Open the account named in the query string, if there is one.
+ *
+ * The mode is left alone: the detail column is beside the master panel, so
+ * whatever list you came from — directory, search, lookup — stays on screen.
+ * Create is the one exception, since it hides the detail column.
+ */
 export async function openUserFromUrl({ dn = "", cloudId = "" } = {}) {
   if (!dn && !cloudId) return false;
-  setUserEditorMode("find");
+  if (!$("user-editor-create-panel")?.classList.contains("hidden")) {
+    setUserEditorMode("find");
+  }
   await loadUser({ dn, cloudId });
   return true;
 }
@@ -231,6 +238,8 @@ function populateForm(user) {
   currentUser = user;
   const detail = $("user-editor-detail");
   detail?.classList.remove("hidden");
+  // The placeholder only shows while the detail column has nothing in it.
+  $("user-editor-detail-empty")?.classList.add("hidden");
 
   const cloudOnly = Boolean(user.cloud_only);
   document.querySelectorAll(".ue-onprem-only").forEach((el) => {
@@ -699,6 +708,9 @@ async function handleSearch(button) {
     const matches = data.matches || [];
     if (!matches.length) {
       $("user-editor-detail")?.classList.add("hidden");
+      $("user-editor-detail-empty")?.classList.remove("hidden");
+      currentUser = null;
+      editBaseline = null;
       showToast("No users found", "warning");
       return;
     }
@@ -979,6 +991,12 @@ function setUserEditorMode(mode, { guard = false } = {}) {
     $(buttonId)?.classList.toggle("btn-primary", isActive);
     $(buttonId)?.classList.toggle("btn-secondary", !isActive);
   }
+
+  // Create is a full-width form — its own two-column field layout does not
+  // survive being squeezed into half the workspace, so it takes the whole row.
+  const detailColumn = $("user-editor-detail-column");
+  detailColumn?.classList.toggle("hidden", active === "create");
+  detailColumn?.classList.toggle("flex", active !== "create");
   if (active === "directory") onDirectoryShown();
   return true;
 }
@@ -1037,10 +1055,9 @@ export function onUserEditorWorkspaceShown() {
 export function wireUserEditor() {
   wireDirectory({
     onSelect: ({ dn }) => {
-      // A directory row is an entry point to the detail card, not a mode of its
-      // own — land on Find so the loaded account is in its usual place.
-      if (!setUserEditorMode("find", { guard: true })) return;
-      clearCreateTemplate();
+      // The grid stays put — the account opens in the detail column beside it,
+      // so clicking through a filtered list never costs you the list.
+      if (!confirmLeaveEdits()) return;
       loadUser({ dn }).catch((err) => showToast(String(err), "error"));
     },
   });

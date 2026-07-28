@@ -121,7 +121,7 @@ the route moved from `audit.run` to its own `user.lookup_batch`.
 
 Phase 1 shipped: browsable, filterable account grid at **Users → Directory**, served from the
 shared TTL scan cache, with the grid helpers extracted to `app/static/js/grid.js` and a separable
-`user.browse` permission. Deferred:
+`user.browse` permission.
 
 Phase 2 shipped: deep links (`?workspace=users&dn=…`, plus **Copy link** and a URL that tracks the
 visible workspace), a recently-viewed strip, and an unsaved-change guard over both the edit and
@@ -131,12 +131,14 @@ Phase 3 shipped: the paste list folded into Users with candidate disambiguation,
 `user.lookup_batch` permission, and multi-select bulk actions (proxy heal, disable) with dry-run,
 typed confirmation, one job per batch, and a `user_editor.bulk_max` cap.
 
+The master–detail layout landed too: the grid sits beside the detail card at `xl` and above, and
+**clicking a row no longer hides the grid** — the change operators actually feel, since working
+through a filtered list previously cost the list on every click.
+
 Deferred:
 
-- **Master–detail relayout** — the one item of this design not built. The detail card lays its
-  fields out in two columns, so halving its width means redesigning it too; that is a larger,
-  mostly cosmetic change worth doing on its own. Collapsing the Directory panel when an account
-  loads is the cheaper alternative if the two-column layout is not wanted for its own sake.
+- **A draggable divider** between the two columns (even split today; `resize.js` only does
+  vertical splitters).
 - **Cloud-only accounts in the grid** — the scan is LDAP, so they remain reachable only through
   Find's Graph fallback.
 - **More bulk actions** — licence assignment and cloud alias fix already have batch paths in the
