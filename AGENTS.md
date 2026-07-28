@@ -7,7 +7,7 @@ Read this file first in a new chat. It replaces re-explaining this project from 
 **Warden** is a cross-platform **Python/FastAPI** web console for **Active Directory account maintenance** at MVSU (`mvsu.edu`, hybrid with Azure AD Connect / Entra ID). It covers the full account lifecycle:
 
 - **Import** — upload **source CSV** student/staff exports, preview, dry-run or live create, optional AD sync on **MVSU-AZURE**
-- **Audit** — on-prem hygiene scans, full cloud (Entra) audit, cloud alias drift, source CSV vs AD compare, name lookup
+- **Audit** — on-prem hygiene scans, full cloud (Entra) audit, cloud alias drift, source CSV vs AD compare
 - **Remediate** — on-prem moves/disables, Entra soft-delete, EXO batch alias fixes
 - **User editor** — find, inspect, create, edit, rename, proxy-heal, license, and purge single accounts
 - **Jobs** — retained history of every run with a spreadsheet-style report grid
@@ -131,7 +131,9 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/ad/test-connection`, `/api/ad/discover`
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
-- `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP)
+- `GET /api/ad/users/directory` (browsable/filterable AD grid; reuses the shared TTL scan cache; `user.browse`)
+- `POST /api/ad/users/bulk-heal-proxies` (proxy heal across a directory selection; one `user_heal` job, `user_editor.bulk_max` cap)
+- `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP; `user.lookup_batch`)
 - `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
@@ -197,7 +199,11 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
-- **Name lookup:** paste name list → read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest flags, CSV export, copy-for-email. See [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md).
+- **Users workspace:** Directory (filterable grid, multi-select bulk heal/disable), Find, Paste list, Create.
+  Deep links `?workspace=users&dn=…`; unsaved-edit guard. See [docs/FUTURE-USERS-DIRECTORY.md](docs/FUTURE-USERS-DIRECTORY.md).
+- **Paste list (was Name lookup):** read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest
+  flags, clickable candidates on ambiguous rows, CSV export, copy-for-email. Now a **Users** mode, not its own
+  workspace. See [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md).
 - **Non-person filter:** shared classifier (`app/transform/person_classify.py`) keeps service/integration accounts out of AD + cloud audit findings; `ad_audit.non_person` config (exclude or report mode, strict, allow/denylists) editable in Settings; summary `NON_PERSON_EXCLUDED` or `NON_PERSON` rows. See [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md).
 - **Mixed batch:** strict mode (default) rejects student+staff CSV mixes at preview (`400 MIXED_BATCH` with per-file breakdown); `import.allow_mixed_batch` (Settings) enables per-row routing by file format (own OU / email domain / `extensionAttribute1`), preview `batch_summary`, per-row type badges. Compare rejects mixed uploads. See [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md).
 - **`@students.mvsu.edu` pilot:** import toggle, paste list, allowlist, dual-role reconcile, staff ext2, MIGRATE on legacy duplicates, User editor migration panel ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))

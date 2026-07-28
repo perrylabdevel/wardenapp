@@ -1,11 +1,11 @@
 # Users directory — browse-and-filter grid, and folding Find into Users
 
-> **Phases 1–2 implemented** (2026-07). Operator guide: **Users → Directory**. Phase 3 below is
-> design only.
+> **Implemented** (2026-07). Operator guide: **Users** — Directory, Find, Paste list, Create.
 
-**Status:** Phase 1 implemented (cached directory list, filter toolbar, sortable/paged grid,
-row → detail). Phase 2 implemented except the master–detail relayout (deep links, recently
-viewed, unsaved-change guard). Phase 3 designed, not built.
+**Status:** all three phases implemented, with one deferral. Phase 1 — cached directory list,
+filter toolbar, sortable/paged grid, row → detail. Phase 2 — deep links, recently viewed,
+unsaved-change guard; **master–detail relayout deferred** (see below). Phase 3 — paste list folded
+into Users with candidate disambiguation, `user.lookup_batch`, and bulk actions.
 **Related:** `app/services/directory_service.py`, `app/api/routes.py`,
 `app/static/js/directory.js`, `app/static/js/grid.js`,
 [USER-EDITOR.md](USER-EDITOR.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md),
@@ -219,35 +219,76 @@ partly addressed already: the grid is capped at 58vh and switching to Find hides
 the Directory panel when an account loads would close most of the remaining gap at a fraction of
 the risk, and is the cheaper next step if the two-column layout is not wanted for its own sake.
 
-## Phase 3 — fold Find into Users (designed)
+## Phase 3 — fold Find into Users, and bulk actions (implemented)
 
-A single search and a pasted list of 40 names are the same operation at n=1 and n=40. Merging
-them removes a top-level tab and, more usefully, gives the name-lookup deferral a home: ROADMAP
-records that `NEEDS_REVIEW` rows are view-only with no operator candidate-pick. Merged, an
-ambiguous row clicks through to a candidate picker and then the detail card — the disambiguation
-UI becomes the thing already built.
+A single search and a pasted list of 40 names are the same operation at n=1 and n=40. The **Name
+lookup** sidebar tab is gone; the paste list is now a **Paste list** mode of the Users workspace.
+`?workspace=name-lookup` redirects into Users with that mode open, so old links and bookmarks keep
+working, and opening a `name_lookup` job from history lands there too.
 
-**Paste list becomes a sheet over the Directory grid**, not a fourth mode button. Four modes on
-that row is where this gets muddy; master–detail keeps one mental model — *pick a person, act on
-them* — and batch results become a filtered state of the same grid.
+**Candidate disambiguation shipped with it.** Lookup rows already carried full candidate records
+including DNs — they were merely printed. Candidates on an ambiguous row are now buttons that open
+that account in the detail card, which is the operator pick the feature never had.
 
-Two constraints this must respect:
+### Deviation from the original design
 
-- **Do not bury the batch output.** Name lookup is not only a resolver: it writes an audit job
-  with report links and a "Copy for email" summary that operators send back to a requester. Those
-  stay on the grid toolbar when the grid is showing lookup results.
-- **Two permissions on one screen.** Search is `USER_VIEW`; name lookup is `AUDIT_RUN`
-  (`permissions.py`). Merged, one screen spans both. Either the paste-list action stays separately
-  gated inside the Users screen, or the lookup route moves to `USER_VIEW` — a deliberate decision,
-  not an accident of layout.
+This was specified as *"a sheet over the Directory grid, not a fourth mode button"*, on the
+grounds that four modes gets muddy. It shipped as the fourth mode button anyway. The paste list
+produces a persistent, scrollable, filterable report with export links — a workflow, not a quick
+action — and an overlay that covers the grid is a worse home for that than a peer panel. The
+muddiness concern is also weaker in practice than on paper, because the change **removes a
+top-level sidebar tab** in exchange: the app has one fewer workspace, not one more control.
 
-With the grid in place, multi-select from the grid + an existing per-user action is the natural
-shape for bulk operations (heal proxies on 4 selected accounts), reusing the Jobs selection-action
-pattern. That remains gated on the same dry-run and typed-confirmation rules as the single-user
-path — the grid changes how rows are chosen, never what a mutation requires.
+The batch output survives the move intact — status filter, search filter, report links, and the
+"Copy for email" summary an operator sends back to a requester.
+
+### Permission
+
+Name lookup ran under `AUDIT_RUN`, which made no sense once it stopped living in an audit-shaped
+workspace. It now has its own reader-tier `user.lookup_batch`. Splitting it rather than folding it
+into `USER_VIEW` keeps batch roster resolution separable from single-account lookup, the same
+argument that gave `user.browse` its own permission.
+
+### Bulk actions
+
+Directory rows carry checkboxes with a select-all for the current page. Selection is keyed by DN
+and **survives paging**, which is safe because every action sends explicit DNs — never "everything
+that matches the filter."
+
+| Action | Endpoint | Permission |
+|--------|----------|------------|
+| Proxy heal | `POST /api/ad/users/bulk-heal-proxies` | `user.update` |
+| Disable → DISABLED OU | `POST /api/ad/remediate` (existing) | `user.disable` |
+| Copy TSV | none (clipboard) | — |
+
+Rules the grid does not get to relax:
+
+- **Dry-run first, always available.** Live runs additionally require a typed phrase (`HEAL`,
+  `DISABLE`) through `confirmHighImpact`, matching every other destructive path.
+- **One job, one row per account.** Bulk heal writes a single `user_heal` job rather than N jobs,
+  so a batch is reviewable as a unit, and the resulting job opens in the Jobs workspace.
+- **A single bad account does not abandon the batch** — it is recorded `FAILED` and the run
+  continues.
+- **`user_editor.bulk_max` (default 50)** caps a batch, mirroring the cloud-alias `batch_max`.
+- **Stale aliases are never kept in a bulk heal.** The single-user panel offers that as a
+  deliberate per-account choice; applying it blindly across a selection would preserve addresses
+  nobody looked at.
+- Bulk and single-user heal share one `_heal_one` implementation, so the reviewed behavior of the
+  single path is exactly what a batch does.
 
 ## Sequencing
 
 Phase 1 stood alone and was useful immediately. Phase 2 was much easier once the grid existed,
 because a row already carries the DN a deep link needs. Phase 3 last: doing the merge before the
-grid means rebuilding it afterwards.
+grid would have meant rebuilding it afterwards.
+
+## What remains
+
+- **Master–detail relayout** (from Phase 2) — the only piece of this design not built. See that
+  section for why, and for the cheaper alternative.
+- **Cloud-only accounts in the grid.** The scan is LDAP, so cloud-only Entra accounts are still
+  reachable only through Find, which falls back to Graph. A cloud tab or a merged source column
+  would close that, at the cost of a second expensive scan to cache.
+- **Bulk actions beyond heal and disable.** Licence assignment and cloud alias fix already have
+  batch paths elsewhere (Jobs selection actions); pointing them at a directory selection is
+  mechanical now that the selection model exists.

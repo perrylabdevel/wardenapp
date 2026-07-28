@@ -3,7 +3,7 @@
  * Read-only: renders FOUND / NOT_FOUND / AMBIGUOUS / PARSE_ERROR rows.
  */
 
-import { runNameLookup } from "./api.js?v=30";
+import { runNameLookup } from "./api.js?v=31";
 import {
   $,
   escapeHtml,
@@ -11,7 +11,8 @@ import {
   setWorkspace,
   showToast,
   withLoading,
-} from "./ui.js?v=39";
+} from "./ui.js?v=43";
+import { openUsersMode } from "./user-editor.js?v=14";
 
 let lookupRows = [];
 let onJobRecorded = null;
@@ -109,11 +110,26 @@ function buildNotesCell(row) {
   if (row.details) parts.push(escapeHtml(row.details));
   let html = parts.join(" · ");
   if (row.candidates?.length) {
+    // Candidates are pickable, not just printed: an ambiguous row is exactly
+    // where an operator needs to open one of them and decide.
     const items = row.candidates
-      .map(
-        (candidate) =>
-          `<li>${escapeHtml(candidate.display_name || "")} — ${escapeHtml(candidate.sam_account_name || "")} — ${escapeHtml(candidate.mail || candidate.user_principal_name || "")}${candidate.target_ou ? ` — ${escapeHtml(candidate.target_ou)}` : ""}${candidate.enabled === false ? ' — <span class="text-rose-400/90">disabled</span>' : ""}</li>`,
-      )
+      .map((candidate) => {
+        const label = [
+          candidate.display_name || "",
+          candidate.sam_account_name || "",
+          candidate.mail || candidate.user_principal_name || "",
+          candidate.target_ou || "",
+        ].filter(Boolean).map(escapeHtml).join(" — ");
+        const disabled = candidate.enabled === false
+          ? ' <span class="text-rose-400/90">disabled</span>'
+          : "";
+        if (!candidate.distinguished_name) {
+          return `<li class="py-0.5">${label}${disabled}</li>`;
+        }
+        return `<li class="py-0.5"><button type="button" class="lookup-candidate-btn text-left underline`
+          + ` decoration-dotted hover:text-sky-300" data-candidate-dn="${escapeHtml(candidate.distinguished_name)}"`
+          + ` title="Open this account in the user detail card">${label}</button>${disabled}</li>`;
+      })
       .join("");
     html += `<ul class="mt-1 list-disc space-y-0.5 pl-4 font-mono text-[11px] text-slate-400">${items}</ul>`;
   }
@@ -208,7 +224,10 @@ async function copyEmailSummary() {
 }
 
 export function displayNameLookupJobResult(data) {
-  setWorkspace("name-lookup");
+  // The paste list is a mode of the Users workspace now, not a workspace of its
+  // own — opening a name_lookup job from history has to land there.
+  setWorkspace("user-editor");
+  openUsersMode("lookup");
   lookupRows = data.rows || [];
   renderLookupSummary(data.summary || {});
   updateLookupStatusFilter(lookupRows);
@@ -236,7 +255,7 @@ export function configureNameLookupPanel(config) {
         ? `Reuses an AD audit scan up to ${Math.round(scanSec / 60)} min old; otherwise runs targeted LDAP lookups.`
         : "AD scan cache disabled — every lookup runs targeted LDAP queries.";
   }
-  $("tab-name-lookup")?.classList.toggle("hidden", lookupCfg.enabled === false);
+  $("user-editor-mode-lookup")?.classList.toggle("hidden", lookupCfg.enabled === false);
 }
 
 async function handleRunLookup(button) {
@@ -261,8 +280,15 @@ async function handleRunLookup(button) {
   }, { loadingLabel: "Looking up…" });
 }
 
-export function wireNameLookup({ onJob } = {}) {
+export function wireNameLookup({ onJob, onPickCandidate } = {}) {
   onJobRecorded = onJob || null;
+  // Delegated: the results table is re-rendered on every filter change.
+  document.querySelector("#name-lookup-table")?.addEventListener("click", (event) => {
+    const button = event.target.closest(".lookup-candidate-btn");
+    if (!button) return;
+    const dn = button.dataset.candidateDn;
+    if (dn) onPickCandidate?.({ dn });
+  });
   $("name-lookup-run-btn")?.addEventListener("click", (e) => {
     handleRunLookup(e.currentTarget).catch((err) => {
       showToast(String(err), "error");

@@ -17,9 +17,9 @@ import {
   renameAdUser,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=30";
-import { $, showToast, withLoading } from "./ui.js?v=39";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=1";
+} from "./api.js?v=31";
+import { $, showToast, withLoading } from "./ui.js?v=43";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
 let currentUser = null;
 let createPlan = null;
@@ -178,6 +178,11 @@ function writeUserUrl(user) {
 export function clearUserUrl() {
   if (!window.location.search) return;
   window.history.replaceState({}, "", window.location.pathname);
+}
+
+/** Switch the Users workspace to a named mode from outside this module. */
+export function openUsersMode(mode) {
+  setUserEditorMode(mode, { guard: true });
 }
 
 /** Open the account named in the query string, if there is one. */
@@ -952,18 +957,25 @@ async function handleUseAsTemplate(button) {
   }, { loadingLabel: "Loading template…" });
 }
 
+// [mode, panel id, button id, panel is a flex column]
+// The flex flag exists because `hidden` and `flex` are competing display
+// utilities: a panel that lays itself out as a column has to have `flex` removed
+// when hidden, or stylesheet order decides which wins. setWorkspace does the same.
 const USER_EDITOR_MODES = [
-  ["directory", "user-editor-directory-panel", "user-editor-mode-directory"],
-  ["find", "user-editor-find-panel", "user-editor-mode-find"],
-  ["create", "user-editor-create-panel", "user-editor-mode-create"],
+  ["directory", "user-editor-directory-panel", "user-editor-mode-directory", true],
+  ["find", "user-editor-find-panel", "user-editor-mode-find", false],
+  ["lookup", "user-editor-lookup-panel", "user-editor-mode-lookup", true],
+  ["create", "user-editor-create-panel", "user-editor-mode-create", false],
 ];
 
 function setUserEditorMode(mode, { guard = false } = {}) {
   if (guard && !confirmLeaveEdits()) return false;
   const active = USER_EDITOR_MODES.some(([name]) => name === mode) ? mode : "directory";
-  for (const [name, panelId, buttonId] of USER_EDITOR_MODES) {
+  for (const [name, panelId, buttonId, isFlex] of USER_EDITOR_MODES) {
     const isActive = name === active;
-    $(panelId)?.classList.toggle("hidden", !isActive);
+    const panel = $(panelId);
+    panel?.classList.toggle("hidden", !isActive);
+    if (isFlex) panel?.classList.toggle("flex", isActive);
     $(buttonId)?.classList.toggle("btn-primary", isActive);
     $(buttonId)?.classList.toggle("btn-secondary", !isActive);
   }
@@ -1037,6 +1049,9 @@ export function wireUserEditor() {
   });
   $("user-editor-mode-find")?.addEventListener("click", () => {
     if (setUserEditorMode("find", { guard: true })) clearCreateTemplate();
+  });
+  $("user-editor-mode-lookup")?.addEventListener("click", () => {
+    if (setUserEditorMode("lookup", { guard: true })) clearCreateTemplate();
   });
   $("user-editor-mode-create")?.addEventListener("click", () => {
     if (setUserEditorMode("create", { guard: true })) updateCreateIdLabel();

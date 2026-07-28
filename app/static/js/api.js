@@ -623,6 +623,19 @@ export async function fetchAdDirectory({
   return parseJson(response);
 }
 
+export async function bulkHealAdUserProxies({ distinguishedNames = [], dryRun = true, runAdsync = false } = {}) {
+  const response = await fetch("/api/ad/users/bulk-heal-proxies", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders() },
+    body: JSON.stringify({
+      distinguished_names: distinguishedNames,
+      dry_run: dryRun,
+      run_adsync: runAdsync,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function searchAdUsers(query) {
   const params = new URLSearchParams({ q: query });
   const response = await fetch(`/api/ad/users/search?${params.toString()}`);

@@ -732,6 +732,87 @@ class UserEditorService:
         self.audit.save_job(job)
         return job
 
+    def _heal_one(
+        self,
+        client: Any,
+        user_dn: str,
+        *,
+        dry_run: bool,
+        keep_aliases: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Plan or apply one account's proxy heal and return its audit row.
+
+        Shared by the single-user heal and the bulk heal so the two cannot drift
+        apart — the bulk path must do exactly what the reviewed single path does.
+        """
+        before = client.get_user_detail(user_dn)
+        mail = before.get("mail", "")
+        upn = before.get("user_principal_name", "")
+        if not mail:
+            return {
+                "action": "HEAL_PROXIES",
+                "distinguished_name": user_dn,
+                "display_name": before.get("display_name", ""),
+                "status": "FAILED",
+                "messages": ["mail is required to heal proxy addresses"],
+            }
+
+        expected = expected_proxy_addresses(
+            mail,
+            upn,
+            onmicrosoft_domain="",
+            keep_aliases=keep_aliases or [],
+        )
+        before_proxies = list(before.get("proxy_addresses") or [])
+        sam = before.get("sam_account_name", "")
+        target_proxies = merge_proxy_addresses(
+            before_proxies, expected, mail=mail, upn=upn, sam=sam
+        )
+        diff = diff_proxy_addresses(
+            before_proxies,
+            expected,
+            mail=mail,
+            upn=upn,
+            sam=before.get("sam_account_name", ""),
+        )
+        row = {
+            "action": "HEAL_PROXIES",
+            "distinguished_name": user_dn,
+            "display_name": before.get("display_name", ""),
+            "extension_attribute3": before.get("extension_attribute3", ""),
+            "before": before_proxies,
+            "after": target_proxies,
+            "proxy_diff": diff.to_dict(),
+        }
+        if diff.healthy and set(before_proxies) == set(target_proxies):
+            row["status"] = "SKIPPED"
+            row["messages"] = ["Proxy addresses already healthy"]
+        elif dry_run:
+            row["status"] = "DRY_HEAL"
+            row["messages"] = [
+                "Would replace proxyAddresses with expected set "
+                "(preserving x500/sip and matching onmicrosoft aliases)"
+            ]
+        else:
+            try:
+                client.set_proxy_addresses(user_dn, target_proxies)
+                row["status"] = "HEALED"
+                row["messages"] = ["Proxy addresses replaced with expected set"]
+            except Exception as exc:
+                row["status"] = "FAILED"
+                row["messages"] = [str(exc)]
+        return row
+
+    def _run_adsync_if_requested(self, run_adsync: bool, dry_run: bool) -> dict[str, Any] | None:
+        if not run_adsync or dry_run:
+            return None
+        from app.services.import_service import ImportService
+
+        try:
+            return ImportService().run_adsync()
+        except Exception as exc:
+            return {"status": "failed", "message": str(exc)}
+
     def heal_proxies(
         self,
         user_dn: str,
@@ -746,79 +827,59 @@ class UserEditorService:
             raise ValueError("Proxy heal is disabled in config.yaml (user_editor.allow_proxy_heal).")
 
         job = self.audit.create_job(dry_run=dry_run, source_files=[], run_type="user_heal", target_ou="")
-        adsync_result = None
-
         with self._ad_client() as client:
-            before = client.get_user_detail(user_dn)
-            mail = before.get("mail", "")
-            upn = before.get("user_principal_name", "")
-            if not mail:
-                row = {
-                    "action": "HEAL_PROXIES",
-                    "distinguished_name": user_dn,
-                    "status": "FAILED",
-                    "messages": ["mail is required to heal proxy addresses"],
-                }
-                self.audit.append_event(job, row)
-                self.audit.summarize(job)
-                self.audit.save_job(job)
-                return job
-
-            expected = expected_proxy_addresses(
-                mail,
-                upn,
-                onmicrosoft_domain="",
-                keep_aliases=keep_aliases or [],
-            )
-            before_proxies = list(before.get("proxy_addresses") or [])
-            sam = before.get("sam_account_name", "")
-            target_proxies = merge_proxy_addresses(
-                before_proxies, expected, mail=mail, upn=upn, sam=sam
-            )
-            diff = diff_proxy_addresses(
-                before_proxies,
-                expected,
-                mail=mail,
-                upn=upn,
-                sam=before.get("sam_account_name", ""),
-            )
-            row = {
-                "action": "HEAL_PROXIES",
-                "distinguished_name": user_dn,
-                "display_name": before.get("display_name", ""),
-                "extension_attribute3": before.get("extension_attribute3", ""),
-                "before": before_proxies,
-                "after": target_proxies,
-                "proxy_diff": diff.to_dict(),
-            }
-            if diff.healthy and set(before_proxies) == set(target_proxies):
-                row["status"] = "SKIPPED"
-                row["messages"] = ["Proxy addresses already healthy"]
-            elif dry_run:
-                row["status"] = "DRY_HEAL"
-                row["messages"] = [
-                    "Would replace proxyAddresses with expected set "
-                    "(preserving x500/sip and matching onmicrosoft aliases)"
-                ]
-            else:
-                try:
-                    client.set_proxy_addresses(user_dn, target_proxies)
-                    row["status"] = "HEALED"
-                    row["messages"] = ["Proxy addresses replaced with expected set"]
-                except Exception as exc:
-                    row["status"] = "FAILED"
-                    row["messages"] = [str(exc)]
+            row = self._heal_one(client, user_dn, dry_run=dry_run, keep_aliases=keep_aliases)
             self.audit.append_event(job, row)
 
-        if run_adsync and not dry_run:
-            from app.services.import_service import ImportService
+        job.adsync = self._run_adsync_if_requested(run_adsync, dry_run)
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
 
-            try:
-                adsync_result = ImportService().run_adsync()
-            except Exception as exc:
-                adsync_result = {"status": "failed", "message": str(exc)}
+    def bulk_heal_proxies(
+        self,
+        user_dns: list[str],
+        *,
+        dry_run: bool,
+        run_adsync: bool = False,
+    ) -> ImportJob:
+        """Heal proxy addresses for several accounts as one reviewable job.
 
-        job.adsync = adsync_result
+        Stale aliases are never kept here. The single-user panel offers that as a
+        deliberate per-account choice; applying it blindly across a selection
+        would preserve addresses nobody looked at.
+        """
+        self.reload_config()
+        self._editor_enabled()
+        if not self.editor_cfg.get("allow_proxy_heal", True):
+            raise ValueError("Proxy heal is disabled in config.yaml (user_editor.allow_proxy_heal).")
+
+        targets = [dn.strip() for dn in user_dns if dn and dn.strip()]
+        if not targets:
+            raise ValueError("Select at least one account.")
+        batch_max = int(self.editor_cfg.get("bulk_max", 50))
+        if len(targets) > batch_max:
+            raise ValueError(
+                f"{len(targets)} accounts selected but the batch cap is {batch_max} "
+                "(user_editor.bulk_max). Narrow the selection and run it in slices."
+            )
+
+        job = self.audit.create_job(dry_run=dry_run, source_files=[], run_type="user_heal", target_ou="")
+        with self._ad_client() as client:
+            for user_dn in targets:
+                try:
+                    row = self._heal_one(client, user_dn, dry_run=dry_run, keep_aliases=[])
+                except Exception as exc:
+                    # One unreadable account must not abandon the rest of the batch.
+                    row = {
+                        "action": "HEAL_PROXIES",
+                        "distinguished_name": user_dn,
+                        "status": "FAILED",
+                        "messages": [str(exc)],
+                    }
+                self.audit.append_event(job, row)
+
+        job.adsync = self._run_adsync_if_requested(run_adsync, dry_run)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job

@@ -175,11 +175,17 @@ Roles (implemented in `app/security/permissions.py`):
 | `Warden.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
 | `Warden.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
 
-Permission catalog, grouped by the lowest role that holds it:
+Permission catalog, grouped by the lowest role that holds it. Two reader-tier
+permissions are deliberately separable from `user.view`, because both expose far
+more of the directory in one request than a single-account lookup does:
+`user.browse` (the Users directory grid) and `user.lookup_batch` (the paste
+list). A deployment that overrides `role_permissions` for `reader` must list them
+explicitly, or those two surfaces return 403 while single-user search still works.
 
 ```text
 Reader     job.view  report.view  audit.run  settings.view
-           server.view  sync.view  user.view
+           server.view  sync.view  user.view  user.browse
+           user.lookup_batch
 
 Operator   import.preview  import.execute  user.unlock  user.password_reset
            user.update  user.disable  user.rename  cloud.remediate

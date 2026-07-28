@@ -112,9 +112,10 @@ fetch `description`.
 
 ### Name lookup ([FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md))
 
-Phases 1–3 shipped. Deferred: operator candidate-pick disambiguation for `NEEDS_REVIEW`
-rows (view-only today) — [FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md) Phase 3 proposes
-folding this workspace into Users, which gives that disambiguation a natural home.
+Phases 1–3 shipped, and the candidate-pick deferral is now **closed**: ambiguous rows list their
+candidates as buttons that open the account in the detail card. The workspace itself is gone —
+the paste list is the **Paste list** mode of Users, `?workspace=name-lookup` redirects there, and
+the route moved from `audit.run` to its own `user.lookup_batch`.
 
 ### Users directory ([FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md))
 
@@ -124,15 +125,23 @@ shared TTL scan cache, with the grid helpers extracted to `app/static/js/grid.js
 
 Phase 2 shipped: deep links (`?workspace=users&dn=…`, plus **Copy link** and a URL that tracks the
 visible workspace), a recently-viewed strip, and an unsaved-change guard over both the edit and
-create forms. Deferred:
+create forms.
 
-- **Master–detail relayout** — the one Phase 2 item not built. The detail card lays its fields out
-  in two columns, so halving its width means redesigning it too; that is a larger, mostly cosmetic
-  change worth doing on its own. Collapsing the Directory panel when an account loads is the
-  cheaper alternative if the two-column layout is not wanted for its own sake.
-- **Phase 3** — folding the Find (name lookup) workspace into Users as a paste-list sheet over the
-  grid, plus multi-select bulk actions. Needs a decision on whether the lookup route moves from
-  `AUDIT_RUN` to `USER_VIEW`, since one merged screen would otherwise span two permissions.
+Phase 3 shipped: the paste list folded into Users with candidate disambiguation, a separable
+`user.lookup_batch` permission, and multi-select bulk actions (proxy heal, disable) with dry-run,
+typed confirmation, one job per batch, and a `user_editor.bulk_max` cap.
+
+Deferred:
+
+- **Master–detail relayout** — the one item of this design not built. The detail card lays its
+  fields out in two columns, so halving its width means redesigning it too; that is a larger,
+  mostly cosmetic change worth doing on its own. Collapsing the Directory panel when an account
+  loads is the cheaper alternative if the two-column layout is not wanted for its own sake.
+- **Cloud-only accounts in the grid** — the scan is LDAP, so they remain reachable only through
+  Find's Graph fallback.
+- **More bulk actions** — licence assignment and cloud alias fix already have batch paths in the
+  Jobs workspace; pointing them at a directory selection is mechanical now the selection model
+  exists.
 
 ### Student identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md))
 

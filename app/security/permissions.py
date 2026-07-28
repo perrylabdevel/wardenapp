@@ -25,6 +25,10 @@ USER_VIEW = "user.view"
 # Browsing the whole directory exposes far more PII than looking one person up,
 # so it is separable from USER_VIEW even though both are reader-tier by default.
 USER_BROWSE = "user.browse"
+# Batch name resolution. Read-only like USER_VIEW, but it resolves a whole roster
+# in one call, so it stays separable — and it no longer rides on AUDIT_RUN now
+# that the paste list lives in the Users workspace rather than its own.
+USER_LOOKUP_BATCH = "user.lookup_batch"
 
 # Operator
 IMPORT_PREVIEW = "import.preview"
@@ -57,6 +61,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         SYNC_VIEW,
         USER_VIEW,
         USER_BROWSE,
+        USER_LOOKUP_BATCH,
         IMPORT_PREVIEW,
         IMPORT_EXECUTE,
         USER_UNLOCK,
@@ -95,6 +100,7 @@ _READER_PERMISSIONS = frozenset(
         SYNC_VIEW,
         USER_VIEW,
         USER_BROWSE,
+        USER_LOOKUP_BATCH,
     }
 )
 
@@ -206,6 +212,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/sessions/revoke-all"): ROLE_MANAGE,
     # --- directory reads ---
     ("GET", "/api/ad/users/directory"): USER_BROWSE,
+    # Moved off AUDIT_RUN when the paste list folded into the Users workspace —
+    # it is a batch directory read, not an audit run.
+    ("POST", "/api/ad/name-lookup"): USER_LOOKUP_BATCH,
     ("GET", "/api/ad/users/search"): USER_VIEW,
     ("GET", "/api/ad/users/detail"): USER_VIEW,
     ("POST", "/api/ad/users/cloud-check"): USER_VIEW,
@@ -216,6 +225,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # --- user mutations ---
     ("PUT", "/api/ad/users/edit"): USER_UPDATE,
     ("POST", "/api/ad/users/heal-proxies"): USER_UPDATE,
+    ("POST", "/api/ad/users/bulk-heal-proxies"): USER_UPDATE,
     ("POST", "/api/ad/users/rename"): USER_RENAME,
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
@@ -229,7 +239,6 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/sync"): SYNC_TRIGGER,
     # --- audits ---
     ("POST", "/api/ad/audit"): AUDIT_RUN,
-    ("POST", "/api/ad/name-lookup"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud-alias"): AUDIT_RUN,
     ("POST", "/api/ad/compare"): AUDIT_RUN,

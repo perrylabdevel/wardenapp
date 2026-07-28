@@ -31,7 +31,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=30";
+} from "./api.js?v=31";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -74,20 +74,21 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=42";
+} from "./ui.js?v=43";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
   onUserEditorWorkspaceShown,
   openUserFromUrl,
+  openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=13";
+} from "./user-editor.js?v=14";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
   wireNameLookup,
-} from "./name-lookup.js?v=2";
+} from "./name-lookup.js?v=3";
 
 let lastPreview = null;
 let importInputMode = "csv";
@@ -118,9 +119,15 @@ const DEEP_LINK_WORKSPACES = {
   "user-editor": "user-editor",
   import: "import",
   audit: "audit",
-  "name-lookup": "name-lookup",
   jobs: "jobs",
   settings: "settings",
+};
+
+// The paste list used to be its own workspace. Old links and bookmarks still
+// work — they land in Users with the paste list open.
+const RETIRED_WORKSPACE_MODES = {
+  "name-lookup": "lookup",
+  lookup: "lookup",
 };
 
 /** Keep the URL in step with the visible workspace so a copied link reopens it. */
@@ -137,15 +144,19 @@ function goToWorkspace(workspace) {
 /** Honor ?workspace=…&dn=…|cloud_id=… on load; fall back to the import workspace. */
 function applyStartupDeepLink() {
   const params = new URLSearchParams(window.location.search);
-  const workspace = DEEP_LINK_WORKSPACES[(params.get("workspace") || "").trim().toLowerCase()];
+  const requested = (params.get("workspace") || "").trim().toLowerCase();
+  const workspace = DEEP_LINK_WORKSPACES[requested];
+  const retiredMode = RETIRED_WORKSPACE_MODES[requested];
+  const mode = (params.get("mode") || "").trim().toLowerCase() || retiredMode;
   const dn = params.get("dn") || "";
   const cloudId = params.get("cloud_id") || "";
 
-  if (!workspace && !dn && !cloudId) {
+  if (!workspace && !retiredMode && !dn && !cloudId) {
     setWorkspace("import");
     return;
   }
   setWorkspace(workspace || "user-editor");
+  if (mode) openUsersMode(mode);
   if (dn || cloudId) {
     openUserFromUrl({ dn, cloudId }).catch((err) => {
       showToast(`Could not open the linked account: ${err}`, "error");
@@ -1346,7 +1357,6 @@ function wireEvents() {
 
   $("tab-import")?.addEventListener("click", () => goToWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => goToWorkspace("audit"));
-  $("tab-name-lookup")?.addEventListener("click", () => goToWorkspace("name-lookup"));
   $("tab-user-editor")?.addEventListener("click", () => goToWorkspace("user-editor"));
   $("tab-jobs")?.addEventListener("click", () => goToWorkspace("jobs"));
   $("tab-settings")?.addEventListener("click", () => {
@@ -1499,6 +1509,11 @@ async function init() {
     onJob: (data) => {
       activeJobId = data.job_id || activeJobId;
       recordJob(data);
+    },
+    // Picking a candidate on an ambiguous row is the disambiguation step the
+    // lookup never had — it hands off to the detail card.
+    onPickCandidate: ({ dn }) => {
+      openUserFromUrl({ dn }).catch((err) => showToast(String(err), "error"));
     },
   });
   initResizers();

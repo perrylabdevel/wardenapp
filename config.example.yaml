@@ -138,6 +138,8 @@ user_editor:
   onmicrosoft_domain: mvsu.onmicrosoft.com
   allow_rename: true
   allow_proxy_heal: true
+  # Cap on accounts per bulk action from the Users directory selection.
+  bulk_max: 50
   allow_create: true
   cloud_check_enabled: true
   allow_deleted_object_removal: false

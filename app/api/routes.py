@@ -213,6 +213,12 @@ class UserHealRequest(BaseModel):
     run_adsync: bool = False
 
 
+class UserBulkHealRequest(BaseModel):
+    distinguished_names: list[str] = Field(default_factory=list)
+    dry_run: bool = True
+    run_adsync: bool = False
+
+
 class UserRenameRequest(BaseModel):
     distinguished_name: str
     given_name: str
@@ -491,6 +497,23 @@ async def heal_ad_user_proxies(request: UserHealRequest) -> dict[str, Any]:
             request.distinguished_name,
             dry_run=request.dry_run,
             keep_aliases=request.keep_aliases,
+            run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/bulk-heal-proxies")
+async def bulk_heal_ad_user_proxies(request: UserBulkHealRequest) -> dict[str, Any]:
+    """Proxy heal across a directory selection (docs/FUTURE-USERS-DIRECTORY.md)."""
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().bulk_heal_proxies,
+            request.distinguished_names,
+            dry_run=request.dry_run,
             run_adsync=request.run_adsync,
         )
     except ValueError as exc:

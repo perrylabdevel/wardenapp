@@ -33,6 +33,27 @@ the detail card, exactly as a search would.
 
 Columns sort, drag to reorder, and resize; the layout is remembered per browser.
 
+### Bulk actions
+
+Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is
+kept by account, so **it survives paging** — the count tells you how many are selected in total and
+how many of those are on the page you are looking at.
+
+| Action | What it does |
+|--------|--------------|
+| Dry-run proxy heal / Heal proxies | Replaces `proxyAddresses` with the expected set on every selected account |
+| Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
+| Copy TSV | The selected rows, as shown, to the clipboard |
+
+Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL` or
+`DISABLE`, and the resulting job opens in the Jobs workspace — one job for the whole batch, one row
+per account. If a single account fails, it is recorded `FAILED` and the rest of the batch still
+runs.
+
+Two limits worth knowing: `user_editor.bulk_max` (default 50) caps a batch, and a bulk heal
+**never keeps stale aliases** — that is a per-account judgement, so it stays in the single-user
+panel where you can see the addresses first.
+
 The grid reads the **same cached AD scan** the audit and name-lookup paths use
 (`ad_audit.scan_cache_seconds`, default 600). The toolbar shows how many accounts were scanned and
 how long ago, so you can tell a cached sweep from a live one; **Refresh** forces a new scan.
@@ -40,6 +61,19 @@ Browsing therefore also warms the cache for the next audit.
 
 Requires the `user.browse` permission (Reader and above by default). Read-only — every change
 still happens in the detail card behind its usual dry-run and confirmation.
+
+## Paste list (was the Name lookup workspace)
+
+The **Paste list** mode is the former Name lookup workspace, now living in Users. Paste names, run
+the lookup, and get the same found / not-found / ambiguous triage, with the same status filter,
+CSV report links, and **Copy for email** summary.
+
+What is new: on an ambiguous row, each candidate is a **button**. Clicking one opens that account
+in the detail card, so resolving an ambiguity no longer means retyping the name into Find.
+
+The old `?workspace=name-lookup` link still works — it opens Users with this mode selected.
+Requires the `user.lookup_batch` permission (Reader and above by default); it used to run under
+`audit.run`.
 
 ## Links, history, and unsaved edits
 

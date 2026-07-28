@@ -4,8 +4,8 @@
 //
 // See docs/FUTURE-USERS-DIRECTORY.md.
 
-import { fetchAdDirectory } from "./api.js?v=30";
-import { $, escapeHtml, showToast, withLoading } from "./ui.js?v=42";
+import { bulkHealAdUserProxies, fetchAdDirectory, runRemediation } from "./api.js?v=31";
+import { $, confirmHighImpact, escapeHtml, showToast, withLoading } from "./ui.js?v=43";
 import {
   applySavedColumnOrder,
   cellText,
@@ -45,6 +45,9 @@ let ouDns = {};
 let filterTimer = null;
 let loaded = false;
 let onSelectUser = null;
+// Keyed by DN so a selection survives paging — bulk actions send explicit DNs,
+// never "everything that matches", so carrying it across pages stays safe.
+let selected = new Map();
 
 function currentFilters() {
   return {
@@ -104,7 +107,11 @@ function renderHead(cols) {
   const head = $("ue-dir-sheet-head");
   if (!head) return;
   const sortMark = (key) => (sortKey === key ? (sortOrder === "asc" ? " ▲" : " ▼") : "");
-  head.innerHTML = `<tr>${cols.map((col) => headerCellHtml({
+  const allOnPageSelected = rows.length > 0 && rows.every((row) => selected.has(row.distinguished_name));
+  head.innerHTML = `<tr><th class="grid-col-check">`
+    + `<input type="checkbox" id="ue-dir-select-page" class="theme-control rounded"`
+    + `${allOnPageSelected ? " checked" : ""} title="Select every row on this page" /></th>`
+    + `${cols.map((col) => headerCellHtml({
     col,
     label: COLUMN_LABELS.get(col) || col,
     gridId: GRID_KEY,
@@ -127,6 +134,14 @@ function renderHead(cols) {
     wireColumnDrag(th, GRID_KEY, cols, render);
     wireColumnResize(th, GRID_KEY, $("ue-dir-sheet"));
   });
+
+  $("ue-dir-select-page")?.addEventListener("change", (event) => {
+    for (const row of rows) {
+      if (event.target.checked) selected.set(row.distinguished_name, row);
+      else selected.delete(row.distinguished_name);
+    }
+    render();
+  });
 }
 
 function renderBody(cols) {
@@ -135,31 +150,77 @@ function renderBody(cols) {
   body.innerHTML = "";
 
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="${cols.length}" class="px-3 py-14 text-center text-slate-500">`
+    body.innerHTML = `<tr><td colspan="${cols.length + 1}" class="px-3 py-14 text-center text-slate-500">`
       + "No accounts match these filters.</td></tr>";
     return;
   }
 
   rows.forEach((row) => {
+    const dn = row.distinguished_name;
+    const isSelected = selected.has(dn);
     const tr = document.createElement("tr");
     tr.className = "cursor-pointer";
+    if (isSelected) tr.classList.add("grid-row-selected");
     tr.title = "Open this account in the user detail card";
-    tr.innerHTML = cols.map((col) => {
-      const frozen = FROZEN_COLS.has(col) ? " grid-col-frozen" : "";
-      const text = displayValue(row, col);
-      const hint = titleValue(row, col);
-      return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)}`
-        + ` title="${escapeHtml(hint)}">${escapeHtml(text)}</td>`;
-    }).join("");
+    tr.innerHTML = `<td class="grid-col-check">`
+      + `<input type="checkbox" class="ue-dir-row-check theme-control rounded"${isSelected ? " checked" : ""} />`
+      + `</td>`
+      + cols.map((col) => {
+        const frozen = FROZEN_COLS.has(col) ? " grid-col-frozen" : "";
+        const text = displayValue(row, col);
+        const hint = titleValue(row, col);
+        return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)}`
+          + ` title="${escapeHtml(hint)}">${escapeHtml(text)}</td>`;
+      }).join("");
+
+    const check = tr.querySelector(".ue-dir-row-check");
+    check?.addEventListener("click", (event) => event.stopPropagation());
+    check?.addEventListener("change", (event) => {
+      if (event.target.checked) selected.set(dn, row);
+      else selected.delete(dn);
+      tr.classList.toggle("grid-row-selected", event.target.checked);
+      renderSelectionBar();
+      syncSelectAllCheckbox();
+    });
+
     tr.addEventListener("click", () => {
-      if (!row.distinguished_name) {
+      if (!dn) {
         showToast("That row has no distinguished name to open.", "error");
         return;
       }
-      onSelectUser?.({ dn: row.distinguished_name });
+      onSelectUser?.({ dn });
     });
     body.appendChild(tr);
   });
+}
+
+function syncSelectAllCheckbox() {
+  const box = $("ue-dir-select-page");
+  if (box) box.checked = rows.length > 0 && rows.every((row) => selected.has(row.distinguished_name));
+}
+
+function renderSelectionBar() {
+  const bar = $("ue-dir-selection-bar");
+  const count = $("ue-dir-selection-count");
+  if (!bar) return;
+  const total = selected.size;
+  bar.classList.toggle("hidden", total === 0);
+  bar.classList.toggle("flex", total > 0);
+  if (count) {
+    const onPage = rows.filter((row) => selected.has(row.distinguished_name)).length;
+    count.textContent = total === onPage
+      ? `${total} selected`
+      : `${total} selected (${onPage} on this page)`;
+  }
+}
+
+function selectedRows() {
+  return [...selected.values()];
+}
+
+function clearSelection() {
+  selected.clear();
+  render();
 }
 
 function renderPager() {
@@ -182,6 +243,7 @@ function render() {
   renderHead(cols);
   renderBody(cols);
   renderPager();
+  renderSelectionBar();
 }
 
 function renderOuFilter(facets) {
@@ -258,6 +320,90 @@ async function load({ refresh = false } = {}) {
   loaded = true;
 }
 
+// ---------- bulk actions ----------
+
+function openJobReport(jobId) {
+  if (jobId) window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId } }));
+}
+
+function requireSelection() {
+  const chosen = selectedRows().filter((row) => row.distinguished_name);
+  if (!chosen.length) throw new Error("Select at least one account.");
+  return chosen;
+}
+
+async function runBulkHeal(dryRun, button) {
+  const chosen = requireSelection();
+  if (!dryRun && !confirmHighImpact(
+    `Replace proxy addresses on ${chosen.length} account(s) with the expected set? `
+    + "Stale aliases are not kept in a bulk run.",
+    { phrase: "HEAL" },
+  )) return;
+
+  await withLoading(button, async () => {
+    const data = await bulkHealAdUserProxies({
+      distinguishedNames: chosen.map((row) => row.distinguished_name),
+      dryRun,
+    });
+    showToast(
+      dryRun ? `Dry-run heal planned for ${chosen.length} account(s)` : `Healed ${chosen.length} account(s)`,
+      dryRun ? "info" : "success",
+    );
+    openJobReport(data.job_id);
+    if (!dryRun) {
+      clearSelection();
+      await load();
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
+}
+
+async function runBulkDisable(dryRun, button) {
+  const chosen = requireSelection();
+  if (!dryRun && !confirmHighImpact(
+    `Disable ${chosen.length} AD account(s) and move them to the DISABLED OU?`,
+    { phrase: "DISABLE" },
+  )) return;
+
+  const actions = chosen.map((row) => ({
+    action: "DISABLE",
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    sam_account_name: row.sam_account_name || "",
+    mail: row.mail || "",
+    category: "DIRECTORY_SELECTION",
+  }));
+
+  await withLoading(button, async () => {
+    const data = await runRemediation({ actions, dryRun, targetOu: "" });
+    showToast(
+      dryRun ? `Dry-run disable planned for ${chosen.length} account(s)` : `Disabled ${chosen.length} account(s)`,
+      dryRun ? "info" : "success",
+    );
+    openJobReport(data.job_id);
+    if (!dryRun) {
+      clearSelection();
+      await load();
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
+}
+
+async function copySelectionTsv() {
+  const chosen = requireSelection();
+  const cols = columns();
+  const header = cols.map((col) => COLUMN_LABELS.get(col) || col).join("\t");
+  const lines = chosen.map((row) => cols.map((col) => displayValue(row, col)).join("\t"));
+  const text = [header, ...lines].join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`${chosen.length} row(s) copied`, "success");
+  } catch {
+    window.prompt("Copy the selected rows:", text);
+  }
+}
+
 function reload(button) {
   offset = 0;
   const run = () => load().catch((err) => showToast(String(err), "error"));
@@ -316,6 +462,16 @@ export function wireDirectory({ onSelect } = {}) {
       showToast(String(err), "error")
     ));
   });
+
+  const bulk = (handler) => (event) => handler(event.currentTarget).catch((err) => (
+    showToast(String(err), "error")
+  ));
+  $("ue-dir-heal-dry-btn")?.addEventListener("click", bulk((btn) => runBulkHeal(true, btn)));
+  $("ue-dir-heal-btn")?.addEventListener("click", bulk((btn) => runBulkHeal(false, btn)));
+  $("ue-dir-disable-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(true, btn)));
+  $("ue-dir-disable-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(false, btn)));
+  $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
+  $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);
 
   $("ue-dir-reset-cols-btn")?.addEventListener("click", () => {
     clearColPrefs(GRID_KEY);
