@@ -21,3 +21,7 @@ data/server.pid
 dist/
 build/
 *.egg-info/
+
+# Ad-hoc foreground smoke-test logs
+_*.out
+_*.err

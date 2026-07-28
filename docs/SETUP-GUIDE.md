@@ -291,6 +291,27 @@ console is how you fix it.
 
 ### 5a. Register the application in Entra
 
+> **If this tenant already has app registrations for this system, identify them
+> before creating anything.** An estate that ran the pre-rename `ArgosImporter`
+> release typically has **two**: a service registration used for AD/Graph
+> (client-credentials, no user sign-in) and, if browser sign-in was ever set up, a
+> separate one carrying the web redirect URI and the app roles. They are not
+> interchangeable, and the one whose client ID sits in `.env` as `AZURE_CLIENT_ID`
+> is usually the *service* app, not the sign-in app.
+>
+> Sign-in belongs to the registration that has **both** a Web redirect URI **and**
+> the `Warden.*` / `ArgosImporter.*` app roles. Confirm by client ID, not by name —
+> names after a rename are an unreliable guide.
+>
+> Pointing `client_id` at the service app produces `AADSTS500113: No reply address
+> is registered for the application`, which is accurate but easy to misread as a
+> redirect URI that failed to save. See the troubleshooting table at the end of
+> this guide.
+>
+> **A client secret belongs to one registration.** Switching `client_id` to a
+> different app requires a new secret from that app; the old value yields
+> `AADSTS7000215: Invalid client secret provided`.
+
 1. Entra admin centre → App registrations → New registration.
    - Name: `Warden`
    - Supported account types: **this organizational directory only**
@@ -322,6 +343,22 @@ Secrets go in the environment, never in `config.yaml`:
 [Environment]::SetEnvironmentVariable('WARDEN_OIDC_CLIENT_ID', '<application id>', 'Machine')
 [Environment]::SetEnvironmentVariable('WARDEN_OIDC_CLIENT_SECRET', '<secret value>', 'Machine')
 ```
+
+> **`.env` does not work for these.** The app has no `load_dotenv` call, so `.env`
+> is never read into the process environment — it is consumed by other tooling
+> only. OIDC values must be real environment variables (as above) or literal
+> values in `config.yaml`.
+>
+> **Only the names above are read.** `client_id` falls back to
+> `WARDEN_OIDC_CLIENT_ID` then `ARGOS_OIDC_CLIENT_ID`; `client_secret` to
+> `WARDEN_OIDC_CLIENT_SECRET` then `ARGOS_OIDC_CLIENT_SECRET`. An existing
+> `AZURE_CLIENT_ID` is **not** consulted — it belongs to the AD/Graph service app
+> and is a different registration. Only `tenant_id` falls back to
+> `AZURE_TENANT_ID`, since the tenant is shared. Setting a variable under any other
+> name leaves the value empty and startup fails naming the missing field.
+>
+> The client ID is not a secret and may be written directly into `config.yaml`
+> when that is clearer than a machine variable. The secret must not be.
 
 > **OIDC secrets are not read from `.env`.** `load_security_config()` reads
 > `WARDEN_OIDC_CLIENT_SECRET` from `os.environ` only. `.env` covers
@@ -488,6 +525,9 @@ Finish the hardening that only makes sense once you are live:
 | Service will not start; log says `server.host is '0.0.0.0'` | The binding guard is doing its job | Set `server.host: 127.0.0.1`. Publish via Tailscale Serve, not by binding wide. |
 | Service will not start; log names missing `client_id`/`redirect_url` | `security.auth.enabled: true` with an incomplete config | Fill the named field, or set `enabled: false` to get back in. |
 | Browser loops between Warden and Microsoft | `redirect_url` does not exactly match the Entra registration | They must match character for character, including port. |
+| `AADSTS500113: No reply address is registered` | The registration named by `client_id` has **no** Web redirect URI — often because `client_id` points at the AD/Graph service app rather than the sign-in app | Compare `client_id` against the registration that actually holds the redirect URI and the app roles. Adding the URI to the wrong app leaves the error unchanged. |
+| `AADSTS7000215: Invalid client secret provided` | The secret belongs to a different registration than `client_id` | Create a new secret on the app named by `client_id`; secrets are per-registration. |
+| Login page appears but `client_id` in the URL is unexpected | `config.yaml` and the machine env vars disagree; `config.yaml` wins | Read the `client_id` query parameter from `/auth/login`'s redirect — that is the app Entra is being asked about. |
 | HTTP 400 "Invalid host header" | `security.web.trusted_hosts` does not list the hostname you used | Add the exact hostname **and** `127.0.0.1` / `localhost` for console access |
 | Sign-in works over HTTPS but loops on `http://127.0.0.1` | Session cookie is `Secure`; redirect URI is the HTTPS tailnet URL | Sign in via `https://<host>` (or `:8443` during side-by-side test), not loopback |
 | Startup says `client_secret` missing but it is in `.env` | OIDC secrets are not loaded from `.env` | Set `WARDEN_OIDC_CLIENT_SECRET` as a machine environment variable |
