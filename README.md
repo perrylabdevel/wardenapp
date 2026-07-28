@@ -44,6 +44,8 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 - **Directory** — browse and filter every AD account (status, type, OU, stale sign-in, missing
   mail/ID) in a sortable grid; click a row to open it. Partial IDs match here, unlike search
 - Find user by ID, SAM, mail/UPN, display name (LDAP; Graph fallback for cloud-only)
+- Deep links (`?workspace=users&dn=…`) with **Copy link**, a recently-viewed strip, and a prompt
+  before typed edits would be discarded
 - **Create user** — manual single-account create with same rules as source import
 - Edit attributes with dry-run / live
 - On-prem proxy heal (preserves `x500`/`sip`; MOERA checked cloud-side)

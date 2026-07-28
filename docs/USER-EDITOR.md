@@ -41,6 +41,23 @@ Browsing therefore also warms the cache for the next audit.
 Requires the `user.browse` permission (Reader and above by default). Read-only — every change
 still happens in the detail card behind its usual dry-run and confirmation.
 
+## Links, history, and unsaved edits
+
+**Link to an account.** The address bar tracks what you are looking at, so a loaded account can be
+copied straight out of it — or use **Copy link** in the detail card. The link
+(`?workspace=users&dn=…`, or `&cloud_id=…` for cloud-only) reopens that account directly, and a
+refresh keeps your place. `?workspace=jobs`, `…=audit`, and so on work the same way.
+
+**Recent.** The last 8 accounts you opened appear as chips above the mode buttons. They are stored
+in your browser only — not shared, not on the server.
+
+**Unsaved edits are no longer lost silently.** If you have typed changes in the edit form (or the
+create form) and then switch modes, click a directory row, pick a search match, start a new
+search, or close the tab, Warden asks first. Confirming discards the changes and puts the fields
+back to the loaded values; cancelling leaves you exactly where you were with your typing intact.
+
+A reload triggered by an applied change is not treated as unsaved work — those edits are saved.
+
 ## Find user
 
 Search by student ID (`extensionAttribute3`), SAM, mail/UPN, display name, or proxy address.

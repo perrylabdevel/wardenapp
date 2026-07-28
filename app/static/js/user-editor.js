@@ -26,6 +26,13 @@ let createPlan = null;
 let createTemplate = null;
 let pilotPreviewRow = null;
 
+// Signature of the edit form as it was last loaded. Anything different means the
+// operator has typed changes that navigating away would silently discard.
+let editBaseline = null;
+
+const RECENT_KEY = "warden.users.recent.v1";
+const RECENT_LIMIT = 8;
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -46,6 +53,139 @@ function collectUpdates() {
     }
   }
   return updates;
+}
+
+// ---------- unsaved-change guard ----------
+
+function editSignature() {
+  return JSON.stringify(collectUpdates());
+}
+
+function isEditDirty() {
+  return editBaseline !== null && editSignature() !== editBaseline;
+}
+
+function isCreateDirty() {
+  if ($("user-editor-create-panel")?.classList.contains("hidden")) return false;
+  return ["ue-create-given", "ue-create-surname", "ue-create-id", "ue-create-ucid", "ue-create-mail-override"]
+    .some((id) => ($(id)?.value || "").trim());
+}
+
+/** Put the edit fields back to the loaded account's values, without re-fetching. */
+function revertEditForm() {
+  if (!currentUser) return;
+  for (const control of document.querySelectorAll("[data-user-field]")) {
+    const value = currentUser[control.dataset.userField];
+    if (control.dataset.userType === "bool") control.checked = Boolean(value);
+    else control.value = value ?? "";
+  }
+  editBaseline = editSignature();
+}
+
+function clearCreateForm() {
+  for (const id of ["ue-create-given", "ue-create-surname", "ue-create-id", "ue-create-ucid", "ue-create-mail-override"]) {
+    const control = $(id);
+    if (control) control.value = "";
+  }
+}
+
+/** True when it is safe to navigate away — prompts only if edits would be lost.
+ *
+ * Confirming actually discards. Leaving the typed values in place would keep the
+ * form dirty and re-prompt on every later navigation.
+ */
+function confirmLeaveEdits() {
+  if (isEditDirty()) {
+    const who = currentUser?.display_name || currentUser?.sam_account_name || "this account";
+    if (!window.confirm(`Discard unsaved changes to ${who}?`)) return false;
+    revertEditForm();
+    return true;
+  }
+  if (isCreateDirty()) {
+    if (!window.confirm("Discard the details typed into the create form?")) return false;
+    clearCreateForm();
+    return true;
+  }
+  return true;
+}
+
+// ---------- recently viewed ----------
+
+function loadRecentUsers() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberRecentUser(user) {
+  const entry = {
+    label: user.display_name || user.sam_account_name || user.user_principal_name || "Account",
+    dn: user.distinguished_name || "",
+    cloudId: user.cloud_id || "",
+    sam: user.sam_account_name || "",
+  };
+  if (!entry.dn && !entry.cloudId) return;
+  const key = entry.dn || entry.cloudId;
+  const rest = loadRecentUsers().filter((item) => (item.dn || item.cloudId) !== key);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([entry, ...rest].slice(0, RECENT_LIMIT)));
+  } catch {
+    /* storage unavailable — history just won't persist */
+  }
+  renderRecentUsers();
+}
+
+function renderRecentUsers() {
+  const wrap = $("user-editor-recent");
+  const list = $("user-editor-recent-list");
+  if (!wrap || !list) return;
+  const recent = loadRecentUsers();
+  // Toggle both, the way setWorkspace does — `hidden` and `flex` are competing
+  // display utilities, so relying on stylesheet order would be fragile.
+  wrap.classList.toggle("hidden", !recent.length);
+  wrap.classList.toggle("flex", recent.length > 0);
+  list.innerHTML = "";
+  for (const entry of recent) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary text-[11px]";
+    btn.textContent = entry.label;
+    btn.title = entry.dn || `Cloud-only · ${entry.cloudId}`;
+    btn.addEventListener("click", () => {
+      if (!confirmLeaveEdits()) return;
+      setUserEditorMode("find");
+      loadUser({ dn: entry.dn, cloudId: entry.cloudId }).catch((err) => showToast(String(err), "error"));
+    });
+    list.appendChild(btn);
+  }
+}
+
+// ---------- deep links ----------
+
+/** Reflect the loaded account in the URL so it can be linked and survives reload. */
+function writeUserUrl(user) {
+  const params = new URLSearchParams();
+  params.set("workspace", "users");
+  if (user?.cloud_id) params.set("cloud_id", user.cloud_id);
+  else if (user?.distinguished_name) params.set("dn", user.distinguished_name);
+  else return;
+  window.history.replaceState({}, "", `${window.location.pathname}?${params}`);
+}
+
+export function clearUserUrl() {
+  if (!window.location.search) return;
+  window.history.replaceState({}, "", window.location.pathname);
+}
+
+/** Open the account named in the query string, if there is one. */
+export async function openUserFromUrl({ dn = "", cloudId = "" } = {}) {
+  if (!dn && !cloudId) return false;
+  setUserEditorMode("find");
+  await loadUser({ dn, cloudId });
+  return true;
 }
 
 function collectKeepAliases() {
@@ -122,6 +262,10 @@ function populateForm(user) {
   renderProxyDiff(user.proxy_diff);
   resetPilotPanel(user);
   resetCloudCheck();
+
+  // Re-baseline after every load, including the reloads that follow a live
+  // mutation — those are saved changes, not unsaved ones.
+  editBaseline = editSignature();
 }
 
 function resetPilotPanel(user) {
@@ -401,6 +545,7 @@ function renderMatches(matches) {
       <span class="ml-2 text-slate-500">${escapeHtml(match.mail || match.extension_attribute3 || "")}</span>
       ${match.cloud_only ? '<span class="ml-2 text-sky-400">cloud-only</span>' : ""}`;
     btn.addEventListener("click", () => {
+      if (!confirmLeaveEdits()) return;
       loadUser(userRef(match)).catch((err) => showToast(String(err), "error"));
     });
     list.appendChild(btn);
@@ -410,6 +555,8 @@ function renderMatches(matches) {
 export async function loadUser({ dn = "", cloudId = "" } = {}) {
   const user = await fetchAdUserDetail({ dn, cloudId });
   populateForm(user);
+  rememberRecentUser(user);
+  writeUserUrl(user);
   $("user-editor-matches")?.classList.add("hidden");
   if (user.cloud_only) {
     const cloudResult = await cloudCheckAdUser({ cloudId: user.cloud_id });
@@ -541,6 +688,7 @@ async function handleAuthPhone(dryRun, button) {
 async function handleSearch(button) {
   const query = $("user-editor-query")?.value.trim();
   if (!query) throw new Error("Enter a search term.");
+  if (!confirmLeaveEdits()) return;
   await withLoading(button, async () => {
     const data = await searchAdUsers(query);
     const matches = data.matches || [];
@@ -810,7 +958,8 @@ const USER_EDITOR_MODES = [
   ["create", "user-editor-create-panel", "user-editor-mode-create"],
 ];
 
-function setUserEditorMode(mode) {
+function setUserEditorMode(mode, { guard = false } = {}) {
+  if (guard && !confirmLeaveEdits()) return false;
   const active = USER_EDITOR_MODES.some(([name]) => name === mode) ? mode : "directory";
   for (const [name, panelId, buttonId] of USER_EDITOR_MODES) {
     const isActive = name === active;
@@ -819,6 +968,7 @@ function setUserEditorMode(mode) {
     $(buttonId)?.classList.toggle("btn-secondary", !isActive);
   }
   if (active === "directory") onDirectoryShown();
+  return true;
 }
 
 async function handleCreatePreview(button) {
@@ -877,22 +1027,35 @@ export function wireUserEditor() {
     onSelect: ({ dn }) => {
       // A directory row is an entry point to the detail card, not a mode of its
       // own — land on Find so the loaded account is in its usual place.
-      setUserEditorMode("find");
+      if (!setUserEditorMode("find", { guard: true })) return;
       clearCreateTemplate();
       loadUser({ dn }).catch((err) => showToast(String(err), "error"));
     },
   });
   $("user-editor-mode-directory")?.addEventListener("click", () => {
-    setUserEditorMode("directory");
-    clearCreateTemplate();
+    if (setUserEditorMode("directory", { guard: true })) clearCreateTemplate();
   });
   $("user-editor-mode-find")?.addEventListener("click", () => {
-    setUserEditorMode("find");
-    clearCreateTemplate();
+    if (setUserEditorMode("find", { guard: true })) clearCreateTemplate();
   });
   $("user-editor-mode-create")?.addEventListener("click", () => {
-    setUserEditorMode("create");
-    updateCreateIdLabel();
+    if (setUserEditorMode("create", { guard: true })) updateCreateIdLabel();
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (!isEditDirty() && !isCreateDirty()) return;
+    // Browsers show their own wording; returnValue just has to be set.
+    event.preventDefault();
+    event.returnValue = "";
+  });
+  renderRecentUsers();
+  $("ue-copy-link-btn")?.addEventListener("click", () => {
+    if (!currentUser) return;
+    writeUserUrl(currentUser);
+    const link = window.location.href;
+    navigator.clipboard?.writeText(link).then(
+      () => showToast("Link copied", "success"),
+      () => window.prompt("Copy this link:", link),
+    );
   });
   $("ue-use-template-btn")?.addEventListener("click", (e) => {
     handleUseAsTemplate(e.currentTarget).catch((err) => showToast(String(err), "error"));

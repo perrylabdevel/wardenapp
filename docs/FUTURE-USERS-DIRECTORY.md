@@ -1,10 +1,11 @@
 # Users directory — browse-and-filter grid, and folding Find into Users
 
-> **Phase 1 implemented** (2026-07). Operator guide: **Users → Directory**. Phases 2–3 below are
+> **Phases 1–2 implemented** (2026-07). Operator guide: **Users → Directory**. Phase 3 below is
 > design only.
 
 **Status:** Phase 1 implemented (cached directory list, filter toolbar, sortable/paged grid,
-row → detail). Phases 2–3 designed, not built.
+row → detail). Phase 2 implemented except the master–detail relayout (deep links, recently
+viewed, unsaved-change guard). Phase 3 designed, not built.
 **Related:** `app/services/directory_service.py`, `app/api/routes.py`,
 `app/static/js/directory.js`, `app/static/js/grid.js`,
 [USER-EDITOR.md](USER-EDITOR.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md),
@@ -171,25 +172,52 @@ The grid CSS moved with it: the shared rules are now `.data-sheet` / `.grid-col-
 
 ---
 
-## Phase 2 — deep links and master–detail (designed)
+## Phase 2 — deep links, history, and the unsaved-change guard (implemented)
 
-Today the Users workspace has no URL state: an account cannot be linked to, and a refresh loses
-your place. With a grid in front, the row already knows the DN, so:
+The Users workspace had no URL state: an account could not be linked to, and a refresh lost your
+place. With a grid in front, the row already knows the DN.
 
-- `?workspace=users&dn=<dn>` (and `&cloud_id=` for cloud-only) selects a row and opens the detail
-  card. Sharing "look at this account" becomes a link.
-- A **recently viewed** strip, mirroring the Jobs sidebar history.
-- An unsaved-change guard. `setUserEditorMode` and loading a new user currently discard typed
-  edits with no prompt — there is no dirty tracking in `user-editor.js`. A grid makes accidental
-  navigation much easier, so the guard should land with it.
+**Deep links.** `?workspace=users&dn=<dn>` (or `&cloud_id=` for cloud-only) opens straight to that
+account's detail card. The URL is rewritten with `history.replaceState` whenever an account loads,
+so the address bar always names what is on screen, and **Copy link** in the detail card puts it on
+the clipboard. `?workspace=` alone works for every workspace — `users` is accepted as the friendly
+spelling of the internal `user-editor` id, since that is what a shared link should read. Unknown
+values fall back to the import workspace rather than erroring.
 
-Layout moves from stacked mode panels to master–detail:
+**Recently viewed.** The last 8 accounts, per browser, as a chip strip above the mode buttons.
+Clicking one reloads it. Mirrors the Jobs sidebar history.
+
+**Unsaved-change guard.** `user-editor.js` now baselines the edit form on every load and compares
+against it. Navigation that would discard typed edits — switching modes, clicking a directory row,
+picking a search match, running a new search, or leaving the page — prompts first. Two details
+that matter:
+
+- **Confirming actually discards.** The form is reverted to the loaded account's values. Leaving
+  the typed values in place would keep the form dirty and re-prompt on every later navigation.
+- **Reloads after a live mutation re-baseline.** `populateForm` sets the baseline, so the reload
+  that follows an applied edit is not mistaken for unsaved work.
+
+The create form is guarded separately, since a half-filled create form is worth the same warning.
+
+### Still open from this phase
+
+The **master–detail relayout** is not built:
 
 ```
 Users
 ├─ left:  Directory grid + filters   ← default landing; search box filters the same grid
 └─ right: detail card (edit / heal / rename / cloud / auth phone / create)
 ```
+
+The Users workspace is a vertical stack of sections, and the detail card lays its own fields out
+`lg:grid-cols-2`. Halving its width makes that inner grid cramped, so a true two-column split
+means redesigning the detail card as well — a much larger, mostly cosmetic change than the three
+functional items above, and one worth doing on its own rather than bundled with them.
+
+What the layout was meant to fix — scrolling past a tall grid to reach the detail card — is
+partly addressed already: the grid is capped at 58vh and switching to Find hides it. Collapsing
+the Directory panel when an account loads would close most of the remaining gap at a fraction of
+the risk, and is the cheaper next step if the two-column layout is not wanted for its own sake.
 
 ## Phase 3 — fold Find into Users (designed)
 
@@ -220,6 +248,6 @@ path — the grid changes how rows are chosen, never what a mutation requires.
 
 ## Sequencing
 
-Phase 1 stands alone and is useful immediately. Phase 2 is much easier once the grid exists,
+Phase 1 stood alone and was useful immediately. Phase 2 was much easier once the grid existed,
 because a row already carries the DN a deep link needs. Phase 3 last: doing the merge before the
 grid means rebuilding it afterwards.

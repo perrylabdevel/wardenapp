@@ -122,9 +122,14 @@ Phase 1 shipped: browsable, filterable account grid at **Users → Directory**, 
 shared TTL scan cache, with the grid helpers extracted to `app/static/js/grid.js` and a separable
 `user.browse` permission. Deferred:
 
-- **Phase 2** — deep links (`?workspace=users&dn=…`), a recently-viewed list, and an
-  unsaved-change guard. There is still no dirty tracking in `user-editor.js`, so switching modes
-  or loading another user discards typed edits silently; a grid in front makes that easier to hit.
+Phase 2 shipped: deep links (`?workspace=users&dn=…`, plus **Copy link** and a URL that tracks the
+visible workspace), a recently-viewed strip, and an unsaved-change guard over both the edit and
+create forms. Deferred:
+
+- **Master–detail relayout** — the one Phase 2 item not built. The detail card lays its fields out
+  in two columns, so halving its width means redesigning it too; that is a larger, mostly cosmetic
+  change worth doing on its own. Collapsing the Directory panel when an account loads is the
+  cheaper alternative if the two-column layout is not wanted for its own sake.
 - **Phase 3** — folding the Find (name lookup) workspace into Users as a paste-list sheet over the
   grid, plus multi-select bulk actions. Needs a decision on whether the lookup route moves from
   `AUDIT_RUN` to `USER_VIEW`, since one merged screen would otherwise span two permissions.

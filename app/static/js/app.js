@@ -77,7 +77,11 @@ import {
 } from "./ui.js?v=42";
 import { initResizers } from "./resize.js?v=3";
 import { initThemeManager } from "./theme-manager.js?v=2";
-import { onUserEditorWorkspaceShown, wireUserEditor } from "./user-editor.js?v=12";
+import {
+  onUserEditorWorkspaceShown,
+  openUserFromUrl,
+  wireUserEditor,
+} from "./user-editor.js?v=13";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
@@ -105,6 +109,48 @@ function debounce(fn, ms = 180) {
 
 function getImportMode() {
   return importInputMode;
+}
+
+// Workspace names accepted in ?workspace=. "users" is the friendly spelling of
+// the internal "user-editor" id, since that is what a shared link should read.
+const DEEP_LINK_WORKSPACES = {
+  users: "user-editor",
+  "user-editor": "user-editor",
+  import: "import",
+  audit: "audit",
+  "name-lookup": "name-lookup",
+  jobs: "jobs",
+  settings: "settings",
+};
+
+/** Keep the URL in step with the visible workspace so a copied link reopens it. */
+function goToWorkspace(workspace) {
+  setWorkspace(workspace);
+  const params = new URLSearchParams();
+  // "users" reads better in a shared link than the internal id.
+  params.set("workspace", workspace === "user-editor" ? "users" : workspace);
+  // The account is only meaningful while the Users workspace is showing it; the
+  // detail card re-adds it when a user loads.
+  window.history.replaceState({}, "", `${window.location.pathname}?${params}`);
+}
+
+/** Honor ?workspace=…&dn=…|cloud_id=… on load; fall back to the import workspace. */
+function applyStartupDeepLink() {
+  const params = new URLSearchParams(window.location.search);
+  const workspace = DEEP_LINK_WORKSPACES[(params.get("workspace") || "").trim().toLowerCase()];
+  const dn = params.get("dn") || "";
+  const cloudId = params.get("cloud_id") || "";
+
+  if (!workspace && !dn && !cloudId) {
+    setWorkspace("import");
+    return;
+  }
+  setWorkspace(workspace || "user-editor");
+  if (dn || cloudId) {
+    openUserFromUrl({ dn, cloudId }).catch((err) => {
+      showToast(`Could not open the linked account: ${err}`, "error");
+    });
+  }
 }
 
 function setImportMode(mode) {
@@ -1298,13 +1344,13 @@ function wireEvents() {
   $("search-filter").addEventListener("input", debounce(applyFilters));
   $("filter-review")?.addEventListener("change", applyFilters);
 
-  $("tab-import")?.addEventListener("click", () => setWorkspace("import"));
-  $("tab-audit")?.addEventListener("click", () => setWorkspace("audit"));
-  $("tab-name-lookup")?.addEventListener("click", () => setWorkspace("name-lookup"));
-  $("tab-user-editor")?.addEventListener("click", () => setWorkspace("user-editor"));
-  $("tab-jobs")?.addEventListener("click", () => setWorkspace("jobs"));
+  $("tab-import")?.addEventListener("click", () => goToWorkspace("import"));
+  $("tab-audit")?.addEventListener("click", () => goToWorkspace("audit"));
+  $("tab-name-lookup")?.addEventListener("click", () => goToWorkspace("name-lookup"));
+  $("tab-user-editor")?.addEventListener("click", () => goToWorkspace("user-editor"));
+  $("tab-jobs")?.addEventListener("click", () => goToWorkspace("jobs"));
   $("tab-settings")?.addEventListener("click", () => {
-    setWorkspace("settings");
+    goToWorkspace("settings");
     loadSettingsForm().catch((err) => showToast(String(err), "error"));
   });
   document.querySelectorAll(".audit-mode-btn").forEach((btn) => {
@@ -1456,7 +1502,7 @@ async function init() {
     },
   });
   initResizers();
-  setWorkspace("import");
+  applyStartupDeepLink();
 
   try {
     await loadConfig();
