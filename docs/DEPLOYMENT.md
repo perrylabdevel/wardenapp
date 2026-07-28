@@ -10,12 +10,12 @@
 
 ## Production checklist (MVSU-AZURE)
 
-The sign-in and off-site access release lives on **`release/entra-signin`**
-(`master` does not carry it yet). For a first install or side-by-side upgrade,
-follow [SETUP-GUIDE.md](SETUP-GUIDE.md). For a clean domain-joined pilot host
-run in console mode, see [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+The sign-in and off-site access release is on **`master`**. For a first install
+or side-by-side upgrade, follow [SETUP-GUIDE.md](SETUP-GUIDE.md). For a clean
+domain-joined pilot host run in console mode, see
+[SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
 
-1. Clone the repo and `git switch release/entra-signin`
+1. Clone the repo and `git switch master`
 2. Python 3.11+, `python -m venv .venv`, `pip install -r requirements.txt`
 3. Copy `.env.example` → `.env` with service account credentials
 4. Verify `config.yaml` — OUs, DC list, `user_editor.exo`, and the `security:` block

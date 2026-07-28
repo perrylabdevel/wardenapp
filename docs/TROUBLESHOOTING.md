@@ -12,7 +12,7 @@
 | HTTP 403 "Missing or invalid CSRF token" | Stale tab from before sign-in | Reload the page |
 | HTTP 428 on delete/restart/purge | Destructive route needs typed confirmation | Use the UI or send `X-Warden-Confirm` with the phrase from the error |
 | Everyone signed out at once | Sessions live in process memory; process restarted | Expected — sign in again |
-| `Test-WardenDeployment.ps1` parser errors | UTF-8 script without BOM on PowerShell 5.1 | Use current `release/entra-signin` scripts |
+| `Test-WardenDeployment.ps1` parser errors | UTF-8 script without BOM on PowerShell 5.1 | Use current `master` scripts |
 | `pytest` ~34 errors at startup | `auth.enabled: true` in `config.yaml` but no `WARDEN_OIDC_CLIENT_SECRET` in the shell | Export the machine variable before running tests |
 
 Full rollout troubleshooting: [SETUP-GUIDE.md](SETUP-GUIDE.md#troubleshooting).

@@ -5,17 +5,17 @@ Compiled 2026-07 by auditing `docs/FUTURE-*.md`, `docs/OFFSITE-DEPLOYMENT.md`,
 `.github/issues-backlog.yml`, **and every unmerged branch** against the code.
 
 **Read this first:** most of what once looked "missing" was never unbuilt — it was built
-and unmerged. `release/entra-signin` has now been merged into the rebrand branch. One
-feature line remains on an unmerged branch, blocked externally.
+on feature branches and is now on `master`. One feature line remains on an unmerged
+branch, blocked externally.
 
 ---
 
-## 1. Merged here
+## 1. Shipped on `master`
 
-### Off-site security program — **implemented and merged**
+### Off-site security program — **implemented**
 
 The entire six-PR program from [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) (PR A
-through PR F), merged from `release/entra-signin`.
+through PR F), now on `master`.
 
 | Area | Where |
 |------|-------|
@@ -81,8 +81,8 @@ See [BANNER-STUDENT-EMAIL-API.md](BANNER-STUDENT-EMAIL-API.md) on that branch.
 
 ### `claude/draft-pr-review-implement-4c2nni` — redundant, safe to delete
 
-Fully contained in `release/entra-signin` (verified with `git merge-base --is-ancestor`),
-which is now merged here. Nothing on it is unique.
+Fully contained in `master` (verified with `git merge-base --is-ancestor`).
+Nothing on it is unique.
 
 ---
 
@@ -141,11 +141,10 @@ in the same batch; scheduled/automatic scans; bulk deleted-object purging.
   but the repository has zero open issues. Several entries are stale: the favicon 404 is
   fixed, and the pilot migrate button and Jobs Phases 4–5 are implemented. Prune before
   running `scripts/create_github_issues.py`.
-- **Rebrand coverage** — complete across everything merged here, including the files
-  `release/entra-signin` brought in. One deliberate exception: `app/server_process.py`
-  still matches the legacy `argos-ad-importer` string when detecting a running instance,
-  so an install in a not-yet-renamed checkout directory is still recognized. Drop it once
-  every install directory is renamed.
+- **Rebrand coverage** — complete on `master`. One deliberate exception:
+  `app/server_process.py` still matches the legacy `argos-ad-importer` string when
+  detecting a running instance, so an install in a not-yet-renamed checkout directory
+  is still recognized. Drop it once every install directory is renamed.
 - **`agent/banner-student-email-api` needs the rename applied** when it merges — it was
   branched before the rebrand and still carries `Argos` naming (including a
   `## Argos configuration` section in its DBA handoff doc).

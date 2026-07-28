@@ -1,6 +1,6 @@
 # Test environment — isolated AD forest and cloud tenant
 
-> Deploy the sign-in release from **`release/entra-signin`** when testing OIDC
+> Deploy from **`master`** when testing OIDC
 > and RBAC. Tier 2 (OIDC against production Entra) is safe without a sandbox
 > tenant — see below.
 

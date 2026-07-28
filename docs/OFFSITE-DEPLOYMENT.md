@@ -1,8 +1,7 @@
 # Off-site deployment plan
 
-> **Release branch:** `release/entra-signin` (`master` does not carry this work
-> yet). Operator checklist: [SETUP-GUIDE.md](SETUP-GUIDE.md). Clean pilot host:
-> [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+> **Shipped on `master`.** Operator checklist: [SETUP-GUIDE.md](SETUP-GUIDE.md).
+> Clean pilot host: [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
 
 ## Goal
 

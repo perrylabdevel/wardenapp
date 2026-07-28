@@ -148,7 +148,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 ## Development workflow
 
 Track work in **GitHub issues**; ship changes via **pull requests** into `master`
-(or into `release/entra-signin` while the sign-in release is in flight). See
+(or into `master`). See
 [docs/GITHUB-WORKFLOW.md](docs/GITHUB-WORKFLOW.md).
 
 - Open an issue for bugs, features, and ops tasks (templates in `.github/ISSUE_TEMPLATE/`)
@@ -201,7 +201,7 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Non-person filter:** shared classifier (`app/transform/person_classify.py`) keeps service/integration accounts out of AD + cloud audit findings; `ad_audit.non_person` config (exclude or report mode, strict, allow/denylists) editable in Settings; summary `NON_PERSON_EXCLUDED` or `NON_PERSON` rows. See [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md).
 - **Mixed batch:** strict mode (default) rejects student+staff CSV mixes at preview (`400 MIXED_BATCH` with per-file breakdown); `import.allow_mixed_batch` (Settings) enables per-row routing by file format (own OU / email domain / `extensionAttribute1`), preview `batch_summary`, per-row type badges. Compare rejects mixed uploads. See [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md).
 - **`@students.mvsu.edu` pilot:** import toggle, paste list, allowlist, dual-role reconcile, staff ext2, MIGRATE on legacy duplicates, User editor migration panel ([FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md))
-- **Off-site access (release/entra-signin):** loopback bind guard, Tailscale Serve publishing, Entra OIDC sign-in, permission-based RBAC, CSRF and destructive confirmation, operator attribution on every job, WinSW service scripts, deployment verification. See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md), [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md), [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md).
+- **Off-site access:** loopback bind guard, Tailscale Serve publishing, Entra OIDC sign-in, permission-based RBAC, CSRF and destructive confirmation, operator attribution on every job, WinSW service scripts, deployment verification. See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md), [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md), [docs/SETUP-GUIDE-SERVER-2025.md](docs/SETUP-GUIDE-SERVER-2025.md).
 - **Test environment:** isolated AD forest guide + `scripts/seed_test_data.py` collision-heavy CSV generator. See [docs/TEST-ENVIRONMENT.md](docs/TEST-ENVIRONMENT.md).
 
 ## More docs

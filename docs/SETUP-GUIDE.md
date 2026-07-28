@@ -4,9 +4,12 @@ This installs the new release **beside** the one you are running today, proves
 it works, and only then cuts over. The running install is never the thing under
 test, and every phase has a stated rollback.
 
-This work lives on the **`claude/ad-system-argos-rebrand-pkjr92`** branch, which carries the sign-in
-release *and* the Warden rename. `master` deliberately
-does not carry it yet, so nothing you do here can disturb the current
+This guide installs the sign-in release **beside** the one you are running today,
+proves it works, and only then cuts over. The running install is never the thing
+under test, and every phase has a stated rollback.
+
+Clone from **`master`** — it carries the sign-in release and the Warden rename.
+Nothing you do in a side-by-side test directory can disturb the current
 production checkout.
 
 Read [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) once for the design. This
@@ -82,13 +85,8 @@ The two instances share nothing but the machine and the directory they talk to.
    ```
    Then pick the code under test:
    ```powershell
-   # The sign-in release branch — what the new importer deploys from.
-   # master deliberately does not carry this work yet.
-   git switch claude/ad-system-argos-rebrand-pkjr92
+   git switch master
    ```
-   `claude/ad-system-argos-rebrand-pkjr92` is the current integration branch: it merges
-   `release/entra-signin` and renames the project to Warden. Once it lands on
-   `master`, switch this step to `master`.
    Pick up later changes with `git pull` in this same directory; your edited
    `config.yaml` is not overwritten unless the branch itself changes that file,
    and git will stop and tell you if it would.
@@ -531,7 +529,7 @@ Finish the hardening that only makes sense once you are live:
 | HTTP 400 "Invalid host header" | `security.web.trusted_hosts` does not list the hostname you used | Add the exact hostname **and** `127.0.0.1` / `localhost` for console access |
 | Sign-in works over HTTPS but loops on `http://127.0.0.1` | Session cookie is `Secure`; redirect URI is the HTTPS tailnet URL | Sign in via `https://<host>` (or `:8443` during side-by-side test), not loopback |
 | Startup says `client_secret` missing but it is in `.env` | OIDC secrets are not loaded from `.env` | Set `WARDEN_OIDC_CLIENT_SECRET` as a machine environment variable |
-| `Test-WardenDeployment.ps1` parser errors on Server | Old copies lacked UTF-8 BOM for PowerShell 5.1 | Use the current `claude/ad-system-argos-rebrand-pkjr92` scripts (BOM added in-tree) |
+| `Test-WardenDeployment.ps1` parser errors on Server | Old copies lacked UTF-8 BOM for PowerShell 5.1 | Use the current `master` scripts (BOM added in-tree) |
 | Signed in, but everything returns 403 | Your account has no Warden app role | Assign a role in Enterprise applications → Users and groups, then sign out and back in. |
 | Sign-in refused with "no Warden application role" | Same as above, caught at sign-in | As above. |
 | HTTP 428 on delete/restart/purge | Typed confirmation missing | Use the UI, or send `X-Warden-Confirm` with the phrase in the error message. |
