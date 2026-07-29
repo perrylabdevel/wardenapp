@@ -262,3 +262,62 @@ def test_fill_does_not_reach_ldap_when_there_is_nothing_to_write() -> None:
     client = _FakeClient(complete)
     client.update_user("CN=x", **SOURCE, fill_only=True)
     assert client.modified == {}
+
+
+# ---------------------------------------------------------------------------
+# search_one normalization (regression)
+# ---------------------------------------------------------------------------
+
+
+def _mock_client():
+    """ADClient over ldap3's mock server, holding one hand-made account."""
+    from ldap3 import Connection, MOCK_SYNC, Server
+
+    server = Server("fake")  # no schema, so extensionAttribute* are accepted
+    conn = Connection(server, user="cn=a,dc=mvsu,dc=edu", password="p",
+                      client_strategy=MOCK_SYNC)
+    conn.bind()
+    conn.strategy.add_entry(
+        "CN=Marcus T. Davis,OU=DirsyncTesting OU,DC=mvsu,DC=edu",
+        {
+            "objectClass": ["user"],
+            "sAMAccountName": "marcus.davis",
+            "userPrincipalName": "marcus.davis@mvsu.edu",
+            "extensionAttribute3": "V00196678",
+            "extensionAttribute1": "Student",
+            "givenName": "Marcus",
+            "sn": "Davis",
+            "displayName": "Marcus T. Davis",
+            # mail and extensionAttribute9 deliberately absent
+        },
+    )
+    client = ADClient.__new__(ADClient)
+    client._connection = conn
+    client.config = type("Cfg", (), {"base_dn": "DC=mvsu,DC=edu"})()
+    return client
+
+
+def test_absent_attributes_read_as_empty_not_the_string_none() -> None:
+    """str(None) is "None", which reads as a value and hides the gap."""
+    summary = ADClient._entry_to_summary(
+        _mock_client().search_one("(extensionAttribute3=V00196678)")
+    )
+    assert summary.mail == ""
+    assert summary.extension_attribute9 == ""
+
+
+def test_absent_attributes_classify_as_gaps_end_to_end() -> None:
+    """The reported account: empty mail + UCID must be fillable, not conflicts."""
+    summary = ADClient._entry_to_summary(
+        _mock_client().search_one("(extensionAttribute3=V00196678)")
+    )
+    gaps, conflicts = diff_against_ad(
+        summary,
+        {
+            "mail": "marcus.davis@mvsu.edu",
+            "extension_attribute9": "U0099887",
+            "display_name": "Marcus Davis",
+        },
+    )
+    assert gaps == ["mail", "UCID (extensionAttribute9)"]
+    assert conflicts == ["display name"]

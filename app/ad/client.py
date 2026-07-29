@@ -228,7 +228,16 @@ class ADClient:
         if not self.connection.entries:
             return None
         entry = self.connection.entries[0]
-        return {attr: str(getattr(entry, attr).value) for attr in attrs if hasattr(entry, attr)}
+        # str(...) on a missing value yields the literal "None" (or "[]"), which
+        # then reads as a real value everywhere downstream — an empty attribute
+        # looks like a conflicting one rather than a gap. Real AD omits empty
+        # attributes, so this is belt and braces, but _entry_to_detail_dict has
+        # always normalized through _scalar and these two should not disagree.
+        return {
+            attr: self._scalar(getattr(entry, attr).value)
+            for attr in attrs
+            if hasattr(entry, attr)
+        }
 
     @staticmethod
     def _entry_to_summary(entry: dict[str, Any]) -> ADUserSummary:
