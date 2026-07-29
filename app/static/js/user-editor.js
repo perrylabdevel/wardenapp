@@ -8,6 +8,7 @@ import {
   editAdUser,
   fetchAdUserDetail,
   fetchCreateTemplate,
+  fetchDuplicateCampusIds,
   fixCloudAlias,
   getAuthPhone,
   healAdUserProxies,
@@ -17,8 +18,8 @@ import {
   renameAdUser,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=31";
-import { $, showToast, withLoading } from "./ui.js?v=45";
+} from "./api.js?v=32";
+import { $, showToast, withLoading } from "./ui.js?v=46";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
 let currentUser = null;
@@ -978,6 +979,7 @@ const USER_EDITOR_MODES = [
   ["find", "user-editor-find-panel", "user-editor-mode-find", false],
   ["lookup", "user-editor-lookup-panel", "user-editor-mode-lookup", true],
   ["create", "user-editor-create-panel", "user-editor-mode-create", false],
+  ["duplicates", "user-editor-duplicates-panel", "user-editor-mode-duplicates", true],
 ];
 
 function setUserEditorMode(mode, { guard = false } = {}) {
@@ -1002,7 +1004,88 @@ function setUserEditorMode(mode, { guard = false } = {}) {
   divider?.classList.toggle("hidden", active === "create");
   divider?.classList.toggle("flex", active !== "create");
   if (active === "directory") onDirectoryShown();
+  if (active === "duplicates") onDuplicatesShown();
   return true;
+}
+
+
+// Loaded once per session — a full-domain grouping is stable enough that
+// re-fetching on every visit to the tab would just spend the scan cache.
+let duplicateIdsLoaded = false;
+
+const DUPLICATE_SEVERITY = {
+  conflict: ["text-rose-300", "several live accounts"],
+  stale: ["text-amber-300", "one live, rest disabled or hidden"],
+  hidden: ["text-slate-400", "no live account"],
+};
+
+function onDuplicatesShown() {
+  if (duplicateIdsLoaded) return;
+  loadDuplicateIds().catch((err) => showToast(String(err), "error"));
+}
+
+async function loadDuplicateIds({ refresh = false } = {}) {
+  const body = $("ue-dup-body");
+  const count = $("ue-dup-count");
+  if (!body) return;
+  body.innerHTML = `<tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">Scanning…</td></tr>`;
+  const data = await fetchDuplicateCampusIds({ refresh });
+  duplicateIdsLoaded = true;
+
+  const clusters = data.clusters || [];
+  const summary = data.summary || {};
+  if (count) {
+    count.textContent = clusters.length
+      ? `${summary.id_count} ID${summary.id_count === 1 ? "" : "s"} · ${summary.account_count} accounts · ${data.scanned_total} scanned`
+      : `No duplicates in ${data.scanned_total} accounts`;
+  }
+  if (!clusters.length) {
+    body.innerHTML = `<tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">No campus ID is on more than one account.</td></tr>`;
+    return;
+  }
+
+  body.innerHTML = "";
+  for (const cluster of clusters) {
+    const [severityClass, severityNote] = DUPLICATE_SEVERITY[cluster.severity] || DUPLICATE_SEVERITY.hidden;
+    const tr = document.createElement("tr");
+    tr.className = "align-top hover:bg-slate-800/40";
+    tr.innerHTML = `
+      <td class="px-2 py-2 font-mono text-xs text-slate-200">${escapeText(cluster.student_id)}</td>
+      <td class="px-2 py-2 text-xs ${severityClass}" title="${escapeText(severityNote)}">${escapeText(cluster.severity)}</td>
+      <td class="px-2 py-2 text-xs text-slate-400">
+        <div class="space-y-0.5">${cluster.accounts
+          .map(
+            (account) =>
+              `<div class="flex items-start gap-2">
+                 <button type="button" class="dup-open shrink-0 text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${escapeText(
+                   account.dn,
+                 )}">open</button>
+                 <span class="font-mono text-[11px] ${account.enabled ? "text-slate-300" : "text-slate-500"}">${escapeText(
+                   account.dn,
+                 )}</span>
+                 <span class="shrink-0 text-[11px] ${account.enabled ? "text-emerald-400/70" : "text-slate-600"}">${
+                   account.enabled ? "enabled" : "disabled"
+                 }${account.excluded_ou ? " · hidden OU" : ""}</span>
+               </div>`,
+          )
+          .join("")}</div>
+      </td>
+      <td class="px-2 py-2 text-xs text-slate-400">${escapeText((cluster.names || []).join(" / "))}</td>
+    `;
+    for (const button of tr.querySelectorAll(".dup-open")) {
+      button.addEventListener("click", () => {
+        if (!confirmLeaveEdits()) return;
+        loadUser({ dn: button.dataset.dn }).catch((err) => showToast(String(err), "error"));
+      });
+    }
+    body.appendChild(tr);
+  }
+}
+
+function escapeText(value) {
+  const node = document.createElement("span");
+  node.textContent = value ?? "";
+  return node.innerHTML;
 }
 
 async function handleCreatePreview(button) {
@@ -1076,6 +1159,14 @@ export function wireUserEditor() {
   });
   $("user-editor-mode-create")?.addEventListener("click", () => {
     if (setUserEditorMode("create", { guard: true })) updateCreateIdLabel();
+  });
+  $("user-editor-mode-duplicates")?.addEventListener("click", () => {
+    if (setUserEditorMode("duplicates", { guard: true })) clearCreateTemplate();
+  });
+  $("ue-dup-refresh-btn")?.addEventListener("click", (event) => {
+    withLoading(event.currentTarget, () => loadDuplicateIds({ refresh: true }), {
+      loadingLabel: "Scanning…",
+    });
   });
   window.addEventListener("beforeunload", (event) => {
     if (!isEditDirty() && !isCreateDirty()) return;

@@ -212,6 +212,8 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/sessions/revoke-all"): ROLE_MANAGE,
     # --- directory reads ---
     ("GET", "/api/ad/users/directory"): USER_BROWSE,
+    # Same shape as a directory browse: a read over the shared scan, grouped.
+    ("GET", "/api/ad/users/duplicate-ids"): USER_BROWSE,
     # Moved off AUDIT_RUN when the paste list folded into the Users workspace —
     # it is a batch directory read, not an audit run.
     ("POST", "/api/ad/name-lookup"): USER_LOOKUP_BATCH,

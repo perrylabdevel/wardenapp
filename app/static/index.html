@@ -284,6 +284,8 @@
             </div>
           </div>
 
+          <p id="duplicate-id-banner" class="hidden shrink-0 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200" role="status"></p>
+
           <div class="table-wrap min-h-0 flex-1 overflow-auto">
             <table id="results-table" class="w-full text-sm">
               <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -454,6 +456,7 @@
             <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
             <button type="button" id="user-editor-mode-lookup" class="btn btn-secondary user-editor-mode-btn">Paste list</button>
             <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
+            <button type="button" id="user-editor-mode-duplicates" class="btn btn-secondary user-editor-mode-btn" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
           </div>
 
           <div id="user-editor-recent" class="mb-2 hidden flex-wrap items-center gap-1.5 px-1">
@@ -548,6 +551,33 @@
                 <button type="button" id="ue-dir-prev-btn" class="btn btn-secondary text-xs" disabled>Prev</button>
                 <button type="button" id="ue-dir-next-btn" class="btn btn-secondary text-xs" disabled>Next</button>
               </div>
+            </div>
+          </section>
+
+          <section id="user-editor-duplicates-panel" class="panel hidden min-h-0 flex-1 flex-col p-3 lg:p-4" style="min-height: 320px;">
+            <div class="mb-2 flex flex-wrap items-center gap-2">
+              <h2 class="mr-1 text-sm font-semibold text-slate-200">Duplicate campus IDs</h2>
+              <span id="ue-dup-count" class="text-xs text-slate-400">—</span>
+              <button type="button" id="ue-dup-refresh-btn" class="btn btn-secondary ml-auto text-xs" title="Re-scan Active Directory instead of using the cached sweep">Refresh</button>
+            </div>
+            <p class="mb-2 text-xs text-slate-400">
+              Every extensionAttribute3 held by more than one account. Two accounts on one ID is broken data in AD —
+              import can only report it, so clean it up here and the rows stop coming back.
+            </p>
+            <div class="min-h-0 flex-1 overflow-auto">
+              <table class="w-full text-sm">
+                <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th class="px-2 py-2 font-semibold">Campus ID</th>
+                    <th class="px-2 py-2 font-semibold">Severity</th>
+                    <th class="px-2 py-2 font-semibold">Accounts</th>
+                    <th class="px-2 py-2 font-semibold">Names</th>
+                  </tr>
+                </thead>
+                <tbody id="ue-dup-body" class="divide-y divide-slate-800">
+                  <tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">Loading…</td></tr>
+                </tbody>
+              </table>
             </div>
           </section>
 
@@ -1421,6 +1451,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=62"></script>
+  <script type="module" src="/static/js/app.js?v=63"></script>
 </body>
 </html>

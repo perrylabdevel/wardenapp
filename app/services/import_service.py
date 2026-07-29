@@ -678,6 +678,40 @@ class ImportService:
         payload = {"status": status, "results": results, "summary": summary, "entra_wait": entra_wait}
         return payload
 
+    @staticmethod
+    def _verify_write_target(client: ADClient, user: Any) -> str:
+        """Confirm the account a row wants to write to is one Warden matched for it.
+
+        The target DN arrives in the request body, so it is operator input, not
+        something the server derived — an operator can now pin a specific account
+        when a campus ID is on several. Re-deriving the candidate set here keeps
+        that choice honest: a stale preview, an edited payload or a row whose
+        accounts moved since preview cannot steer a write onto an unrelated
+        object. Returns an error message, or "" when the target is legitimate.
+        """
+        target_dn = (user.ad_existing or {}).get("distinguished_name", "")
+        if not target_dn:
+            return "requires ad_existing.distinguished_name"
+
+        allowed = {
+            candidate.dn.strip().lower()
+            for candidate in [
+                *client.find_users_by_student_id(user.extension_attribute3 or user.student_id),
+                *client.find_users_by_mail(user.mail or user.user_principal_name),
+            ]
+            if candidate.dn
+        }
+        sam_match = client.find_user_by_sam(user.sam_account_name) if user.sam_account_name else None
+        if sam_match and sam_match.dn:
+            allowed.add(sam_match.dn.strip().lower())
+
+        if target_dn.strip().lower() not in allowed:
+            return (
+                f"{target_dn} is not one of the accounts matching this row — "
+                "re-run the preview before writing"
+            )
+        return ""
+
     def _plan_write_actions(
         self, planned_users: list[Any]
     ) -> dict[int, tuple[list[str], str]]:
@@ -712,6 +746,12 @@ class ImportService:
             with self._ad_client() as client:
                 for index, user, target_dn in targets:
                     action = RowAction(user.action or user.suggested_action)
+                    # Same check the live run makes, so a rejected target shows up
+                    # in the rehearsal rather than mid-batch.
+                    target_error = self._verify_write_target(client, user)
+                    if target_error:
+                        plans[index] = ([], f"Would refuse {action.value}: {target_error}")
+                        continue
                     try:
                         attrs = client.update_user(
                             target_dn,
@@ -806,12 +846,10 @@ class ImportService:
 
                 if action in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
                     target_dn = (user.ad_existing or {}).get("distinguished_name", "")
-                    if not target_dn:
+                    target_error = self._verify_write_target(client, user)
+                    if target_error:
                         payload["status"] = RowStatus.FAILED.value
-                        payload["messages"] = [
-                            *user.messages,
-                            f"{action.value} requires ad_existing.distinguished_name",
-                        ]
+                        payload["messages"] = [*user.messages, f"{action.value} {target_error}"]
                         self.audit.append_event(job, payload)
                         continue
                     try:

@@ -836,26 +836,61 @@ function buildResultRow(row) {
       }
       const detailTr = document.createElement("tr");
       detailTr.className = "row-detail bg-slate-950/60";
-      const candidateList =
-        candidates.length > 1
-          ? `<div class="mt-2 space-y-0.5 font-mono text-[11px]">${candidates
-              .map((c, index) => {
-                const dn = escapeHtml(c.distinguished_name || "");
-                return index === 0
-                  ? `<div class="text-sky-300">using ${dn}</div>`
-                  : `<div class="text-slate-500">also ${dn}</div>`;
-              })
-              .join("")}</div>`
-          : "";
       detailTr.innerHTML = `<td colspan="10" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(
         messages,
-      )}${candidateList}</td>`;
+      )}${candidatePicker(row, candidates)}</td>`;
+      bindCandidatePicker(detailTr, row, candidates);
       tr.after(detailTr);
       expandBtn.textContent = "▾";
     });
   }
 
   return tr;
+}
+
+/**
+ * List the accounts sharing this row's campus ID, with the one the write will
+ * target marked. Warden ranks by which account is alive, which is not always
+ * which account is the person — so the operator gets the final say.
+ */
+function candidatePicker(row, candidates) {
+  if (candidates.length < 2) return "";
+  const selectedDn = (row.ad_existing || {}).distinguished_name || "";
+  const items = candidates
+    .map((candidate) => {
+      const dn = candidate.distinguished_name || "";
+      const selected = dn === selectedDn;
+      const label = selected
+        ? `<span class="text-sky-300">using</span>`
+        : `<button type="button" class="candidate-pick text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${escapeAttr(
+            dn,
+          )}">use this</button>`;
+      return `<div class="flex items-start gap-2"><span class="w-16 shrink-0">${label}</span><span class="${
+        selected ? "text-sky-300" : "text-slate-500"
+      }">${escapeHtml(dn)}</span></div>`;
+    })
+    .join("");
+  return `<div class="mt-2 space-y-0.5 font-mono text-[11px]">${items}</div>`;
+}
+
+function bindCandidatePicker(detailTr, row, candidates) {
+  const index = findRowIndex(row);
+  if (index < 0) return;
+  for (const button of detailTr.querySelectorAll(".candidate-pick")) {
+    button.addEventListener("click", () => {
+      const dn = button.dataset.dn;
+      const picked = candidates.find((candidate) => candidate.distinguished_name === dn);
+      if (!picked) return;
+      allRows[index].ad_existing = picked;
+      // The message text was written about the account Warden chose, so it no
+      // longer describes what will happen. Say so rather than leave it stale.
+      allRows[index].messages = [
+        ...(allRows[index].messages || []),
+        `Operator selected ${dn} as the account to write to.`,
+      ];
+      applyFilters();
+    });
+  }
 }
 
 function actionOptions(selected) {

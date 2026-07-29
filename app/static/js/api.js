@@ -623,6 +623,13 @@ export async function fetchAdDirectory({
   return parseJson(response);
 }
 
+export async function fetchDuplicateCampusIds({ refresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "true");
+  const response = await fetch(`/api/ad/users/duplicate-ids?${params.toString()}`);
+  return parseJson(response);
+}
+
 export async function bulkHealAdUserProxies({ distinguishedNames = [], dryRun = true, runAdsync = false } = {}) {
   const response = await fetch("/api/ad/users/bulk-heal-proxies", {
     method: "POST",

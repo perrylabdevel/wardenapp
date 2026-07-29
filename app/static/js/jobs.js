@@ -11,7 +11,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=31";
+} from "./api.js?v=32";
 import {
   $,
   appendActivityLog,
@@ -23,7 +23,7 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=45";
+} from "./ui.js?v=46";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,

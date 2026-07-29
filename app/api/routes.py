@@ -35,6 +35,7 @@ from app.services.student_pilot_migration_service import StudentPilotMigrationSe
 from app.services.user_editor_service import UserEditorService
 from app.transform.source_parser import parse_source_csv, summarize_batch_formats
 from app.transform.planner import SuffixStrategy
+from app.transform.reconcile import summarize_duplicate_ids
 
 router = APIRouter(prefix="/api")
 
@@ -435,6 +436,25 @@ async def list_ad_directory(
             include_non_person=include_non_person,
             include_excluded_ous=include_excluded_ous,
             refresh=refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/users/duplicate-ids")
+async def list_duplicate_campus_ids(
+    refresh: bool = Query(default=False),
+    search_base: str = Query(default=""),
+) -> dict[str, Any]:
+    """Every campus ID in the domain carried by more than one account."""
+    service = get_directory_service()
+    try:
+        return await asyncio.to_thread(
+            service.duplicate_ids,
+            refresh=refresh,
+            search_base=search_base or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1042,6 +1062,7 @@ async def preview(
     response["planned_rows"] = planned
     response["target_ou"] = resolved_ou
     response["batch_summary"] = batch_summary
+    response["duplicate_ids"] = summarize_duplicate_ids(planned)
     return response
 
 
@@ -1073,6 +1094,7 @@ async def preview_paste_list(request: PasteListPreviewRequest) -> dict[str, Any]
     response = _job_response(job)
     response["planned_rows"] = planned
     response["target_ou"] = resolved_ou
+    response["duplicate_ids"] = summarize_duplicate_ids(planned)
     response["input_mode"] = "paste_list"
     return response
 

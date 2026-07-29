@@ -51,6 +51,9 @@ class _FakeClient:
     def find_user_by_student_id(self, student_id: str) -> None:
         return None
 
+    def find_users_by_mail(self, mail: str) -> list[Any]:
+        return []
+
     def find_user_by_mail(self, mail: str) -> None:
         return None
 

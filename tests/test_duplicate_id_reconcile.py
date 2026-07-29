@@ -42,7 +42,8 @@ class FakeADClient:
 
     candidates: list[ADUserSummary] = field(default_factory=list)
     sams: set[str] = field(default_factory=set)
-    mails: set[str] = field(default_factory=set)
+    #: address -> the accounts that already hold it
+    mail_holders: dict[str, list[ADUserSummary]] = field(default_factory=dict)
 
     def find_users_by_student_id(self, student_id: str) -> list[ADUserSummary]:
         return list(self.candidates)
@@ -50,16 +51,12 @@ class FakeADClient:
     def find_user_by_student_id(self, student_id: str) -> ADUserSummary | None:
         return self.candidates[0] if self.candidates else None
 
+    def find_users_by_mail(self, mail: str) -> list[ADUserSummary]:
+        return list(self.mail_holders.get(mail.lower(), []))
+
     def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
-        if mail.lower() in {item.lower() for item in self.mails}:
-            return ADUserSummary(
-                dn="CN=x",
-                sam_account_name="taken",
-                user_principal_name=mail,
-                mail=mail,
-                extension_attribute3="",
-            )
-        return None
+        matches = self.find_users_by_mail(mail)
+        return matches[0] if matches else None
 
     def find_user_by_sam(self, sam_account_name: str) -> ADUserSummary | None:
         if sam_account_name in self.sams:
@@ -215,3 +212,90 @@ def test_import_exclude_ous_can_be_emptied_without_inheriting() -> None:
 def test_import_inherits_the_audit_list_when_unset() -> None:
     config = {"ad_audit": {"exclude_ous": [DISABLED_OU]}, "import": {"account_enabled": True}}
     assert excluded_ous_from_config(config) == [DISABLED_OU]
+
+
+# The Ashley row from a live preview: the CSV name matches the disabled
+# duplicate, not the live account the ranking picked.
+ASHLEY_EASTON = ADUserSummary(
+    dn=f"CN=Ashley Easton,{LIVE_OU}",
+    sam_account_name="ashley.easton",
+    user_principal_name="ashley.easton@mvsu.edu",
+    mail="ashley.easton@mvsu.edu",
+    extension_attribute3="200845026",
+    given_name="Ashley",
+    surname="Easton",
+    display_name="Ashley Easton",
+    extension_attribute1="Student",
+    enabled=True,
+)
+ASHLEY_KINGSBURY = ADUserSummary(
+    dn=f"CN=Ashley Kingsbury,{DISABLED_OU}",
+    sam_account_name="ashley.kingsbury",
+    user_principal_name="ashley.kingsbury@mvsu.edu",
+    mail="ashley.kingsbury@mvsu.edu",
+    extension_attribute3="200845026",
+    given_name="Ashley",
+    surname="Kingsbury",
+    display_name="Ashley Kingsbury",
+    enabled=False,
+)
+
+
+def _ashley_row() -> dict[str, str]:
+    return {"student_id": "200845026", "fname": "Ashley", "lname": "Kingsbury"}
+
+
+def test_source_name_matching_the_loser_holds_the_row() -> None:
+    planned = _plan(
+        FakeADClient(candidates=[ASHLEY_EASTON, ASHLEY_KINGSBURY]), **_ashley_row()
+    )
+    assert "NAME_MATCHES_OTHER_ACCOUNT" in planned.flags
+    assert planned.status == RowStatus.NEEDS_REVIEW
+    assert planned.action == RowAction.SKIP.value
+    # Nothing is recommended either — the grid shows suggested_action in amber.
+    assert planned.suggested_action == RowAction.SKIP.value
+    joined = " ".join(planned.messages)
+    assert ASHLEY_KINGSBURY.dn in joined
+    assert "may be a name change" in joined
+
+
+def test_surname_change_on_a_single_account_still_suggests_update() -> None:
+    """One account, one surname change — the ordinary case, not a duplicate."""
+    planned = _plan(FakeADClient(candidates=[ASHLEY_EASTON]), **_ashley_row())
+    assert "NAME_MATCHES_OTHER_ACCOUNT" not in planned.flags
+    assert planned.suggested_action == RowAction.UPDATE.value
+
+
+def test_name_evidence_stays_quiet_when_the_pick_matches_best() -> None:
+    planned = _plan(
+        FakeADClient(candidates=[ASHLEY_KINGSBURY, ASHLEY_EASTON]), **_ashley_row()
+    )
+    assert "NAME_MATCHES_OTHER_ACCOUNT" not in planned.flags
+
+
+def test_mail_held_by_another_account_blocks_the_write() -> None:
+    """The planned address is on a different object — the update would collide."""
+    client = FakeADClient(
+        candidates=[ASHLEY_EASTON],
+        mail_holders={"ashley.kingsbury@mvsu.edu": [ASHLEY_KINGSBURY]},
+    )
+    planned = _plan(client, **_ashley_row())
+    assert "MAIL_TAKEN_BY_OTHER_ACCOUNT" in planned.flags
+    assert planned.status == RowStatus.NEEDS_REVIEW
+    assert planned.action == RowAction.SKIP.value
+    assert planned.suggested_action == RowAction.SKIP.value
+    assert ASHLEY_KINGSBURY.dn in " ".join(planned.messages)
+
+
+def test_no_collision_when_the_matched_account_already_holds_the_mail() -> None:
+    client = FakeADClient(
+        candidates=[CHRISTINA],
+        mail_holders={"christina.mcnally@mvsu.edu": [CHRISTINA]},
+    )
+    planned = _plan(client)
+    assert "MAIL_TAKEN_BY_OTHER_ACCOUNT" not in planned.flags
+
+
+def test_no_collision_when_the_mail_is_free() -> None:
+    planned = _plan(FakeADClient(candidates=[ASHLEY_EASTON]), **_ashley_row())
+    assert "MAIL_TAKEN_BY_OTHER_ACCOUNT" not in planned.flags

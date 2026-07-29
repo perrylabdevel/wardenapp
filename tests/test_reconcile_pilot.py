@@ -34,6 +34,10 @@ class FakeADClient:
             )
         return None
 
+    def find_users_by_mail(self, mail: str) -> list[ADUserSummary]:
+        found = self.find_user_by_mail(mail)
+        return [found] if found else []
+
     def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
         if mail.lower() in {item.lower() for item in self.mails}:
             return ADUserSummary(

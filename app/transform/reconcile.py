@@ -298,6 +298,93 @@ def _candidate_label(user: ADUserSummary, exclude_ous: list[str]) -> str:
     return f"{user.dn}{suffix}"
 
 
+def _name_agreement(user: ADUserSummary, *, first: str, last: str) -> int:
+    """How well an account's name matches the source row, 0-4.
+
+    Deliberately coarse. It exists to compare candidates against each other, not
+    to judge any one of them — a 3 is not "good", it is only "better than a 2".
+    """
+
+    def score(ad_value: str, source_value: str) -> int:
+        if names_equivalent(ad_value, source_value):
+            return 2
+        if given_names_compatible(ad_value, source_value):
+            return 1
+        return 0
+
+    return score(user.given_name, first) + score(user.surname, last)
+
+
+def _name_evidence_review(
+    candidates: list[ADUserSummary],
+    *,
+    student_id: str,
+    first: str,
+    last: str,
+) -> tuple[list[str], list[str], bool]:
+    """Catch the case where the source name matches an account we did not pick.
+
+    Ranking asks which account is alive, never which account is the person. Those
+    normally agree. When they disagree — the live account reads "Ashley Easton"
+    while the source and a disabled duplicate both read "Ashley Kingsbury" — the
+    pick may still be right, since a surname change looks exactly like this. But
+    it is not a call to make by ranking, and suggesting a write would rename a
+    real person into someone else's identity.
+    """
+    if len(candidates) < 2:
+        return [], [], False
+
+    chosen, others = candidates[0], candidates[1:]
+    chosen_score = _name_agreement(chosen, first=first, last=last)
+    better = [
+        other
+        for other in others
+        if _name_agreement(other, first=first, last=last) > chosen_score
+    ]
+    if not better:
+        return [], [], False
+
+    named = ", ".join(f'"{other.given_name} {other.surname}" ({other.dn})' for other in better)
+    return (
+        ["NAME_MATCHES_OTHER_ACCOUNT"],
+        [
+            f'ID {student_id} is on an account named "{chosen.given_name} {chosen.surname}", '
+            f'but the source says "{first} {last}", which matches {named}. '
+            "This may be a name change, or the ID may be on the wrong account — "
+            "confirm before writing anything."
+        ],
+        True,
+    )
+
+
+def _mail_collision_review(
+    chosen: ADUserSummary,
+    mail_candidates: list[ADUserSummary],
+    *,
+    target_email: str,
+) -> tuple[list[str], list[str]]:
+    """Catch a write that would put an address already in use onto another account.
+
+    Once an ID match is found, nothing downstream re-checks the mail and UPN the
+    row plans to write. If they already belong to a different object, the write
+    fails at the domain controller — mid-batch, after the operator approved it —
+    or lands as a duplicate address in Entra after the next sync.
+    """
+    if not mail_candidates:
+        return [], []
+    if any(candidate.dn == chosen.dn for candidate in mail_candidates):
+        return [], []
+
+    holders = ", ".join(candidate.dn for candidate in mail_candidates)
+    return (
+        ["MAIL_TAKEN_BY_OTHER_ACCOUNT"],
+        [
+            f"{target_email} already belongs to {holders}, not to {chosen.dn}. "
+            "Writing it here would collide in AD — no action is suggested."
+        ],
+    )
+
+
 def _duplicate_id_review(
     candidates: list[ADUserSummary],
     *,
@@ -373,6 +460,7 @@ def _suggest_action_and_status(
     sam_account_name: str,
     planned_attrs: dict[str, str] | None = None,
     pilot_domain: str = "",
+    mail_candidates: list[ADUserSummary] | None = None,
 ) -> tuple[RowAction, RowStatus, list[str], list[str]]:
     flags: list[str] = []
     messages: list[str] = []
@@ -407,6 +495,16 @@ def _suggest_action_and_status(
                     f'"{row.fname} {row.lname}". Verify this is the same person before '
                     "writing anything — no action is suggested."
                 )
+                return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
+
+            # Checked before FILL/UPDATE is suggested: both would write the mail
+            # and UPN, so an address held by another account dooms either one.
+            collision_flags, collision_messages = _mail_collision_review(
+                ad_by_id, mail_candidates or [], target_email=target_email
+            )
+            if collision_flags:
+                flags.extend(collision_flags)
+                messages.extend(collision_messages)
                 return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
 
             if gaps:
@@ -467,6 +565,50 @@ def _suggest_action_and_status(
 
     messages.append("No matching account in AD — safe to create")
     return RowAction.CREATE, RowStatus.READY, flags, messages
+
+
+#: Row flags that mean "Warden could not settle which account this row is about".
+UNRESOLVED_ID_FLAGS = ("AMBIGUOUS_ID_MATCH", "NAME_MATCHES_OTHER_ACCOUNT", "ONLY_MATCH_IN_EXCLUDED_OU")
+
+
+def summarize_duplicate_ids(planned_rows: list[dict]) -> dict:
+    """Batch-level view of the campus IDs that matched more than one account.
+
+    Duplicates otherwise surface one row at a time, scattered through a preview
+    of hundreds — an operator has to approve their way into discovering how big
+    the problem is. Built from the rows themselves, so it costs no extra LDAP
+    queries and cannot disagree with what the grid shows.
+    """
+    duplicates: list[dict] = []
+    for row in planned_rows:
+        candidates = row.get("ad_candidates") or []
+        if len(candidates) < 2:
+            continue
+        flags = row.get("flags") or []
+        duplicates.append(
+            {
+                "student_id": row.get("student_id", ""),
+                "display_name": row.get("display_name", ""),
+                "source_file": row.get("source_file", ""),
+                "line_number": row.get("line_number", 0),
+                "account_count": len(candidates),
+                "chosen_dn": (row.get("ad_existing") or {}).get("distinguished_name", ""),
+                "other_dns": [
+                    candidate.get("distinguished_name", "")
+                    for candidate in candidates
+                    if candidate.get("distinguished_name")
+                    != (row.get("ad_existing") or {}).get("distinguished_name", "")
+                ],
+                "needs_decision": any(flag in flags for flag in UNRESOLVED_ID_FLAGS),
+            }
+        )
+
+    return {
+        "rows": duplicates,
+        "row_count": len(duplicates),
+        "id_count": len({item["student_id"] for item in duplicates if item["student_id"]}),
+        "needs_decision_count": sum(1 for item in duplicates if item["needs_decision"]),
+    }
 
 
 def _extension_attrs_for_create(
@@ -582,6 +724,16 @@ def _plan_user_reconcile(
     )
     flags.extend(duplicate_flags)
     messages.extend(duplicate_messages)
+
+    name_flags, name_messages, name_disagrees = _name_evidence_review(
+        id_candidates,
+        student_id=row.student_id,
+        first=row.fname,
+        last=row.lname,
+    )
+    flags.extend(name_flags)
+    messages.extend(name_messages)
+    ambiguous_id = ambiguous_id or name_disagrees
 
     if student_identity_pilot and user_type == "student" and not use_pilot:
         flags.append("NOT_ON_ALLOWLIST")
@@ -749,7 +901,8 @@ def _plan_user_reconcile(
             ad_existing=_user_summary_to_dict(pilot_migrate_target),
         )
 
-    ad_by_mail = client.find_user_by_mail(target_email)
+    mail_candidates = client.find_users_by_mail(target_email)
+    ad_by_mail = mail_candidates[0] if mail_candidates else None
     if not use_pilot:
         sam_account_name = truncate_for_suffix(base_sam, sam_max_length, suffix_reserve)
     ad_by_sam = client.find_user_by_sam(sam_account_name) if sam_account_name else None
@@ -771,6 +924,7 @@ def _plan_user_reconcile(
             "extension_attribute9": row.ucid,
         },
         pilot_domain=pilot_cfg.domain,
+        mail_candidates=mail_candidates,
     )
     flags.extend(reconcile_flags)
     messages.extend(reconcile_messages)
@@ -828,11 +982,14 @@ def _plan_user_reconcile(
     sam = sam_account_name
 
     # A second live account on the same ID makes every suggestion unsafe, CREATE
-    # included — a third account carrying the ID is not the answer either. Last,
-    # so the sAMAccountName suffixing above cannot clear the hold.
+    # included — a third account carrying the ID is not the answer either. The
+    # suggestion is cleared too: the grid shows it in amber as the recommended
+    # move, and there is nothing to recommend until a human says which account
+    # this is. Last, so the sAMAccountName suffixing above cannot clear the hold.
     if ambiguous_id:
         status = RowStatus.NEEDS_REVIEW
         action = RowAction.SKIP
+        suggested_action = RowAction.SKIP
 
     return planned_user_from_source(
         row,

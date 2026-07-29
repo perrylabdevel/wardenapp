@@ -31,7 +31,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=31";
+} from "./api.js?v=32";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -75,7 +75,7 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=45";
+} from "./ui.js?v=46";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
@@ -83,7 +83,7 @@ import {
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=16";
+} from "./user-editor.js?v=17";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
@@ -854,6 +854,7 @@ async function handlePreview(button) {
     const pilotCount = rows.filter((row) => (row.flags || []).includes("STUDENT_IDENTITY_PILOT")).length;
     const pilotNote = pilotCount ? ` · ${pilotCount} pilot` : "";
     showToast(`Preview ready — ${total} row${total === 1 ? "" : "s"}${typeCounts}${pilotNote}`, "success");
+    renderDuplicateIdBanner(data.duplicate_ids);
   }, { loadingLabel: "Previewing…" });
 }
 
@@ -1201,6 +1202,29 @@ function setImportActionsBlocked(blocked) {
     const btn = $(id);
     if (btn) btn.disabled = blocked;
   }
+}
+
+/**
+ * Say up front how many campus IDs in this batch are on more than one account.
+ * Row-by-row disclosure means an operator only learns the scale of it by
+ * approving their way through the grid.
+ */
+function renderDuplicateIdBanner(summary) {
+  const banner = $("duplicate-id-banner");
+  if (!banner) return;
+  const rowCount = summary?.row_count ?? 0;
+  if (!rowCount) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  const ids = summary.id_count === 1 ? "1 campus ID" : `${summary.id_count} campus IDs`;
+  const rows = rowCount === 1 ? "1 row" : `${rowCount} rows`;
+  const undecided = summary.needs_decision_count
+    ? ` ${summary.needs_decision_count} need a decision before anything is written — filter to NEEDS_REVIEW to work through them.`
+    : " Warden picked the live account on each; expand a row to see the others.";
+  banner.textContent = `${ids} in this batch are on more than one AD account (${rows}).${undecided}`;
+  banner.classList.remove("hidden");
 }
 
 async function updateMixedBatchWarning(files) {

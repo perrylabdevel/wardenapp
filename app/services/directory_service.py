@@ -25,6 +25,7 @@ from app.transform.directory_filter import (
     ou_dn_index,
     sort_rows,
 )
+from app.transform.duplicate_ids import find_duplicate_ids, summarize_duplicate_clusters
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
 
 DEFAULT_LIMIT = 100
@@ -75,6 +76,39 @@ class DirectoryService:
         cached = age_before is not None and ttl > 0
         users = self.audit_service.cached_user_scan(search_base, exclude_machine_accounts, ttl)
         return users, cached, age_before if cached else 0
+
+    def duplicate_ids(
+        self,
+        *,
+        refresh: bool = False,
+        search_base: str | None = None,
+    ) -> dict[str, Any]:
+        """Every campus ID in the domain held by more than one account.
+
+        Reuses the shared scan cache, so this is close to free once the Users
+        directory or an audit has run. Excluded OUs are annotated, never
+        filtered — a live account duplicated by a hidden one is the case worth
+        finding, and hiding half of it would defeat the purpose.
+        """
+        self.reload_config()
+        self.audit_service.reload_config()
+        audit_cfg = self.config.get("ad_audit", {})
+        resolved_base = (
+            search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]
+        ).strip()
+        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
+        ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
+
+        users, cached, cache_age = self._scan(resolved_base, exclude_machine_accounts, ttl)
+        clusters = find_duplicate_ids(users, exclude_ous=audit_cfg.get("exclude_ous", []) or [])
+        return {
+            "clusters": clusters,
+            "summary": summarize_duplicate_clusters(clusters),
+            "scanned_total": len(users),
+            "search_base": resolved_base,
+            "cached": cached,
+            "cache_age_seconds": cache_age,
+        }
 
     def list_users(
         self,
