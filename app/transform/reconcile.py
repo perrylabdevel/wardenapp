@@ -93,6 +93,26 @@ def names_equivalent(ad_value: str, source_value: str) -> bool:
     return _name_tokens(ad_value) == _name_tokens(source_value)
 
 
+def given_names_compatible(ad_value: str, source_value: str) -> bool:
+    """True when one given name is the other plus trailing detail.
+
+    Accounts made by hand routinely carry the middle initial inside ``givenName``
+    — ``Adriana J`` against a roster's ``Adriana``. That is the same person with
+    more detail recorded, exactly like the display-name case, and on a real
+    roster it was 46 of 67 given-name findings.
+
+    Only a prefix relationship counts. ``Philip`` against ``Callie`` is not a
+    variant, and neither is ``Chrisina`` against ``Christina`` — a typo is
+    something an operator should see.
+    """
+    ad_tokens = _name_tokens(ad_value)
+    source_tokens = _name_tokens(source_value)
+    if not ad_tokens or not source_tokens:
+        return False
+    shorter, longer = sorted((ad_tokens, source_tokens), key=len)
+    return longer[: len(shorter)] == shorter
+
+
 def display_names_compatible(ad_value: str, source_value: str) -> bool:
     """True when two display names differ only in the middle.
 
@@ -114,8 +134,16 @@ def display_names_compatible(ad_value: str, source_value: str) -> bool:
     return ad_tokens[0] == source_tokens[0] and ad_tokens[-1] == source_tokens[-1]
 
 
+def _on_domain(value: str, domain: str) -> bool:
+    domain = domain.strip().lower().lstrip("@")
+    return bool(domain) and value.strip().lower().endswith(f"@{domain}")
+
+
 def diff_against_ad(
-    existing: ADUserSummary, planned: dict[str, str]
+    existing: ADUserSummary,
+    planned: dict[str, str],
+    *,
+    pilot_domain: str = "",
 ) -> tuple[list[str], list[str]]:
     """Compare a planned row with the account already in AD.
 
@@ -146,6 +174,16 @@ def diff_against_ad(
             # Still a gap when AD has none at all — that case is handled above.
             if planned_key == "display_name" and display_names_compatible(ad_value, source_value):
                 continue
+            # "Adriana J" against a roster's "Adriana" is the middle initial kept
+            # inside givenName, not a different person.
+            if planned_key == "given_name" and given_names_compatible(ad_value, source_value):
+                continue
+        if planned_key in {"mail", "user_principal_name"} and _on_domain(ad_value, pilot_domain):
+            # The account already lives on the student identity pilot domain —
+            # Warden put it there. The roster derives the legacy address, so the
+            # two differ by design. Reporting it as drift invites an UPDATE that
+            # would rewrite the UPN and break that student's sign-in.
+            continue
         conflicts.append(f'{label} (AD: "{ad_value}")')
     return gaps, conflicts
 
@@ -262,6 +300,7 @@ def _suggest_action_and_status(
     target_email: str,
     sam_account_name: str,
     planned_attrs: dict[str, str] | None = None,
+    pilot_domain: str = "",
 ) -> tuple[RowAction, RowStatus, list[str], list[str]]:
     flags: list[str] = []
     messages: list[str] = []
@@ -276,10 +315,27 @@ def _suggest_action_and_status(
             # will not tell you whether it is complete". Accounts created by hand
             # in ADUC routinely arrive missing UCID and other attributes, and this
             # was the only path that could repair them.
-            gaps, conflicts = diff_against_ad(ad_by_id, planned_attrs or {})
+            gaps, conflicts = diff_against_ad(
+                ad_by_id, planned_attrs or {}, pilot_domain=pilot_domain
+            )
             if not gaps and not conflicts:
                 messages.append("ID already exists in Active Directory")
                 return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
+
+            # Both halves of the name disagreeing is not attribute drift — it
+            # says this ID may be on the wrong account. Suggesting a write here
+            # would offer to rename a real person into someone else's identity,
+            # so the row is held for a human and no write is recommended.
+            conflicting = {entry.split(" (AD:")[0] for entry in conflicts}
+            if {"given name", "surname"} <= conflicting:
+                flags.append("POSSIBLE_IDENTITY_MISMATCH")
+                messages.append(
+                    f"ID {row.student_id} is on an account named "
+                    f'"{ad_by_id.given_name} {ad_by_id.surname}", but the source says '
+                    f'"{row.fname} {row.lname}". Verify this is the same person before '
+                    "writing anything — no action is suggested."
+                )
+                return RowAction.SKIP, RowStatus.NEEDS_REVIEW, flags, messages
 
             if gaps:
                 flags.append("FILLABLE_GAPS")
@@ -582,6 +638,7 @@ def plan_user_reconcile(
             "extension_attribute1": ext1_write,
             "extension_attribute9": row.ucid,
         },
+        pilot_domain=pilot_cfg.domain,
     )
     flags.extend(reconcile_flags)
     messages.extend(reconcile_messages)

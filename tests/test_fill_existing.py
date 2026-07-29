@@ -8,6 +8,7 @@ from app.ad.client import ADClient, ADUserSummary
 from app.transform.planner import RowStatus
 from app.transform.reconcile import (
     RowAction,
+    given_names_compatible,
     names_equivalent,
     _suggest_action_and_status,
     default_action,
@@ -453,3 +454,78 @@ def test_mail_is_still_compared_exactly() -> None:
     planned = {**PLANNED, "mail": "alayna.hollis@mvsu.edu"}
     _gaps, conflicts = diff_against_ad(ad, planned)
     assert conflicts == ['mail (AD: "a.layna.hollis@mvsu.edu")']
+
+
+# ---------------------------------------------------------------------------
+# given-name middle initials, pilot accounts, and identity mismatches
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ad_value", ["Adriana J", "Adriana Jane", "Adriana J."])
+def test_given_name_carrying_a_middle_initial_is_not_a_conflict(ad_value) -> None:
+    """AD often keeps the middle initial inside givenName; the roster does not."""
+    assert given_names_compatible(ad_value, "Adriana")
+
+
+@pytest.mark.parametrize("ad_value", ["Chrisina", "Isaaac", "Philip", "Aaliyha"])
+def test_a_misspelled_or_different_given_name_still_conflicts(ad_value) -> None:
+    """A typo is precisely what an operator should be shown."""
+    assert not given_names_compatible(ad_value, "Christina" if ad_value == "Chrisina" else "Isaac"
+                                      if ad_value == "Isaaac" else "Adriana")
+
+
+def test_pilot_domain_account_is_not_reported_as_mail_drift() -> None:
+    """Warden created these; the roster derives the legacy address by design.
+
+    Reporting it invites an UPDATE that would rewrite the UPN and break the
+    student's sign-in.
+    """
+    ad = _ad(
+        mail="cbarrett1@students.mvsu.edu",
+        user_principal_name="cbarrett1@students.mvsu.edu",
+    )
+    planned = {**PLANNED, "mail": "courtney.barrett@mvsu.edu",
+               "user_principal_name": "courtney.barrett@mvsu.edu"}
+    _gaps, conflicts = diff_against_ad(ad, planned, pilot_domain="students.mvsu.edu")
+    assert conflicts == []
+
+
+def test_a_real_address_change_is_still_reported() -> None:
+    """Only the pilot domain is exempt, not any address difference."""
+    ad = _ad(mail="ashley.easton@mvsu.edu", user_principal_name="ashley.easton@mvsu.edu")
+    planned = {**PLANNED, "mail": "ashley.kingsbury@mvsu.edu",
+               "user_principal_name": "ashley.kingsbury@mvsu.edu"}
+    _gaps, conflicts = diff_against_ad(ad, planned, pilot_domain="students.mvsu.edu")
+    assert any(c.startswith("mail") for c in conflicts)
+
+
+def test_both_names_differing_is_held_as_a_possible_wrong_account() -> None:
+    """An ID on someone else's account must never be offered a write.
+
+    Found in a real roster: student ID V00190323 sat on an account named
+    "Philip Georgiou" while the source said "Callie Jordan-Pierce". The old
+    behaviour suggested UPDATE, which would have renamed a real person into
+    someone else's identity.
+    """
+    ad = _ad(given_name="Philip", surname="Georgiou", display_name="Philip Georgiou")
+    action, status, flags, messages = _suggest_action_and_status(
+        row=_row(fname="Callie", lname="Jordan-Pierce"),
+        ad_by_id=ad,
+        ad_by_mail=None,
+        ad_by_sam=None,
+        target_email="callie.jordan-pierce@mvsu.edu",
+        sam_account_name="cjordanphillips",
+        planned_attrs={**PLANNED, "given_name": "Callie", "surname": "Jordan-Pierce",
+                       "display_name": "Callie Jordan-Pierce"},
+    )
+    assert action == RowAction.SKIP, "a wrong-account row must not suggest a write"
+    assert status == RowStatus.NEEDS_REVIEW
+    assert "POSSIBLE_IDENTITY_MISMATCH" in flags
+    assert "Philip Georgiou" in " ".join(messages)
+
+
+def test_one_differing_name_is_not_an_identity_mismatch() -> None:
+    """A surname change on marriage is drift, not a wrong account."""
+    ad = _ad(surname="Easton", display_name="Teresa Easton")
+    _action, _status, flags, _messages = _suggest(ad)
+    assert "POSSIBLE_IDENTITY_MISMATCH" not in flags

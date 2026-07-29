@@ -140,6 +140,32 @@ The same tolerance is **not** applied to `givenName`, where a hand-made account 
 `First M`. That needs its own rule and its own decision, since a differing given name can equally
 mean a nickname or a genuinely wrong name.
 
+### An ID on the wrong account is never offered a write
+
+Both halves of the name disagreeing is not attribute drift — it says the student ID may be sitting
+on somebody else's account. A real roster turned up seven, including ID `V00190323` on an account
+named *Philip Georgiou* while the source said *Callie Jordan-Pierce*, and one on an account
+literally named *Johnny Doe*. Warden previously suggested `UPDATE` for these, which would have
+renamed a real person into someone else's identity.
+
+Those rows now carry `POSSIBLE_IDENTITY_MISMATCH`, name both identities in the message, and
+suggest **`SKIP`** — no write is recommended at all. A single differing name is still ordinary
+drift: a surname change on marriage is a rename, not a wrong account.
+
+### Pilot-domain accounts are not mail drift
+
+An account already on `student_identity_pilot.domain` (`@students.mvsu.edu`) is one Warden itself
+migrated. The roster derives the legacy `@mvsu.edu` address, so the two differ by design, and
+reporting it invites an `UPDATE` that would rewrite the UPN and break that student's sign-in.
+`mail` and `userPrincipalName` on the pilot domain are therefore not treated as conflicts. Any
+other address difference still is.
+
+**Known gap:** the same pilot address in the source `SCHOOL` column is still rejected by
+`institutional_email()`, which only accepts the configured institutional domain — hence the
+*"Ignoring non-institutional SCHOOL: cbarrett1@students.mvsu.edu"* message. That only affects which
+address a **create** would derive, not the conflict reporting above, but it should be fixed by
+accepting the pilot domain as institutional.
+
 **Suggested is not selected.** `default_action()` already forces `UPDATE` and `LINK` to default
 to `SKIP`; `FILL` joins them. A suggestion changes what the dropdown recommends, never what
 runs. Live import still writes only what the operator explicitly chose.
