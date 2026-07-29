@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from app.ad.client import ADClient, build_ad_config
+from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import parse_cn_from_dn
 from app.audit.logger import ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
@@ -29,7 +29,12 @@ class RemediationService:
                 "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
             )
         ad_config = build_ad_config(self.config)
-        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+        return ADClient(
+            ad_config,
+            self.settings.ad_bind_user,
+            self.settings.ad_bind_password,
+            deprioritize_ous=excluded_ous_from_config(self.config),
+        )
 
     def execute(
         self,

@@ -5,7 +5,7 @@ import time
 from collections import defaultdict
 from typing import Any
 
-from app.ad.client import ADClient, build_ad_config
+from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient
@@ -378,7 +378,12 @@ class ImportService:
                 "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
             )
         ad_config = build_ad_config(self.config)
-        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+        return ADClient(
+            ad_config,
+            self.settings.ad_bind_user,
+            self.settings.ad_bind_password,
+            deprioritize_ous=excluded_ous_from_config(self.config),
+        )
 
     def discover(self) -> dict[str, Any]:
         self.reload_config()

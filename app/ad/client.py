@@ -18,6 +18,7 @@ from app.ad.user_record import (
     ADUserRecord,
     build_unique_cn_candidates,
     is_account_enabled,
+    is_under_ou,
     ou_from_dn,
     parse_cn_from_dn,
     parse_last_logon,
@@ -94,6 +95,8 @@ class ADUserSummary:
     extension_attribute1: str = ""
     extension_attribute2: str = ""
     extension_attribute9: str = ""
+    enabled: bool = True
+    when_changed: str = ""
 
 
 USER_LOOKUP_ATTRS = [
@@ -104,10 +107,48 @@ USER_LOOKUP_ATTRS = [
     "extensionAttribute3",
     "extensionAttribute9",
     "extensionAttribute1",
+    # _entry_to_summary has always read extensionAttribute2, but it was missing
+    # from this list, so the value was silently always "".
+    "extensionAttribute2",
     "givenName",
     "sn",
     "displayName",
+    # Not shown to operators directly; these decide which account wins when a
+    # lookup returns more than one match. See rank_ad_candidates.
+    "userAccountControl",
+    "whenChanged",
 ]
+
+
+def rank_ad_candidates(
+    candidates: list[ADUserSummary],
+    *,
+    deprioritize_ous: list[str] | None = None,
+) -> list[ADUserSummary]:
+    """Order lookup matches best-first.
+
+    A subtree search on extensionAttribute3 or mail can return several accounts
+    — the same campus ID left behind on a disabled object, a stale duplicate in
+    an excluded OU. Taking entries[0] made the winner depend on whichever DC
+    answered, so two preview runs could disagree. This makes the choice explicit
+    and stable.
+
+    Accounts under `deprioritize_ous` sort last but are never dropped: if the
+    only match is in an excluded OU, the caller still needs to see it, or it
+    plans a CREATE that collides on sAMAccountName or mail at write time.
+    """
+    ous = [ou.strip() for ou in (deprioritize_ous or []) if ou.strip()]
+
+    def tier(candidate: ADUserSummary) -> tuple[int, int]:
+        excluded = any(is_under_ou(candidate.dn, ou) for ou in ous)
+        return (1 if excluded else 0, 0 if candidate.enabled else 1)
+
+    # Stable sorts compose, so these run least- to most-significant.
+    ranked = sorted(candidates, key=lambda c: c.dn.lower())
+    ranked.sort(key=lambda c: c.when_changed, reverse=True)
+    ranked.sort(key=tier)
+    return ranked
+
 
 USER_DETAIL_ATTRS = [
     *USER_LOOKUP_ATTRS,
@@ -124,10 +165,19 @@ USER_DETAIL_ATTRS = [
 
 
 class ADClient:
-    def __init__(self, config: ADConfig, bind_user: str, bind_password: str) -> None:
+    def __init__(
+        self,
+        config: ADConfig,
+        bind_user: str,
+        bind_password: str,
+        deprioritize_ous: list[str] | None = None,
+    ) -> None:
         self.config = config
         self.bind_user = bind_user
         self.bind_password = bind_password
+        # OUs the Directory grid hides (ad_audit.exclude_ous). Lookups still see
+        # them, they just lose to a live account with the same campus ID.
+        self.deprioritize_ous = list(deprioritize_ous or [])
         self._connection: Connection | None = None
         self._connected_host: str | None = None
         self._supports_usage_location: bool | None = None
@@ -217,7 +267,7 @@ class ADClient:
             "domain": self.config.domain,
         }
 
-    def search_one(self, search_filter: str, attributes: list[str] | None = None) -> dict[str, Any] | None:
+    def search_all(self, search_filter: str, attributes: list[str] | None = None) -> list[dict[str, Any]]:
         attrs = attributes or USER_LOOKUP_ATTRS
         self.connection.search(
             search_base=self.config.base_dn,
@@ -225,19 +275,23 @@ class ADClient:
             search_scope="SUBTREE",
             attributes=attrs,
         )
-        if not self.connection.entries:
-            return None
-        entry = self.connection.entries[0]
         # str(...) on a missing value yields the literal "None" (or "[]"), which
         # then reads as a real value everywhere downstream — an empty attribute
         # looks like a conflicting one rather than a gap. Real AD omits empty
         # attributes, so this is belt and braces, but _entry_to_detail_dict has
         # always normalized through _scalar and these two should not disagree.
-        return {
-            attr: self._scalar(getattr(entry, attr).value)
-            for attr in attrs
-            if hasattr(entry, attr)
-        }
+        return [
+            {
+                attr: self._scalar(getattr(entry, attr).value)
+                for attr in attrs
+                if hasattr(entry, attr)
+            }
+            for entry in self.connection.entries
+        ]
+
+    def search_one(self, search_filter: str, attributes: list[str] | None = None) -> dict[str, Any] | None:
+        entries = self.search_all(search_filter, attributes)
+        return entries[0] if entries else None
 
     @staticmethod
     def _entry_to_summary(entry: dict[str, Any]) -> ADUserSummary:
@@ -253,6 +307,8 @@ class ADClient:
             extension_attribute1=entry.get("extensionAttribute1", ""),
             extension_attribute2=entry.get("extensionAttribute2", ""),
             extension_attribute9=entry.get("extensionAttribute9", ""),
+            enabled=is_account_enabled(entry.get("userAccountControl", "")),
+            when_changed=entry.get("whenChanged", ""),
         )
 
     def find_free_pilot_identity(
@@ -274,18 +330,34 @@ class ADClient:
             return local, email, number
         raise ValueError("Unable to find an available pilot student identity")
 
+    def _ranked_summaries(self, search_filter: str) -> list[ADUserSummary]:
+        summaries = [self._entry_to_summary(entry) for entry in self.search_all(search_filter)]
+        return rank_ad_candidates(summaries, deprioritize_ous=self.deprioritize_ous)
+
+    def find_users_by_student_id(self, student_id: str) -> list[ADUserSummary]:
+        """Every account carrying this campus ID, best match first."""
+        return self._ranked_summaries(
+            f"(&(objectClass=user)(extensionAttribute3={self._escape(student_id)}))"
+        )
+
     def find_user_by_student_id(self, student_id: str) -> ADUserSummary | None:
-        entry = self.search_one(f"(&(objectClass=user)(extensionAttribute3={self._escape(student_id)}))")
-        return self._entry_to_summary(entry) if entry else None
+        matches = self.find_users_by_student_id(student_id)
+        return matches[0] if matches else None
 
     def find_user_by_sam(self, sam_account_name: str) -> ADUserSummary | None:
+        # sAMAccountName is unique within the domain, so there is nothing to rank.
         entry = self.search_one(f"(&(objectClass=user)(sAMAccountName={self._escape(sam_account_name)}))")
         return self._entry_to_summary(entry) if entry else None
 
-    def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
+    def find_users_by_mail(self, mail: str) -> list[ADUserSummary]:
         escaped = self._escape(mail)
-        entry = self.search_one(f"(&(objectClass=user)(|(userPrincipalName={escaped})(mail={escaped})))")
-        return self._entry_to_summary(entry) if entry else None
+        return self._ranked_summaries(
+            f"(&(objectClass=user)(|(userPrincipalName={escaped})(mail={escaped})))"
+        )
+
+    def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
+        matches = self.find_users_by_mail(mail)
+        return matches[0] if matches else None
 
     def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
         text = query.strip()
@@ -876,6 +948,12 @@ def build_ad_config(raw: dict[str, Any]) -> ADConfig:
         fallback_port=ad.get("fallback_port", 389),
         connect_timeout=ad.get("connect_timeout", 10),
     )
+
+
+def excluded_ous_from_config(raw: dict[str, Any]) -> list[str]:
+    """OUs the Directory grid hides, so lookups can rank them the same way."""
+    audit = raw.get("ad_audit") or {}
+    return [str(ou) for ou in (audit.get("exclude_ous") or [])]
 
 
 def lookup_checker(client: ADClient) -> tuple[Callable[[str], bool], Callable[[str], bool], Callable[[str], bool]]:

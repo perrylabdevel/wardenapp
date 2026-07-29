@@ -7,7 +7,7 @@ from typing import Any
 
 from app.ad.audit_analyze import analyze_users, non_person_finding
 from app.ad.compare_analyze import compare_source_to_ad
-from app.ad.client import ADClient, build_ad_config
+from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
@@ -143,7 +143,12 @@ class AdAuditService:
                 "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
             )
         ad_config = build_ad_config(self.config)
-        return ADClient(ad_config, self.settings.ad_bind_user, self.settings.ad_bind_password)
+        return ADClient(
+            ad_config,
+            self.settings.ad_bind_user,
+            self.settings.ad_bind_password,
+            deprioritize_ous=excluded_ous_from_config(self.config),
+        )
 
     def _filter_scanned_users(self, users: list[ADUserRecord]) -> tuple[list[ADUserRecord], int]:
         exclude_ous = self.config.get("ad_audit", {}).get("exclude_ous", [])
