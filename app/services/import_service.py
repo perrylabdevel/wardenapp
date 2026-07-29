@@ -7,6 +7,7 @@ from typing import Any
 
 from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.services.remediation_service import account_delete_enabled
+from app.services.snapshot_service import SnapshotService
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient
@@ -72,6 +73,9 @@ class ImportService:
                 "default_batch_mode": self.config.get("import", {}).get("default_batch_mode", "strict"),
                 "exclude_ous": excluded_ous_from_config(self.config),
             },
+            "snapshot": (
+                snapshot.status() if (snapshot := SnapshotService().current()) else None
+            ),
             "remediation": {
                 # Drives whether the duplicate picker offers Delete at all. The
                 # API enforces this too — the UI just does not dangle a button

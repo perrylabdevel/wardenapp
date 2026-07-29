@@ -218,6 +218,10 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/ad/users/directory"): USER_BROWSE,
     # Same shape as a directory browse: a read over the shared scan, grouped.
     ("GET", "/api/ad/users/duplicate-ids"): USER_BROWSE,
+    ("GET", "/api/snapshot"): USER_BROWSE,
+    # Refreshing is a read of both directories, but an expensive one that
+    # every other operator then inherits — so it sits with audit runs.
+    ("POST", "/api/snapshot/refresh"): AUDIT_RUN,
     # Moved off AUDIT_RUN when the paste list folded into the Users workspace —
     # it is a batch directory read, not an audit run.
     ("POST", "/api/ad/name-lookup"): USER_LOOKUP_BATCH,

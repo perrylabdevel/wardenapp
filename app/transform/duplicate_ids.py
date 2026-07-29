@@ -11,7 +11,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from typing import TYPE_CHECKING
+
 from app.ad.user_record import ADUserRecord, is_under_ou
+
+if TYPE_CHECKING:  # avoids a cycle: the snapshot builds on AD records, not on this
+    from app.services.snapshot_service import DirectorySnapshot
 
 #: Order clusters by how much they matter: ones where several accounts are live
 #: are real conflicts, while an ID whose duplicates are all disabled is usually
@@ -30,10 +35,34 @@ def _severity(accounts: list[dict]) -> str:
     return "hidden"
 
 
+def _sign_in_fields(user: ADUserRecord, snapshot: "DirectorySnapshot | None") -> dict:
+    """Last sign-in across AD and M365, or AD alone when there is no snapshot.
+
+    lastLogonTimestamp only moves on an on-prem authentication and replicates
+    lazily — 9-14 days by default. Someone who lives in Outlook Web and Teams
+    looks dead in AD while signing in daily, and in a duplicate cluster that is
+    exactly the wrong way to be wrong: it is the signal that makes one account
+    look like the abandoned one.
+    """
+    if snapshot is None:
+        return {
+            "last_sign_in_state": "seen" if user.last_logon else "never",
+            "last_sign_in_days": user.days_since_logon,
+            "last_sign_in_source": "ad" if user.last_logon else "",
+        }
+    fact = snapshot.sign_in_for(user)
+    return {
+        "last_sign_in_state": fact.state,
+        "last_sign_in_days": fact.days,
+        "last_sign_in_source": fact.source,
+    }
+
+
 def find_duplicate_ids(
     users: list[ADUserRecord],
     *,
     exclude_ous: list[str] | None = None,
+    snapshot: "DirectorySnapshot | None" = None,
 ) -> list[dict]:
     """Group accounts by campus ID, keeping only the IDs held by more than one.
 
@@ -65,7 +94,9 @@ def find_duplicate_ids(
                 "surname": member.surname,
                 "enabled": bool(member.enabled),
                 "excluded_ou": any(is_under_ou(member.dn, ou) for ou in ous),
+                # AD-only, kept so a caller without a snapshot still gets a number.
                 "days_since_logon": member.days_since_logon,
+                **_sign_in_fields(member, snapshot),
             }
             for member in sorted(members, key=lambda item: item.dn.lower())
         ]

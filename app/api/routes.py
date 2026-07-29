@@ -31,6 +31,7 @@ from app.services.cloud_remediation_service import CloudRemediationService
 from app.services.directory_service import DirectoryService, build_filters as build_directory_filters
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
+from app.services.snapshot_service import SnapshotService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
 from app.transform.source_parser import parse_source_csv, summarize_batch_formats
@@ -50,6 +51,10 @@ def get_audit_service() -> AdAuditService:
 
 def get_remediation_service() -> RemediationService:
     return RemediationService()
+
+
+def get_snapshot_service() -> SnapshotService:
+    return SnapshotService()
 
 
 def get_user_editor_service() -> UserEditorService:
@@ -124,6 +129,10 @@ class RemediationRequest(BaseModel):
 class AccountDeleteRequest(BaseModel):
     accounts: list[dict[str, Any]]
     dry_run: bool = True
+
+
+class SnapshotRefreshRequest(BaseModel):
+    search_base: str = ""
 
 
 def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
@@ -446,6 +455,28 @@ async def list_ad_directory(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/snapshot")
+async def snapshot_status() -> dict[str, Any]:
+    """Age and contents of the stored snapshot, or nulls if none has been taken."""
+    snapshot = await asyncio.to_thread(get_snapshot_service().current)
+    return {"snapshot": snapshot.status() if snapshot else None}
+
+
+@router.post("/snapshot/refresh")
+async def refresh_snapshot(request: SnapshotRefreshRequest) -> dict[str, Any]:
+    """Re-fetch AD and M365 and replace the stored snapshot."""
+    try:
+        snapshot = await asyncio.to_thread(
+            get_snapshot_service().refresh,
+            search_base=request.search_base or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"snapshot": snapshot.status()}
 
 
 @router.get("/ad/users/duplicate-ids")

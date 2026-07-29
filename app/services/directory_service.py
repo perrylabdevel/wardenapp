@@ -13,7 +13,8 @@ from typing import Any
 
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
 from app.config import load_yaml_config, project_root
-from app.services.ad_audit_service import AdAuditService, cached_scan_age_seconds
+from app.services.ad_audit_service import AdAuditService
+from app.services.snapshot_service import DirectorySnapshot, SnapshotService
 from app.transform.directory_filter import (
     DEFAULT_SORT,
     DirectoryFilters,
@@ -35,6 +36,7 @@ MAX_LIMIT = 500
 class DirectoryService:
     def __init__(self) -> None:
         self.audit_service = AdAuditService()
+        self.snapshot_service = SnapshotService()
         self.reload_config()
 
     def reload_config(self) -> None:
@@ -63,19 +65,19 @@ class DirectoryService:
             "scan_cache_seconds": int(audit_cfg.get("scan_cache_seconds", 600)),
             "exclude_ous": list(audit_cfg.get("exclude_ous", []) or []),
             "non_person_enabled": bool((audit_cfg.get("non_person") or {}).get("enabled", False)),
-            "cache_age_seconds": cached_scan_age_seconds(
-                search_base, bool(audit_cfg.get("exclude_machine_accounts", True))
-            ),
+            "snapshot": snapshot.status() if (snapshot := self.snapshot_service.current()) else None,
         }
 
     def _scan(
-        self, search_base: str, exclude_machine_accounts: bool, ttl: int
-    ) -> tuple[list[ADUserRecord], bool, int]:
-        """Return (users, served_from_cache, cache_age_seconds)."""
-        age_before = cached_scan_age_seconds(search_base, exclude_machine_accounts)
-        cached = age_before is not None and ttl > 0
-        users = self.audit_service.cached_user_scan(search_base, exclude_machine_accounts, ttl)
-        return users, cached, age_before if cached else 0
+        self, search_base: str, refresh: bool
+    ) -> tuple[list[ADUserRecord], DirectorySnapshot]:
+        """Read the shared snapshot, refreshing both directories when asked."""
+        snapshot = (
+            self.snapshot_service.refresh(search_base=search_base)
+            if refresh
+            else self.snapshot_service.current_or_refresh(search_base=search_base)
+        )
+        return snapshot.ad_users, snapshot
 
     def duplicate_ids(
         self,
@@ -91,23 +93,24 @@ class DirectoryService:
         finding, and hiding half of it would defeat the purpose.
         """
         self.reload_config()
-        self.audit_service.reload_config()
+        self.snapshot_service.reload_config()
         audit_cfg = self.config.get("ad_audit", {})
         resolved_base = (
             search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]
         ).strip()
-        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
-        ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
 
-        users, cached, cache_age = self._scan(resolved_base, exclude_machine_accounts, ttl)
-        clusters = find_duplicate_ids(users, exclude_ous=audit_cfg.get("exclude_ous", []) or [])
+        users, snapshot = self._scan(resolved_base, refresh)
+        clusters = find_duplicate_ids(
+            users,
+            exclude_ous=audit_cfg.get("exclude_ous", []) or [],
+            snapshot=snapshot,
+        )
         return {
             "clusters": clusters,
             "summary": summarize_duplicate_clusters(clusters),
             "scanned_total": len(users),
             "search_base": resolved_base,
-            "cached": cached,
-            "cache_age_seconds": cache_age,
+            "snapshot": snapshot.status(),
         }
 
     def list_users(
@@ -124,15 +127,13 @@ class DirectoryService:
         search_base: str | None = None,
     ) -> dict[str, Any]:
         self.reload_config()
-        self.audit_service.reload_config()
+        self.snapshot_service.reload_config()
         audit_cfg = self.config.get("ad_audit", {})
         resolved_base = (
             search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]
         ).strip()
-        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
-        ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
 
-        raw_users, cached, cache_age = self._scan(resolved_base, exclude_machine_accounts, ttl)
+        raw_users, snapshot = self._scan(resolved_base, refresh)
         scanned_total = len(raw_users)
 
         # `ad_audit.exclude_ous` already hides OUs an operator should not be
@@ -167,8 +168,7 @@ class DirectoryService:
             "scanned_total": scanned_total,
             "offset": safe_offset,
             "limit": safe_limit,
-            "cached": cached,
-            "cache_age_seconds": cache_age,
+            "snapshot": snapshot.status(),
             "search_base": resolved_base,
             "non_person_excluded": non_person_excluded,
             "excluded_ou_count": excluded_ou_count,

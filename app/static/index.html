@@ -558,7 +558,8 @@
             <div class="mb-2 flex flex-wrap items-center gap-2">
               <h2 class="mr-1 text-sm font-semibold text-slate-200">Duplicate campus IDs</h2>
               <span id="ue-dup-count" class="text-xs text-slate-400">—</span>
-              <button type="button" id="ue-dup-refresh-btn" class="btn btn-secondary ml-auto text-xs" title="Re-scan Active Directory instead of using the cached sweep">Refresh</button>
+              <span id="ue-dup-snapshot" class="text-[11px] text-slate-500"></span>
+              <button type="button" id="ue-dup-refresh-btn" class="btn btn-secondary ml-auto text-xs" title="Re-fetch Active Directory and M365 — replaces the snapshot every screen reads">Refresh snapshot</button>
             </div>
             <p class="mb-2 text-xs text-slate-400">
               Every extensionAttribute3 held by more than one account. Two accounts on one ID is broken data in AD —
@@ -580,11 +581,12 @@
                     <th class="px-2 py-2 font-semibold">Campus ID</th>
                     <th class="px-2 py-2 font-semibold">Severity</th>
                     <th class="px-2 py-2 font-semibold">Accounts</th>
+                    <th class="px-2 py-2 font-semibold">Last sign-in</th>
                     <th class="px-2 py-2 font-semibold">Names</th>
                   </tr>
                 </thead>
                 <tbody id="ue-dup-body" class="divide-y divide-slate-800">
-                  <tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">Loading…</td></tr>
+                  <tr><td colspan="5" class="px-3 py-14 text-center text-slate-500">Loading…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1460,6 +1462,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=65"></script>
+  <script type="module" src="/static/js/app.js?v=66"></script>
 </body>
 </html>

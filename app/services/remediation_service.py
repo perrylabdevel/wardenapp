@@ -7,6 +7,7 @@ from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import parse_cn_from_dn
 from app.audit.logger import ImportJob, build_audit_logger
 from app.config import get_settings, load_yaml_config, project_root
+from app.services.snapshot_service import SnapshotService
 
 
 class RemediationAction(str, Enum):
@@ -120,6 +121,12 @@ class RemediationService:
 
         self.audit.summarize(job)
         self.audit.save_job(job)
+
+        # Correct the shared snapshot rather than making the next screen re-scan
+        # eight thousand users to learn about the handful just removed.
+        deleted = [row["distinguished_name"] for row in job.rows if row.get("status") == "DELETED"]
+        if deleted:
+            SnapshotService().forget_accounts(deleted)
         return job
 
     def execute(
@@ -213,4 +220,14 @@ class RemediationService:
 
         self.audit.summarize(job)
         self.audit.save_job(job)
+
+        # A retired account moved OU and is no longer enabled — the two facts the
+        # duplicate screens sort on. Correcting the snapshot beats re-fetching.
+        moves = [
+            (item.get("distinguished_name", ""), row["distinguished_name"])
+            for item, row in zip(actions, job.rows)
+            if row.get("status") == "DISABLED"
+        ]
+        if moves:
+            SnapshotService().mark_disabled(moves)
         return job

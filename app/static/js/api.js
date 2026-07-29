@@ -632,6 +632,20 @@ export async function deleteAdAccounts({ accounts = [], dryRun = true, confirm =
   return parseJson(response);
 }
 
+export async function fetchSnapshotStatus() {
+  const response = await fetch("/api/snapshot");
+  return parseJson(response);
+}
+
+export async function refreshSnapshot({ searchBase = "" } = {}) {
+  const response = await fetch("/api/snapshot/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ search_base: searchBase }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchDuplicateCampusIds({ refresh = false } = {}) {
   const params = new URLSearchParams();
   if (refresh) params.set("refresh", "true");

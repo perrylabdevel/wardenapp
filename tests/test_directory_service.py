@@ -17,6 +17,7 @@ from app.security.permissions import (
 )
 from app.services.ad_audit_service import clear_caches
 from app.services.directory_service import DirectoryService, build_filters
+from app.services.snapshot_service import DirectorySnapshot, clear_snapshot_memory
 from app.transform.directory_filter import DirectoryFilters
 from tests.conftest_security import configure_auth, disable_auth, sign_in
 
@@ -57,15 +58,29 @@ def _pin_config(monkeypatch, service: DirectoryService) -> DirectoryService:
     return service
 
 
-def _service(monkeypatch, users: list[ADUserRecord], counter: dict | None = None) -> DirectoryService:
-    service = _pin_config(monkeypatch, DirectoryService())
+def _snapshot(users: list[ADUserRecord]) -> DirectorySnapshot:
+    return DirectorySnapshot(
+        captured_at=datetime.now(timezone.utc),
+        search_base="DC=mvsu,DC=edu",
+        ad_users=list(users),
+        cloud_users=[],
+        sources={"ad": {"ok": True, "count": len(users), "error": ""}},
+    )
 
-    def fake_scan(search_base, exclude_machine_accounts, ttl):
+
+def _service(monkeypatch, users: list[ADUserRecord], counter: dict | None = None) -> DirectoryService:
+    """A directory service reading a fixed snapshot instead of scanning AD."""
+    service = _pin_config(monkeypatch, DirectoryService())
+    snapshot = _snapshot(users)
+
+    def fake_read(**kwargs):
         if counter is not None:
             counter["calls"] = counter.get("calls", 0) + 1
-        return users
+        return snapshot
 
-    monkeypatch.setattr(service.audit_service, "cached_user_scan", fake_scan)
+    monkeypatch.setattr(service.snapshot_service, "reload_config", lambda: None)
+    monkeypatch.setattr(service.snapshot_service, "current_or_refresh", fake_read)
+    monkeypatch.setattr(service.snapshot_service, "refresh", fake_read)
     return service
 
 
@@ -168,49 +183,53 @@ def test_service_accounts_can_be_included_on_request(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_refresh_bypasses_the_cache_ttl(monkeypatch) -> None:
-    """refresh=True must reach the scan with ttl 0, not serve a stale sweep."""
-    seen: list[int] = []
+def test_refresh_refetches_instead_of_reading_the_snapshot(monkeypatch) -> None:
+    """refresh=True must re-fetch both directories, not serve the stored snapshot."""
+    calls: list[str] = []
     service = _pin_config(monkeypatch, DirectoryService())
+    snapshot = _snapshot([_user("a")])
+    monkeypatch.setattr(service.snapshot_service, "reload_config", lambda: None)
     monkeypatch.setattr(
-        service.audit_service,
-        "cached_user_scan",
-        lambda base, exclude, ttl: (seen.append(ttl), [_user("a")])[1],
+        service.snapshot_service,
+        "current_or_refresh",
+        lambda **kw: (calls.append("read"), snapshot)[1],
     )
-    service.config.setdefault("ad_audit", {})["scan_cache_seconds"] = 600
+    monkeypatch.setattr(
+        service.snapshot_service,
+        "refresh",
+        lambda **kw: (calls.append("refresh"), snapshot)[1],
+    )
 
     service.list_users()
     service.list_users(refresh=True)
-    assert seen == [600, 0]
+    assert calls == ["read", "refresh"]
 
 
-def test_directory_reuses_the_shared_scan_cache(monkeypatch) -> None:
-    """Two browses inside the TTL cost one LDAP sweep, shared with audit."""
+def test_directory_reuses_the_stored_snapshot(monkeypatch) -> None:
+    """Two browses cost one sweep, and every screen sees the same moment."""
     clear_caches()
+    clear_snapshot_memory()
     counter = {"calls": 0}
 
-    class FakeClient:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def scan_users(self, search_base, *, exclude_machine_accounts=True):
-            counter["calls"] += 1
-            return [_user("a")]
+    def fake_fetch(search_base, exclude_machine_accounts):
+        counter["calls"] += 1
+        return [_user("a")]
 
     service = _pin_config(monkeypatch, DirectoryService())
-    monkeypatch.setattr(service.audit_service, "_ad_client", lambda: FakeClient())
-    service.config.setdefault("ad_audit", {})["scan_cache_seconds"] = 600
+    snap_service = service.snapshot_service
+    monkeypatch.setattr(snap_service, "reload_config", lambda: None)
+    monkeypatch.setattr(snap_service, "_fetch_ad", fake_fetch)
+    monkeypatch.setattr(snap_service, "_fetch_cloud", lambda: [])
+    monkeypatch.setattr(snap_service, "_write", lambda snapshot: None)
+    monkeypatch.setattr(snap_service, "_read", lambda: None)
 
     first = service.list_users()
     second = service.list_users()
 
-    assert counter["calls"] == 1
-    assert first["cached"] is False  # first browse performed the scan
-    assert second["cached"] is True  # second was served from the shared cache
-    assert second["cache_age_seconds"] >= 0
+    assert counter["calls"] == 1  # the second browse read the stored snapshot
+    assert first["snapshot"]["captured_at"] == second["snapshot"]["captured_at"]
+    assert second["snapshot"]["age_seconds"] >= 0
+    clear_snapshot_memory()
     clear_caches()
 
 

@@ -7,7 +7,9 @@ from typing import Any
 
 from app.ad.user_record import ADUserRecord
 from app.audit.logger import AuditLogger
+from app.config import get_settings
 from app.services.ad_audit_service import AdAuditService, clear_caches
+from app.services.snapshot_service import SnapshotService, clear_snapshot_memory
 from app.services.cloud_audit_service import CloudAuditService, clear_cloud_audit_cache
 
 BASE = "DC=mvsu,DC=edu"
@@ -82,6 +84,17 @@ def _ad_service(monkeypatch, tmp_path, users, *, non_person: dict[str, Any]):
     svc.audit = AuditLogger(tmp_path)
     monkeypatch.setattr(svc, "reload_config", lambda: None)
     monkeypatch.setattr(svc, "_ad_client", lambda: _FakeClient(users))
+    # The audit reads the shared snapshot now, so the scan is stubbed there.
+    # __new__ skipped __init__, so the service has to be attached by hand.
+    svc.snapshot_service = SnapshotService.__new__(SnapshotService)
+    snap = svc.snapshot_service
+    snap.settings = get_settings()
+    monkeypatch.setattr(snap, "reload_config", lambda: None)
+    monkeypatch.setattr(snap, "_fetch_ad", lambda base, exclude: list(users))
+    monkeypatch.setattr(snap, "_fetch_cloud", lambda: [])
+    monkeypatch.setattr(snap, "_write", lambda snapshot: None)
+    monkeypatch.setattr(snap, "_read", lambda: None)
+    snap.config = svc.config
     return svc
 
 

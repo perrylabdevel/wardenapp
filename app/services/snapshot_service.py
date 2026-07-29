@@ -20,13 +20,13 @@ from __future__ import annotations
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
-from app.ad.user_record import ADUserRecord, normalize_key
+from app.ad.user_record import ADUserRecord, normalize_key, ou_from_dn
 from app.azure.graph_client import GraphDirectoryClient, parse_sign_in_activity
 from app.config import get_settings, load_yaml_config, project_root
 
@@ -189,6 +189,22 @@ class DirectorySnapshot:
             return SignInFact(state=SIGN_IN_UNMATCHED)
         return SignInFact(state=SIGN_IN_NEVER)
 
+    def sign_in_by_identity(self) -> dict[str, datetime]:
+        """Cloud sign-ins keyed by UPN/mail, the shape the audit analyzer wants."""
+        lookup: dict[str, datetime] = {}
+        for cloud in self.cloud_users:
+            sign_in = parse_sign_in_activity(cloud.get("signInActivity"))
+            if sign_in is None:
+                continue
+            for key in (cloud.get("userPrincipalName"), cloud.get("mail")):
+                normalized = normalize_key(str(key or ""))
+                if not normalized:
+                    continue
+                existing = lookup.get(normalized)
+                if existing is None or sign_in > existing:
+                    lookup[normalized] = sign_in
+        return lookup
+
     def drop_accounts(self, distinguished_names: list[str]) -> int:
         """Forget accounts a write just removed, without re-scanning.
 
@@ -209,6 +225,29 @@ class DirectorySnapshot:
         ]
         self._rebuild_indexes()
         return before - len(self.ad_users)
+
+    def apply_disable(self, old_dn: str, new_dn: str) -> bool:
+        """Record that an account was disabled, and moved if its DN changed.
+
+        The retire path disables an account and moves it to the DISABLED OU, so
+        a snapshot that keeps showing it enabled in its old OU is wrong in the
+        two ways that matter most to duplicate cleanup. Correcting it costs
+        nothing next to re-fetching the directory.
+        """
+        target = normalize_key(old_dn)
+        for index, user in enumerate(self.ad_users):
+            if normalize_key(user.dn) != target:
+                continue
+            resolved_dn = (new_dn or "").strip() or user.dn
+            self.ad_users[index] = replace(
+                user,
+                dn=resolved_dn,
+                ou=ou_from_dn(resolved_dn),
+                enabled=False,
+            )
+            self._rebuild_indexes()
+            return True
+        return False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -320,6 +359,16 @@ class SnapshotService:
         with _MEMORY_LOCK:
             _MEMORY[self._memory_key()] = snapshot
         self._write(snapshot)
+
+    def mark_disabled(self, moves: list[tuple[str, str]]) -> int:
+        """Apply retire results (old DN -> new DN) to the stored snapshot."""
+        snapshot = self.current()
+        if snapshot is None:
+            return 0
+        applied = sum(1 for old_dn, new_dn in moves if snapshot.apply_disable(old_dn, new_dn))
+        if applied:
+            self.store(snapshot)
+        return applied
 
     def forget_accounts(self, distinguished_names: list[str]) -> int:
         """Drop deleted accounts from the stored snapshot, memory and disk."""

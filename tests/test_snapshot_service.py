@@ -249,3 +249,52 @@ def test_forget_accounts_persists_the_correction(tmp_path, monkeypatch) -> None:
     clear_snapshot_memory()
     reloaded = service.current()
     assert [u.dn for u in reloaded.ad_users] == [keep.dn]
+
+
+# --- corrections a retire makes -------------------------------------------
+
+
+def test_retire_marks_disabled_and_follows_the_move() -> None:
+    """The two facts the duplicate screens sort on: enabled, and which OU."""
+    user = _record("Ashley Kingsbury")
+    snap = _snapshot([user], [])
+    moved_dn = "CN=Ashley Kingsbury,OU=DISABLED,DC=mvsu,DC=edu"
+
+    assert snap.apply_disable(user.dn, moved_dn) is True
+    updated = snap.ad_users[0]
+    assert updated.enabled is False
+    assert updated.dn == moved_dn
+    assert "DISABLED" in updated.ou
+
+
+def test_retire_without_a_move_keeps_the_dn() -> None:
+    user = _record("Stayed Put")
+    snap = _snapshot([user], [])
+    assert snap.apply_disable(user.dn, "") is True
+    assert snap.ad_users[0].dn == user.dn
+    assert snap.ad_users[0].enabled is False
+
+
+def test_retiring_an_unknown_account_changes_nothing() -> None:
+    snap = _snapshot([_record("A")], [])
+    assert snap.apply_disable("CN=Nobody,DC=mvsu,DC=edu", "") is False
+    assert snap.ad_users[0].enabled is True
+
+
+def test_mark_disabled_persists(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path, monkeypatch)
+    user = _record("Ashley Kingsbury")
+    service.store(_snapshot([user], []))
+    moved = "CN=Ashley Kingsbury,OU=DISABLED,DC=mvsu,DC=edu"
+
+    assert service.mark_disabled([(user.dn, moved)]) == 1
+    clear_snapshot_memory()
+    assert service.current().ad_users[0].dn == moved
+
+
+def test_sign_in_by_identity_keeps_the_latest_per_address() -> None:
+    """The audit analyzer wants one date per identity, not per cloud object."""
+    old = _cloud(upn="shared@mvsu.edu", sign_in=NOW - timedelta(days=30))
+    new = _cloud(upn="shared@mvsu.edu", sign_in=NOW - timedelta(days=1))
+    lookup = _snapshot([], [old, new]).sign_in_by_identity()
+    assert (NOW - lookup["shared@mvsu.edu"]).days == 1

@@ -12,6 +12,7 @@ from app.ad.user_record import ADUserRecord, filter_excluded_ous
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
+from app.services.snapshot_service import DirectorySnapshot, SnapshotService
 from app.transform.source_parser import SourceRow
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
 from app.transform.name_lookup import (
@@ -56,9 +57,28 @@ def cached_scan_age_seconds(search_base: str, exclude_machine_accounts: bool) ->
     return None
 
 
+def _snapshot_cloud_issues(snapshot: DirectorySnapshot) -> list[dict[str, str]]:
+    """Report the snapshot's M365 state in the audit's own issue vocabulary."""
+    m365 = snapshot.sources.get("m365", {})
+    if m365.get("ok"):
+        return [
+            {
+                "code": "M365_SIGNIN_OK",
+                "message": f"M365 sign-in data for {m365.get('count', 0)} account(s)",
+            }
+        ]
+    return [
+        {
+            "code": "M365_SIGNIN_SKIPPED",
+            "message": m365.get("error") or "M365 sign-in data is not in this snapshot",
+        }
+    ]
+
+
 class AdAuditService:
     def __init__(self) -> None:
         self.settings = get_settings()
+        self.snapshot_service = SnapshotService()
         self.reload_config()
 
     def reload_config(self) -> None:
@@ -218,19 +238,18 @@ class AdAuditService:
             target_ou=resolved_base,
         )
 
-        scan_ttl = 0 if refresh else int(audit_cfg.get("scan_cache_seconds", 600))
-        graph_ttl = 0 if refresh else int(audit_cfg.get("graph_cache_seconds", 1800))
-        # The LDAP scan and the Graph sign-in fetch are independent — run them
-        # concurrently so a large audit isn't the sum of both latencies.
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            scan_future = executor.submit(
-                self._scan_users_cached, resolved_base, exclude_machine_accounts, scan_ttl
-            )
-            cloud_future = executor.submit(
-                self._load_cloud_sign_in_cached, audit_cfg, graph_ttl
-            )
-            raw_users = scan_future.result()
-            cloud_sign_in_by_identity, cloud_issues = cloud_future.result()
+        # The audit reads the shared snapshot so its numbers match what the
+        # Directory and Duplicate IDs screens are showing. `refresh` re-fetches
+        # both directories first, for when freshly measured matters more than
+        # consistent with everything else.
+        snapshot = (
+            self.snapshot_service.refresh(search_base=resolved_base)
+            if refresh
+            else self.snapshot_service.current_or_refresh(search_base=resolved_base)
+        )
+        raw_users = snapshot.ad_users
+        cloud_sign_in_by_identity = snapshot.sign_in_by_identity()
+        cloud_issues = _snapshot_cloud_issues(snapshot)
 
         users, excluded_count = self._filter_scanned_users(raw_users)
 

@@ -10,6 +10,7 @@ import {
   fetchAdUserDetail,
   fetchCreateTemplate,
   fetchDuplicateCampusIds,
+  refreshSnapshot,
   fixCloudAlias,
   getAuthPhone,
   healAdUserProxies,
@@ -20,7 +21,7 @@ import {
   runRemediation,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=33";
+} from "./api.js?v=34";
 import { $, accountDeleteAllowed, confirmHighImpact, showToast, withLoading } from "./ui.js?v=48";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
@@ -1037,19 +1038,20 @@ async function loadDuplicateIds({ refresh = false } = {}) {
   const body = $("ue-dup-body");
   const count = $("ue-dup-count");
   if (!body) return;
-  body.innerHTML = `<tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">Scanning…</td></tr>`;
+  body.innerHTML = `<tr><td colspan="5" class="px-3 py-14 text-center text-slate-500">Scanning…</td></tr>`;
   const data = await fetchDuplicateCampusIds({ refresh });
   duplicateIdsLoaded = true;
 
   const clusters = data.clusters || [];
   const summary = data.summary || {};
+  renderSnapshotAge(data.snapshot);
   if (count) {
     count.textContent = clusters.length
       ? `${summary.id_count} ID${summary.id_count === 1 ? "" : "s"} · ${summary.account_count} accounts · ${data.scanned_total} scanned`
       : `No duplicates in ${data.scanned_total} accounts`;
   }
   if (!clusters.length) {
-    body.innerHTML = `<tr><td colspan="4" class="px-3 py-14 text-center text-slate-500">No campus ID is on more than one account.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="5" class="px-3 py-14 text-center text-slate-500">No campus ID is on more than one account.</td></tr>`;
     return;
   }
 
@@ -1094,6 +1096,9 @@ async function loadDuplicateIds({ refresh = false } = {}) {
           )
           .join("")}</div>
       </td>
+      <td class="px-2 py-2 text-xs text-slate-400">
+        <div class="space-y-0.5">${cluster.accounts.map(signInCell).join("")}</div>
+      </td>
       <td class="px-2 py-2 text-xs text-slate-400">${escapeText((cluster.names || []).join(" / "))}</td>
     `;
     for (const button of tr.querySelectorAll(".dup-open")) {
@@ -1123,6 +1128,43 @@ async function loadDuplicateIds({ refresh = false } = {}) {
     body.appendChild(tr);
   }
   renderDuplicateSelectionBar();
+}
+
+/**
+ * One account's last sign-in, labelled with where it came from.
+ *
+ * "not in M365" is deliberately distinct from "never": an AD account with no
+ * cloud object was never synced, which is a strong hint it is the dead one.
+ * Shown as "never" it would look identical to a synced account that is idle.
+ */
+function signInCell(account) {
+  if (account.last_sign_in_state === "no_cloud_account") {
+    return `<div class="text-slate-600" title="No matching Entra object — this account was never synced">not in M365</div>`;
+  }
+  if (account.last_sign_in_state === "never" || account.last_sign_in_days === null) {
+    return `<div class="text-slate-600">never</div>`;
+  }
+  const days = account.last_sign_in_days;
+  const label = days === 0 ? "today" : `${days}d ago`;
+  const source = account.last_sign_in_source === "m365" ? "M365" : "AD";
+  const tone = days > 365 ? "text-slate-600" : days > 90 ? "text-amber-300/80" : "text-slate-300";
+  return `<div class="${tone}">${escapeText(label)} <span class="text-[10px] text-slate-500">${source}</span></div>`;
+}
+
+function renderSnapshotAge(snapshot) {
+  const label = $("ue-dup-snapshot");
+  if (!label) return;
+  if (!snapshot) {
+    label.textContent = "";
+    return;
+  }
+  const minutes = Math.floor((snapshot.age_seconds || 0) / 60);
+  const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
+  const cloud = snapshot.has_cloud
+    ? `AD + M365`
+    : `AD only — ${snapshot.sources?.m365?.error || "no M365 data"}`;
+  label.textContent = `snapshot: ${cloud}, ${age}`;
+  label.classList.toggle("text-amber-400/80", !snapshot.has_cloud);
 }
 
 function renderDuplicateSelectionBar() {
@@ -1196,8 +1238,9 @@ async function runDuplicateBulkAction(mode, button) {
         `${deleting ? "Deleted" : "Retired"} ${accounts.length} account(s) — job ${job.job_id}`,
         "success",
       );
-      // Re-scan rather than reuse the cache: the accounts just changed.
-      await loadDuplicateIds({ refresh: true });
+      // The service corrects the snapshot for what it just changed, so this
+      // re-reads it rather than paying for a fresh sweep of both directories.
+      await loadDuplicateIds();
       return job;
     },
     { loadingLabel: deleting ? "Deleting…" : "Retiring…" },
@@ -1286,9 +1329,16 @@ export function wireUserEditor() {
     if (setUserEditorMode("duplicates", { guard: true })) clearCreateTemplate();
   });
   $("ue-dup-refresh-btn")?.addEventListener("click", (event) => {
-    withLoading(event.currentTarget, () => loadDuplicateIds({ refresh: true }), {
-      loadingLabel: "Scanning…",
-    });
+    withLoading(
+      event.currentTarget,
+      async () => {
+        // Replaces the snapshot every screen reads, not just this table.
+        await refreshSnapshot();
+        await loadDuplicateIds();
+        showToast("Snapshot refreshed from AD and M365", "success");
+      },
+      { loadingLabel: "Fetching…" },
+    );
   });
   $("ue-dup-retire-btn")?.addEventListener("click", (event) =>
     runDuplicateBulkAction("retire", event.currentTarget),
