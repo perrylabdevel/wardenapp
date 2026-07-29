@@ -321,3 +321,33 @@ def test_absent_attributes_classify_as_gaps_end_to_end() -> None:
     )
     assert gaps == ["mail", "UCID (extensionAttribute9)"]
     assert conflicts == ["display name"]
+
+
+# ---------------------------------------------------------------------------
+# dry run must report the real plan
+# ---------------------------------------------------------------------------
+
+
+def test_plan_only_returns_the_attribute_set_without_writing() -> None:
+    """A dry run that only echoes the action name is not a rehearsal."""
+    client = _FakeClient(dict(AD_STATE))
+    planned = client.update_user("CN=x", **SOURCE, fill_only=True, plan_only=True)
+    assert set(planned) == {"displayName", "extensionAttribute1", "extensionAttribute9"}
+    assert client.modified == {}, "plan_only must not reach LDAP"
+
+
+def test_plan_only_matches_what_the_live_write_does() -> None:
+    """The rehearsal and the performance have to agree, or it is worthless."""
+    planned = _FakeClient(dict(AD_STATE)).update_user(
+        "CN=x", **SOURCE, fill_only=True, plan_only=True
+    )
+    live = _FakeClient(dict(AD_STATE)).update_user("CN=x", **SOURCE, fill_only=True)
+    assert planned == live
+
+
+def test_plan_only_reports_nothing_when_there_is_nothing_to_do() -> None:
+    complete = {**AD_STATE, "display_name": "Teresa Jones",
+                "extension_attribute1": "Student", "extension_attribute9": "U0012345"}
+    client = _FakeClient(complete)
+    assert client.update_user("CN=x", **SOURCE, fill_only=True, plan_only=True) == []
+    assert client.modified == {}

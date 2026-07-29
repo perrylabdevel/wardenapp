@@ -671,6 +671,70 @@ class ImportService:
         payload = {"status": status, "results": results, "summary": summary, "entra_wait": entra_wait}
         return payload
 
+    def _plan_write_actions(
+        self, planned_users: list[Any]
+    ) -> dict[int, tuple[list[str], str]]:
+        """Work out what each FILL/UPDATE/LINK row would actually write.
+
+        A dry run that only echoes the action name is not much of a rehearsal —
+        the operator still cannot see which attributes are about to change. This
+        reads the target accounts and computes the same attribute set the live
+        run would, without modifying anything.
+
+        Best effort: if AD is unreachable the dry run still reports the actions,
+        just without the per-row detail.
+        """
+        write_actions = {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}
+        targets: list[tuple[int, Any, str]] = []
+        for index, user in enumerate(planned_users):
+            try:
+                action = RowAction(user.action or user.suggested_action or RowAction.SKIP.value)
+            except ValueError:
+                continue
+            if action not in write_actions:
+                continue
+            target_dn = (user.ad_existing or {}).get("distinguished_name", "")
+            if target_dn:
+                targets.append((index, user, target_dn))
+
+        if not targets:
+            return {}
+
+        plans: dict[int, tuple[list[str], str]] = {}
+        try:
+            with self._ad_client() as client:
+                for index, user, target_dn in targets:
+                    action = RowAction(user.action or user.suggested_action)
+                    try:
+                        attrs = client.update_user(
+                            target_dn,
+                            given_name=user.given_name,
+                            surname=user.surname,
+                            display_name=user.display_name,
+                            mail=user.mail,
+                            user_principal_name=user.user_principal_name or user.mail,
+                            extension_attribute1=user.extension_attribute1,
+                            extension_attribute3=user.extension_attribute3,
+                            extension_attribute9=user.extension_attribute9,
+                            usage_location=user.usage_location,
+                            link_only=action == RowAction.LINK,
+                            fill_only=action == RowAction.FILL,
+                            plan_only=True,
+                        )
+                    except Exception as exc:
+                        plans[index] = ([], f"Could not read this account to plan {action.value}: {exc}")
+                        continue
+                    note = (
+                        f"Would write: {', '.join(attrs)}"
+                        if attrs
+                        else "Would write nothing — every mapped attribute already has a value"
+                    )
+                    plans[index] = (attrs, note)
+        except Exception as exc:
+            # No AD: keep the dry run useful rather than failing it outright.
+            return {index: ([], f"Could not plan writes: {exc}") for index, _u, _dn in targets}
+        return plans
+
     def annotate_dry_run_licenses(self, job: ImportJob) -> None:
         license_cfg = self._licensing_config()
         if not license_cfg.get("enabled", False):
@@ -706,9 +770,15 @@ class ImportService:
         import_cfg = self.config["import"]
 
         if dry_run:
-            for user in planned_users:
+            plans = self._plan_write_actions(planned_users)
+            for index, user in enumerate(planned_users):
                 payload = user.to_dict()
                 payload["status"] = f"DRY_{user.action}"
+                plan = plans.get(index)
+                if plan is not None:
+                    attrs, note = plan
+                    payload["attributes_written"] = ", ".join(attrs)
+                    payload["messages"] = [*user.messages, note]
                 self.audit.append_event(job, payload)
             self.annotate_dry_run_licenses(job)
             job.adsync = adsync_result

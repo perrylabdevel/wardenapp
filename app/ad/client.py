@@ -668,8 +668,13 @@ class ADClient:
         usage_location: str | None = None,
         link_only: bool = False,
         fill_only: bool = False,
+        plan_only: bool = False,
     ) -> list[str]:
         """Write mapped attributes to an existing account.
+
+        ``plan_only`` computes the same attribute set and returns it without
+        modifying anything, so a dry run can report the real plan rather than
+        just naming the action.
 
         ``fill_only`` writes only the attributes that are currently empty in AD,
         so a value someone set by hand is never overwritten. The current state is
@@ -722,6 +727,8 @@ class ADClient:
 
         if not changes:
             return []
+        if plan_only:
+            return sorted(changes)
         self._modify(user_dn, changes, step="update user")
         return sorted(changes)
 

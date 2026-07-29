@@ -117,7 +117,13 @@ already asking for a decision.
 
 Worth stating plainly, because this is the live import path:
 
-- Dry-run first is unchanged, and a dry run reports the same `FILL` plan it would execute.
+- **A dry run reports the real plan, per row.** It reads each target account and computes the
+  same attribute set the live run would (`update_user(..., plan_only=True)`), writing
+  `attributes_written` and a message reading *"Would write: displayName, extensionAttribute9"* —
+  or *"Would write nothing"* when every mapped attribute is already populated. The first cut only
+  stamped `DRY_FILL` and computed nothing, which made the rehearsal useless for deciding whether
+  to proceed. If AD is unreachable the dry run degrades to naming the actions rather than
+  failing.
 - `FILL` re-reads the account inside the write transaction rather than trusting the preview.
   A preview from ten minutes ago cannot cause an overwrite if someone edited the account since.
 - An empty source value never clears an AD attribute, under either action — `set_attr` skips
