@@ -37,6 +37,6 @@ def project_root() -> Path:
 
 def ensure_data_dirs(config: dict[str, Any]) -> None:
     paths = config.get("paths", {})
-    for key in ("uploads", "audit"):
+    for key in ("uploads", "audit", "snapshots"):
         rel = paths.get(key, f"data/{key}")
         (project_root() / rel).mkdir(parents=True, exist_ok=True)

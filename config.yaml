@@ -81,6 +81,9 @@ server:
 paths:
   uploads: data/uploads
   audit: data/audit
+  # Dated AD + M365 snapshots. latest.json is what every screen reads;
+  # the dated copies beside it exist to compare one refresh against another.
+  snapshots: data/snapshots
 ad_audit:
   search_base: DC=mvsu,DC=edu
   stale_days: 365
