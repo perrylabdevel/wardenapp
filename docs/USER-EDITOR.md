@@ -43,6 +43,9 @@ again. It runs vertically when the panes are side by side and horizontally when 
 each layout remembers its own size in your browser. It is keyboard-reachable too — tab to it and
 use the arrow keys (hold shift for bigger steps).
 
+The same grip appears in two other places: between the **sidebar and the workspace** (double-click
+resets it to the default width), and in **Jobs**, between the job list and the report sheet.
+
 ### Bulk actions
 
 Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is

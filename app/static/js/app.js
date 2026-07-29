@@ -75,7 +75,7 @@ import {
   withLoading,
   setLoadingLabel,
 } from "./ui.js?v=43";
-import { initResizers } from "./resize.js?v=4";
+import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
   onUserEditorWorkspaceShown,

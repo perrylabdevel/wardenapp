@@ -115,22 +115,47 @@ function makeResizer({ resizerId, panelId, workspaceId, storageKey }) {
  * layouts persist separately — a width you chose on a wide monitor should not
  * become a height on a laptop.
  */
-function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageKey }) {
+function makeSplitResizer({
+  resizerId,
+  leadId,
+  containerId,
+  // When this matches, the panes sit side by side and the grip drags on X.
+  // Panes that never stack pass a query that is always true.
+  mediaQuery = "(min-width: 0px)",
+  storageKey,
+  // "fraction" keeps the lead pane a share of the container; "pixels" keeps it
+  // a fixed width, which is what a navigation rail wants on any screen size.
+  sizing = "fraction",
+  // "even" splits the container in half; "default" drops back to the size the
+  // stylesheet gives the pane, which is what a list rail actually wants.
+  doubleClick = "even",
+  minFraction = 0.2,
+  maxFraction = 0.8,
+  minPx = 160,
+  maxPx = Infinity,
+}) {
   const resizer = document.getElementById(resizerId);
   const lead = document.getElementById(leadId);
   const container = document.getElementById(containerId);
   if (!resizer || !lead || !container) return;
 
-  const MIN_FRACTION = 0.2;
-  const MAX_FRACTION = 0.8;
   const split = () => window.matchMedia(mediaQuery).matches;
   const key = () => `${storageKey}.${split() ? "cols" : "rows"}`;
 
-  const clampFraction = (f) => Math.min(Math.max(f, MIN_FRACTION), MAX_FRACTION);
+  const clampFraction = (f) => Math.min(Math.max(f, minFraction), maxFraction);
+  const clampPx = (px) => Math.min(Math.max(px, minPx), maxPx);
 
-  const applySplit = (fraction) => {
-    const f = clampFraction(fraction);
+  const applySplit = (value) => {
+    if (sizing === "pixels") {
+      const px = Math.round(clampPx(value));
+      lead.style.flex = `0 0 ${px}px`;
+      lead.style.width = `${px}px`;
+      lead.style.height = "";
+      return px;
+    }
+    const f = clampFraction(value);
     lead.style.flex = `0 0 ${(f * 100).toFixed(2)}%`;
+    lead.style.width = "";
     lead.style.height = "";
     return f;
   };
@@ -138,9 +163,10 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
   const applyStacked = (height) => {
     const total = container.clientHeight;
     const h = total
-      ? Math.min(Math.max(height, total * MIN_FRACTION), total * MAX_FRACTION)
+      ? Math.min(Math.max(height, total * minFraction), total * maxFraction)
       : Math.max(height, MIN_HEIGHT);
     lead.style.height = `${Math.round(h)}px`;
+    lead.style.maxHeight = "none";
     lead.style.flex = "0 0 auto";
     return h;
   };
@@ -148,7 +174,9 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
   const restore = () => {
     // Clear the other layout's inline sizing before applying this one's.
     lead.style.flex = "";
+    lead.style.width = "";
     lead.style.height = "";
+    lead.style.maxHeight = "";
     resizer.setAttribute("aria-orientation", split() ? "vertical" : "horizontal");
     const saved = Number(localStorage.getItem(key()));
     if (!saved) return;
@@ -172,13 +200,16 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
       ? lead.getBoundingClientRect().width
       : lead.getBoundingClientRect().height;
     const total = horizontal ? container.clientWidth : container.clientHeight;
-    let latest = horizontal ? startSize / (total || 1) : startSize;
+    let latest = horizontal
+      ? (sizing === "pixels" ? startSize : startSize / (total || 1))
+      : startSize;
 
     const onMove = (move) => {
       const delta = (horizontal ? move.clientX : move.clientY) - startPos;
+      const next = startSize + delta;
       latest = horizontal
-        ? applySplit((startSize + delta) / (total || 1))
-        : applyStacked(startSize + delta);
+        ? applySplit(sizing === "pixels" ? next : next / (total || 1))
+        : applyStacked(next);
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -198,11 +229,25 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
 
   // Double-click returns to an even split.
   resizer.addEventListener("dblclick", () => {
-    if (split()) {
-      persist(applySplit(0.5));
-    } else {
+    if (!split()) {
       persist(applyStacked(container.clientHeight / 2));
+      return;
     }
+    // A pixel-sized rail has no meaningful "half" — reset it to its CSS default
+    // instead of splitting the window down the middle.
+    if (sizing === "pixels" || doubleClick === "default") {
+      lead.style.flex = "";
+      lead.style.width = "";
+      lead.style.height = "";
+      lead.style.maxHeight = "";
+      try {
+        localStorage.removeItem(key());
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    persist(applySplit(0.5));
   });
 
   resizer.addEventListener("keydown", (event) => {
@@ -213,9 +258,13 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
     event.preventDefault();
     const sign = event.key === grow ? 1 : -1;
     if (horizontal) {
-      const total = container.clientWidth || 1;
-      const current = lead.getBoundingClientRect().width / total;
-      persist(applySplit(current + sign * (event.shiftKey ? 0.05 : 0.02)));
+      const width = lead.getBoundingClientRect().width;
+      if (sizing === "pixels") {
+        persist(applySplit(width + sign * (event.shiftKey ? 48 : 16)));
+      } else {
+        const total = container.clientWidth || 1;
+        persist(applySplit(width / total + sign * (event.shiftKey ? 0.05 : 0.02)));
+      }
     } else {
       const step = event.shiftKey ? 48 : 16;
       persist(applyStacked(lead.getBoundingClientRect().height + sign * step));
@@ -231,12 +280,38 @@ function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageK
 }
 
 export function initResizers() {
+  // Users: directory / paste list beside the detail card.
   makeSplitResizer({
     resizerId: "user-editor-divider",
     leadId: "user-editor-master",
     containerId: "user-editor-split",
     mediaQuery: "(min-width: 1280px)",
     storageKey: "warden.usersSplit",
+  });
+
+  // Jobs: the job list beside its report sheet.
+  makeSplitResizer({
+    resizerId: "jobs-divider",
+    leadId: "jobs-sidebar",
+    containerId: "jobs-split",
+    mediaQuery: "(min-width: 1024px)",
+    storageKey: "warden.jobsSplit",
+    doubleClick: "default",
+    minFraction: 0.12,
+    maxFraction: 0.6,
+  });
+
+  // App shell: the navigation rail. It never stacks, and it wants a fixed width
+  // rather than a share of the window — a rail that grows with the monitor is
+  // not what anyone means by "make the sidebar wider".
+  makeSplitResizer({
+    resizerId: "app-sidebar-divider",
+    leadId: "app-sidebar",
+    containerId: "app-shell",
+    storageKey: "warden.sidebarWidth",
+    sizing: "pixels",
+    minPx: 180,
+    maxPx: 460,
   });
   // AD Audit findings now fill remaining height (no drag resizer).
   makeResizer({
