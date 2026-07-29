@@ -117,6 +117,10 @@ across a batch you have not inspected row by row.
 **`UPDATE` overwrites** every mapped attribute from the source. Use it when the manual account
 has a *wrong* value rather than a missing one.
 
+**Names are compared loosely; addresses are not.** Given name, surname and display name ignore
+punctuation, accents and case, so `A’Layna` from the roster and `A'Layna` in AD are the same name.
+`mail` and `userPrincipalName` are still compared exactly, because punctuation changes an address.
+
 **Display-name variants are not reported as conflicts.** Warden derives `First Last`, so an
 account holding `First M. Last`, a full middle name, or a suffix like `Jr` is treated as the same
 name — that is a better display name, not drift. A different first or last name still flags. An

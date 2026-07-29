@@ -100,6 +100,22 @@ The message names the fields, so the preview says *"UCID, extensionAttribute1 em
 rather than leaving the operator to diff two screens. Conflicts also quote the AD value —
 *`display name (AD: "Marcus T. Davis")`* — because "differs" alone is not enough to decide on.
 
+### Names are compared as names, not as strings
+
+`givenName`, `sn` and `displayName` are compared with punctuation, accents and case folded away.
+A roster carrying `A’Layna` (U+2019, as Banner and Excel produce it) against an account reading
+`A'Layna` (U+0027) is one person typed through two systems, and reporting it wasted the operator's
+attention on nothing. `O'Neil` vs `ONeil`, `José` vs `Jose`, and `Smith-Jones` vs `Smith Jones`
+fold the same way.
+
+**`mail` and `userPrincipalName` are deliberately excluded** from this and stay exact. In an
+address, punctuation *is* the value — `a.layna.hollis@` and `alayna.hollis@` are two different
+mailboxes, not two spellings of one.
+
+A genuinely different name still conflicts, and so does a given name where AD holds
+`First M` against a source `First` — that is extra content rather than different typing, and it
+needs its own decision rather than being folded away silently.
+
 ### Display-name variants are not conflicts
 
 Warden derives `First Last`. An account created by hand very often carries `First M. Last`, the

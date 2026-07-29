@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from enum import Enum
 
 from app.ad.client import ADClient, ADUserSummary
@@ -59,17 +60,37 @@ COMPARABLE_ATTRS: tuple[tuple[str, str, str], ...] = (
 #: Generational suffixes ignored when comparing names.
 _NAME_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "v"})
 
+#: Name fields compared as names rather than as exact strings. Mail, UPN and the
+#: extension attributes stay exact — there, punctuation is part of the value.
+NAME_FIELDS = frozenset({"given_name", "surname", "display_name"})
+
+
+def _fold_name(value: str) -> str:
+    """Reduce a name to its comparable letters.
+
+    Source exports and Active Directory routinely disagree on punctuation for
+    the same person — a roster carrying ``A’Layna`` (U+2019) against an account
+    reading ``A'Layna`` (U+0027) is the same name typed through two systems, not
+    a discrepancy worth an operator's attention. Accents, hyphens and internal
+    punctuation get the same treatment.
+    """
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    kept = [ch if (ch.isalnum() or ch.isspace()) else " " if ch in "-–—/" else "" for ch in text]
+    return " ".join("".join(kept).split()).casefold()
+
 
 def _name_tokens(value: str) -> list[str]:
     """Split a name into comparable tokens, dropping punctuation and suffixes."""
-    tokens = [
-        token.strip(".").casefold()
-        for token in str(value or "").replace(",", " ").split()
-        if token.strip(".")
-    ]
+    tokens = _fold_name(str(value or "").replace(",", " ")).split()
     while tokens and tokens[-1] in _NAME_SUFFIXES:
         tokens.pop()
     return tokens
+
+
+def names_equivalent(ad_value: str, source_value: str) -> bool:
+    """True when two names differ only in punctuation, accents, or case."""
+    return _name_tokens(ad_value) == _name_tokens(source_value)
 
 
 def display_names_compatible(ad_value: str, source_value: str) -> bool:
@@ -115,10 +136,16 @@ def diff_against_ad(
             continue
         if ad_value.casefold() == source_value.casefold():
             continue
-        # A display name that differs only in the middle is a variant, not a
-        # conflict. Still a gap when AD has none at all — that case is above.
-        if planned_key == "display_name" and display_names_compatible(ad_value, source_value):
-            continue
+        if planned_key in NAME_FIELDS:
+            # Punctuation, accents and case are typing differences between two
+            # systems, not drift. Mail and UPN are excluded from this: there an
+            # apostrophe genuinely changes the address.
+            if names_equivalent(ad_value, source_value):
+                continue
+            # A display name that differs only in the middle is a variant too.
+            # Still a gap when AD has none at all — that case is handled above.
+            if planned_key == "display_name" and display_names_compatible(ad_value, source_value):
+                continue
         conflicts.append(f'{label} (AD: "{ad_value}")')
     return gaps, conflicts
 

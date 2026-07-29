@@ -8,6 +8,7 @@ from app.ad.client import ADClient, ADUserSummary
 from app.transform.planner import RowStatus
 from app.transform.reconcile import (
     RowAction,
+    names_equivalent,
     _suggest_action_and_status,
     default_action,
     diff_against_ad,
@@ -396,3 +397,59 @@ def test_missing_display_name_is_still_a_gap() -> None:
     gaps, conflicts = diff_against_ad(_ad(display_name=""), PLANNED)
     assert gaps == ["display name"]
     assert conflicts == []
+
+
+# ---------------------------------------------------------------------------
+# names differing only in punctuation are not conflicts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ad_value,source_value,why",
+    [
+        ("A'Layna", "A\u2019Layna", "straight vs curly apostrophe"),
+        ("A'Layna", "Alayna", "apostrophe against none"),
+        ("O'Neil", "ONeil", "surname apostrophe"),
+        ("Jose", "Jos\u00e9", "accent"),
+        ("Smith-Jones", "Smith Jones", "hyphen against space"),
+        ("AmarE", "Amare", "case"),
+    ],
+)
+def test_punctuation_differences_are_not_conflicts(ad_value, source_value, why) -> None:
+    """A roster and AD routinely type the same name differently."""
+    assert names_equivalent(ad_value, source_value), why
+
+
+@pytest.mark.parametrize("ad_value", ["Alexis", "Alayna Marie", "Lexi"])
+def test_a_genuinely_different_given_name_still_conflicts(ad_value) -> None:
+    assert not names_equivalent(ad_value, "Alayna")
+
+
+def test_reported_row_no_longer_flags_given_or_display_name() -> None:
+    """The A\u2019Layna Hollis row: same person, two apostrophe glyphs."""
+    ad = _ad(
+        given_name="A'Layna",
+        surname="Hollis",
+        display_name="A'Layna Hollis",
+        mail="alayna.hollis@mvsu.edu",
+        user_principal_name="alayna.hollis@mvsu.edu",
+    )
+    planned = {
+        **PLANNED,
+        "given_name": "A\u2019Layna",
+        "surname": "Hollis",
+        "display_name": "A\u2019Layna Hollis",
+        "mail": "alayna.hollis@mvsu.edu",
+        "user_principal_name": "alayna.hollis@mvsu.edu",
+    }
+    gaps, conflicts = diff_against_ad(ad, planned)
+    assert conflicts == []
+    assert gaps == []
+
+
+def test_mail_is_still_compared_exactly() -> None:
+    """Punctuation tolerance is for names; in an address it changes the address."""
+    ad = _ad(mail="a.layna.hollis@mvsu.edu")
+    planned = {**PLANNED, "mail": "alayna.hollis@mvsu.edu"}
+    _gaps, conflicts = diff_against_ad(ad, planned)
+    assert conflicts == ['mail (AD: "a.layna.hollis@mvsu.edu")']
