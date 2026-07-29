@@ -116,3 +116,84 @@ def test_service_refuses_even_a_dry_run_when_gated() -> None:
     service.reload_config = lambda: None
     with pytest.raises(ValueError, match="Account deletion is disabled"):
         service.delete_accounts([], dry_run=True)
+
+
+class _StubAudit:
+    """Minimal audit logger — records rows instead of writing report files."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def create_job(self, **kwargs):
+        self.job = MagicMock(rows=self.rows, **kwargs)
+        return self.job
+
+    def append_event(self, job, row):
+        self.rows.append(row)
+
+    def summarize(self, job):
+        return None
+
+    def save_job(self, job):
+        return None
+
+
+def _service(*, deletes_ok=True, error: Exception | None = None):
+    from app.services import remediation_service as module
+
+    service = module.RemediationService.__new__(module.RemediationService)
+    service.config = {"remediation": {"allow_account_delete": True}}
+    service.reload_config = lambda: None
+    service.audit = _StubAudit()
+
+    client = MagicMock()
+    if error is not None:
+        client.delete_user_account.side_effect = error
+    client.find_user_by_dn.return_value = MagicMock(enabled=False) if deletes_ok else None
+    client.__enter__ = lambda self_: client
+    client.__exit__ = lambda *a: None
+    service._ad_client = lambda: client
+    return service, client
+
+
+def test_bulk_delete_processes_every_account() -> None:
+    service, client = _service()
+    service.delete_accounts(
+        [{"distinguished_name": USER_DN}, {"distinguished_name": f"CN=Other,{BASE_DN}"}],
+        dry_run=False,
+    )
+    assert client.delete_user_account.call_count == 2
+    assert [row["status"] for row in service.audit.rows] == ["DELETED", "DELETED"]
+
+
+def test_one_failure_does_not_abort_the_rest() -> None:
+    """A locked or protected object should not strand the remaining selection."""
+    service, client = _service(error=RuntimeError("insufficientAccessRights"))
+    service.delete_accounts(
+        [{"distinguished_name": USER_DN}, {"distinguished_name": f"CN=Other,{BASE_DN}"}],
+        dry_run=False,
+    )
+    assert [row["status"] for row in service.audit.rows] == ["FAILED", "FAILED"]
+    assert "insufficientAccessRights" in service.audit.rows[0]["details"]
+
+
+def test_a_row_without_a_dn_is_recorded_not_raised() -> None:
+    service, client = _service()
+    service.delete_accounts([{"distinguished_name": ""}], dry_run=False)
+    assert service.audit.rows[0]["status"] == "FAILED"
+    client.delete_user_account.assert_not_called()
+
+
+def test_dry_run_validates_without_deleting() -> None:
+    service, client = _service()
+    service.delete_accounts([{"distinguished_name": USER_DN}], dry_run=True)
+    client.delete_user_account.assert_not_called()
+    assert service.audit.rows[0]["status"] == "DRY_DELETE"
+    assert "not reversible" in service.audit.rows[0]["details"]
+
+
+def test_dry_run_reports_a_target_that_no_longer_exists() -> None:
+    service, client = _service(deletes_ok=False)
+    service.delete_accounts([{"distinguished_name": USER_DN}], dry_run=True)
+    assert service.audit.rows[0]["status"] == "FAILED"
+    assert "no longer exists" in service.audit.rows[0]["details"]

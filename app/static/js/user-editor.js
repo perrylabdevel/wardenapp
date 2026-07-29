@@ -5,6 +5,7 @@
 import {
   cloudCheckAdUser,
   createAdUser,
+  deleteAdAccounts,
   editAdUser,
   fetchAdUserDetail,
   fetchCreateTemplate,
@@ -16,10 +17,11 @@ import {
   planAdUserCreate,
   removeDeletedObject,
   renameAdUser,
+  runRemediation,
   searchAdUsers,
   setAuthPhone,
 } from "./api.js?v=33";
-import { $, showToast, withLoading } from "./ui.js?v=47";
+import { $, accountDeleteAllowed, confirmHighImpact, showToast, withLoading } from "./ui.js?v=48";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
 let currentUser = null;
@@ -1013,6 +1015,13 @@ function setUserEditorMode(mode, { guard = false } = {}) {
 // re-fetching on every visit to the tab would just spend the scan cache.
 let duplicateIdsLoaded = false;
 
+// dn -> the account payload the bulk actions need. Keyed by DN so a reload that
+// re-renders the table keeps whatever is still selected and still present.
+const duplicateSelection = new Map();
+// Campus ID -> how many accounts it has, for warning about clusters a bulk
+// action would empty entirely.
+let duplicateClusterSizes = new Map();
+
 const DUPLICATE_SEVERITY = {
   conflict: ["text-rose-300", "several live accounts"],
   stale: ["text-amber-300", "one live, rest disabled or hidden"],
@@ -1044,6 +1053,16 @@ async function loadDuplicateIds({ refresh = false } = {}) {
     return;
   }
 
+  duplicateClusterSizes = new Map(
+    clusters.map((cluster) => [cluster.student_id, cluster.accounts.length]),
+  );
+  // Anything selected that the rescan no longer returns is gone from AD (or is
+  // no longer a duplicate), so it must not linger in the selection.
+  const present = new Set(clusters.flatMap((cluster) => cluster.accounts.map((a) => a.dn)));
+  for (const dn of [...duplicateSelection.keys()]) {
+    if (!present.has(dn)) duplicateSelection.delete(dn);
+  }
+
   body.innerHTML = "";
   for (const cluster of clusters) {
     const [severityClass, severityNote] = DUPLICATE_SEVERITY[cluster.severity] || DUPLICATE_SEVERITY.hidden;
@@ -1057,6 +1076,11 @@ async function loadDuplicateIds({ refresh = false } = {}) {
           .map(
             (account) =>
               `<div class="flex items-start gap-2">
+                 <input type="checkbox" class="dup-select mt-0.5 shrink-0 rounded border-slate-600 bg-slate-800" data-dn="${escapeText(
+                   account.dn,
+                 )}" aria-label="Select ${escapeText(account.dn)}"${
+                   duplicateSelection.has(account.dn) ? " checked" : ""
+                 } />
                  <button type="button" class="dup-open shrink-0 text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${escapeText(
                    account.dn,
                  )}">open</button>
@@ -1078,8 +1102,106 @@ async function loadDuplicateIds({ refresh = false } = {}) {
         loadUser({ dn: button.dataset.dn }).catch((err) => showToast(String(err), "error"));
       });
     }
+    for (const box of tr.querySelectorAll(".dup-select")) {
+      const account = cluster.accounts.find((item) => item.dn === box.dataset.dn);
+      box.addEventListener("change", () => {
+        if (box.checked) {
+          duplicateSelection.set(account.dn, {
+            distinguished_name: account.dn,
+            display_name: account.display_name || "",
+            extension_attribute3: cluster.student_id,
+            sam_account_name: account.sam_account_name || "",
+            mail: account.mail || "",
+            category: "DUPLICATE_ID_CLEANUP",
+          });
+        } else {
+          duplicateSelection.delete(account.dn);
+        }
+        renderDuplicateSelectionBar();
+      });
+    }
     body.appendChild(tr);
   }
+  renderDuplicateSelectionBar();
+}
+
+function renderDuplicateSelectionBar() {
+  const bar = $("ue-dup-selection-bar");
+  const count = $("ue-dup-selection-count");
+  const deleteBtn = $("ue-dup-delete-btn");
+  if (!bar) return;
+  const total = duplicateSelection.size;
+  bar.classList.toggle("hidden", total === 0);
+  bar.classList.toggle("flex", total > 0);
+  if (count) count.textContent = `${total} account${total === 1 ? "" : "s"} selected`;
+  deleteBtn?.classList.toggle("hidden", !accountDeleteAllowed());
+}
+
+function clearDuplicateSelection() {
+  duplicateSelection.clear();
+  loadDuplicateIds().catch((err) => showToast(String(err), "error"));
+}
+
+/**
+ * Campus IDs where every account is selected. Emptying a cluster is legitimate —
+ * sometimes an ID belongs to nobody — but it is worth saying out loud, because
+ * a selection made cluster by cluster can add up to it without anyone deciding.
+ */
+function fullySelectedClusters() {
+  const perCluster = new Map();
+  for (const account of duplicateSelection.values()) {
+    const id = account.extension_attribute3;
+    perCluster.set(id, (perCluster.get(id) || 0) + 1);
+  }
+  return [...perCluster.entries()]
+    .filter(([id, selectedCount]) => selectedCount >= (duplicateClusterSizes.get(id) || Infinity))
+    .map(([id]) => id);
+}
+
+async function runDuplicateBulkAction(mode, button) {
+  const accounts = [...duplicateSelection.values()];
+  if (!accounts.length) {
+    showToast("Select at least one account first", "info");
+    return;
+  }
+
+  const deleting = mode === "delete";
+  const emptied = fullySelectedClusters();
+  const emptiedNote = emptied.length
+    ? `\n\nThis removes every account for ${emptied.length} campus ID${
+        emptied.length === 1 ? "" : "s"
+      }: ${emptied.slice(0, 5).join(", ")}${emptied.length > 5 ? "…" : ""}.`
+    : "";
+
+  const confirmed = confirmHighImpact(
+    deleting
+      ? `Delete ${accounts.length} account(s) from Active Directory?\n\nThis cannot be undone from Warden. Recovery depends on the AD Recycle Bin, and the matching Entra accounts go on the next sync.${emptiedNote}`
+      : `Disable ${accounts.length} account(s) and move them to the DISABLED OU?${emptiedNote}`,
+    { phrase: deleting ? "DELETE" : "DISABLE" },
+  );
+  if (!confirmed) return;
+
+  await withLoading(
+    button,
+    async () => {
+      const job = deleting
+        ? await deleteAdAccounts({ accounts, dryRun: false, confirm: "DELETE" })
+        : await runRemediation({
+            actions: accounts.map((account) => ({ action: "DISABLE", ...account })),
+            dryRun: false,
+            targetOu: "",
+          });
+      duplicateSelection.clear();
+      showToast(
+        `${deleting ? "Deleted" : "Retired"} ${accounts.length} account(s) — job ${job.job_id}`,
+        "success",
+      );
+      // Re-scan rather than reuse the cache: the accounts just changed.
+      await loadDuplicateIds({ refresh: true });
+      return job;
+    },
+    { loadingLabel: deleting ? "Deleting…" : "Retiring…" },
+  );
 }
 
 function escapeText(value) {
@@ -1168,6 +1290,13 @@ export function wireUserEditor() {
       loadingLabel: "Scanning…",
     });
   });
+  $("ue-dup-retire-btn")?.addEventListener("click", (event) =>
+    runDuplicateBulkAction("retire", event.currentTarget),
+  );
+  $("ue-dup-delete-btn")?.addEventListener("click", (event) =>
+    runDuplicateBulkAction("delete", event.currentTarget),
+  );
+  $("ue-dup-clear-selection-btn")?.addEventListener("click", clearDuplicateSelection);
   window.addEventListener("beforeunload", (event) => {
     if (!isEditDirty() && !isCreateDirty()) return;
     // Browsers show their own wording; returnValue just has to be set.

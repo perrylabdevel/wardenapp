@@ -11,8 +11,8 @@ import {
   setWorkspace,
   showToast,
   withLoading,
-} from "./ui.js?v=47";
-import { openUsersMode } from "./user-editor.js?v=17";
+} from "./ui.js?v=48";
+import { openUsersMode } from "./user-editor.js?v=18";
 
 let lookupRows = [];
 let onJobRecorded = null;

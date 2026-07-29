@@ -14,6 +14,10 @@ export function configureRemediation(config) {
   remediationConfig = config?.remediation || { allow_account_delete: false };
 }
 
+export function accountDeleteAllowed() {
+  return Boolean(remediationConfig?.allow_account_delete);
+}
+
 const STATUS_COLORS = {
   READY: "feedback-success",
   CREATED: "feedback-success",

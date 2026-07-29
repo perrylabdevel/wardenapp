@@ -564,6 +564,15 @@
               Every extensionAttribute3 held by more than one account. Two accounts on one ID is broken data in AD —
               import can only report it, so clean it up here and the rows stop coming back.
             </p>
+            <div id="ue-dup-selection-bar" class="mb-2 hidden flex-wrap items-center gap-2 rounded-md border border-slate-700 bg-slate-800/60 px-2 py-1.5">
+              <span id="ue-dup-selection-count" class="text-xs text-slate-300">0 selected</span>
+              <div class="ml-auto flex flex-wrap items-center gap-2">
+                <button type="button" id="ue-dup-retire-btn" class="btn btn-secondary text-xs" title="Disable the selected accounts and move them to the DISABLED OU — reversible">Retire selected</button>
+                <button type="button" id="ue-dup-delete-btn" class="btn btn-danger hidden text-xs" title="Delete the selected accounts from Active Directory — cannot be undone">Delete selected</button>
+                <button type="button" id="ue-dup-clear-selection-btn" class="btn btn-secondary text-xs">Clear</button>
+              </div>
+            </div>
+
             <div class="min-h-0 flex-1 overflow-auto">
               <table class="w-full text-sm">
                 <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -1451,6 +1460,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=64"></script>
+  <script type="module" src="/static/js/app.js?v=65"></script>
 </body>
 </html>
