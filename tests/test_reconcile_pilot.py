@@ -15,8 +15,13 @@ class FakeADClient:
     mails: set[str]
     by_id: dict[str, ADUserSummary]
 
+    def find_users_by_student_id(self, student_id: str) -> list[ADUserSummary]:
+        found = self.by_id.get(student_id.strip().upper())
+        return [found] if found else []
+
     def find_user_by_student_id(self, student_id: str) -> ADUserSummary | None:
-        return self.by_id.get(student_id.strip().upper())
+        matches = self.find_users_by_student_id(student_id)
+        return matches[0] if matches else None
 
     def find_user_by_sam(self, sam_account_name: str) -> ADUserSummary | None:
         if sam_account_name in self.sams:

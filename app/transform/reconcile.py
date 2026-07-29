@@ -4,6 +4,7 @@ import unicodedata
 from enum import Enum
 
 from app.ad.client import ADClient, ADUserSummary
+from app.ad.user_record import is_under_ou
 from app.transform.source_parser import SourceRow
 from app.transform.names import (
     build_email,
@@ -283,6 +284,77 @@ def _resolve_pilot_identity(
     return email, local, flags, messages
 
 
+def _in_excluded_ou(dn: str, exclude_ous: list[str]) -> bool:
+    return any(is_under_ou(dn, ou) for ou in exclude_ous if ou.strip())
+
+
+def _candidate_label(user: ADUserSummary, exclude_ous: list[str]) -> str:
+    notes = []
+    if not user.enabled:
+        notes.append("disabled")
+    if _in_excluded_ou(user.dn, exclude_ous):
+        notes.append("excluded OU")
+    suffix = f" ({', '.join(notes)})" if notes else " (enabled)"
+    return f"{user.dn}{suffix}"
+
+
+def _duplicate_id_review(
+    candidates: list[ADUserSummary],
+    *,
+    student_id: str,
+    exclude_ous: list[str],
+) -> tuple[list[str], list[str], bool]:
+    """Report every account sharing a campus ID, and say whether the pick is safe.
+
+    ``candidates`` arrives ranked, so ``candidates[0]`` is the account the row
+    reconciles against. The rest are reported rather than dropped: an operator
+    looking at a row that says "update the given name" needs to know a second
+    account carries the same ID, or the fix lands on the wrong person.
+
+    The pick is only trusted when every runner-up is clearly worse — disabled or
+    parked in an excluded OU. Two live accounts outside those OUs is not
+    something to resolve by ranking, so the row goes to a human.
+    """
+    flags: list[str] = []
+    messages: list[str] = []
+
+    if not candidates:
+        return flags, messages, False
+
+    chosen, others = candidates[0], candidates[1:]
+
+    if others:
+        flags.append("DUPLICATE_ID_IN_AD")
+        messages.append(
+            f"{len(candidates)} accounts share ID {student_id} — "
+            f"using {_candidate_label(chosen, exclude_ous)}; "
+            f"ignoring {', '.join(_candidate_label(other, exclude_ous) for other in others)}"
+        )
+
+    ambiguous = any(
+        other.enabled and not _in_excluded_ou(other.dn, exclude_ous) for other in others
+    )
+    if ambiguous:
+        flags.append("AMBIGUOUS_ID_MATCH")
+        messages.append(
+            "More than one live account carries this ID — confirm which one is right "
+            "before writing anything."
+        )
+
+    # Ranking puts excluded-OU accounts last, so a chosen one means every match
+    # is excluded. The row still reconciles against it — treating it as no match
+    # would plan a create that collides on sAMAccountName or mail at write time.
+    if _in_excluded_ou(chosen.dn, exclude_ous):
+        flags.append("ONLY_MATCH_IN_EXCLUDED_OU")
+        messages.append(
+            f"ID {student_id} matches only accounts in excluded OUs (using {chosen.dn}). "
+            "The Directory grid hides these, so a search there will show nothing."
+        )
+        ambiguous = True
+
+    return flags, messages, ambiguous
+
+
 def _pick_ad_match(
     ad_by_id: ADUserSummary | None,
     ad_by_mail: ADUserSummary | None,
@@ -425,6 +497,56 @@ def plan_user_reconcile(
     student_identity_pilot: bool = False,
     pilot_config: StudentPilotConfig | None = None,
     legacy_domain: str | None = None,
+    exclude_ous: list[str] | None = None,
+) -> PlannedUser:
+    """Plan one row against AD, recording every account that shares its campus ID.
+
+    The ID lookup is done here rather than inside so the full candidate list
+    reaches the planned row, whichever of the branches below returns it.
+    """
+    candidates = client.find_users_by_student_id(row.student_id)
+    planned = _plan_user_reconcile(
+        row,
+        client,
+        id_candidates=candidates,
+        user_type=user_type,
+        domain=domain,
+        target_ou=target_ou,
+        usage_location=usage_location,
+        extension_attribute1=extension_attribute1,
+        extension_attribute2=extension_attribute2,
+        sam_max_length=sam_max_length,
+        suffix_reserve=suffix_reserve,
+        suffix_strategy=suffix_strategy,
+        ms_np_allow_dialin=ms_np_allow_dialin,
+        student_identity_pilot=student_identity_pilot,
+        pilot_config=pilot_config,
+        legacy_domain=legacy_domain,
+        exclude_ous=list(exclude_ous or []),
+    )
+    planned.ad_candidates = [_user_summary_to_dict(candidate) for candidate in candidates]
+    return planned
+
+
+def _plan_user_reconcile(
+    row: SourceRow,
+    client: ADClient,
+    *,
+    id_candidates: list[ADUserSummary],
+    user_type: str,
+    domain: str,
+    target_ou: str,
+    usage_location: str,
+    extension_attribute1: str,
+    extension_attribute2: str = "",
+    sam_max_length: int,
+    suffix_reserve: int,
+    suffix_strategy: SuffixStrategy,
+    ms_np_allow_dialin: bool,
+    student_identity_pilot: bool = False,
+    pilot_config: StudentPilotConfig | None = None,
+    legacy_domain: str | None = None,
+    exclude_ous: list[str],
 ) -> PlannedUser:
     display = display_name(row.fname, row.lname)
     password = build_password(row.student_id, row.fname, row.lname)
@@ -447,9 +569,19 @@ def plan_user_reconcile(
         extension_attribute2=extension_attribute2,
     )
 
-    ad_by_id_raw = client.find_user_by_student_id(row.student_id)
+    ad_by_id_raw = id_candidates[0] if id_candidates else None
     ad_by_id = ad_by_id_raw
     pilot_migrate_target: ADUserSummary | None = None
+
+    # Reported before any branch returns, so a duplicate is visible on the row
+    # no matter which path plans it.
+    duplicate_flags, duplicate_messages, ambiguous_id = _duplicate_id_review(
+        id_candidates,
+        student_id=row.student_id,
+        exclude_ous=exclude_ous,
+    )
+    flags.extend(duplicate_flags)
+    messages.extend(duplicate_messages)
 
     if student_identity_pilot and user_type == "student" and not use_pilot:
         flags.append("NOT_ON_ALLOWLIST")
@@ -609,10 +741,10 @@ def plan_user_reconcile(
             usage_location=usage_location,
             target_ou=target_ou,
             ms_np_allow_dialin=ms_np_allow_dialin,
-            status=RowStatus.READY,
+            status=RowStatus.NEEDS_REVIEW if ambiguous_id else RowStatus.READY,
             flags=flags,
             messages=messages,
-            action=RowAction.MIGRATE.value,
+            action=RowAction.SKIP.value if ambiguous_id else RowAction.MIGRATE.value,
             suggested_action=RowAction.MIGRATE.value,
             ad_existing=_user_summary_to_dict(pilot_migrate_target),
         )
@@ -694,6 +826,13 @@ def plan_user_reconcile(
 
     mail = target_email
     sam = sam_account_name
+
+    # A second live account on the same ID makes every suggestion unsafe, CREATE
+    # included — a third account carrying the ID is not the answer either. Last,
+    # so the sAMAccountName suffixing above cannot clear the hold.
+    if ambiguous_id:
+        status = RowStatus.NEEDS_REVIEW
+        action = RowAction.SKIP
 
     return planned_user_from_source(
         row,

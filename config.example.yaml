@@ -50,6 +50,12 @@ import:
   ms_np_allow_dialin: true
   allow_mixed_batch: false
   default_batch_mode: strict
+  # OUs whose accounts lose a lookup tie when several share a campus ID. They
+  # are still reported on the row — never silently skipped. Omit this key to
+  # inherit ad_audit.exclude_ous, so import matches what the Directory grid
+  # shows; set it to [] to rank nothing down.
+  # exclude_ous:
+  # - OU=DISABLED,DC=example,DC=edu
 adsync:
   enabled: true
   host: MVSU-AZURE

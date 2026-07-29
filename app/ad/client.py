@@ -951,7 +951,15 @@ def build_ad_config(raw: dict[str, Any]) -> ADConfig:
 
 
 def excluded_ous_from_config(raw: dict[str, Any]) -> list[str]:
-    """OUs the Directory grid hides, so lookups can rank them the same way."""
+    """OUs that lose a lookup tie, so import and the Directory grid agree.
+
+    Defaults to the list the Directory grid hides (``ad_audit.exclude_ous``).
+    Set ``import.exclude_ous`` to give import its own list — an empty list there
+    means "rank nothing down", which is different from leaving the key out.
+    """
+    import_cfg = raw.get("import") or {}
+    if import_cfg.get("exclude_ous") is not None:
+        return [str(ou) for ou in import_cfg["exclude_ous"]]
     audit = raw.get("ad_audit") or {}
     return [str(ou) for ou in (audit.get("exclude_ous") or [])]
 

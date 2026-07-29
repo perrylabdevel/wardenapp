@@ -37,11 +37,16 @@ _CONFIG: dict[str, Any] = {
 class _FakeClient:
     """No-match AD client — every row plans as a clean CREATE."""
 
+    deprioritize_ous: list[str] = []
+
     def __enter__(self) -> _FakeClient:
         return self
 
     def __exit__(self, *exc: Any) -> None:
         return None
+
+    def find_users_by_student_id(self, student_id: str) -> list[Any]:
+        return []
 
     def find_user_by_student_id(self, student_id: str) -> None:
         return None

@@ -69,6 +69,7 @@ class ImportService:
                 "ms_np_allow_dialin": self.config.get("import", {}).get("ms_np_allow_dialin", True),
                 "allow_mixed_batch": self.config.get("import", {}).get("allow_mixed_batch", False),
                 "default_batch_mode": self.config.get("import", {}).get("default_batch_mode", "strict"),
+                "exclude_ous": excluded_ous_from_config(self.config),
             },
             "ad": {
                 "base_dn": base_dn,
@@ -510,6 +511,7 @@ class ImportService:
                     student_identity_pilot=pilot_enabled,
                     pilot_config=pilot_cfg,
                     legacy_domain=legacy_domain,
+                    exclude_ous=client.deprioritize_ous,
                 )
                 peers = name_groups[(row.fname.strip().lower(), row.lname.strip().lower())]
                 if len(peers) > 1:
@@ -1037,6 +1039,7 @@ def dicts_to_planned_users(rows: list[dict[str, Any]]) -> list[PlannedUser]:
                 action=row.get("action", RowAction.CREATE.value),
                 suggested_action=row.get("suggested_action", row.get("action", RowAction.CREATE.value)),
                 ad_existing=row.get("ad_existing"),
+                ad_candidates=row.get("ad_candidates", []),
             )
         )
     return planned

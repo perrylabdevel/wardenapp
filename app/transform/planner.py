@@ -68,6 +68,10 @@ class PlannedUser:
     action: str = "CREATE"
     suggested_action: str = "CREATE"
     ad_existing: dict[str, str] | None = None
+    #: Every AD account carrying this row's campus ID, best match first.
+    #: `ad_existing` is the one the plan uses; the rest are shown so an operator
+    #: can see when the choice was close.
+    ad_candidates: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         # Intentionally excludes `password`: planned-row dicts flow into API
@@ -101,6 +105,7 @@ class PlannedUser:
             "action": self.action,
             "suggested_action": self.suggested_action,
             "ad_existing": self.ad_existing,
+            "ad_candidates": self.ad_candidates,
         }
 
 

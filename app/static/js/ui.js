@@ -781,6 +781,15 @@ function buildResultRow(row) {
   const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
   const ad = row.ad_existing || {};
   const adLabel = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "—";
+  // More than one AD account carries this campus ID. The row reconciles against
+  // ad_existing; the badge is what tells an operator the choice was not unique.
+  const candidates = row.ad_candidates || [];
+  const duplicateBadge =
+    candidates.length > 1
+      ? `<span class="ml-1 rounded bg-amber-900/50 px-1 py-0.5 text-[10px] text-amber-300" title="${escapeAttr(
+          candidates.map((c) => c.distinguished_name || "").join("\n"),
+        )}">${candidates.length}&times;</span>`
+      : "";
   const messages = (row.messages || []).join("; ");
   const action = row.action || initialRowAction(row);
   const suggested = row.suggested_action || action;
@@ -804,10 +813,10 @@ function buildResultRow(row) {
     <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
     <td class="px-2 py-1"><input data-field="sam_account_name" class="reconcile-input font-mono" value="${escapeAttr(row.sam_account_name || "")}" /></td>
     <td class="px-2 py-1"><input data-field="mail" class="reconcile-input" value="${escapeAttr(row.mail || row.user_principal_name || "")}" /></td>
-    <td class="px-2 py-2 text-xs text-slate-500" title="${escapeAttr(JSON.stringify(ad))}">${escapeHtml(adLabel)}</td>
+    <td class="px-2 py-2 text-xs text-slate-500" title="${escapeAttr(JSON.stringify(ad))}">${escapeHtml(adLabel)}${duplicateBadge}</td>
     <td class="px-2 py-2 text-center">
       ${
-        messages
+        messages || candidates.length > 1
           ? `<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">▸</button>`
           : ""
       }
@@ -816,7 +825,7 @@ function buildResultRow(row) {
 
   bindRowEditor(tr, row);
 
-  if (messages) {
+  if (messages || candidates.length > 1) {
     const expandBtn = tr.querySelector(".row-expand");
     expandBtn.addEventListener("click", () => {
       const detail = tr.nextElementSibling;
@@ -827,7 +836,20 @@ function buildResultRow(row) {
       }
       const detailTr = document.createElement("tr");
       detailTr.className = "row-detail bg-slate-950/60";
-      detailTr.innerHTML = `<td colspan="10" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(messages)}</td>`;
+      const candidateList =
+        candidates.length > 1
+          ? `<div class="mt-2 space-y-0.5 font-mono text-[11px]">${candidates
+              .map((c, index) => {
+                const dn = escapeHtml(c.distinguished_name || "");
+                return index === 0
+                  ? `<div class="text-sky-300">using ${dn}</div>`
+                  : `<div class="text-slate-500">also ${dn}</div>`;
+              })
+              .join("")}</div>`
+          : "";
+      detailTr.innerHTML = `<td colspan="10" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(
+        messages,
+      )}${candidateList}</td>`;
       tr.after(detailTr);
       expandBtn.textContent = "▾";
     });
