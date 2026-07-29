@@ -101,3 +101,22 @@ def test_write_name_lookup_results_csv(tmp_path: Path) -> None:
     assert "AMBIGUOUS" in text
     assert "MULTI_ON_LINE" in text
     assert "john.smith2@mvsu.edu" in text
+
+
+def test_result_export_records_the_planned_action(tmp_path) -> None:
+    """A preview export exists to be reviewed, so it must say what would run."""
+    from app.audit.csv_report import write_results_csv
+    import csv as _csv
+
+    out = tmp_path / "results.csv"
+    write_results_csv(out, [{
+        "status": "NEEDS_REVIEW",
+        "action": "FILL",
+        "suggested_action": "FILL",
+        "student_id": "201745670",
+        "messages": ["Account exists; empty in AD: display name"],
+    }])
+    row = next(iter(_csv.DictReader(out.open(encoding="utf-8-sig"))))
+    assert row["action"] == "FILL"
+    assert row["suggested_action"] == "FILL"
+    assert "attributes_written" in row

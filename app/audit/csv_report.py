@@ -7,6 +7,12 @@ from typing import Any
 RESULT_COLUMNS = [
     "timestamp",
     "status",
+    # The whole point of exporting a preview is deciding what to run, so the
+    # export has to say what would run. Without these the reviewer can infer the
+    # plan only by re-reading the messages column.
+    "action",
+    "suggested_action",
+    "attributes_written",
     "student_id",
     "given_name",
     "surname",
@@ -118,6 +124,9 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
     return {
         "timestamp": str(row.get("timestamp", "")),
         "status": str(row.get("status", "")),
+        "action": str(row.get("action", "")),
+        "suggested_action": str(row.get("suggested_action", "")),
+        "attributes_written": str(row.get("attributes_written", "")),
         "student_id": str(row.get("student_id", "")),
         "given_name": str(row.get("given_name", "")),
         "surname": str(row.get("surname", "")),
