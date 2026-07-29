@@ -56,6 +56,43 @@ COMPARABLE_ATTRS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+#: Generational suffixes ignored when comparing names.
+_NAME_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "v"})
+
+
+def _name_tokens(value: str) -> list[str]:
+    """Split a name into comparable tokens, dropping punctuation and suffixes."""
+    tokens = [
+        token.strip(".").casefold()
+        for token in str(value or "").replace(",", " ").split()
+        if token.strip(".")
+    ]
+    while tokens and tokens[-1] in _NAME_SUFFIXES:
+        tokens.pop()
+    return tokens
+
+
+def display_names_compatible(ad_value: str, source_value: str) -> bool:
+    """True when two display names differ only in the middle.
+
+    Warden derives "First Last", but an account created by hand very often
+    carries "First M. Last" or the full middle name. That is a *better* display
+    name than the derived one, not a mistake, and flagging it as a conflict
+    buried the real findings under hundreds of false positives.
+
+    Compatible means the first and last name tokens agree; anything between them
+    is treated as extra detail. A different first or last name is still a
+    genuine conflict.
+    """
+    ad_tokens = _name_tokens(ad_value)
+    source_tokens = _name_tokens(source_value)
+    if not ad_tokens or not source_tokens:
+        return False
+    if ad_tokens == source_tokens:
+        return True
+    return ad_tokens[0] == source_tokens[0] and ad_tokens[-1] == source_tokens[-1]
+
+
 def diff_against_ad(
     existing: ADUserSummary, planned: dict[str, str]
 ) -> tuple[list[str], list[str]]:
@@ -75,8 +112,14 @@ def diff_against_ad(
         ad_value = str(getattr(existing, ad_key, "") or "").strip()
         if not ad_value:
             gaps.append(label)
-        elif ad_value.casefold() != source_value.casefold():
-            conflicts.append(label)
+            continue
+        if ad_value.casefold() == source_value.casefold():
+            continue
+        # A display name that differs only in the middle is a variant, not a
+        # conflict. Still a gap when AD has none at all — that case is above.
+        if planned_key == "display_name" and display_names_compatible(ad_value, source_value):
+            continue
+        conflicts.append(f'{label} (AD: "{ad_value}")')
     return gaps, conflicts
 
 

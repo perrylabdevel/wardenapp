@@ -82,9 +82,15 @@ def test_missing_ucid_is_a_gap() -> None:
 
 
 def test_differing_value_is_a_conflict_not_a_gap() -> None:
-    gaps, conflicts = diff_against_ad(_ad(display_name="T. Jones"), PLANNED)
+    gaps, conflicts = diff_against_ad(_ad(surname="Jonesy"), PLANNED)
     assert gaps == []
-    assert conflicts == ["display name"]
+    assert conflicts == ['surname (AD: "Jonesy")']
+
+
+def test_conflict_message_shows_the_ad_value() -> None:
+    """"differs" is not reviewable; the operator needs to see what it differs from."""
+    _gaps, conflicts = diff_against_ad(_ad(mail="old.address@mvsu.edu"), PLANNED)
+    assert conflicts == ['mail (AD: "old.address@mvsu.edu")']
 
 
 def test_empty_source_value_is_never_a_difference() -> None:
@@ -126,23 +132,21 @@ def test_gaps_suggest_fill_rather_than_dead_ending() -> None:
 
 
 def test_conflicts_say_what_would_be_overwritten() -> None:
-    _action, status, flags, messages = _suggest(_ad(display_name="T. Jones"))
+    _action, status, flags, messages = _suggest(_ad(surname="Jonesy"))
     assert status == RowStatus.NEEDS_REVIEW
     assert "ATTRIBUTE_CONFLICT" in flags
     assert "overwrite" in " ".join(messages).lower()
 
 
 def test_gaps_still_suggest_fill_when_something_else_conflicts() -> None:
-    """Regression: a cosmetic conflict must not hide the FILL suggestion.
+    """Regression: a real conflict must not hide the FILL suggestion.
 
-    Accounts made by hand in ADUC nearly always differ on something harmless —
-    a display name carrying a middle initial — and an earlier cut let any
-    conflict steer the suggestion to UPDATE. That hid FILL on exactly the rows
-    that needed it. FILL cannot overwrite, so a conflict is never a reason to
-    steer away from it.
+    FILL cannot overwrite, so a conflict is never a reason to steer away from
+    it — an earlier cut let any conflict push the suggestion to UPDATE, which
+    hid FILL on exactly the rows that needed it.
     """
     action, _status, flags, messages = _suggest(
-        _ad(extension_attribute9="", display_name="Teresa T. Jones")
+        _ad(extension_attribute9="", surname="Jonesy")
     )
     assert action == RowAction.FILL
     assert {"FILLABLE_GAPS", "ATTRIBUTE_CONFLICT"} <= set(flags)
@@ -153,7 +157,7 @@ def test_gaps_still_suggest_fill_when_something_else_conflicts() -> None:
 
 def test_conflicts_alone_suggest_update() -> None:
     """With nothing to fill, overwriting is the only useful action."""
-    action, _status, flags, _messages = _suggest(_ad(display_name="T. Jones"))
+    action, _status, flags, _messages = _suggest(_ad(surname="Jonesy"))
     assert action == RowAction.UPDATE
     assert "FILLABLE_GAPS" not in flags
 
@@ -320,7 +324,9 @@ def test_absent_attributes_classify_as_gaps_end_to_end() -> None:
         },
     )
     assert gaps == ["mail", "UCID (extensionAttribute9)"]
-    assert conflicts == ["display name"]
+    # "Marcus T. Davis" vs the derived "Marcus Davis" is a variant, not
+    # a conflict — the account has a better display name than the source does.
+    assert conflicts == []
 
 
 # ---------------------------------------------------------------------------
@@ -351,3 +357,42 @@ def test_plan_only_reports_nothing_when_there_is_nothing_to_do() -> None:
     client = _FakeClient(complete)
     assert client.update_user("CN=x", **SOURCE, fill_only=True, plan_only=True) == []
     assert client.modified == {}
+
+
+# ---------------------------------------------------------------------------
+# display-name variants are not conflicts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ad_display",
+    [
+        "Teresa T. Jones",      # middle initial
+        "Teresa T Jones",       # initial without a period
+        "Teresa Tolbert Jones",  # full middle name
+        "Teresa Jones Jr",      # generational suffix
+        "TERESA JONES",         # case only
+    ],
+)
+def test_display_name_variants_are_not_flagged(ad_display) -> None:
+    """Warden derives "First Last"; a hand-made account often has more detail.
+
+    That is a better display name, not a defect. Flagging it buried the real
+    findings under hundreds of false positives.
+    """
+    gaps, conflicts = diff_against_ad(_ad(display_name=ad_display), PLANNED)
+    assert gaps == []
+    assert conflicts == []
+
+
+@pytest.mark.parametrize("ad_display", ["Marty Jones", "Teresa Smith", "Jones, Teresa"])
+def test_a_genuinely_different_display_name_still_conflicts(ad_display) -> None:
+    _gaps, conflicts = diff_against_ad(_ad(display_name=ad_display), PLANNED)
+    assert conflicts and conflicts[0].startswith("display name")
+
+
+def test_missing_display_name_is_still_a_gap() -> None:
+    """Tolerating variants must not stop an empty display name being filled."""
+    gaps, conflicts = diff_against_ad(_ad(display_name=""), PLANNED)
+    assert gaps == ["display name"]
+    assert conflicts == []

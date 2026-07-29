@@ -117,6 +117,12 @@ across a batch you have not inspected row by row.
 **`UPDATE` overwrites** every mapped attribute from the source. Use it when the manual account
 has a *wrong* value rather than a missing one.
 
+**Display-name variants are not reported as conflicts.** Warden derives `First Last`, so an
+account holding `First M. Last`, a full middle name, or a suffix like `Jr` is treated as the same
+name — that is a better display name, not drift. A different first or last name still flags. An
+*empty* display name is still filled as normal. Note that choosing `UPDATE` will still normalize
+the display name to the derived form without warning you; `FILL` never touches it.
+
 Neither runs by itself: both default to `SKIP`, so you choose them per row — or set them across
 every reviewable row at once with **Set reviewable rows to…** in the results toolbar. That control
 only touches rows marked `NEEDS_REVIEW`, never a `READY` create.

@@ -97,7 +97,32 @@ overwrite, so a conflict is never a reason to steer away from it. The conflict i
 with a note that `FILL` will leave those attributes alone.
 
 The message names the fields, so the preview says *"UCID, extensionAttribute1 empty in AD"*
-rather than leaving the operator to diff two screens.
+rather than leaving the operator to diff two screens. Conflicts also quote the AD value —
+*`display name (AD: "Marcus T. Davis")`* — because "differs" alone is not enough to decide on.
+
+### Display-name variants are not conflicts
+
+Warden derives `First Last`. An account created by hand very often carries `First M. Last`, the
+full middle name, or a generational suffix. That is a *better* display name than the derived one,
+so treating it as drift produced false positives in bulk — on one real 1081-row roster it accounted
+for 65 of the 148 conflicts, and made 19 accounts look like they needed review when nothing was
+wrong.
+
+`display_names_compatible()` treats two names as the same person when the first and last tokens
+agree, ignoring case, punctuation, and generational suffixes; anything between them is extra
+detail. A different first or last name is still a real conflict.
+
+Two boundaries worth keeping in mind:
+
+- **An empty display name is still a gap**, so `FILL` populates it as before. Tolerating variants
+  only affects the non-empty case.
+- **`UPDATE` still normalizes display name** to the derived value, and no longer warns that it
+  will. That is the deliberate cost of removing the noise; `FILL`, the action this workflow
+  actually uses, never touches an existing value.
+
+The same tolerance is **not** applied to `givenName`, where a hand-made account may hold
+`First M`. That needs its own rule and its own decision, since a differing given name can equally
+mean a nickname or a genuinely wrong name.
 
 **Suggested is not selected.** `default_action()` already forces `UPDATE` and `LINK` to default
 to `SKIP`; `FILL` joins them. A suggestion changes what the dropdown recommends, never what
