@@ -727,15 +727,18 @@ class ImportService:
                     self.audit.append_event(job, payload)
                     continue
 
-                if action in {RowAction.UPDATE, RowAction.LINK}:
+                if action in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
                     target_dn = (user.ad_existing or {}).get("distinguished_name", "")
                     if not target_dn:
                         payload["status"] = RowStatus.FAILED.value
-                        payload["messages"] = [*user.messages, "UPDATE/LINK requires ad_existing.distinguished_name"]
+                        payload["messages"] = [
+                            *user.messages,
+                            f"{action.value} requires ad_existing.distinguished_name",
+                        ]
                         self.audit.append_event(job, payload)
                         continue
                     try:
-                        client.update_user(
+                        written = client.update_user(
                             target_dn,
                             given_name=user.given_name,
                             surname=user.surname,
@@ -747,17 +750,27 @@ class ImportService:
                             extension_attribute9=user.extension_attribute9,
                             usage_location=user.usage_location,
                             link_only=action == RowAction.LINK,
+                            fill_only=action == RowAction.FILL,
                         )
-                        payload["status"] = (
-                            RowStatus.LINKED.value if action == RowAction.LINK else RowStatus.UPDATED.value
-                        )
+                        payload["status"] = {
+                            RowAction.LINK: RowStatus.LINKED.value,
+                            RowAction.FILL: RowStatus.FILLED.value,
+                        }.get(action, RowStatus.UPDATED.value)
                         payload["distinguished_name"] = target_dn
-                        payload["messages"] = [
-                            *user.messages,
-                            "Linked source identifiers to existing AD account"
-                            if action == RowAction.LINK
-                            else "Updated existing AD account from the source export",
-                        ]
+                        # Record exactly which attributes were touched, so the job
+                        # report answers "what did this change?" without re-reading AD.
+                        payload["attributes_written"] = ", ".join(written)
+                        if action == RowAction.FILL:
+                            note = (
+                                f"Filled empty attributes: {', '.join(written)}"
+                                if written
+                                else "Nothing to fill — every mapped attribute already had a value"
+                            )
+                        elif action == RowAction.LINK:
+                            note = "Linked source identifiers to existing AD account"
+                        else:
+                            note = "Updated existing AD account from the source export"
+                        payload["messages"] = [*user.messages, note]
                     except Exception as exc:
                         payload["status"] = RowStatus.FAILED.value
                         payload["messages"] = [*user.messages, str(exc)]

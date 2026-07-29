@@ -1,0 +1,118 @@
+# Filling gaps on accounts created outside Warden
+
+> **Implemented** (2026-07). Operator guide: [FIELD-MAPPING.md](FIELD-MAPPING.md) and the
+> Import workspace.
+
+**Status:** implemented — `FILL` action, ID-match drift detection, bulk action setter.
+**Related:** `app/transform/reconcile.py`, `app/ad/client.py`, `app/services/import_service.py`,
+[FIELD-MAPPING.md](FIELD-MAPPING.md)
+
+## Problem
+
+Accounts get created in Active Directory Users and Computers by people who are not using
+Warden, and they arrive missing attributes — most often **UCID (`extensionAttribute9`)**, but
+also `extensionAttribute1`, display name, or a correctly derived mail address.
+
+The obvious repair is to re-run the source CSV through Import and let it fill the blanks. That
+did not work, because `_suggest_action_and_status` treated an ID match as a dead end:
+
+```python
+if ad_by_id:
+    if ad_id == source_id:
+        return RowAction.SKIP, RowStatus.DUPLICATE_ID, ...   # no way past this
+```
+
+If whoever created the account got the student ID right — the likeliest case, since it is the
+field they were told to set — the row came back `SKIP / DUPLICATE_ID` and the operator had no
+option to write the missing attributes. Nothing in the preview grid could override it.
+
+The failure is quiet in a bad way. `DUPLICATE_ID` reads as *"already handled"* when what it
+actually means is *"an account exists and I will not tell you whether it is correct."*
+
+Two lesser faults in the same area:
+
+- **Duplicate risk.** If the manual account also used a different mail spelling, no branch
+  matched at all and the row suggested `CREATE`, producing a second account for one person.
+- **Batch friction.** The reconcile action is a per-row `<select>` with no bulk setter, so
+  repairing thirty accounts meant thirty dropdowns.
+
+## Goals
+
+1. An ID match reports **what differs**, rather than swallowing the row.
+2. A safe repair that **only writes empty attributes** and cannot overwrite deliberate edits.
+3. Keep the existing `UPDATE` for the case where the source really is authoritative.
+4. No new way to write to AD without an explicit operator choice.
+5. Make a thirty-row repair a two-click operation.
+
+## Non-goals
+
+- Automatic repair. Nothing here writes without the operator selecting an action per run.
+- Reconciling attributes Warden does not own (`description`, group membership, manager).
+- Merging two accounts that turn out to be the same person. That stays manual.
+
+---
+
+## FILL versus UPDATE
+
+The distinction is the whole design:
+
+| Action | Writes | Use when |
+|--------|--------|----------|
+| `FILL` | Only attributes **currently empty** in AD | Someone created the account by hand and missed fields |
+| `UPDATE` | Every mapped attribute, overwriting | The source export is authoritative and AD has drifted |
+
+`FILL` cannot overwrite anything. It re-reads the account at write time and skips every
+attribute that already holds a value, so a display name someone deliberately set by hand
+survives a fill. That property is what makes it safe to run across a batch of rows an operator
+has not individually inspected — which is exactly how it will be used.
+
+`UPDATE` keeps its existing meaning and its existing risk. It is still the right answer when the
+manual account has a *wrong* value rather than a missing one.
+
+### Attributes in scope
+
+The ones `ADClient.update_user` already maps, i.e. those Warden owns:
+
+`givenName`, `sn`, `displayName`, `mail`, `userPrincipalName`, `extensionAttribute1`,
+`extensionAttribute3`, `extensionAttribute9`, and usage location (`usageLocation` / `c`).
+
+`sAMAccountName` is deliberately excluded. Changing it on a live account breaks sign-in, and a
+roster import is not the place to decide that.
+
+## What an ID match now reports
+
+When the source ID matches an existing account, the row is compared field by field and lands in
+one of three states:
+
+| Everything matches | `SKIP` / `DUPLICATE_ID` | Unchanged from before |
+| Gaps only (AD empty, source has a value) | suggests `FILL` / `NEEDS_REVIEW`, flag `FILLABLE_GAPS` | The manual-creation case |
+| Conflicts (AD non-empty and different) | suggests `UPDATE` / `NEEDS_REVIEW`, flags `FILLABLE_GAPS` + `ATTRIBUTE_CONFLICT` | Needs a human |
+
+The message names the fields, so the preview says *"UCID, extensionAttribute1 empty in AD"*
+rather than leaving the operator to diff two screens.
+
+**Suggested is not selected.** `default_action()` already forces `UPDATE` and `LINK` to default
+to `SKIP`; `FILL` joins them. A suggestion changes what the dropdown recommends, never what
+runs. Live import still writes only what the operator explicitly chose.
+
+## Bulk action setter
+
+The preview toolbar gains **Set reviewable rows to…**, which applies one action to every row
+currently showing `NEEDS_REVIEW`. It respects the visible filter, so a filtered view sets only
+what is on screen.
+
+It deliberately does **not** touch rows with other statuses. A bulk control that could flip a
+`READY` create into an `UPDATE` is a foot-gun; this one only operates on the rows that were
+already asking for a decision.
+
+## Safety properties
+
+Worth stating plainly, because this is the live import path:
+
+- Dry-run first is unchanged, and a dry run reports the same `FILL` plan it would execute.
+- `FILL` re-reads the account inside the write transaction rather than trusting the preview.
+  A preview from ten minutes ago cannot cause an overwrite if someone edited the account since.
+- An empty source value never clears an AD attribute, under either action — `set_attr` skips
+  blanks. Import cannot be used to blank a field.
+- Every row records which attributes were written, so the job report answers "what did this
+  actually change?" without re-reading AD.

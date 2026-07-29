@@ -1,0 +1,247 @@
+"""Repairing accounts created outside Warden: ID-match drift, FILL vs UPDATE."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.ad.client import ADClient, ADUserSummary
+from app.transform.planner import RowStatus
+from app.transform.reconcile import (
+    RowAction,
+    _suggest_action_and_status,
+    default_action,
+    diff_against_ad,
+)
+from app.transform.source_parser import SourceRow
+
+
+def _row(**kwargs) -> SourceRow:
+    defaults = dict(
+        term="202610",
+        student_id="201247742",
+        fname="Teresa",
+        lname="Jones",
+        ucid="U0012345",
+        source_file="roster.csv",
+        line_number=2,
+    )
+    defaults.update(kwargs)
+    return SourceRow(**{k: v for k, v in defaults.items() if k in SourceRow.__dataclass_fields__})
+
+
+def _ad(**kwargs) -> ADUserSummary:
+    defaults = dict(
+        dn="CN=Teresa Jones,OU=process,OU=MVSU Students,DC=mvsu,DC=edu",
+        sam_account_name="tjones",
+        user_principal_name="teresa.jones@mvsu.edu",
+        mail="teresa.jones@mvsu.edu",
+        extension_attribute3="201247742",
+        given_name="Teresa",
+        surname="Jones",
+        display_name="Teresa Jones",
+        extension_attribute9="U0012345",
+        extension_attribute1="Student",
+    )
+    defaults.update(kwargs)
+    return ADUserSummary(**{k: v for k, v in defaults.items() if k in ADUserSummary.__dataclass_fields__})
+
+
+PLANNED = {
+    "given_name": "Teresa",
+    "surname": "Jones",
+    "display_name": "Teresa Jones",
+    "mail": "teresa.jones@mvsu.edu",
+    "user_principal_name": "teresa.jones@mvsu.edu",
+    "extension_attribute1": "Student",
+    "extension_attribute9": "U0012345",
+}
+
+
+def _suggest(ad, planned=None):
+    return _suggest_action_and_status(
+        row=_row(),
+        ad_by_id=ad,
+        ad_by_mail=None,
+        ad_by_sam=None,
+        target_email="teresa.jones@mvsu.edu",
+        sam_account_name="tjones",
+        planned_attrs=planned if planned is not None else PLANNED,
+    )
+
+
+# ---------------------------------------------------------------------------
+# diffing
+# ---------------------------------------------------------------------------
+
+
+def test_missing_ucid_is_a_gap() -> None:
+    """The reported case: created by hand in ADUC, UCID left blank."""
+    gaps, conflicts = diff_against_ad(_ad(extension_attribute9=""), PLANNED)
+    assert gaps == ["UCID (extensionAttribute9)"]
+    assert conflicts == []
+
+
+def test_differing_value_is_a_conflict_not_a_gap() -> None:
+    gaps, conflicts = diff_against_ad(_ad(display_name="T. Jones"), PLANNED)
+    assert gaps == []
+    assert conflicts == ["display name"]
+
+
+def test_empty_source_value_is_never_a_difference() -> None:
+    """An import must not be able to blank an attribute."""
+    planned = {**PLANNED, "extension_attribute9": ""}
+    gaps, conflicts = diff_against_ad(_ad(extension_attribute9="U999"), planned)
+    assert gaps == []
+    assert conflicts == []
+
+
+def test_comparison_ignores_case() -> None:
+    gaps, conflicts = diff_against_ad(_ad(mail="Teresa.Jones@MVSU.edu"), PLANNED)
+    assert conflicts == []
+    assert gaps == []
+
+
+def test_identical_account_has_no_drift() -> None:
+    assert diff_against_ad(_ad(), PLANNED) == ([], [])
+
+
+# ---------------------------------------------------------------------------
+# suggestion
+# ---------------------------------------------------------------------------
+
+
+def test_complete_match_still_reports_duplicate_id() -> None:
+    action, status, _flags, _messages = _suggest(_ad())
+    assert action == RowAction.SKIP
+    assert status == RowStatus.DUPLICATE_ID
+
+
+def test_gaps_suggest_fill_rather_than_dead_ending() -> None:
+    """The regression this feature exists for — DUPLICATE_ID used to swallow it."""
+    action, status, flags, messages = _suggest(_ad(extension_attribute9=""))
+    assert action == RowAction.FILL
+    assert status == RowStatus.NEEDS_REVIEW
+    assert "FILLABLE_GAPS" in flags
+    assert "UCID" in " ".join(messages)
+
+
+def test_conflicts_suggest_update_and_say_what_would_be_overwritten() -> None:
+    action, status, flags, messages = _suggest(_ad(display_name="T. Jones"))
+    assert action == RowAction.UPDATE
+    assert status == RowStatus.NEEDS_REVIEW
+    assert "ATTRIBUTE_CONFLICT" in flags
+    assert "overwrite" in " ".join(messages).lower()
+
+
+def test_gaps_and_conflicts_together_lead_with_update() -> None:
+    action, _status, flags, _messages = _suggest(
+        _ad(extension_attribute9="", display_name="T. Jones")
+    )
+    assert action == RowAction.UPDATE
+    assert {"FILLABLE_GAPS", "ATTRIBUTE_CONFLICT"} <= set(flags)
+
+
+def test_mismatched_id_still_needs_review_without_a_write_suggestion() -> None:
+    action, status, _flags, _messages = _suggest(_ad(extension_attribute3="999999"))
+    assert action == RowAction.SKIP
+    assert status == RowStatus.NEEDS_REVIEW
+
+
+# ---------------------------------------------------------------------------
+# the safety invariant
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("suggested", [RowAction.FILL, RowAction.UPDATE, RowAction.LINK])
+def test_write_actions_never_become_the_default(suggested) -> None:
+    """A suggestion changes the recommendation, never what runs."""
+    assert default_action(suggested) == RowAction.SKIP
+
+
+@pytest.mark.parametrize("suggested", [RowAction.CREATE, RowAction.SKIP, RowAction.MIGRATE])
+def test_other_actions_keep_their_default(suggested) -> None:
+    assert default_action(suggested) == suggested
+
+
+# ---------------------------------------------------------------------------
+# fill_only write semantics
+# ---------------------------------------------------------------------------
+
+
+class _FakeClient(ADClient):
+    """ADClient with LDAP replaced: records what update_user would modify."""
+
+    def __init__(self, current: dict):
+        self._current = current
+        self.modified: dict = {}
+
+    def get_user_detail(self, user_dn):
+        return self._current
+
+    def supports_usage_location(self):
+        return True
+
+    def _modify(self, user_dn, changes, step=""):
+        self.modified = changes
+
+
+AD_STATE = {
+    "given_name": "Teresa",
+    "surname": "Jones",
+    "display_name": "",          # blank — set by hand without one
+    "mail": "teresa.jones@mvsu.edu",
+    "user_principal_name": "teresa.jones@mvsu.edu",
+    "extension_attribute1": "",  # blank
+    "extension_attribute3": "201247742",
+    "extension_attribute9": "",  # blank — the reported UCID case
+    "country": "US",
+}
+
+SOURCE = dict(
+    given_name="Teresa",
+    surname="Jones",
+    display_name="Teresa Jones",
+    mail="teresa.jones@mvsu.edu",
+    user_principal_name="teresa.jones@mvsu.edu",
+    extension_attribute1="Student",
+    extension_attribute3="201247742",
+    extension_attribute9="U0012345",
+    usage_location="US",
+)
+
+
+def test_fill_writes_only_the_empty_attributes() -> None:
+    client = _FakeClient(dict(AD_STATE))
+    written = client.update_user("CN=x", **SOURCE, fill_only=True)
+    assert set(written) == {"displayName", "extensionAttribute1", "extensionAttribute9"}
+
+
+def test_fill_never_overwrites_a_hand_set_value() -> None:
+    """The property that makes FILL safe to run across an uninspected batch."""
+    state = {**AD_STATE, "display_name": "T. Jones (do not touch)"}
+    client = _FakeClient(state)
+    written = client.update_user("CN=x", **SOURCE, fill_only=True)
+    assert "displayName" not in written
+
+
+def test_update_without_fill_only_overwrites_everything_mapped() -> None:
+    client = _FakeClient(dict(AD_STATE))
+    written = client.update_user("CN=x", **SOURCE, fill_only=False)
+    assert "displayName" in written
+    assert "mail" in written  # already correct, but UPDATE is an overwrite
+
+
+def test_fill_with_nothing_to_do_writes_nothing() -> None:
+    complete = {**AD_STATE, "display_name": "Teresa Jones",
+                "extension_attribute1": "Student", "extension_attribute9": "U0012345"}
+    client = _FakeClient(complete)
+    assert client.update_user("CN=x", **SOURCE, fill_only=True) == []
+    assert client.modified == {}
+
+
+def test_fill_does_not_reach_ldap_when_there_is_nothing_to_write() -> None:
+    complete = {**AD_STATE, "display_name": "Teresa Jones",
+                "extension_attribute1": "Student", "extension_attribute9": "U0012345"}
+    client = _FakeClient(complete)
+    client.update_user("CN=x", **SOURCE, fill_only=True)
+    assert client.modified == {}

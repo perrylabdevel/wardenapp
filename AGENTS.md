@@ -199,6 +199,10 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
+- **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes
+  (`FILLABLE_GAPS`) and `UPDATE` when values differ (`ATTRIBUTE_CONFLICT`). `ADClient.update_user(fill_only=True)`
+  re-reads the account and writes only blanks; it returns the LDAP attributes written, recorded on the row as
+  `attributes_written`. Both still default to SKIP. See [docs/FUTURE-FILL-EXISTING.md](docs/FUTURE-FILL-EXISTING.md).
 - **Draggable pane dividers:** `resize.js` — `makeSplitResizer` drives the app sidebar (pixel width),
   Jobs (list vs report sheet) and Users (master vs detail). One grip per split, vertical when the
   panes are side by side and horizontal when they stack; each orientation persists separately.

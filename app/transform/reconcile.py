@@ -29,15 +29,55 @@ class RowAction(str, Enum):
     CREATE = "CREATE"
     SKIP = "SKIP"
     UPDATE = "UPDATE"
+    #: Write only the attributes that are empty in AD. Never overwrites.
+    FILL = "FILL"
     LINK = "LINK"
     MIGRATE = "MIGRATE"
 
 
 def default_action(suggested: RowAction) -> RowAction:
-    """Mutable AD writes require an explicit operator choice — never default to UPDATE/LINK."""
-    if suggested in {RowAction.UPDATE, RowAction.LINK}:
+    """Mutable AD writes require an explicit operator choice — never default to UPDATE/LINK/FILL."""
+    if suggested in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
         return RowAction.SKIP
     return suggested
+
+
+#: Source field -> (AD summary attribute, human label). These are the attributes
+#: ADClient.update_user maps; sAMAccountName is deliberately absent, since
+#: changing it on a live account breaks sign-in.
+COMPARABLE_ATTRS: tuple[tuple[str, str, str], ...] = (
+    ("given_name", "given_name", "given name"),
+    ("surname", "surname", "surname"),
+    ("display_name", "display_name", "display name"),
+    ("mail", "mail", "mail"),
+    ("user_principal_name", "user_principal_name", "UPN"),
+    ("extension_attribute1", "extension_attribute1", "extensionAttribute1"),
+    ("extension_attribute9", "extension_attribute9", "UCID (extensionAttribute9)"),
+)
+
+
+def diff_against_ad(
+    existing: ADUserSummary, planned: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """Compare a planned row with the account already in AD.
+
+    Returns (gaps, conflicts) as human labels: gaps are attributes AD is missing
+    that the source can supply, conflicts are attributes where both sides have a
+    value and they disagree.
+    """
+    gaps: list[str] = []
+    conflicts: list[str] = []
+    for planned_key, ad_key, label in COMPARABLE_ATTRS:
+        source_value = str(planned.get(planned_key) or "").strip()
+        if not source_value:
+            # An empty source value never writes, so it is never a difference.
+            continue
+        ad_value = str(getattr(existing, ad_key, "") or "").strip()
+        if not ad_value:
+            gaps.append(label)
+        elif ad_value.casefold() != source_value.casefold():
+            conflicts.append(label)
+    return gaps, conflicts
 
 
 def _user_summary_to_dict(user: ADUserSummary | None) -> dict[str, str] | None:
@@ -151,6 +191,7 @@ def _suggest_action_and_status(
     ad_by_sam: ADUserSummary | None,
     target_email: str,
     sam_account_name: str,
+    planned_attrs: dict[str, str] | None = None,
 ) -> tuple[RowAction, RowStatus, list[str], list[str]]:
     flags: list[str] = []
     messages: list[str] = []
@@ -160,8 +201,32 @@ def _suggest_action_and_status(
         flags.append("ID_EXISTS_IN_AD")
         ad_id = _normalize_id(ad_by_id.extension_attribute3)
         if ad_id == source_id:
-            messages.append("ID already exists in Active Directory")
-            return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
+            # An ID match used to end here as DUPLICATE_ID, which reads as
+            # "already handled" when it really meant "an account exists and I
+            # will not tell you whether it is complete". Accounts created by hand
+            # in ADUC routinely arrive missing UCID and other attributes, and this
+            # was the only path that could repair them.
+            gaps, conflicts = diff_against_ad(ad_by_id, planned_attrs or {})
+            if not gaps and not conflicts:
+                messages.append("ID already exists in Active Directory")
+                return RowAction.SKIP, RowStatus.DUPLICATE_ID, flags, messages
+
+            if gaps:
+                flags.append("FILLABLE_GAPS")
+                messages.append(
+                    f"Account exists; empty in AD: {', '.join(gaps)} — "
+                    "suggested FILL (default action is SKIP)"
+                )
+            if conflicts:
+                flags.append("ATTRIBUTE_CONFLICT")
+                messages.append(
+                    f"Account exists with different values for: {', '.join(conflicts)} — "
+                    "UPDATE would overwrite them (default action is SKIP)"
+                )
+            # Conflicts need a human decision, so lead with the action that shows
+            # its teeth; pure gaps get the action that cannot overwrite anything.
+            suggested = RowAction.UPDATE if conflicts else RowAction.FILL
+            return suggested, RowStatus.NEEDS_REVIEW, flags, messages
         messages.append(
             f"ID exists in AD with different identifier ({ad_by_id.extension_attribute3})"
         )
@@ -431,6 +496,15 @@ def plan_user_reconcile(
         ad_by_sam=ad_by_sam,
         target_email=target_email,
         sam_account_name=sam_account_name,
+        planned_attrs={
+            "given_name": row.fname,
+            "surname": row.lname,
+            "display_name": display,
+            "mail": target_email,
+            "user_principal_name": target_email,
+            "extension_attribute1": ext1_write,
+            "extension_attribute9": row.ucid,
+        },
     )
     flags.extend(reconcile_flags)
     messages.extend(reconcile_messages)

@@ -17,7 +17,7 @@ const STATUS_COLORS = {
   FAILED: "feedback-danger",
 };
 
-const ROW_ACTIONS = ["CREATE", "MIGRATE", "SKIP", "UPDATE", "LINK"];
+const ROW_ACTIONS = ["CREATE", "MIGRATE", "SKIP", "FILL", "UPDATE", "LINK"];
 
 function personIdLabel(userType = "student") {
   return userType === "staff" ? "Staff ID" : "Student ID";
@@ -674,15 +674,12 @@ function bindRowEditor(tr, row) {
   }
 }
 
-export function applyFilters() {
+/** Rows the results table is currently showing, in table order. */
+function filteredResultRows() {
   const statusFilter = $("status-filter")?.value ?? "";
   const search = $("search-filter")?.value.trim().toLowerCase() ?? "";
   const reviewOnly = $("filter-review")?.checked ?? false;
-  const tbody = document.querySelector("#results-table tbody");
-  if (!tbody) return;
-  tbody.innerHTML = "";
-
-  const filtered = allRows.filter((row) => {
+  return allRows.filter((row) => {
     if (reviewOnly && row.status !== "NEEDS_REVIEW") return false;
     if (statusFilter && row.status !== statusFilter) return false;
     if (!search) return true;
@@ -702,6 +699,30 @@ export function applyFilters() {
       .toLowerCase();
     return haystack.includes(search);
   });
+}
+
+/**
+ * Set one reconcile action across every visible row that needs review.
+ *
+ * Deliberately limited to NEEDS_REVIEW: a control that could flip a READY create
+ * into an UPDATE is a foot-gun, and these are the rows already asking for a
+ * decision. Respects the active filter, so a filtered view sets only what is on
+ * screen.
+ */
+export function applyBulkAction(action) {
+  if (!action) return 0;
+  const targets = filteredResultRows().filter((row) => row.status === "NEEDS_REVIEW");
+  for (const row of targets) row.action = action;
+  applyFilters();
+  return targets.length;
+}
+
+export function applyFilters() {
+  const tbody = document.querySelector("#results-table tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+
+  const filtered = filteredResultRows();
 
   if (!filtered.length) {
     const tr = document.createElement("tr");

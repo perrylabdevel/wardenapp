@@ -98,6 +98,34 @@ Email/UPN are **not** truncated to 20 chars.
 
 Initials use first character of normalized first/last name (Unicode combining marks stripped).
 
+## Repairing accounts created outside Warden
+
+An account created by hand in ADUC often arrives missing attributes — most often **UCID
+(`extensionAttribute9`)**. Re-run the source CSV through **Import → Preview** and the row will
+now say what is missing instead of stopping at `DUPLICATE_ID`:
+
+| Preview shows | Meaning |
+|---|---|
+| `SKIP` / `DUPLICATE_ID` | The account exists and every mapped attribute already matches |
+| suggests `FILL`, flag `FILLABLE_GAPS` | Attributes are empty in AD and the source can supply them |
+| suggests `UPDATE`, flag `ATTRIBUTE_CONFLICT` | AD holds a *different* value; UPDATE would overwrite it |
+
+**`FILL` only writes attributes that are empty in AD.** It re-reads the account at write time and
+skips anything already set, so a display name someone chose by hand survives. That makes it safe
+across a batch you have not inspected row by row.
+
+**`UPDATE` overwrites** every mapped attribute from the source. Use it when the manual account
+has a *wrong* value rather than a missing one.
+
+Neither runs by itself: both default to `SKIP`, so you choose them per row — or set them across
+every reviewable row at once with **Set reviewable rows to…** in the results toolbar. That control
+only touches rows marked `NEEDS_REVIEW`, never a `READY` create.
+
+`sAMAccountName` is never rewritten by either action; changing it breaks sign-in, and a roster
+import is not the place to decide that.
+
+Full design: [FUTURE-FILL-EXISTING.md](FUTURE-FILL-EXISTING.md).
+
 ## Legacy manual template
 
 Previously built `AD_UPLOAD_TEMPLATE_*.csv` by hand. The app replaces that step — upload source export directly.

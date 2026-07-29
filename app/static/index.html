@@ -270,6 +270,13 @@
                 <option value="">All statuses</option>
               </select>
               <input id="search-filter" type="search" placeholder="Search ID or name…" class="field-input field-input-compact w-40" aria-label="Search results" />
+              <select id="bulk-action-select" class="field-input field-input-compact" aria-label="Set the action on every reviewable row" title="Applies to visible rows that need review — never to READY rows">
+                <option value="">Set reviewable rows to…</option>
+                <option value="FILL">FILL — write only empty attributes</option>
+                <option value="UPDATE">UPDATE — overwrite from source</option>
+                <option value="LINK">LINK — identifiers only</option>
+                <option value="SKIP">SKIP</option>
+              </select>
               <button type="button" id="assign-licenses-btn" class="btn btn-secondary hidden text-xs" title="Assign Office A1 licenses in Entra for CREATED accounts in this job">
                 Assign M365 licenses
               </button>
@@ -1414,6 +1421,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=60"></script>
+  <script type="module" src="/static/js/app.js?v=61"></script>
 </body>
 </html>

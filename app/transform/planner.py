@@ -28,6 +28,7 @@ class RowStatus(str, Enum):
     FAILED = "FAILED"
     CREATED = "CREATED"
     UPDATED = "UPDATED"
+    FILLED = "FILLED"
     LINKED = "LINKED"
     MIGRATED = "MIGRATED"
 

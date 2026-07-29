@@ -36,6 +36,7 @@ import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
   applyAuditFilters,
+  applyBulkAction,
   applyFilters,
   applySuggestedOusToSettingsForm,
   bindAuditSelectionHandlers,
@@ -74,7 +75,7 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=43";
+} from "./ui.js?v=44";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
@@ -1354,6 +1355,16 @@ function wireEvents() {
   $("status-filter").addEventListener("change", applyFilters);
   $("search-filter").addEventListener("input", debounce(applyFilters));
   $("filter-review")?.addEventListener("change", applyFilters);
+  $("bulk-action-select")?.addEventListener("change", (event) => {
+    const action = event.target.value;
+    if (!action) return;
+    const count = applyBulkAction(action);
+    event.target.value = "";
+    showToast(
+      count ? `${count} row(s) set to ${action}` : "No rows needing review are visible",
+      count ? "success" : "info",
+    );
+  });
 
   $("tab-import")?.addEventListener("click", () => goToWorkspace("import"));
   $("tab-audit")?.addEventListener("click", () => goToWorkspace("audit"));

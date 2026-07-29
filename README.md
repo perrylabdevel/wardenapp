@@ -25,7 +25,9 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 ### Import
 
 - Upload source CSV (student or staff `emails.csv` format)
-- Preview with reconcile mode (CREATE / SKIP / explicit UPDATE-LINK choices)
+- Preview with reconcile mode (CREATE / SKIP / explicit FILL / UPDATE / LINK choices)
+- **Repair accounts created by hand in ADUC** — `FILL` writes only the attributes that are
+  empty in AD (e.g. a forgotten UCID) and never overwrites; bulk-set every reviewable row at once
 - Dry-run and live import; optional delta sync after import
 - Password `{ID}@{FInitial}{LInitial}` generated server-side only
 
@@ -216,6 +218,7 @@ Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-D
 - [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
 - [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
 - [docs/FUTURE-USERS-DIRECTORY.md](docs/FUTURE-USERS-DIRECTORY.md) — Users directory grid, deep links, and the merged paste list
+- [docs/FUTURE-FILL-EXISTING.md](docs/FUTURE-FILL-EXISTING.md) — filling gaps on accounts created outside Warden
 - [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW
 
 ## Outstanding work

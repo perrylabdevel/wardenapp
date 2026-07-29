@@ -658,10 +658,36 @@ class ADClient:
         extension_attribute9: str | None = None,
         usage_location: str | None = None,
         link_only: bool = False,
-    ) -> None:
+        fill_only: bool = False,
+    ) -> list[str]:
+        """Write mapped attributes to an existing account.
+
+        ``fill_only`` writes only the attributes that are currently empty in AD,
+        so a value someone set by hand is never overwritten. The current state is
+        re-read here rather than taken from the caller's plan: a preview may be
+        minutes old, and the point of the mode is that it cannot clobber.
+
+        Returns the LDAP attribute names actually written.
+        """
         changes: dict[str, list[tuple[int, list[Any]]]] = {}
+        current: dict[str, Any] = self.get_user_detail(user_dn) if fill_only else {}
+        # get_user_detail returns the API field names, so map back for the check.
+        current_by_ldap = {
+            "givenName": current.get("given_name", ""),
+            "sn": current.get("surname", ""),
+            "displayName": current.get("display_name", ""),
+            "mail": current.get("mail", ""),
+            "userPrincipalName": current.get("user_principal_name", ""),
+            "extensionAttribute1": current.get("extension_attribute1", ""),
+            "extensionAttribute3": current.get("extension_attribute3", ""),
+            "extensionAttribute9": current.get("extension_attribute9", ""),
+            "usageLocation": current.get("country", ""),
+            "c": current.get("country", ""),
+        }
 
         def set_attr(key: str, value: str | None) -> None:
+            if fill_only and str(current_by_ldap.get(key) or "").strip():
+                return
             if value is not None and value != "":
                 changes[key] = [(MODIFY_REPLACE, [value])]
 
@@ -681,14 +707,14 @@ class ADClient:
             set_attr("extensionAttribute9", extension_attribute9)
 
         if usage_location:
-            if self.supports_usage_location():
-                changes["usageLocation"] = [(MODIFY_REPLACE, [usage_location])]
-            else:
-                changes["c"] = [(MODIFY_REPLACE, [usage_location])]
+            key = "usageLocation" if self.supports_usage_location() else "c"
+            if not (fill_only and str(current_by_ldap.get(key) or "").strip()):
+                changes[key] = [(MODIFY_REPLACE, [usage_location])]
 
         if not changes:
-            return
+            return []
         self._modify(user_dn, changes, step="update user")
+        return sorted(changes)
 
     def move_user_to_ou(
         self,
