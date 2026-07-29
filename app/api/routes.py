@@ -24,6 +24,7 @@ from app.config_store import EDITABLE_PATHS
 from app.security import runtime
 from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
+from app.server_supervision import MODE_BARE, detect_supervision, request_supervisor_restart
 from app.services.ad_audit_service import AdAuditService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
@@ -320,9 +321,19 @@ class AdSyncWaitRequest(BaseModel):
 
 
 @router.get("/livez")
-def livez() -> dict[str, str]:
-    """Minimal anonymous liveness probe. Returns no application data."""
-    return {"status": "ok"}
+def livez(request: Request) -> dict[str, str]:
+    """Minimal anonymous liveness probe. Returns no application data.
+
+    `boot_id` is a random value regenerated on every process start. It carries
+    no information about the host, the build or how long it has been up — it
+    exists so a restart poller can tell "the server is answering again" from
+    "the server never went away", without needing a session that a restart has
+    just invalidated.
+    """
+    return {
+        "status": "ok",
+        "boot_id": str(getattr(request.app.state, "boot_id", "")),
+    }
 
 
 @router.get("/health")
@@ -380,16 +391,38 @@ def get_server_status() -> dict[str, Any]:
 
 @router.post("/server/restart")
 def restart_server(request: Request) -> dict[str, Any]:
+    """Restart Warden through whatever supervises it.
+
+    Under a service manager this asks the manager and returns; it must never
+    stop the process itself. Doing so makes the manager's own restart-on-failure
+    fire at the same time as ours, and the two race for the port.
+    """
     config = load_yaml_config(project_root() / "config.yaml")
-    try:
-        info = schedule_server_restart(config)
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Could not schedule restart: {exc}") from exc
-    return {
-        "status": "restarting",
-        "previous_started_at": float(getattr(request.app.state, "started_at", 0.0)),
-        **info,
+    supervision = detect_supervision()
+    common = {
+        "previous_boot_id": str(getattr(request.app.state, "boot_id", "")),
+        "supervision": supervision.to_dict(),
     }
+
+    if not supervision.can_restart:
+        # A refusal that names the supported command beats scheduling something
+        # that cannot work and reporting success.
+        raise HTTPException(status_code=409, detail=supervision.detail)
+
+    try:
+        if supervision.mode == MODE_BARE:
+            info = schedule_server_restart(config)
+        else:
+            info = request_supervisor_restart(supervision)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=f"Could not schedule restart: {exc}") from exc
+    return {"status": "restarting", **common, **info}
+
+
+@router.get("/server/supervision")
+def get_supervision() -> dict[str, Any]:
+    """How this process is supervised, and whether the UI may offer a restart."""
+    return detect_supervision().to_dict()
 
 
 @router.get("/config")

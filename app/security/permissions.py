@@ -209,6 +209,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/health/dependencies"): SERVER_VIEW,
     ("GET", "/api/server/status"): SERVER_VIEW,
     ("POST", "/api/server/restart"): SERVER_RESTART,
+    ("GET", "/api/server/supervision"): SERVER_VIEW,
     ("GET", "/api/config"): SETTINGS_VIEW,
     ("GET", "/api/config/settings"): SETTINGS_VIEW,
     ("PUT", "/api/config/settings"): SETTINGS_MANAGE,

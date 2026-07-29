@@ -14,6 +14,7 @@ import {
   fetchJobHistory,
   fetchServerStatus,
   previewImport,
+  readBootId,
   previewPasteList,
   remediateCloud,
   remediateCloudAlias,
@@ -31,7 +32,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=34";
+} from "./api.js?v=35";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -265,7 +266,9 @@ async function refreshServerStatus() {
 
 async function handleServerRestart(button) {
   if (!confirmHighImpact(
-    "Restart the Warden server? In-flight imports and background jobs may be interrupted.",
+    "Restart the Warden server?\n\n" +
+    "In-flight imports and background jobs may be interrupted, and every signed-in " +
+    "operator (including you) will be signed out — sessions live in the process being replaced.",
     { phrase: "RESTART" },
   )) {
     return;
@@ -273,10 +276,20 @@ async function handleServerRestart(button) {
   await withLoading(
     button,
     async () => {
+      // Read the current process id first: after the restart there is no session
+      // left to ask with, so this is the only baseline available.
+      let previousBootId = "";
+      try {
+        previousBootId = await readBootId();
+      } catch {
+        // Non-fatal — waitForServerRestart falls back to "went away and came back".
+      }
       const result = await restartServer({ confirm: "RESTART" });
       showToast("Server is restarting…", "info");
       setDebugOutput(result);
-      await waitForServerRestart(result.previous_started_at);
+      await waitForServerRestart(previousBootId);
+      // Reloading lands on the login page when the session went with the old
+      // process, which is the honest outcome rather than an error.
       window.location.reload();
     },
     { loadingLabel: "Restarting…" },

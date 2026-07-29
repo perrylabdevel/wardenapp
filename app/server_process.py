@@ -131,17 +131,27 @@ def process_exists(pid: int) -> bool:
     return True
 
 
-def stop_process(pid: int, *, wait_seconds: float = 3.0) -> bool:
+def stop_process(pid: int, *, wait_seconds: float = 3.0, include_children: bool = True) -> bool:
+    """Stop a process, optionally taking its children with it.
+
+    `include_children` maps to taskkill's /T, which walks descendants. The
+    restart supervisor must pass False: it is spawned *by* the server, so it is
+    one of those descendants, and a tree kill would terminate the supervisor
+    partway through the restart it is performing.
+    """
     if not process_exists(pid):
         return False
     if platform.system() == "Windows":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T"], capture_output=True, check=False)
+        tree = ["/T"] if include_children else []
+        subprocess.run(["taskkill", "/PID", str(pid), *tree], capture_output=True, check=False)
         deadline = time.time() + wait_seconds
         while time.time() < deadline:
             if not process_exists(pid):
                 return True
             time.sleep(0.2)
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), *tree, "/F"], capture_output=True, check=False
+        )
         return not process_exists(pid)
     try:
         os.kill(pid, signal.SIGTERM)
@@ -192,7 +202,7 @@ def ensure_port_available(host: str, port: int, *, auto_stop_existing: bool) -> 
     return pid
 
 
-def stop_server(config: dict) -> bool:
+def stop_server(config: dict, *, include_children: bool = True) -> bool:
     server = config.get("server", {})
     host = server.get("host", "127.0.0.1")
     port = server.get("port", 8080)
@@ -201,12 +211,12 @@ def stop_server(config: dict) -> bool:
 
     file_pid = read_pid_file(pid_path)
     if file_pid is not None and process_exists(file_pid):
-        stopped = stop_process(file_pid) or stopped
+        stopped = stop_process(file_pid, include_children=include_children) or stopped
     remove_pid_file(pid_path)
 
     listener_pid = get_listener_pid(port, host)
     if listener_pid is not None and is_warden_process(listener_pid):
-        stopped = stop_process(listener_pid) or stopped
+        stopped = stop_process(listener_pid, include_children=include_children) or stopped
 
     return stopped
 

@@ -42,7 +42,9 @@ def spawn_server_process() -> subprocess.Popen[Any]:
 def run_restart(*, delay_seconds: float = 1.5) -> None:
     time.sleep(max(0.0, delay_seconds))
     config = load_yaml_config(project_root() / "config.yaml")
-    stop_server(config)
+    # No tree kill: this supervisor was spawned by the server it is stopping, so
+    # /T would include it and the replacement would never be started.
+    stop_server(config, include_children=False)
     time.sleep(0.5)
     spawn_server_process()
 

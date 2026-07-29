@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -98,7 +101,21 @@ def test_unauthenticated_requests_get_no_application_data(client: TestClient) ->
 def test_liveness_stays_anonymous(client: TestClient) -> None:
     response = client.get("/api/livez")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    # The restart poller needs this endpoint unauthenticated, because a restart
+    # invalidates the session it would otherwise poll with. Keep the payload to
+    # exactly these two keys so it never grows into an unauthenticated leak.
+    assert set(body) == {"status", "boot_id"}
+    assert body["status"] == "ok"
+
+
+def test_boot_id_reveals_nothing_about_the_host(client: TestClient) -> None:
+    """It only has to differ across processes — never encode uptime, PID or host."""
+    boot_id = client.get("/api/livez").json()["boot_id"]
+    assert re.fullmatch(r"[0-9a-f]{32}", boot_id)
+    assert str(os.getpid()) not in boot_id
+    # Stable within a process, so a poller can compare it to a later reading.
+    assert client.get("/api/livez").json()["boot_id"] == boot_id
 
 
 def test_browser_navigation_redirects_to_sign_in(client: TestClient) -> None:

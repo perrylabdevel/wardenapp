@@ -1,8 +1,11 @@
 # Server restart from the UI — why it never worked, and what to do instead
 
-> **Status:** planned, not implemented. The Restart button in Settings has never
-> completed successfully in production.
-> **Related:** `app/server_process.py`, `app/server_restart.py`,
+> **Status:** implemented (Phases 1-4). Phase 1 — supervision detection and an
+> honest refusal. Phase 2 — anonymous boot id, and a poller that survives the
+> sign-out a restart causes. Phase 3 — restart routed through WinSW's `restart!`.
+> Phase 4 — tests of the decisions rather than of the calls.
+> The remaining open questions below are deliberate, not oversights.
+> **Related:** `app/server_supervision.py`, `app/server_process.py`, `app/server_restart.py`,
 > `app/api/routes.py` (`POST /api/server/restart`), `app/static/js/api.js`
 > (`waitForServerRestart`), `deploy/winsw/Warden.xml`,
 > [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md)
@@ -111,6 +114,8 @@ terminates.
 
 ### Phase 1 — Be honest (small, ship first)
 
+> **Shipped.** `app/server_supervision.py`; `POST /api/server/restart` returns 409 with the `Manage-WardenService.ps1` command when the wrapper cannot be located, and `GET /api/server/supervision` lets the UI ask before offering the button.
+
 Detect the supervision mode and surface it. Under WinSW with no `restart!`
 wired up yet, `POST /api/server/restart` returns a clear refusal — *"Warden runs
 as the `Warden` Windows service; restart it with `Manage-WardenService.ps1
@@ -125,6 +130,8 @@ script.
 Settings panel copy.
 
 ### Phase 2 — Make the UI able to see a restart
+
+> **Shipped.** `boot_id` on `/api/livez`, `readBootId()`, and `waitForServerRestart` polling the anonymous endpoint. The confirm dialog now says everyone will be signed out.
 
 Independent of Phase 3 and needed by it.
 
@@ -154,6 +161,8 @@ cancels nothing that is running — see the Jobs-in-progress note below.
 
 ### Phase 3 — Restart through the service manager
 
+> **Shipped.** `Warden.xml` exports `WINSW_SERVICE_ID` and `WARDEN_SERVICE_ROOT`; the install script already substitutes both placeholders. Bare mode keeps the supervisor, now passing `include_children=False`.
+
 Implement the routing table above. WinSW path spawns
 `<ServiceRoot>\<ServiceId>.exe restart!` detached and returns immediately;
 `Warden.xml` gains `<env name="WINSW_SERVICE_ID" value="{{SERVICE_ID}}" />` and
@@ -165,6 +174,8 @@ paths. Bare-process path keeps the supervisor with the `/T` fix.
 `deploy/winsw/Install-WardenService.ps1`.
 
 ### Phase 4 — Tests that could actually fail
+
+> **Shipped.** `tests/test_server_supervision.py`, `tests/test_restart_endpoint.py`, plus tree-kill coverage in `tests/test_server_restart.py`.
 
 Replace assert-we-called-Popen with tests of the decisions:
 

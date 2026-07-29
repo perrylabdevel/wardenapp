@@ -3,7 +3,7 @@
  * Option B: these become React components (Toast, StatusPill, ResultsTable, etc.).
  */
 
-import { deleteAdAccounts, runRemediation } from "./api.js?v=34";
+import { deleteAdAccounts, runRemediation } from "./api.js?v=35";
 
 // Set from the server config summary. Only the duplicate-candidate picker reads
 // it, to decide whether Delete is offered at all; the API enforces the same gate

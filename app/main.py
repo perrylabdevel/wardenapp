@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -82,6 +83,11 @@ def create_app() -> FastAPI:
         pid_path = pid_file_path(config)
         write_pid_file(pid_path, os.getpid())
         _app.state.started_at = time.time()
+        # Identifies this process to a restart poller. A random value rather than
+        # a timestamp or PID because /api/livez is anonymous: "it changed" is the
+        # whole question, and nothing about uptime or the host need be answerable
+        # by an unauthenticated caller.
+        _app.state.boot_id = uuid.uuid4().hex
         try:
             yield
         finally:

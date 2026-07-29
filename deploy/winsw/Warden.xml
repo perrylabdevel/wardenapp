@@ -48,6 +48,13 @@
   <env name="PYTHONUNBUFFERED" value="1" />
   <env name="PYTHONPATH" value="{{APP_ROOT}}" />
 
+  <!-- Tells Warden it is service-managed, so the UI restart asks this wrapper
+       (<ServiceId>.exe restart!) instead of stopping itself. Without these two
+       it cannot tell a service from a bare process, and refuses to restart
+       rather than starting a race with <onfailure>. -->
+  <env name="WINSW_SERVICE_ID" value="{{SERVICE_ID}}" />
+  <env name="WARDEN_SERVICE_ROOT" value="{{SERVICE_ROOT}}" />
+
   <!-- Run under a dedicated domain service identity, never an administrator's
        personal account. Set with:
          sc.exe config {{SERVICE_ID}} obj= "MVSU\svc-warden" password= "<from vault>"

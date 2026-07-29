@@ -41,24 +41,41 @@ export async function restartServer({ confirm = "" } = {}) {
   return parseJson(response);
 }
 
-export async function waitForServerRestart(previousStartedAt, { timeoutMs = 120_000, intervalMs = 500 } = {}) {
-  const target = Number(previousStartedAt) || 0;
+export async function readBootId() {
+  const response = await fetch("/api/livez", { cache: "no-store" });
+  const data = await parseJson(response);
+  return String(data.boot_id || "");
+}
+
+/**
+ * Wait until a different process is answering.
+ *
+ * Polls /api/livez, not /api/health: sessions live in process memory, so a
+ * restart signs the operator out and every authenticated endpoint answers 401
+ * from then on. Polling one of those meant a successful restart looked
+ * identical to a server that never came back — the request the caller made was
+ * carried out, and the UI reported failure for two minutes.
+ */
+export async function waitForServerRestart(previousBootId, { timeoutMs = 120_000, intervalMs = 500 } = {}) {
+  const target = String(previousBootId || "");
   const started = Date.now();
+  let sawDown = false;
   while (Date.now() - started < timeoutMs) {
     try {
-      const response = await fetch("/api/health", { cache: "no-store" });
-      if (response.ok) {
-        const data = await parseJson(response);
-        if (Number(data.started_at) > target) {
-          return data;
-        }
+      const bootId = await readBootId();
+      // An empty previous id means we never got a baseline; then the only
+      // honest signal is that the server went away and came back.
+      if (bootId && (target ? bootId !== target : sawDown)) {
+        return { boot_id: bootId };
       }
     } catch {
-      // Server is down while the restart supervisor stops the old process.
+      // Expected: the old process is going away and the new one is not yet
+      // listening. Also covers the socket being refused outright.
+      sawDown = true;
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  throw new Error("Server did not come back with a new process within the timeout.");
+  throw new Error("Server did not come back within the timeout.");
 }
 
 export async function fetchConfigSettings() {
