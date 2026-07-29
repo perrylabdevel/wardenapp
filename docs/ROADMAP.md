@@ -133,12 +133,12 @@ typed confirmation, one job per batch, and a `user_editor.bulk_max` cap.
 
 The master–detail layout landed too: the grid sits beside the detail card at `xl` and above, and
 **clicking a row no longer hides the grid** — the change operators actually feel, since working
-through a filtered list previously cost the list on every click.
+through a filtered list previously cost the list on every click. The two panes are separated by a
+draggable divider that switches between vertical and horizontal with the layout, and the detail
+card now wraps long values (x500 addresses, DNs) instead of overflowing the column.
 
 Deferred:
 
-- **A draggable divider** between the two columns (even split today; `resize.js` only does
-  vertical splitters).
 - **Cloud-only accounts in the grid** — the scan is LDAP, so they remain reachable only through
   Find's Graph fallback.
 - **More bulk actions** — licence assignment and cloud alias fix already have batch paths in the

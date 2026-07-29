@@ -221,8 +221,26 @@ mode.** It previously called `setUserEditorMode("find")`, which hid the grid —
 a filtered list meant losing the list on every click. The grid now stays put and the account opens
 beside it. The same applies to picking a lookup candidate and to opening a deep link.
 
-Create is the one exception: it hides the detail column and takes the full row, because it is a
-form to fill in rather than a list to work through.
+Create is the one exception: it hides the detail column — and the divider with it — and takes the
+full row, because it is a form to fill in rather than a list to work through.
+
+**The divider is one element with two orientations.** `makeSplitResizer` in `resize.js` drags
+horizontally when the panes are side by side and vertically when they stack, matching whichever
+way they are arranged. The two layouts persist under separate keys, so a width chosen on a wide
+monitor never comes back as a height on a laptop. Double-click evens the split; arrow keys work
+when it has focus.
+
+### Long values must wrap, not widen
+
+Grid and flex children default to `min-width: auto`, so a single unbreakable string — an x500
+proxy address, a DN — stretched the detail card and put a horizontal scrollbar under the whole
+column. The fix is in `styles.css`: `min-width: 0` on the detail card's grid and flex tracks, and
+`overflow-wrap: anywhere` on the values themselves. The panel header rows also gained `flex-wrap`,
+because their right-hand status label ("Needs attention", "Not checked") was being clipped rather
+than wrapping.
+
+This is worth remembering when adding a panel to the detail card: anything that can hold an
+Exchange system address needs to be able to wrap.
 
 ## Phase 3 — fold Find into Users, and bulk actions (implemented)
 
@@ -289,8 +307,6 @@ grid would have meant rebuilding it afterwards.
 
 ## What remains
 
-- **A draggable divider** between the two columns. They are an even split today; `resize.js` only
-  does vertical splitters, so a horizontal one is new work.
 - **Cloud-only accounts in the grid.** The scan is LDAP, so cloud-only Entra accounts are still
   reachable only through Find, which falls back to Graph. A cloud tab or a merged source column
   would close that, at the cost of a second expensive scan to cache.

@@ -105,7 +105,139 @@ function makeResizer({ resizerId, panelId, workspaceId, storageKey }) {
   });
 }
 
+/**
+ * Splitter between two panes that sit side by side on wide screens and stack on
+ * narrow ones. The same grip drags horizontally in one layout and vertically in
+ * the other, so it matches whichever way the panes are arranged.
+ *
+ * The leading pane owns an explicit size (a flex-basis percentage when split, a
+ * pixel height when stacked); the trailing pane takes what is left. The two
+ * layouts persist separately — a width you chose on a wide monitor should not
+ * become a height on a laptop.
+ */
+function makeSplitResizer({ resizerId, leadId, containerId, mediaQuery, storageKey }) {
+  const resizer = document.getElementById(resizerId);
+  const lead = document.getElementById(leadId);
+  const container = document.getElementById(containerId);
+  if (!resizer || !lead || !container) return;
+
+  const MIN_FRACTION = 0.2;
+  const MAX_FRACTION = 0.8;
+  const split = () => window.matchMedia(mediaQuery).matches;
+  const key = () => `${storageKey}.${split() ? "cols" : "rows"}`;
+
+  const clampFraction = (f) => Math.min(Math.max(f, MIN_FRACTION), MAX_FRACTION);
+
+  const applySplit = (fraction) => {
+    const f = clampFraction(fraction);
+    lead.style.flex = `0 0 ${(f * 100).toFixed(2)}%`;
+    lead.style.height = "";
+    return f;
+  };
+
+  const applyStacked = (height) => {
+    const total = container.clientHeight;
+    const h = total
+      ? Math.min(Math.max(height, total * MIN_FRACTION), total * MAX_FRACTION)
+      : Math.max(height, MIN_HEIGHT);
+    lead.style.height = `${Math.round(h)}px`;
+    lead.style.flex = "0 0 auto";
+    return h;
+  };
+
+  const restore = () => {
+    // Clear the other layout's inline sizing before applying this one's.
+    lead.style.flex = "";
+    lead.style.height = "";
+    resizer.setAttribute("aria-orientation", split() ? "vertical" : "horizontal");
+    const saved = Number(localStorage.getItem(key()));
+    if (!saved) return;
+    if (split()) applySplit(saved);
+    else applyStacked(saved);
+  };
+
+  const persist = (value) => {
+    try {
+      localStorage.setItem(key(), String(value));
+    } catch {
+      /* storage unavailable — the split just won't persist */
+    }
+  };
+
+  const onPointerDown = (event) => {
+    event.preventDefault();
+    const horizontal = split();
+    const startPos = horizontal ? event.clientX : event.clientY;
+    const startSize = horizontal
+      ? lead.getBoundingClientRect().width
+      : lead.getBoundingClientRect().height;
+    const total = horizontal ? container.clientWidth : container.clientHeight;
+    let latest = horizontal ? startSize / (total || 1) : startSize;
+
+    const onMove = (move) => {
+      const delta = (horizontal ? move.clientX : move.clientY) - startPos;
+      latest = horizontal
+        ? applySplit((startSize + delta) / (total || 1))
+        : applyStacked(startSize + delta);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      resizer.classList.remove("is-dragging");
+      document.body.classList.remove(horizontal ? "is-resizing-cols" : "is-resizing-rows");
+      persist(latest);
+    };
+
+    resizer.classList.add("is-dragging");
+    document.body.classList.add(horizontal ? "is-resizing-cols" : "is-resizing-rows");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  resizer.addEventListener("pointerdown", onPointerDown);
+
+  // Double-click returns to an even split.
+  resizer.addEventListener("dblclick", () => {
+    if (split()) {
+      persist(applySplit(0.5));
+    } else {
+      persist(applyStacked(container.clientHeight / 2));
+    }
+  });
+
+  resizer.addEventListener("keydown", (event) => {
+    const horizontal = split();
+    const grow = horizontal ? "ArrowRight" : "ArrowDown";
+    const shrink = horizontal ? "ArrowLeft" : "ArrowUp";
+    if (event.key !== grow && event.key !== shrink) return;
+    event.preventDefault();
+    const sign = event.key === grow ? 1 : -1;
+    if (horizontal) {
+      const total = container.clientWidth || 1;
+      const current = lead.getBoundingClientRect().width / total;
+      persist(applySplit(current + sign * (event.shiftKey ? 0.05 : 0.02)));
+    } else {
+      const step = event.shiftKey ? 48 : 16;
+      persist(applyStacked(lead.getBoundingClientRect().height + sign * step));
+    }
+  });
+
+  // Swapping between the two layouts must re-read the right saved value.
+  window.matchMedia(mediaQuery).addEventListener?.("change", restore);
+  window.addEventListener("resize", () => {
+    if (!split() && lead.style.height) applyStacked(lead.getBoundingClientRect().height);
+  });
+  restore();
+}
+
 export function initResizers() {
+  makeSplitResizer({
+    resizerId: "user-editor-divider",
+    leadId: "user-editor-master",
+    containerId: "user-editor-split",
+    mediaQuery: "(min-width: 1280px)",
+    storageKey: "warden.usersSplit",
+  });
   // AD Audit findings now fill remaining height (no drag resizer).
   makeResizer({
     resizerId: "results-resizer",

@@ -828,6 +828,57 @@ body.is-resizing-rows {
   user-select: none;
 }
 
+/* ---------- Users master/detail splitter ---------- */
+/* One element, two orientations: a horizontal bar while the panes are stacked,
+   a vertical bar once they sit side by side. The breakpoint has to match the
+   `xl` split in the markup and the media query in resize.js. */
+.pane-resizer-split {
+  align-self: stretch;
+}
+@media (min-width: 1280px) {
+  .pane-resizer-split {
+    flex: 0 0 auto;
+    width: 0.65rem;
+    height: auto;
+    margin: 0 0.1rem;
+    cursor: col-resize;
+  }
+  .pane-resizer-split .pane-resizer-grip {
+    width: 4px;
+    height: 2.5rem;
+  }
+  .pane-resizer-split:hover .pane-resizer-grip,
+  .pane-resizer-split.is-dragging .pane-resizer-grip {
+    width: 4px;
+    height: 3.5rem;
+  }
+}
+body.is-resizing-cols {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* ---------- Users detail card: long values must wrap, not widen ---------- */
+/* Grid and flex children default to min-width:auto, so one unbreakable string —
+   an x500 proxy address, a DN — stretches the whole column and forces a
+   horizontal scrollbar. Let those tracks shrink, and let the values wrap. */
+#user-editor-detail,
+#user-editor-detail-column {
+  min-width: 0;
+}
+#user-editor-detail .grid > *,
+#user-editor-detail form > *,
+#user-editor-detail .flex > * {
+  min-width: 0;
+}
+#user-editor-detail :is(dd, li, p, code, .font-mono),
+#user-editor-subtitle,
+#ue-proxy-list li,
+#ue-cloud-messages li,
+#ue-cloud-recommendations li {
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Theme manager UI ---------- */
 .theme-mode-toggle {
   display: inline-flex;

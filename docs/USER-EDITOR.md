@@ -38,6 +38,11 @@ the **right** — the list stays put, so you can work through a filtered set wit
 place. Narrower screens stack the two full-width. **+ Create user** takes the whole width, since
 it is a form rather than a list.
 
+**Drag the divider** between the two panes to give one more room; double-click it to even them out
+again. It runs vertically when the panes are side by side and horizontally when they stack, and
+each layout remembers its own size in your browser. It is keyboard-reachable too — tab to it and
+use the arrow keys (hold shift for bigger steps).
+
 ### Bulk actions
 
 Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is

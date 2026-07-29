@@ -997,6 +997,10 @@ function setUserEditorMode(mode, { guard = false } = {}) {
   const detailColumn = $("user-editor-detail-column");
   detailColumn?.classList.toggle("hidden", active === "create");
   detailColumn?.classList.toggle("flex", active !== "create");
+  // The splitter has nothing to split when the detail column is gone.
+  const divider = $("user-editor-divider");
+  divider?.classList.toggle("hidden", active === "create");
+  divider?.classList.toggle("flex", active !== "create");
   if (active === "directory") onDirectoryShown();
   return true;
 }

@@ -75,14 +75,14 @@ import {
   withLoading,
   setLoadingLabel,
 } from "./ui.js?v=43";
-import { initResizers } from "./resize.js?v=3";
+import { initResizers } from "./resize.js?v=4";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
   onUserEditorWorkspaceShown,
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=15";
+} from "./user-editor.js?v=16";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
