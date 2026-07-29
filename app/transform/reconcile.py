@@ -220,12 +220,19 @@ def _suggest_action_and_status(
             if conflicts:
                 flags.append("ATTRIBUTE_CONFLICT")
                 messages.append(
-                    f"Account exists with different values for: {', '.join(conflicts)} — "
+                    f"Also differs from source: {', '.join(conflicts)}. "
+                    "FILL leaves these alone; choose UPDATE to overwrite them."
+                    if gaps
+                    else f"Account exists with different values for: {', '.join(conflicts)} — "
                     "UPDATE would overwrite them (default action is SKIP)"
                 )
-            # Conflicts need a human decision, so lead with the action that shows
-            # its teeth; pure gaps get the action that cannot overwrite anything.
-            suggested = RowAction.UPDATE if conflicts else RowAction.FILL
+            # Gaps win the recommendation even when something else conflicts.
+            # FILL cannot overwrite, so a conflict is never a reason to steer away
+            # from it — and hand-made accounts nearly always conflict on something
+            # cosmetic (a display name with a middle initial), which would
+            # otherwise hide the FILL suggestion on exactly the rows that need it.
+            # UPDATE is suggested only when overwriting is the *only* useful action.
+            suggested = RowAction.FILL if gaps else RowAction.UPDATE
             return suggested, RowStatus.NEEDS_REVIEW, flags, messages
         messages.append(
             f"ID exists in AD with different identifier ({ad_by_id.extension_attribute3})"

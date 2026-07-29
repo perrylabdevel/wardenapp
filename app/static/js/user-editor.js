@@ -18,7 +18,7 @@ import {
   searchAdUsers,
   setAuthPhone,
 } from "./api.js?v=31";
-import { $, showToast, withLoading } from "./ui.js?v=44";
+import { $, showToast, withLoading } from "./ui.js?v=45";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
 let currentUser = null;

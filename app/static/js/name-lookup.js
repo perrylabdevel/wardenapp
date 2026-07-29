@@ -11,7 +11,7 @@ import {
   setWorkspace,
   showToast,
   withLoading,
-} from "./ui.js?v=44";
+} from "./ui.js?v=45";
 import { openUsersMode } from "./user-editor.js?v=16";
 
 let lookupRows = [];

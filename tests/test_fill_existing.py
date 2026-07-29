@@ -125,20 +125,37 @@ def test_gaps_suggest_fill_rather_than_dead_ending() -> None:
     assert "UCID" in " ".join(messages)
 
 
-def test_conflicts_suggest_update_and_say_what_would_be_overwritten() -> None:
-    action, status, flags, messages = _suggest(_ad(display_name="T. Jones"))
-    assert action == RowAction.UPDATE
+def test_conflicts_say_what_would_be_overwritten() -> None:
+    _action, status, flags, messages = _suggest(_ad(display_name="T. Jones"))
     assert status == RowStatus.NEEDS_REVIEW
     assert "ATTRIBUTE_CONFLICT" in flags
     assert "overwrite" in " ".join(messages).lower()
 
 
-def test_gaps_and_conflicts_together_lead_with_update() -> None:
-    action, _status, flags, _messages = _suggest(
-        _ad(extension_attribute9="", display_name="T. Jones")
+def test_gaps_still_suggest_fill_when_something_else_conflicts() -> None:
+    """Regression: a cosmetic conflict must not hide the FILL suggestion.
+
+    Accounts made by hand in ADUC nearly always differ on something harmless —
+    a display name carrying a middle initial — and an earlier cut let any
+    conflict steer the suggestion to UPDATE. That hid FILL on exactly the rows
+    that needed it. FILL cannot overwrite, so a conflict is never a reason to
+    steer away from it.
+    """
+    action, _status, flags, messages = _suggest(
+        _ad(extension_attribute9="", display_name="Teresa T. Jones")
     )
-    assert action == RowAction.UPDATE
+    assert action == RowAction.FILL
     assert {"FILLABLE_GAPS", "ATTRIBUTE_CONFLICT"} <= set(flags)
+    blob = " ".join(messages)
+    assert "UCID" in blob
+    assert "FILL leaves these alone" in blob
+
+
+def test_conflicts_alone_suggest_update() -> None:
+    """With nothing to fill, overwriting is the only useful action."""
+    action, _status, flags, _messages = _suggest(_ad(display_name="T. Jones"))
+    assert action == RowAction.UPDATE
+    assert "FILLABLE_GAPS" not in flags
 
 
 def test_mismatched_id_still_needs_review_without_a_write_suggestion() -> None:

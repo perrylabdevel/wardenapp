@@ -75,7 +75,7 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=44";
+} from "./ui.js?v=45";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
@@ -1358,12 +1358,9 @@ function wireEvents() {
   $("bulk-action-select")?.addEventListener("change", (event) => {
     const action = event.target.value;
     if (!action) return;
-    const count = applyBulkAction(action);
+    const { applied, reason } = applyBulkAction(action);
     event.target.value = "";
-    showToast(
-      count ? `${count} row(s) set to ${action}` : "No rows needing review are visible",
-      count ? "success" : "info",
-    );
+    showToast(applied ? `${applied} row(s) set to ${action}` : reason, applied ? "success" : "warning");
   });
 
   $("tab-import")?.addEventListener("click", () => goToWorkspace("import"));

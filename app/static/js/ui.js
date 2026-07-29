@@ -710,11 +710,21 @@ function filteredResultRows() {
  * screen.
  */
 export function applyBulkAction(action) {
-  if (!action) return 0;
-  const targets = filteredResultRows().filter((row) => row.status === "NEEDS_REVIEW");
+  if (!action) return { applied: 0, reason: "" };
+  const visible = filteredResultRows();
+  const targets = visible.filter((row) => row.status === "NEEDS_REVIEW");
   for (const row of targets) row.action = action;
   applyFilters();
-  return targets.length;
+  if (targets.length) return { applied: targets.length, reason: "" };
+  // "Nothing happened" needs to say why. The usual cause is looking at a
+  // finished import (whose rows are terminal) instead of a fresh preview.
+  let reason = "No rows are showing.";
+  if (visible.length) {
+    reason = allRows.some((row) => row.status === "NEEDS_REVIEW")
+      ? "Rows needing review exist but are filtered out — clear the status filter."
+      : "No visible row needs review. Actions can only be set on a Preview, not on a finished import.";
+  }
+  return { applied: 0, reason };
 }
 
 export function applyFilters() {

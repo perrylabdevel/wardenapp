@@ -82,11 +82,19 @@ roster import is not the place to decide that.
 ## What an ID match now reports
 
 When the source ID matches an existing account, the row is compared field by field and lands in
-one of three states:
+one of these states:
 
 | Everything matches | `SKIP` / `DUPLICATE_ID` | Unchanged from before |
-| Gaps only (AD empty, source has a value) | suggests `FILL` / `NEEDS_REVIEW`, flag `FILLABLE_GAPS` | The manual-creation case |
-| Conflicts (AD non-empty and different) | suggests `UPDATE` / `NEEDS_REVIEW`, flags `FILLABLE_GAPS` + `ATTRIBUTE_CONFLICT` | Needs a human |
+| Any gaps (AD empty, source has a value) | suggests `FILL` / `NEEDS_REVIEW`, flag `FILLABLE_GAPS` | The manual-creation case |
+| Conflicts *and* gaps | still suggests `FILL`, flags `FILLABLE_GAPS` + `ATTRIBUTE_CONFLICT` | Fill the blanks; the conflict is reported but untouched |
+| Conflicts only (nothing to fill) | suggests `UPDATE` / `NEEDS_REVIEW`, flag `ATTRIBUTE_CONFLICT` | Overwriting is the only useful action |
+
+**Gaps win the recommendation, even alongside a conflict.** The first cut had any conflict steer
+the suggestion to `UPDATE`, which was wrong in practice: an account made by hand almost always
+differs on something cosmetic — a display name carrying a middle initial that the derived value
+lacks — so the `FILL` suggestion disappeared on precisely the rows that needed it. `FILL` cannot
+overwrite, so a conflict is never a reason to steer away from it. The conflict is still reported,
+with a note that `FILL` will leave those attributes alone.
 
 The message names the fields, so the preview says *"UCID, extensionAttribute1 empty in AD"*
 rather than leaving the operator to diff two screens.

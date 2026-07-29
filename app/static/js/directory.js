@@ -5,7 +5,7 @@
 // See docs/FUTURE-USERS-DIRECTORY.md.
 
 import { bulkHealAdUserProxies, fetchAdDirectory, runRemediation } from "./api.js?v=31";
-import { $, confirmHighImpact, escapeHtml, showToast, withLoading } from "./ui.js?v=44";
+import { $, confirmHighImpact, escapeHtml, showToast, withLoading } from "./ui.js?v=45";
 import {
   applySavedColumnOrder,
   cellText,
