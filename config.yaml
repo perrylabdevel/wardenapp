@@ -47,6 +47,14 @@ import:
   # shows; set it to [] to rank nothing down.
   # exclude_ous:
   # - OU=DISABLED,DC=example,DC=edu
+remediation:
+  # Deleting an AD account outright. Off by default: Warden's other retire path
+  # (disable + move to the DISABLED OU) is reversible and takes the account out
+  # of import lookups just as effectively. An AD delete comes back only if the
+  # forest has the Recycle Bin enabled, and it removes the synced Entra account
+  # on the next cycle. Requires the ad.delete permission (Admin) and a typed
+  # confirmation regardless of this setting.
+  allow_account_delete: false
 adsync:
   enabled: true
   host: MVSU-AZURE

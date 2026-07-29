@@ -3,6 +3,17 @@
  * Option B: these become React components (Toast, StatusPill, ResultsTable, etc.).
  */
 
+import { deleteAdAccounts, runRemediation } from "./api.js?v=33";
+
+// Set from the server config summary. Only the duplicate-candidate picker reads
+// it, to decide whether Delete is offered at all; the API enforces the same gate
+// regardless of what the UI renders.
+let remediationConfig = { allow_account_delete: false };
+
+export function configureRemediation(config) {
+  remediationConfig = config?.remediation || { allow_account_delete: false };
+}
+
 const STATUS_COLORS = {
   READY: "feedback-success",
   CREATED: "feedback-success",
@@ -856,16 +867,26 @@ function buildResultRow(row) {
 function candidatePicker(row, candidates) {
   if (candidates.length < 2) return "";
   const selectedDn = (row.ad_existing || {}).distinguished_name || "";
+  const allowDelete = Boolean(remediationConfig?.allow_account_delete);
   const items = candidates
     .map((candidate) => {
       const dn = candidate.distinguished_name || "";
       const selected = dn === selectedDn;
-      const label = selected
+      const dnAttr = escapeAttr(dn);
+      // Retiring or deleting the account this row is about to write to is
+      // incoherent, so those only appear on the ones it is not using.
+      const actions = selected
         ? `<span class="text-sky-300">using</span>`
-        : `<button type="button" class="candidate-pick text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${escapeAttr(
-            dn,
-          )}">use this</button>`;
-      return `<div class="flex items-start gap-2"><span class="w-16 shrink-0">${label}</span><span class="${
+        : [
+            `<button type="button" class="candidate-pick text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${dnAttr}">use this</button>`,
+            `<button type="button" class="candidate-retire text-slate-400 underline decoration-dotted hover:text-amber-400" data-dn="${dnAttr}" title="Disable the account and move it to the DISABLED OU — reversible">retire</button>`,
+            allowDelete
+              ? `<button type="button" class="candidate-delete text-slate-400 underline decoration-dotted hover:text-rose-400" data-dn="${dnAttr}" title="Delete the account from Active Directory — cannot be undone from Warden">delete</button>`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+      return `<div class="flex items-start gap-2"><span class="w-40 shrink-0">${actions}</span><span class="${
         selected ? "text-sky-300" : "text-slate-500"
       }">${escapeHtml(dn)}</span></div>`;
     })
@@ -891,6 +912,76 @@ function bindCandidatePicker(detailTr, row, candidates) {
       applyFilters();
     });
   }
+
+  for (const button of detailTr.querySelectorAll(".candidate-retire")) {
+    button.addEventListener("click", () =>
+      removeCandidateAccount(index, candidates, button.dataset.dn, "retire"),
+    );
+  }
+  for (const button of detailTr.querySelectorAll(".candidate-delete")) {
+    button.addEventListener("click", () =>
+      removeCandidateAccount(index, candidates, button.dataset.dn, "delete"),
+    );
+  }
+}
+
+/**
+ * Retire or delete a duplicate account, then drop it from the row.
+ *
+ * Both are real AD writes made from a preview grid, so both take the typed
+ * confirmation. Delete additionally needs the ad.delete permission and the
+ * remediation.allow_account_delete config gate — the API refuses without them
+ * whatever the UI shows.
+ */
+async function removeCandidateAccount(index, candidates, dn, mode) {
+  const candidate = candidates.find((item) => item.distinguished_name === dn);
+  if (!candidate) return;
+  const row = allRows[index];
+  if ((row?.ad_existing || {}).distinguished_name === dn) {
+    showToast("That is the account this row will write to — pick another first", "info");
+    return;
+  }
+
+  const deleting = mode === "delete";
+  const confirmed = confirmHighImpact(
+    deleting
+      ? `Delete ${dn} from Active Directory?\n\nThis cannot be undone from Warden. It is recoverable only if your forest has the AD Recycle Bin enabled, and it will remove the matching Entra account on the next sync.`
+      : `Disable ${dn} and move it to the DISABLED OU?`,
+    { phrase: deleting ? "DELETE" : "DISABLE" },
+  );
+  if (!confirmed) return;
+
+  const account = {
+    distinguished_name: dn,
+    display_name: candidate.display_name || "",
+    extension_attribute3: candidate.extension_attribute3 || "",
+    sam_account_name: candidate.sam_account_name || "",
+    mail: candidate.mail || "",
+    category: "DUPLICATE_ID_CLEANUP",
+  };
+
+  try {
+    if (deleting) {
+      await deleteAdAccounts({ accounts: [account], dryRun: false, confirm: "DELETE" });
+    } else {
+      await runRemediation({ actions: [{ action: "DISABLE", ...account }], dryRun: false, targetOu: "" });
+    }
+  } catch (err) {
+    showToast(String(err), "error");
+    return;
+  }
+
+  // The account is gone from AD, so it must stop being a candidate here too —
+  // otherwise the row still offers to write to something that no longer exists.
+  row.ad_candidates = (row.ad_candidates || []).filter(
+    (item) => item.distinguished_name !== dn,
+  );
+  row.messages = [
+    ...(row.messages || []),
+    deleting ? `Operator deleted ${dn}.` : `Operator retired ${dn} to the DISABLED OU.`,
+  ];
+  showToast(deleting ? `Deleted ${dn}` : `Retired ${dn}`, "success");
+  applyFilters();
 }
 
 function actionOptions(selected) {

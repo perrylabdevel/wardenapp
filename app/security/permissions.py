@@ -45,6 +45,9 @@ AUDIT_EXPORT = "audit.export"
 # Administrator
 ENTRA_RESTORE = "entra.restore"
 ENTRA_DELETE = "entra.delete"
+# Deleting an on-prem account outright. Admin-tier, and deliberately not
+# USER_DISABLE: disable-and-move is reversible and this is not.
+AD_DELETE = "ad.delete"
 LICENSE_MANAGE = "license.manage"
 SETTINGS_MANAGE = "settings.manage"
 ROLE_MANAGE = "role.manage"
@@ -74,6 +77,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         AUDIT_EXPORT,
         ENTRA_RESTORE,
         ENTRA_DELETE,
+        AD_DELETE,
         LICENSE_MANAGE,
         SETTINGS_MANAGE,
         ROLE_MANAGE,
@@ -246,6 +250,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/compare"): AUDIT_RUN,
     # --- remediation ---
     ("POST", "/api/ad/remediate"): USER_DISABLE,
+    ("POST", "/api/ad/users/delete"): AD_DELETE,
     ("POST", "/api/ad/remediate/cloud-alias"): CLOUD_REMEDIATE,
     ("POST", "/api/ad/remediate/cloud"): ENTRA_DELETE,
     ("GET", "/api/ad/remediate/cloud/status"): JOB_VIEW,
@@ -274,6 +279,7 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # One endpoint covers both soft-delete and restore, so the phrase is generic.
     ("POST", "/api/ad/remediate/cloud"): "CONFIRM",
     ("POST", "/api/ad/users/remove-deleted-object"): "PURGE",
+    ("POST", "/api/ad/users/delete"): "DELETE",
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",

@@ -31,7 +31,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=32";
+} from "./api.js?v=33";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -42,6 +42,7 @@ import {
   bindAuditSelectionHandlers,
   collectSettingsUpdates,
   configureAuditPanel,
+  configureRemediation,
   confirmHighImpact,
   displayAuditJobResult,
   displayJobResult,
@@ -75,7 +76,7 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=46";
+} from "./ui.js?v=47";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
@@ -203,6 +204,7 @@ async function loadConfig() {
   appConfig = data;
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
+  configureRemediation(data);
   configureNameLookupPanel(data);
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");

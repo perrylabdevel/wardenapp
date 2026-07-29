@@ -14,6 +14,17 @@ class RemediationAction(str, Enum):
     DISABLE = "DISABLE"
 
 
+def account_delete_enabled(config: dict[str, Any]) -> bool:
+    """Whether this install permits deleting AD accounts outright.
+
+    Off by default. Warden's other retire path — disable and move to the
+    DISABLED OU — is reversible and takes the account out of import lookups
+    just as effectively, so an install only needs deletion if it genuinely
+    wants the objects gone.
+    """
+    return bool((config.get("remediation") or {}).get("allow_account_delete", False))
+
+
 class RemediationService:
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -35,6 +46,81 @@ class RemediationService:
             self.settings.ad_bind_password,
             deprioritize_ous=excluded_ous_from_config(self.config),
         )
+
+    def delete_accounts(
+        self,
+        accounts: list[dict[str, Any]],
+        *,
+        dry_run: bool,
+    ) -> ImportJob:
+        """Delete AD user objects, one job row each.
+
+        Deliberately not folded into execute(): that endpoint is operator-tier
+        and reversible, and deletion is neither. Keeping it separate means the
+        permission, the typed confirmation and the config gate all apply to
+        deletion alone, and an operator who may disable accounts does not
+        silently gain the ability to remove them.
+        """
+        self.reload_config()
+        if not account_delete_enabled(self.config):
+            raise ValueError(
+                "Account deletion is disabled. Set remediation.allow_account_delete: true "
+                "in config.yaml to enable it — disable-and-move is the reversible alternative."
+            )
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="ad_delete",
+            target_ou="",
+        )
+
+        with self._ad_client() as client:
+            for item in accounts:
+                user_dn = (item.get("distinguished_name") or "").strip()
+                row = {
+                    "action": "DELETE",
+                    "distinguished_name": user_dn,
+                    "display_name": item.get("display_name", ""),
+                    "extension_attribute3": item.get("extension_attribute3", ""),
+                    "sam_account_name": item.get("sam_account_name", ""),
+                    "mail": item.get("mail", ""),
+                    "category": item.get("category", ""),
+                }
+                if not user_dn:
+                    row["status"] = "FAILED"
+                    row["details"] = "distinguished_name is required"
+                    row["messages"] = [row["details"]]
+                    self.audit.append_event(job, row)
+                    continue
+
+                try:
+                    if dry_run:
+                        # Runs the same validation the live path does, so a bad DN
+                        # or a non-user target is reported by the rehearsal.
+                        summary = client.find_user_by_dn(user_dn)
+                        if summary is None:
+                            raise ValueError(f"{user_dn} is not a user object (or no longer exists)")
+                        row["status"] = "DRY_DELETE"
+                        row["details"] = (
+                            f"Would delete {user_dn}"
+                            f"{'' if summary.enabled else ' (disabled)'} — not reversible from Warden"
+                        )
+                    else:
+                        client.delete_user_account(user_dn)
+                        row["status"] = "DELETED"
+                        row["details"] = f"Deleted {user_dn}"
+                    row["messages"] = [row["details"]]
+                except Exception as exc:
+                    row["status"] = "FAILED"
+                    row["details"] = str(exc)
+                    row["messages"] = [str(exc)]
+
+                self.audit.append_event(job, row)
+
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
 
     def execute(
         self,

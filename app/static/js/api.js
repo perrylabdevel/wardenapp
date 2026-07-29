@@ -623,6 +623,15 @@ export async function fetchAdDirectory({
   return parseJson(response);
 }
 
+export async function deleteAdAccounts({ accounts = [], dryRun = true, confirm = "" } = {}) {
+  const response = await fetch("/api/ad/users/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({ accounts, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchDuplicateCampusIds({ refresh = false } = {}) {
   const params = new URLSearchParams();
   if (refresh) params.set("refresh", "true");

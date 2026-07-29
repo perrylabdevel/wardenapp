@@ -121,6 +121,11 @@ class RemediationRequest(BaseModel):
     target_ou: str = ""
 
 
+class AccountDeleteRequest(BaseModel):
+    accounts: list[dict[str, Any]]
+    dry_run: bool = True
+
+
 def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
     reports = job.report_paths()
     row_count = len(job.rows)
@@ -925,6 +930,22 @@ def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
             dry_run=request.dry_run,
             target_ou=request.target_ou,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/delete")
+async def delete_ad_accounts(request: AccountDeleteRequest) -> dict[str, Any]:
+    """Delete AD user objects. Separate from /ad/remediate because it cannot be undone."""
+    try:
+        job = await asyncio.to_thread(
+            get_remediation_service().delete_accounts,
+            request.accounts,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)

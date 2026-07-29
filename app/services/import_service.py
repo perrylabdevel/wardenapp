@@ -6,6 +6,7 @@ from collections import defaultdict
 from typing import Any
 
 from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
+from app.services.remediation_service import account_delete_enabled
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient
@@ -70,6 +71,12 @@ class ImportService:
                 "allow_mixed_batch": self.config.get("import", {}).get("allow_mixed_batch", False),
                 "default_batch_mode": self.config.get("import", {}).get("default_batch_mode", "strict"),
                 "exclude_ous": excluded_ous_from_config(self.config),
+            },
+            "remediation": {
+                # Drives whether the duplicate picker offers Delete at all. The
+                # API enforces this too — the UI just does not dangle a button
+                # that would be refused.
+                "allow_account_delete": account_delete_enabled(self.config),
             },
             "ad": {
                 "base_dn": base_dn,

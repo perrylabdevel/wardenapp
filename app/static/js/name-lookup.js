@@ -3,7 +3,7 @@
  * Read-only: renders FOUND / NOT_FOUND / AMBIGUOUS / PARSE_ERROR rows.
  */
 
-import { runNameLookup } from "./api.js?v=32";
+import { runNameLookup } from "./api.js?v=33";
 import {
   $,
   escapeHtml,
@@ -11,7 +11,7 @@ import {
   setWorkspace,
   showToast,
   withLoading,
-} from "./ui.js?v=46";
+} from "./ui.js?v=47";
 import { openUsersMode } from "./user-editor.js?v=17";
 
 let lookupRows = [];

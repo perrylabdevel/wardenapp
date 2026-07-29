@@ -18,8 +18,8 @@ import {
   renameAdUser,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=32";
-import { $, showToast, withLoading } from "./ui.js?v=46";
+} from "./api.js?v=33";
+import { $, showToast, withLoading } from "./ui.js?v=47";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
 
 let currentUser = null;

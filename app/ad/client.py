@@ -349,6 +349,12 @@ class ADClient:
         entry = self.search_one(f"(&(objectClass=user)(sAMAccountName={self._escape(sam_account_name)}))")
         return self._entry_to_summary(entry) if entry else None
 
+    def find_user_by_dn(self, user_dn: str) -> ADUserSummary | None:
+        entry = self.search_one(
+            f"(&(objectClass=user)(distinguishedName={self._escape(user_dn)}))"
+        )
+        return self._entry_to_summary(entry) if entry else None
+
     def find_users_by_mail(self, mail: str) -> list[ADUserSummary]:
         escaped = self._escape(mail)
         return self._ranked_summaries(
@@ -870,6 +876,33 @@ class ADClient:
             {"userAccountControl": [(MODIFY_REPLACE, [514])]},
             step="disable account",
         )
+
+    def delete_user_account(self, user_dn: str) -> None:
+        """Delete a user object outright.
+
+        Unlike every other write in this client this cannot be undone from
+        Warden: an AD delete is recoverable only if the forest has the Recycle
+        Bin enabled, and it removes the synced Entra account on the next cycle.
+        Callers are expected to have checked their own gates first — the checks
+        here are the last line, not the only one.
+        """
+        dn = (user_dn or "").strip()
+        if not dn:
+            raise ValueError("distinguished_name is required")
+        if not dn.casefold().endswith(self.config.base_dn.strip().casefold()):
+            raise ValueError(f"{dn} is outside {self.config.base_dn}")
+
+        # Confirm the target is a user before removing it. A mistyped or stale DN
+        # that lands on an OU would otherwise take its whole subtree with it.
+        entry = self.search_one(f"(&(objectClass=user)(distinguishedName={self._escape(dn)}))")
+        if not entry:
+            raise ValueError(f"{dn} is not a user object (or no longer exists)")
+
+        try:
+            if not self.connection.delete(dn):
+                raise RuntimeError(self._format_ldap_error("delete account"))
+        except LDAPOperationResult as exc:
+            raise RuntimeError(f"delete account: {exc}") from exc
 
     def supports_usage_location(self) -> bool:
         if self._supports_usage_location is not None:
