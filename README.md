@@ -91,6 +91,14 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
+The UI's CSS is committed at `app/static/vendor/tailwind.css`, so **running Warden needs
+no Node**. Only rebuild it if you change markup or add Tailwind classes:
+
+```bash
+npm install          # once
+npm run build:css    # regenerates app/static/vendor/tailwind.css
+```
+
 Edit `.env`:
 
 ```env

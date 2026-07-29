@@ -1,0 +1,13 @@
+{
+  "name": "warden-ui-build",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Tailwind build for the Warden console. Node is only needed to regenerate app/static/vendor/tailwind.css; the app itself serves the committed output and has no Node dependency at runtime.",
+  "scripts": {
+    "build:css": "tailwindcss -i ./app/static/tailwind.src.css -o ./app/static/vendor/tailwind.css --minify",
+    "watch:css": "tailwindcss -i ./app/static/tailwind.src.css -o ./app/static/vendor/tailwind.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
+  }
+}

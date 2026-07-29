@@ -19,27 +19,10 @@
       document.documentElement.dataset.themeMode = mode;
     })();
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            surface: {
-              DEFAULT: "var(--bg-0)",
-              raised: "var(--panel-solid)",
-              border: "var(--border-strong)",
-            },
-            accent: { DEFAULT: "var(--accent)", strong: "var(--accent-strong)" },
-            muted: { DEFAULT: "var(--text-dim)", faint: "var(--text-faint)" },
-          },
-          fontFamily: { sans: ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
-        },
-      },
-    };
-  </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=23" />
+  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <!-- Built from tailwind.src.css by `npm run build:css`; committed so the app needs no Node at runtime. -->
+  <link rel="stylesheet" href="/static/vendor/tailwind.css?v=1" />
 </head>
 <body class="app-body h-full overflow-hidden font-sans antialiased">
 

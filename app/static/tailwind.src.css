@@ -1,0 +1,6 @@
+/* Tailwind entry point. Build with `npm run build:css` — the generated file is
+   app/static/vendor/tailwind.css and is committed, so the app needs no Node at
+   runtime. Project styles live in styles.css and are loaded separately. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

@@ -47,8 +47,9 @@ design.
   development installs keep working. It must be turned on before any off-site access.
 - CSRF is enforced **only when a session exists** — with sign-in disabled there is no
   session to bind a token to.
-- CSP still permits the Tailwind CDN and `unsafe-eval`. Vendoring Tailwind locally is
-  the follow-up that lets `script-src` tighten to `'self'`.
+- CSP no longer permits any external origin. Tailwind is vendored at
+  `app/static/vendor/tailwind.css`, so `script-src` is down to `'self' 'unsafe-inline'`
+  (the inline theme bootstrap is the only remaining loosener) and `'unsafe-eval'` is gone.
 
 **Outstanding here is rollout and enabling sign-in, not implementation.**
 

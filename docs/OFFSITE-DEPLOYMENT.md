@@ -414,9 +414,12 @@ working; it must be turned on before any off-site access.
 - **`config.yaml` stays tracked in Git.** It holds no secrets, and the running
   install depends on it. Secrets come from the environment; `config.example.yaml`
   is the documented template.
-- **CSP still allows the Tailwind CDN and `unsafe-eval`.** The UI loads Tailwind
-  from `cdn.tailwindcss.com` and its JIT compiler needs eval. Vendoring Tailwind
-  locally is the follow-up that lets `script-src` tighten to `'self'`.
+- **CSP allows no external origin.** Tailwind is built into
+  `app/static/vendor/tailwind.css` and committed, so `script-src` is
+  `'self' 'unsafe-inline'` — the inline theme bootstrap in `index.html` is the only
+  reason `'unsafe-inline'` remains — and `'unsafe-eval'` is gone. Regenerate the CSS
+  with `npm run build:css` after changing markup or class names; Node is a build-time
+  dependency only, never a runtime one.
 - **CSRF is enforced only when a session exists.** With sign-in disabled there is
   no session to bind a token to; this is one more reason not to run that way
   off-site.

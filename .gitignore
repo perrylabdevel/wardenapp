@@ -20,6 +20,10 @@ data/server.pid
 .pytest_cache/
 dist/
 build/
+
+# Tailwind build tooling — the generated CSS in app/static/vendor/ IS committed.
+node_modules/
+package-lock.json
 *.egg-info/
 
 # Ad-hoc foreground smoke-test logs

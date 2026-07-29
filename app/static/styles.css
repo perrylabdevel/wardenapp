@@ -1,7 +1,11 @@
 /* Warden — design system v19
    Theme tokens + palette manager (Phase 1). Keeps all JS class hooks intact. */
 
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+/* Inter was imported from Google Fonts here, but the CSP has always blocked it
+   (`style-src 'self'`), so it never loaded — every install has been rendering the
+   next font in the stack. Removing the dead request costs nothing visually and
+   leaves no external origin at all. To actually get Inter, vendor the woff2
+   files under app/static/vendor/ and @font-face them locally. */
 
 /* ---------- Design tokens ---------- */
 :root {

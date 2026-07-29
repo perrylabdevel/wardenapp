@@ -169,7 +169,6 @@ Certificate expires in ~2 years — renew before expiry.
 
 ## Future hardening
 
-- Vendoring Tailwind locally so Content-Security-Policy can drop `unsafe-eval`
 - Separate `usageLocation` attribute if the AD schema is extended for M365
 - Email summary after import
 - Dedicated `svc-warden` domain identity with OU-scoped delegation (see setup guides)

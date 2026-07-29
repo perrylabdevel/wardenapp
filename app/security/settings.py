@@ -11,12 +11,14 @@ from app.security.permissions import ROLE_ADMIN, normalize_role, permissions_for
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
-# The UI shell still loads Tailwind from its CDN and its JIT compiler needs
-# 'unsafe-eval'. Vendoring Tailwind locally lets this tighten to 'self' —
-# tracked in docs/OFFSITE-DEPLOYMENT.md.
+# Tailwind is vendored, so no external origin appears here at all. 'unsafe-inline'
+# is the one remaining loosener, for the theme bootstrap script in index.html.
 DEFAULT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com; "
+    # Tailwind is vendored (app/static/vendor/tailwind.css), so the CDN origin and
+    # the 'unsafe-eval' its runtime compiler needed are both gone. 'unsafe-inline'
+    # stays for the theme bootstrap script in index.html.
+    "script-src 'self' 'unsafe-inline'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
