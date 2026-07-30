@@ -138,7 +138,8 @@ sheet. Actions call **existing** APIs; Jobs is the front-end workbench, not a se
 | `cloud_audit` | rows with `cloud_id` | Dry-run / live **soft-delete** (`POST /api/ad/remediate/cloud`) |
 | `cloud_remediate` | `FAILED` rows | **Retry delete** (same remediate API) |
 | `cloud_alias_audit` | actionable alias rows | Dry-run / live **batch alias fix** |
-| `ad_audit` / `ad_compare` | rows with DN | Dry-run / live **move** / **disable→DISABLED OU**, dry-run / live **delete** (`POST /api/ad/users/delete`) |
+| `ad_audit` / `ad_compare` | rows with DN | Dry-run / live **move** / **disable→DISABLED OU**, **enable→chosen OU** (`POST /api/ad/users/enable`), dry-run / live **delete** (`POST /api/ad/users/delete`) |
+| `ad_remediate` | the rows a retire run just disabled | **Enable→chosen OU**, undoing that run from the report that made it |
 | `import` (live) | — (job-level) | **Assign licenses** for CREATED (`POST /api/jobs/{id}/assign-licenses`) |
 | Any | filtered rows | **Copy TSV**, **Export filtered CSV**, **Open in Users** (lookup by mail/id) |
 
@@ -148,11 +149,20 @@ Rules:
 - Live actions open Activity pane progress (same as today); on completion, offer **reload this job** or **open the new remediation job** in Jobs.
 - Multi-page “select all matching filter” must send **ids/keys** (or re-query filter server-side), not only the current page’s checkboxes.
 - Disabled for rows missing required keys (no `cloud_id` / no DN).
+- **AD enable** brings its **Restore to** select with it — the same list the Directory offers, from
+  the same module, so an operator does not meet two different lists. The report that disabled a
+  batch is the best place to undo it, since the rows are already the ones that moved.
 - **AD delete** carries its own gates on top of the run type: the `ad.delete` permission, the
   `remediation.allow_account_delete` switch, and typed `DELETE`. When a gate is closed the button
   stays visible but disabled and names the gate on hover — an audit row is exactly where an operator
   looks for it, so silently omitting it read as a broken build. Its report (`run_type: ad_delete`)
   exports in the remediation CSV shape, so the DN and the per-account `details` survive the export.
+
+The action bar grows with the run type, and an AD report now carries disable, enable with an OU
+picker, and delete. On a 720px-tall screen the wrapped bar squeezed the grid to nothing, so the
+report sheet keeps a 12rem floor (`.jobs-sheet-wrap` in `styles.css`) and the detail column scrolls
+below it. That floor is hand-written CSS rather than a Tailwind utility on purpose: the vendored
+build is scanned at build time, so an arbitrary-value class added afterwards is inert.
 
 ### Snapshot strip (index-only)
 

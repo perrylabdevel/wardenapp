@@ -2,6 +2,7 @@ import {
   assignJobLicensesUntilComplete,
   deleteAdAccounts,
   deleteJob,
+  enableAdAccounts,
   fetchConfig,
   fetchJob,
   fetchJobHistory,
@@ -17,6 +18,7 @@ import {
   $,
   appendActivityLog,
   applyAccountDeleteGate,
+  applyPermissionGate,
   confirmHighImpact,
   escapeHtml,
   resetActivityPane,
@@ -26,6 +28,7 @@ import {
   startActivityPhaseTimer,
   withLoading,
 } from "./ui.js?v=50";
+import { registerRestoreOuSelect } from "./restore-ou.js?v=1";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -333,19 +336,35 @@ function updateActionVisibility() {
   show("jobs-action-cloud-delete-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-alias-fix-dry-btn", type === "cloud_alias_audit");
   show("jobs-action-alias-fix-btn", type === "cloud_alias_audit");
-  // `ad_delete` is included so a report with FAILED rows can be retried or
-  // retired from itself, the way cloud_remediate already allows.
+  // `ad_delete` and `ad_enable` are included so a report with FAILED rows can be
+  // retried from itself, the way cloud_remediate already allows.
   const adRows = type === "ad_audit"
     || type === "ad_compare"
     || type === "ad_remediate"
-    || type === "ad_delete";
+    || type === "ad_delete"
+    || type === "ad_enable";
   show("jobs-action-ad-disable-dry-btn", adRows);
   show("jobs-action-ad-disable-btn", adRows);
   // Run type decides whether Delete belongs on this report at all; the gates
   // decide whether it is usable, and say so on hover rather than disappearing.
   show("jobs-action-ad-delete-dry-btn", adRows);
   show("jobs-action-ad-delete-btn", adRows);
+  show("jobs-action-ad-enable-dry-btn", adRows);
+  show("jobs-action-ad-enable-btn", adRows);
+  // The OU select only means anything next to the enable buttons, so it comes
+  // and goes with them. It is a label, hence flex rather than the buttons'
+  // inline-flex.
+  $("jobs-action-enable-ou-wrap")?.classList.toggle("hidden", !adRows);
+  $("jobs-action-enable-ou-wrap")?.classList.toggle("flex", adRows);
   if (adRows) {
+    applyPermissionGate($("jobs-action-ad-enable-dry-btn"), "user.enable", {
+      enabledTitle: "Rehearse enabling the selected accounts — writes nothing",
+      roleHint: "Operator and above",
+    });
+    applyPermissionGate($("jobs-action-ad-enable-btn"), "user.enable", {
+      enabledTitle: "Enable the selected accounts and move them to the chosen OU",
+      roleHint: "Operator and above",
+    });
     applyAccountDeleteGate(
       $("jobs-action-ad-delete-dry-btn"),
       "Rehearse deleting the selected accounts — writes nothing",
@@ -861,6 +880,47 @@ async function runAdDisableFromJobs(dryRun) {
 }
 
 /**
+ * Re-enable the selected accounts, straight off the report that found them.
+ *
+ * The report that disabled a batch is the best possible place to undo it: the
+ * rows are already the ones that moved. The destination OU is asked here for the
+ * same reason it is asked in the Directory — a retired account has no recorded
+ * home to return to.
+ */
+async function runAdEnableFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter((row) => row.distinguished_name);
+  if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
+  const targetOu = $("jobs-action-enable-ou")?.value || "";
+  const where = targetOu ? `and move them to ${targetOu}` : "and leave them in their current OU";
+  if (!dryRun && !confirmHighImpact(
+    `Enable ${rows.length} AD account(s) ${where}?`,
+    { phrase: "ENABLE" },
+  )) return;
+
+  const accounts = rows.map((row) => ({
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    sam_account_name: row.sam_account_name || "",
+    mail: row.mail || "",
+    category: row.category || "",
+  }));
+  resetActivityPane(dryRun ? "Jobs · AD enable dry-run" : "Jobs · AD enable", [
+    { id: "run", label: dryRun ? "Dry-run enable" : "Enable in AD" },
+  ]);
+  setActivityPhase("run", "active", `${accounts.length} account(s)…`);
+  const data = await enableAdAccounts({ accounts, targetOu, dryRun });
+  const failed = Number(data.summary?.FAILED || 0);
+  setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
+  showToast(
+    dryRun ? "AD enable dry-run complete" : `Enabled ${accounts.length - failed} account(s)`,
+    failed ? "warning" : dryRun ? "info" : "success",
+  );
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
+/**
  * Delete the selected accounts from AD, straight off the report that found them.
  *
  * An audit row already names the account to remove, so re-finding it in the
@@ -1043,6 +1103,9 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-alias-fix-btn", () => runAliasFixFromJobs(false));
   bindAction("jobs-action-ad-disable-dry-btn", () => runAdDisableFromJobs(true));
   bindAction("jobs-action-ad-disable-btn", () => runAdDisableFromJobs(false));
+  registerRestoreOuSelect($("jobs-action-enable-ou"));
+  bindAction("jobs-action-ad-enable-dry-btn", () => runAdEnableFromJobs(true));
+  bindAction("jobs-action-ad-enable-btn", () => runAdEnableFromJobs(false));
   bindAction("jobs-action-ad-delete-dry-btn", () => runAdDeleteFromJobs(true));
   bindAction("jobs-action-ad-delete-btn", () => runAdDeleteFromJobs(false));
   bindAction("jobs-action-assign-licenses-btn", (btn) => assignLicensesFromJobs(btn));

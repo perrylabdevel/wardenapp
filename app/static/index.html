@@ -20,7 +20,7 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
   <!-- Built from tailwind.src.css by `npm run build:css`; committed so the app needs no Node at runtime. -->
   <link rel="stylesheet" href="/static/vendor/tailwind.css?v=1" />
 </head>
@@ -527,7 +527,7 @@
               <span class="text-slate-600">|</span>
               <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where re-enabled accounts should land — AD does not record which OU they were retired from">
                 Restore to
-                <select id="ue-dir-enable-ou" class="field-input field-input-compact max-w-[15rem]" aria-label="OU to restore re-enabled accounts to">
+                <select id="ue-dir-enable-ou" class="field-input field-input-compact max-w-[16rem]" aria-label="OU to restore re-enabled accounts to">
                   <option value="">Leave in current OU</option>
                 </select>
               </label>
@@ -1052,7 +1052,7 @@
                 <p id="jobs-compare-hint" class="text-xs text-slate-400">Pick two jobs from the list — A then B — to diff their summaries side-by-side.</p>
                 <div id="jobs-compare-body" class="min-h-0 flex-1 overflow-auto"></div>
               </div>
-              <div id="jobs-detail" class="hidden min-h-0 flex-1 flex-col gap-2">
+              <div id="jobs-detail" class="hidden min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
                 <div class="shrink-0 border-b border-slate-800 pb-2">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -1090,6 +1090,14 @@
                   <button type="button" id="jobs-action-alias-fix-btn" class="btn btn-primary hidden">Live alias fix</button>
                   <button type="button" id="jobs-action-ad-disable-dry-btn" class="btn btn-secondary hidden">Dry-run disable</button>
                   <button type="button" id="jobs-action-ad-disable-btn" class="btn btn-danger hidden">Live disable</button>
+                  <label id="jobs-action-enable-ou-wrap" class="hidden items-center gap-1.5 text-[11px] text-slate-400" title="Where re-enabled accounts should land — AD does not record which OU they were retired from">
+                    Restore to
+                    <select id="jobs-action-enable-ou" class="field-input field-input-compact max-w-[16rem]" aria-label="OU to restore re-enabled accounts to">
+                      <option value="">Leave in current OU</option>
+                    </select>
+                  </label>
+                  <button type="button" id="jobs-action-ad-enable-dry-btn" class="btn btn-secondary hidden">Dry-run enable</button>
+                  <button type="button" id="jobs-action-ad-enable-btn" class="btn btn-primary hidden">Enable in AD</button>
                   <button type="button" id="jobs-action-ad-delete-dry-btn" class="btn btn-secondary hidden">Dry-run AD delete</button>
                   <button type="button" id="jobs-action-ad-delete-btn" class="btn btn-danger hidden">Delete in AD</button>
                   <button type="button" id="jobs-action-assign-licenses-btn" class="btn btn-primary hidden">Assign licenses</button>
@@ -1116,7 +1124,7 @@
                   <button type="button" id="jobs-reset-cols-btn" class="btn btn-secondary" title="Reset saved column widths and order for this job type">Reset columns</button>
                 </div>
 
-                <div class="table-wrap jobs-sheet-wrap min-h-0 flex-1 overflow-auto">
+                <div class="table-wrap jobs-sheet-wrap flex-1 overflow-auto">
                   <table id="jobs-sheet" class="data-sheet min-w-full text-left text-[11px]">
                     <thead id="jobs-sheet-head"></thead>
                     <tbody id="jobs-sheet-body"></tbody>
@@ -1481,6 +1489,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=74"></script>
+  <script type="module" src="/static/js/app.js?v=76"></script>
 </body>
 </html>

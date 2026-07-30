@@ -81,14 +81,14 @@ import {
 } from "./ui.js?v=50";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
-import { configureDirectory } from "./directory.js?v=6";
+import { configureRestoreOus } from "./restore-ou.js?v=1";
 import {
   onUserEditorWorkspaceShown,
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
 } from "./user-editor.js?v=23";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=12";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=13";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
@@ -208,7 +208,7 @@ async function loadConfig() {
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
   configureRemediation(data);
-  configureDirectory(data);
+  configureRestoreOus(data);
   configureNameLookupPanel(data);
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");

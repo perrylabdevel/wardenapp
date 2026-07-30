@@ -192,6 +192,10 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   (`applyAccountDeleteGate` in `app/static/js/ui.js`). An absent control looks like a broken build.
 - **Bump the `?v=` query** on any `app/static/js/*.js` you edit, in every importer and in
   `index.html` — the UI is cached by that string, so a stale one ships old code.
+- **Tailwind is a vendored, scanned build** (`app/static/vendor/tailwind.css`, regenerated with
+  `npm run build:css`). An arbitrary-value class that was not in the source when it was built —
+  `min-h-[12rem]`, `max-w-[15rem]` — silently does nothing. Reuse a class already in the file, or
+  write the rule in `styles.css`.
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 
@@ -204,7 +208,7 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
-- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
+- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable, AD enable (with a restore-OU picker), and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
 - **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes
   (`FILLABLE_GAPS`) and `UPDATE` when values differ (`ATTRIBUTE_CONFLICT`). `ADClient.update_user(fill_only=True)`
   re-reads the account and writes only blanks; it returns the LDAP attributes written, recorded on the row as

@@ -77,7 +77,9 @@ was retired from, so Warden cannot know, and it will not guess. The choices are
   belongs, and
 - **any OU the directory scan actually saw** — so an install with its own layout is not stuck.
 
-The DISABLED OU itself is never offered. Enabling is not deletion, so it needs no config switch —
+The DISABLED OU itself is never offered. The **Jobs** report grid carries the same control on
+`ad_audit`, `ad_compare`, `ad_remediate`, `ad_delete`, and `ad_enable` reports, sharing one OU list
+with this screen — so a retire run can be undone from the report that made it. Enabling is not deletion, so it needs no config switch —
 only the `user.enable` permission (Operator and above), which is deliberately separate from
 `user.disable`: taking an account out of service and putting one back are different trusts. The
 resulting `ad_enable` job records the account, the destination OU, and whether it moved, plus a

@@ -437,6 +437,15 @@ body::before {
 .summary-badge.status-AD_ONLY { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
 .summary-badge.status-PARSE_ERROR { color: #94a3b8; border-color: rgba(100, 116, 139, 0.35); }
 
+/* The report sheet keeps a floor. The Jobs action bar grows with the run type —
+   an AD report now offers disable, enable with an OU picker, and delete — and on
+   a 720px-tall screen a wrapped bar would otherwise squeeze the grid to nothing.
+   Below this the detail column scrolls instead. Not a Tailwind utility: the
+   vendored build is scanned, so an arbitrary-value class added later is inert. */
+.jobs-sheet-wrap {
+  min-height: 12rem;
+}
+
 /* ---------- Report download links ---------- */
 .report-link {
   display: inline-flex;

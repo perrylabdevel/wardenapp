@@ -29,7 +29,7 @@ import {
   showToast,
   withLoading,
 } from "./ui.js?v=50";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=6";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=7";
 
 let currentUser = null;
 let createPlan = null;
