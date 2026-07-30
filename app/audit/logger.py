@@ -230,7 +230,17 @@ class AuditLogger:
             rows_path.unlink()
 
         write_summary_csv(summary_csv, job.to_payload())
-        if job.run_type in {"ad_audit", "ad_compare", "ad_remediate", "cloud_audit", "cloud_remediate"}:
+        # ad_delete rows are remediation-shaped (action, DN, details), not
+        # import-shaped: the import writer has no details column, so the export
+        # of a delete job dropped the one field saying what happened to it.
+        if job.run_type in {
+            "ad_audit",
+            "ad_compare",
+            "ad_remediate",
+            "ad_delete",
+            "cloud_audit",
+            "cloud_remediate",
+        }:
             write_ad_audit_results_csv(results_csv, job.rows)
         elif job.run_type == "name_lookup":
             write_name_lookup_results_csv(results_csv, job.rows)

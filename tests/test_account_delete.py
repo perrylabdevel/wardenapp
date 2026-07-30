@@ -197,3 +197,29 @@ def test_dry_run_reports_a_target_that_no_longer_exists() -> None:
     service.delete_accounts([{"distinguished_name": USER_DN}], dry_run=True)
     assert service.audit.rows[0]["status"] == "FAILED"
     assert "no longer exists" in service.audit.rows[0]["details"]
+
+
+def test_delete_job_export_keeps_the_dn_and_the_details(tmp_path) -> None:
+    """A delete report is remediation-shaped; the import writer drops `details`."""
+    from app.audit.logger import AuditLogger
+
+    audit = AuditLogger(tmp_path)
+    job = audit.create_job(dry_run=True, source_files=[], run_type="ad_delete", target_ou="")
+    job.rows = [
+        {
+            "action": "DELETE",
+            "status": "DRY_DELETE",
+            "display_name": "Ashley Kingsbury",
+            "sam_account_name": "ashley.kingsbury",
+            "distinguished_name": USER_DN,
+            "details": f"Would delete {USER_DN} (disabled) — not reversible from Warden",
+        }
+    ]
+    job.summary = {"DRY_DELETE": 1}
+    audit.save_job(job)
+
+    exported = (tmp_path / f"{job.job_id}-results.csv").read_text(encoding="utf-8-sig")
+    header, row = exported.splitlines()[:2]
+    assert "details" in header.split(",")
+    assert USER_DN in row
+    assert "not reversible" in row

@@ -136,7 +136,7 @@ Selection drives an **action bar** above the sheet. Actions call **existing** AP
 | `cloud_audit` | rows with `cloud_id` | Dry-run / live **soft-delete** (`POST /api/ad/remediate/cloud`) |
 | `cloud_remediate` | `FAILED` rows | **Retry delete** (same remediate API) |
 | `cloud_alias_audit` | actionable alias rows | Dry-run / live **batch alias fix** |
-| `ad_audit` / `ad_compare` | rows with DN | Dry-run / live **move** / **disable→DISABLED OU** |
+| `ad_audit` / `ad_compare` | rows with DN | Dry-run / live **move** / **disable→DISABLED OU**, dry-run / live **delete** (`POST /api/ad/users/delete`) |
 | `import` (live) | — (job-level) | **Assign licenses** for CREATED (`POST /api/jobs/{id}/assign-licenses`) |
 | Any | filtered rows | **Copy TSV**, **Export filtered CSV**, **Open in Users** (lookup by mail/id) |
 
@@ -146,6 +146,11 @@ Rules:
 - Live actions open Activity pane progress (same as today); on completion, offer **reload this job** or **open the new remediation job** in Jobs.
 - Multi-page “select all matching filter” must send **ids/keys** (or re-query filter server-side), not only the current page’s checkboxes.
 - Disabled for rows missing required keys (no `cloud_id` / no DN).
+- **AD delete** carries its own gates on top of the run type: the `ad.delete` permission, the
+  `remediation.allow_account_delete` switch, and typed `DELETE`. When a gate is closed the button
+  stays visible but disabled and names the gate on hover — an audit row is exactly where an operator
+  looks for it, so silently omitting it read as a broken build. Its report (`run_type: ad_delete`)
+  exports in the remediation CSV shape, so the DN and the per-account `details` survive the export.
 
 ### Snapshot strip (index-only)
 

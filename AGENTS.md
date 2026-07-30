@@ -133,7 +133,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
 - `GET /api/ad/users/directory` (browsable/filterable AD grid; reuses the shared TTL scan cache; `user.browse`)
 - `POST /api/ad/users/bulk-heal-proxies` (proxy heal across a directory selection; one `user_heal` job, `user_editor.bulk_max` cap)
-- `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, and the import duplicate picker)
+- `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, the import duplicate picker, and the Jobs report grid on `ad_audit`/`ad_compare`/`ad_remediate` reports. Writes an `ad_delete` job, exported in the remediation CSV shape)
 - `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP; `user.lookup_batch`)
 - `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
@@ -203,7 +203,7 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
-- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
+- **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md).
 - **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes
   (`FILLABLE_GAPS`) and `UPDATE` when values differ (`ATTRIBUTE_CONFLICT`). `ADClient.update_user(fill_only=True)`
   re-reads the account and writes only blanks; it returns the LDAP attributes written, recorded on the row as

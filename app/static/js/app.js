@@ -87,7 +87,7 @@ import {
   openUsersMode,
   wireUserEditor,
 } from "./user-editor.js?v=21";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=9";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,

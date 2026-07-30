@@ -1,5 +1,6 @@
 import {
   assignJobLicensesUntilComplete,
+  deleteAdAccounts,
   deleteJob,
   fetchConfig,
   fetchJob,
@@ -15,6 +16,7 @@ import {
 import {
   $,
   appendActivityLog,
+  applyAccountDeleteGate,
   confirmHighImpact,
   escapeHtml,
   resetActivityPane,
@@ -41,6 +43,7 @@ const COLUMN_PRESETS = {
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_compare: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_remediate: ["status", "action", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
+  ad_delete: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "distinguished_name", "details"],
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "details", "messages"],
@@ -80,6 +83,7 @@ function runTypeLabel(job) {
   if (type === "ad_audit") return "AD audit";
   if (type === "ad_compare") return "CSV compare";
   if (type === "ad_remediate") return "AD remediation";
+  if (type === "ad_delete") return job.dry_run ? "AD delete (dry run)" : "AD delete";
   if (type === "cloud_alias_audit") return "Cloud alias audit";
   if (type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (type === "cloud_audit") return "Full cloud audit";
@@ -327,8 +331,28 @@ function updateActionVisibility() {
   show("jobs-action-cloud-delete-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-alias-fix-dry-btn", type === "cloud_alias_audit");
   show("jobs-action-alias-fix-btn", type === "cloud_alias_audit");
-  show("jobs-action-ad-disable-dry-btn", type === "ad_audit" || type === "ad_compare" || type === "ad_remediate");
-  show("jobs-action-ad-disable-btn", type === "ad_audit" || type === "ad_compare" || type === "ad_remediate");
+  // `ad_delete` is included so a report with FAILED rows can be retried or
+  // retired from itself, the way cloud_remediate already allows.
+  const adRows = type === "ad_audit"
+    || type === "ad_compare"
+    || type === "ad_remediate"
+    || type === "ad_delete";
+  show("jobs-action-ad-disable-dry-btn", adRows);
+  show("jobs-action-ad-disable-btn", adRows);
+  // Run type decides whether Delete belongs on this report at all; the gates
+  // decide whether it is usable, and say so on hover rather than disappearing.
+  show("jobs-action-ad-delete-dry-btn", adRows);
+  show("jobs-action-ad-delete-btn", adRows);
+  if (adRows) {
+    applyAccountDeleteGate(
+      $("jobs-action-ad-delete-dry-btn"),
+      "Rehearse deleting the selected accounts — writes nothing",
+    );
+    applyAccountDeleteGate(
+      $("jobs-action-ad-delete-btn"),
+      "Delete the selected accounts from Active Directory — cannot be undone",
+    );
+  }
   show(
     "jobs-action-assign-licenses-btn",
     type === "import" && !selectedMeta?.dry_run && (selectedMeta?.summary?.CREATED || 0) > 0,
@@ -800,6 +824,45 @@ async function runAdDisableFromJobs(dryRun) {
   if (data.job_id) await openJob(data.job_id);
 }
 
+/**
+ * Delete the selected accounts from AD, straight off the report that found them.
+ *
+ * An audit row already names the account to remove, so re-finding it in the
+ * Users grid was busywork. Same gates as every other delete: `ad.delete`,
+ * `remediation.allow_account_delete`, and the typed phrase.
+ */
+async function runAdDeleteFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter((row) => row.distinguished_name);
+  if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
+  if (!dryRun && !confirmHighImpact(
+    `Delete ${rows.length} AD account(s)?\n\nThis cannot be undone from Warden. Recovery depends on the `
+    + "AD Recycle Bin, and the matching Entra accounts go on the next sync. Disable instead if you may want "
+    + "them back.",
+    { phrase: "DELETE" },
+  )) return;
+  const accounts = rows.map((row) => ({
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    sam_account_name: row.sam_account_name || "",
+    mail: row.mail || "",
+    category: row.category || "",
+  }));
+  resetActivityPane(dryRun ? "Jobs · AD delete dry-run" : "Jobs · AD delete", [
+    { id: "run", label: dryRun ? "Dry-run delete" : "Delete in AD" },
+  ]);
+  setActivityPhase("run", "active", `${accounts.length} account(s)…`);
+  const data = await deleteAdAccounts({ accounts, dryRun, confirm: "DELETE" });
+  const failed = Number(data.summary?.FAILED || 0);
+  setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
+  showToast(
+    dryRun ? "AD delete dry-run complete" : `Deleted ${accounts.length - failed} account(s)`,
+    failed ? "warning" : dryRun ? "info" : "success",
+  );
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
   if (!window.confirm("Assign Office A1 M365 licenses for CREATED accounts in this job?")) return;
@@ -944,6 +1007,8 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-alias-fix-btn", () => runAliasFixFromJobs(false));
   bindAction("jobs-action-ad-disable-dry-btn", () => runAdDisableFromJobs(true));
   bindAction("jobs-action-ad-disable-btn", () => runAdDisableFromJobs(false));
+  bindAction("jobs-action-ad-delete-dry-btn", () => runAdDeleteFromJobs(true));
+  bindAction("jobs-action-ad-delete-btn", () => runAdDeleteFromJobs(false));
   bindAction("jobs-action-assign-licenses-btn", (btn) => assignLicensesFromJobs(btn));
 }
 

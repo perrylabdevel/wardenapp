@@ -79,6 +79,8 @@ const STATUS_COLORS = {
   SKIPPED: "theme-text-dim",
   SAM_SUFFIXED: "feedback-info",
   EMAIL_SUFFIXED: "feedback-info",
+  DELETED: "feedback-danger",
+  DRY_DELETE: "feedback-warning",
   FAILED: "feedback-danger",
 };
 
@@ -1191,7 +1193,14 @@ function auditSummaryBadgesForRunType(runType = "") {
     return new Set([...AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY, "STALE_ONMICROSOFT", "ACTIONABLE", "GRAPH_LAG"]);
   }
   if (runType === "ad_compare") return AUDIT_CATEGORIES_COMPARE;
-  if (runType === "ad_remediate" || runType === "cloud_remediate" || runType === "cloud_alias_batch_fix") {
+  if (
+    runType === "ad_remediate"
+    || runType === "ad_delete"
+    || runType === "cloud_remediate"
+    || runType === "cloud_alias_batch_fix"
+  ) {
+    // Outcome counts (DELETED, DRY_DELETE, FAILED), not audit categories — badge
+    // whatever the run reports rather than filtering it to an audit vocabulary.
     return null;
   }
   return AUDIT_CATEGORIES_AD;
@@ -1810,6 +1819,7 @@ function runTypeLabel(job) {
   if (job.run_type === "ad_compare") return "CSV compare";
   if (job.run_type === "name_lookup") return "Name lookup";
   if (job.run_type === "ad_remediate") return "Remediation";
+  if (job.run_type === "ad_delete") return job.dry_run ? "AD delete (dry run)" : "AD delete";
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (job.run_type === "cloud_audit") return "Full cloud audit";
