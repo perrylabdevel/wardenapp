@@ -1028,6 +1028,9 @@ const duplicateSelection = new Map();
 // Campus ID -> how many accounts it has, for warning about clusters a bulk
 // action would empty entirely.
 let duplicateClusterSizes = new Map();
+// The clusters as last rendered, so the check-all box can select accounts it
+// never drew a handler for.
+let duplicateClusters = [];
 
 const DUPLICATE_SEVERITY = {
   conflict: ["text-rose-300", "several live accounts"],
@@ -1058,12 +1061,15 @@ async function loadDuplicateIds({ refresh = false } = {}) {
   }
   if (!clusters.length) {
     body.innerHTML = `<tr><td colspan="5" class="px-3 py-14 text-center text-slate-500">No campus ID is on more than one account.</td></tr>`;
+    duplicateClusters = [];
+    renderDuplicateSelectionBar();
     return;
   }
 
   duplicateClusterSizes = new Map(
     clusters.map((cluster) => [cluster.student_id, cluster.accounts.length]),
   );
+  duplicateClusters = clusters;
   // Anything selected that the rescan no longer returns is gone from AD (or is
   // no longer a duplicate), so it must not linger in the selection.
   const present = new Set(clusters.flatMap((cluster) => cluster.accounts.map((a) => a.dn)));
@@ -1116,24 +1122,60 @@ async function loadDuplicateIds({ refresh = false } = {}) {
     for (const box of tr.querySelectorAll(".dup-select")) {
       const account = cluster.accounts.find((item) => item.dn === box.dataset.dn);
       box.addEventListener("change", () => {
-        if (box.checked) {
-          duplicateSelection.set(account.dn, {
-            distinguished_name: account.dn,
-            display_name: account.display_name || "",
-            extension_attribute3: cluster.student_id,
-            sam_account_name: account.sam_account_name || "",
-            mail: account.mail || "",
-            category: "DUPLICATE_ID_CLEANUP",
-          });
-        } else {
-          duplicateSelection.delete(account.dn);
-        }
+        if (box.checked) duplicateSelection.set(account.dn, duplicateAccountPayload(cluster, account));
+        else duplicateSelection.delete(account.dn);
         renderDuplicateSelectionBar();
       });
     }
     body.appendChild(tr);
   }
   renderDuplicateSelectionBar();
+}
+
+function duplicateAccountPayload(cluster, account) {
+  return {
+    distinguished_name: account.dn,
+    display_name: account.display_name || "",
+    extension_attribute3: cluster.student_id,
+    sam_account_name: account.sam_account_name || "",
+    mail: account.mail || "",
+    category: "DUPLICATE_ID_CLEANUP",
+  };
+}
+
+function duplicateAccountCount() {
+  return duplicateClusters.reduce((total, cluster) => total + cluster.accounts.length, 0);
+}
+
+/**
+ * Tick or clear every account in the table.
+ *
+ * Selecting all of a duplicates table means selecting the live account in every
+ * cluster too, which is never the whole intent — but it is a reasonable starting
+ * point to untick from, and the bulk action still names any cluster the
+ * selection would empty before it runs.
+ */
+function setAllDuplicatesSelected(selected) {
+  for (const cluster of duplicateClusters) {
+    for (const account of cluster.accounts) {
+      if (selected) duplicateSelection.set(account.dn, duplicateAccountPayload(cluster, account));
+      else duplicateSelection.delete(account.dn);
+    }
+  }
+  for (const box of document.querySelectorAll("#ue-dup-body .dup-select")) {
+    box.checked = duplicateSelection.has(box.dataset.dn);
+  }
+  renderDuplicateSelectionBar();
+}
+
+function renderDuplicateSelectAll() {
+  const box = $("ue-dup-select-all");
+  if (!box) return;
+  const total = duplicateAccountCount();
+  const chosen = duplicateSelection.size;
+  box.checked = total > 0 && chosen >= total;
+  box.indeterminate = chosen > 0 && chosen < total;
+  box.disabled = total === 0;
 }
 
 /**
@@ -1182,6 +1224,7 @@ function renderDuplicateSelectionBar() {
   bar.classList.toggle("hidden", total === 0);
   bar.classList.toggle("flex", total > 0);
   if (count) count.textContent = `${total} account${total === 1 ? "" : "s"} selected`;
+  renderDuplicateSelectAll();
   // Visible either way: hiding it left operators hunting for a button that the
   // config switch or the ad.delete permission had quietly removed.
   applyAccountDeleteGate(
@@ -1357,6 +1400,9 @@ export function wireUserEditor() {
   $("ue-dup-delete-btn")?.addEventListener("click", (event) =>
     runDuplicateBulkAction("delete", event.currentTarget),
   );
+  $("ue-dup-select-all")?.addEventListener("change", (event) => {
+    setAllDuplicatesSelected(event.target.checked);
+  });
   $("ue-dup-clear-selection-btn")?.addEventListener("click", clearDuplicateSelection);
   window.addEventListener("beforeunload", (event) => {
     if (!isEditDirty() && !isCreateDirty()) return;

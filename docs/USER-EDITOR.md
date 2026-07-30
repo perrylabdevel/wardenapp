@@ -50,7 +50,8 @@ resets it to the default width), and in **Jobs**, between the job list and the r
 
 Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is
 kept by account, so **it survives paging** — the count tells you how many are selected in total and
-how many of those are on the page you are looking at.
+how many of those are on the page you are looking at. A partly-selected page shows the header box
+half-ticked rather than on or off.
 
 | Action | What it does |
 |--------|--------------|
@@ -63,6 +64,10 @@ Dry-run is always available and writes nothing. A live run additionally requires
 `DISABLE`, or `DELETE`, and the resulting job opens in the Jobs workspace — one job for the whole
 batch, one row per account. If a single account fails, it is recorded `FAILED` and the rest of the
 batch still runs.
+
+In the **Duplicate IDs** tab, the box in the *Accounts* header ticks or clears every account in the
+table. That includes the live account in each cluster, so it is a starting point to untick from —
+the bulk action still names any campus ID the selection would empty before it runs.
 
 **Delete** is the same operation the Duplicate IDs tab offers, behind the same three gates: the
 `ad.delete` permission (Admin), `remediation.allow_account_delete: true` in `config.yaml`, and the

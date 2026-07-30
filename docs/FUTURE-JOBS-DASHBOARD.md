@@ -129,7 +129,9 @@ Operators can **show/hide columns** (saved in `localStorage` per `run_type`).
 
 ### Actions from the grid
 
-Selection drives an **action bar** above the sheet. Actions call **existing** APIs; Jobs is the front-end workbench, not a second remediation engine.
+Rows carry checkboxes with a **check-all box in the sheet header** that takes or clears the whole
+page (half-ticked when the page is partly selected). Selection drives an **action bar** above the
+sheet. Actions call **existing** APIs; Jobs is the front-end workbench, not a second remediation engine.
 
 | Source job type | Typical selection | Actions offered |
 |-----------------|-------------------|-----------------|

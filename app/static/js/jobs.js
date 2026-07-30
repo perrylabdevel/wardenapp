@@ -361,6 +361,20 @@ function updateActionVisibility() {
   if (countEl) countEl.textContent = `${selectedKeys.size} selected`;
 }
 
+/**
+ * Keep the header check-all in step with the row boxes.
+ *
+ * Ticking one row does not re-render the sheet, so the header has to be told;
+ * a partial selection shows as indeterminate rather than lying either way.
+ */
+function syncSelectAllBox() {
+  const box = $("jobs-select-page-check");
+  if (!box) return;
+  const selectedOnPage = pageRows.filter((row, index) => selectedKeys.has(rowKey(row, index))).length;
+  box.checked = pageRows.length > 0 && selectedOnPage === pageRows.length;
+  box.indeterminate = selectedOnPage > 0 && selectedOnPage < pageRows.length;
+}
+
 function renderSheet() {
   const head = $("jobs-sheet-head");
   const body = $("jobs-sheet-body");
@@ -377,12 +391,31 @@ function renderSheet() {
     return width ? ` style="width:${width}px;min-width:${width}px;max-width:${width}px"` : "";
   };
 
+  // A check-all box in the header is what people reach for; "Select page" only
+  // ever adds, so on its own there was no one control that selects and clears.
+  const allOnPageSelected = pageRows.length > 0
+    && pageRows.every((row, index) => selectedKeys.has(rowKey(row, index)));
   head.innerHTML = `<tr>
-    <th class="grid-col-check"></th>
+    <th class="grid-col-check"><input type="checkbox" id="jobs-select-page-check" class="theme-control rounded"${
+      allOnPageSelected ? " checked" : ""
+    } title="Select every row on this page" aria-label="Select every row on this page" /></th>
     ${cols.map((col) => (
       `<th class="${FROZEN_COLS.has(col) ? "grid-col-frozen" : ""}" data-sort="${escapeHtml(col)}" data-col="${escapeHtml(col)}"${widthStyle(col)} draggable="true" title="Click to sort · drag to reorder">${escapeHtml(col)}${sortMark(col)}<span class="grid-col-resize" title="Drag to resize"></span></th>`
     )).join("")}
   </tr>`;
+
+  const selectAllBox = $("jobs-select-page-check");
+  if (selectAllBox) {
+    syncSelectAllBox();
+    selectAllBox.addEventListener("change", (event) => {
+      pageRows.forEach((row, index) => {
+        const key = rowKey(row, index);
+        if (event.target.checked) selectedKeys.add(key);
+        else selectedKeys.delete(key);
+      });
+      renderSheet();
+    });
+  }
 
   head.querySelectorAll("th[data-sort]").forEach((th) => {
     th.addEventListener("click", () => {
@@ -422,6 +455,7 @@ function renderSheet() {
         if (event.target.checked) selectedKeys.add(key);
         else selectedKeys.delete(key);
         tr.classList.toggle("grid-row-selected", event.target.checked);
+        syncSelectAllBox();
         updateActionVisibility();
       });
       // stash row for actions

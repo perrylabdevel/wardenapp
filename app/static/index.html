@@ -583,7 +583,12 @@
                   <tr>
                     <th class="px-2 py-2 font-semibold">Campus ID</th>
                     <th class="px-2 py-2 font-semibold">Severity</th>
-                    <th class="px-2 py-2 font-semibold">Accounts</th>
+                    <th class="px-2 py-2 font-semibold">
+                      <label class="flex items-center gap-1.5">
+                        <input type="checkbox" id="ue-dup-select-all" class="rounded border-slate-600 bg-slate-800" title="Select every account in the table" aria-label="Select every account in the table" />
+                        Accounts
+                      </label>
+                    </th>
                     <th class="px-2 py-2 font-semibold">Last sign-in</th>
                     <th class="px-2 py-2 font-semibold">Names</th>
                   </tr>
@@ -1467,6 +1472,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=70"></script>
+  <script type="module" src="/static/js/app.js?v=72"></script>
 </body>
 </html>

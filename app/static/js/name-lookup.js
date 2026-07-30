@@ -12,7 +12,7 @@ import {
   showToast,
   withLoading,
 } from "./ui.js?v=49";
-import { openUsersMode } from "./user-editor.js?v=21";
+import { openUsersMode } from "./user-editor.js?v=22";
 
 let lookupRows = [];
 let onJobRecorded = null;
