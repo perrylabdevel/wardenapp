@@ -20,7 +20,7 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=25" />
+  <link rel="stylesheet" href="/static/styles.css?v=26" />
   <!-- Built from tailwind.src.css by `npm run build:css`; committed so the app needs no Node at runtime. -->
   <link rel="stylesheet" href="/static/vendor/tailwind.css?v=1" />
 </head>
@@ -524,6 +524,15 @@
               <span class="text-slate-600">|</span>
               <button type="button" id="ue-dir-disable-dry-btn" class="btn btn-secondary text-xs">Dry-run disable</button>
               <button type="button" id="ue-dir-disable-btn" class="btn btn-danger text-xs">Disable accounts</button>
+              <span class="text-slate-600">|</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where re-enabled accounts should land — AD does not record which OU they were retired from">
+                Restore to
+                <select id="ue-dir-enable-ou" class="field-input field-input-compact max-w-[15rem]" aria-label="OU to restore re-enabled accounts to">
+                  <option value="">Leave in current OU</option>
+                </select>
+              </label>
+              <button type="button" id="ue-dir-enable-dry-btn" class="btn btn-secondary text-xs">Dry-run enable</button>
+              <button type="button" id="ue-dir-enable-btn" class="btn btn-primary text-xs">Enable accounts</button>
               <span class="text-slate-600">|</span>
               <button type="button" id="ue-dir-delete-dry-btn" class="btn btn-secondary text-xs">Dry-run delete</button>
               <button type="button" id="ue-dir-delete-btn" class="btn btn-danger text-xs">Delete accounts</button>
@@ -1472,6 +1481,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=72"></script>
+  <script type="module" src="/static/js/app.js?v=74"></script>
 </body>
 </html>

@@ -57,13 +57,34 @@ half-ticked rather than on or off.
 |--------|--------------|
 | Dry-run proxy heal / Heal proxies | Replaces `proxyAddresses` with the expected set on every selected account |
 | Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
+| Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
-`DISABLE`, or `DELETE`, and the resulting job opens in the Jobs workspace — one job for the whole
+`DISABLE`, `ENABLE`, or `DELETE`, and the resulting job opens in the Jobs workspace — one job for the whole
 batch, one row per account. If a single account fails, it is recorded `FAILED` and the rest of the
 batch still runs.
+
+**Enable** is the way back from Disable, and the **Restore to** box beside it decides where the
+account lands. There is no default destination on purpose: AD does not record which OU an account
+was retired from, so Warden cannot know, and it will not guess. The choices are
+
+- **Leave in current OU** — flips the account back on and moves nothing. Use it when the account was
+  disabled in place. Beware of using it on something in the DISABLED OU: the account can sign in
+  again, but `ad_audit.exclude_ous` still hides it from this grid.
+- the **configured process OUs** for students and staff, which is where a returning account normally
+  belongs, and
+- **any OU the directory scan actually saw** — so an install with its own layout is not stuck.
+
+The DISABLED OU itself is never offered. Enabling is not deletion, so it needs no config switch —
+only the `user.enable` permission (Operator and above), which is deliberately separate from
+`user.disable`: taking an account out of service and putting one back are different trusts. The
+resulting `ad_enable` job records the account, the destination OU, and whether it moved, plus a
+note when the account turned out to be enabled already.
+
+If the account's CN collides with an existing object in the destination, the move renames it the
+same way the retire path does, and the job row says so.
 
 In the **Duplicate IDs** tab, the box in the *Accounts* header ticks or clears every account in the
 table. That includes the live account in each cluster, so it is a starting point to untick from —
@@ -86,7 +107,7 @@ Browsing therefore also warms the cache for the next audit.
 
 Browsing requires the `user.browse` permission (Reader and above by default). Each bulk action
 carries its own permission on top of that — `user.update` to heal, `user.disable` to disable,
-`ad.delete` to delete — enforced by the API whatever the grid shows.
+`user.enable` to re-enable, `ad.delete` to delete — enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
 

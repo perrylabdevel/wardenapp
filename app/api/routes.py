@@ -132,6 +132,15 @@ class AccountDeleteRequest(BaseModel):
     dry_run: bool = True
 
 
+class AccountEnableRequest(BaseModel):
+    accounts: list[dict[str, Any]]
+    # Where the account should land. Empty means enable in place — AD does not
+    # record which OU an account was retired from, so there is no sane default
+    # to guess and the caller has to say.
+    target_ou: str = ""
+    dry_run: bool = True
+
+
 class SnapshotRefreshRequest(BaseModel):
     search_base: str = ""
 
@@ -994,6 +1003,23 @@ def remediate_ad(request: RemediationRequest) -> dict[str, Any]:
             dry_run=request.dry_run,
             target_ou=request.target_ou,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/enable")
+async def enable_ad_accounts(request: AccountEnableRequest) -> dict[str, Any]:
+    """Re-enable AD accounts, optionally moving them to a chosen OU."""
+    try:
+        job = await asyncio.to_thread(
+            get_remediation_service().enable_accounts,
+            request.accounts,
+            dry_run=request.dry_run,
+            target_ou=request.target_ou,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)

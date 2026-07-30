@@ -150,12 +150,18 @@ def format_pwd_last_set(value: object) -> str:
     return parsed.isoformat() if parsed else ""
 
 
+#: ADS_UF_ACCOUNTDISABLE — the one bit of userAccountControl that says "disabled".
+#: The rest of the integer carries unrelated decisions (password never expires,
+#: smartcard required), so code that flips this flag must mask rather than replace.
+ACCOUNT_DISABLED_FLAG = 2
+
+
 def is_account_enabled(user_account_control: object) -> bool:
     try:
         uac = int(user_account_control)
     except (TypeError, ValueError):
         return True
-    return not bool(uac & 2)
+    return not bool(uac & ACCOUNT_DISABLED_FLAG)
 
 
 def normalize_key(value: str) -> str:

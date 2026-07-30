@@ -282,13 +282,18 @@ that matches the filter."
 |--------|----------|------------|
 | Proxy heal | `POST /api/ad/users/bulk-heal-proxies` | `user.update` |
 | Disable → DISABLED OU | `POST /api/ad/remediate` (existing) | `user.disable` |
+| Enable → chosen OU | `POST /api/ad/users/enable` | `user.enable` |
 | Delete AD object | `POST /api/ad/users/delete` (existing) | `ad.delete` + `remediation.allow_account_delete` |
 | Copy TSV | none (clipboard) | — |
 
 Rules the grid does not get to relax:
 
 - **Dry-run first, always available.** Live runs additionally require a typed phrase (`HEAL`,
-  `DISABLE`, `DELETE`) through `confirmHighImpact`, matching every other destructive path.
+  `DISABLE`, `ENABLE`, `DELETE`) through `confirmHighImpact`, matching every other destructive path.
+- **Enable asks where.** The restore OU is a select beside the button with no default destination:
+  AD does not record which OU an account was retired from, so any default would be a guess dressed
+  as a fact. "Leave in current OU" is offered as an explicit choice, the configured process OUs come
+  first, and the DISABLED OU is excluded from the list.
 - **A gate that removes a button explains itself.** Delete is doubly gated — admin permission and a
   config switch — so it renders disabled with the reason in its tooltip rather than vanishing.
   Delete was previously offered only in the Duplicate IDs tab and the import duplicate picker, and

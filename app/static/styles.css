@@ -406,13 +406,15 @@ body::before {
 .summary-badge.status-UPDATED,
 .summary-badge.status-LINKED,
 .summary-badge.status-FOUND,
-.summary-badge.status-CSV_MATCH { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+.summary-badge.status-CSV_MATCH,
+.summary-badge.status-ENABLED { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
 
 .summary-badge.status-FAILED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
 
 /* An irreversible outcome reads as loud as a failure, on purpose. */
 .summary-badge.status-DELETED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
 .summary-badge.status-DRY_DELETE { color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
+.summary-badge.status-DRY_ENABLE { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
 
 .summary-badge.status-DUPLICATE_ID,
 .summary-badge.status-DUPLICATE_MAIL,

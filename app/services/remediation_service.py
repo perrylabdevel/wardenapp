@@ -26,6 +26,27 @@ def account_delete_enabled(config: dict[str, Any]) -> bool:
     return bool((config.get("remediation") or {}).get("allow_account_delete", False))
 
 
+def _enable_plan_detail(*, already_enabled: bool, destination: str) -> str:
+    if already_enabled:
+        base = "Already enabled"
+    else:
+        base = "Would enable account"
+    if destination:
+        return f"{base} and move to {destination}"
+    return f"{base} — no move requested" if already_enabled else f"{base}, leaving it where it is"
+
+
+def _enable_result_detail(*, changed: bool, destination: str, user_dn: str, final_dn: str) -> str:
+    base = "Account enabled" if changed else "Account was already enabled"
+    if not destination:
+        return base
+    if final_dn.casefold() == user_dn.casefold():
+        return f"{base}; already in {destination}"
+    renamed = parse_cn_from_dn(final_dn) != parse_cn_from_dn(user_dn)
+    moved = f"{base} and moved to {destination}"
+    return f"{moved} (renamed to {parse_cn_from_dn(final_dn)})" if renamed else moved
+
+
 class RemediationService:
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -47,6 +68,110 @@ class RemediationService:
             self.settings.ad_bind_password,
             deprioritize_ous=excluded_ous_from_config(self.config),
         )
+
+    def enable_accounts(
+        self,
+        accounts: list[dict[str, Any]],
+        *,
+        dry_run: bool,
+        target_ou: str = "",
+    ) -> ImportJob:
+        """Re-enable AD accounts, optionally moving them out of where they sit.
+
+        The undo for the retire path. Kept out of execute() for the same reason
+        deletion is: that endpoint is classified `user.disable`, and being
+        trusted to take an account out of service is not the same as being
+        trusted to put one back.
+
+        `target_ou` is the operator's answer to the question the retire path
+        never has to ask — an account leaving the DISABLED OU has no obvious
+        home to return to, since AD does not record where it came from. Empty
+        means enable in place, which is a real choice and not a missing one.
+        """
+        self.reload_config()
+        destination = (target_ou or "").strip()
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="ad_enable",
+            target_ou=destination,
+        )
+
+        with self._ad_client() as client:
+            for item in accounts:
+                user_dn = (item.get("distinguished_name") or "").strip()
+                row = {
+                    "action": "ENABLE",
+                    "distinguished_name": user_dn,
+                    "display_name": item.get("display_name", ""),
+                    "extension_attribute3": item.get("extension_attribute3", ""),
+                    "sam_account_name": item.get("sam_account_name", ""),
+                    "mail": item.get("mail", ""),
+                    "target_ou": destination,
+                    "category": item.get("category", ""),
+                }
+                if not user_dn:
+                    row["status"] = "FAILED"
+                    row["details"] = "distinguished_name is required"
+                    row["messages"] = [row["details"]]
+                    self.audit.append_event(job, row)
+                    continue
+
+                try:
+                    if dry_run:
+                        # Same lookup the live path does, so a stale DN or an
+                        # account someone already re-enabled is reported by the
+                        # rehearsal rather than discovered mid-batch.
+                        summary = client.find_user_by_dn(user_dn)
+                        if summary is None:
+                            raise ValueError(f"{user_dn} is not a user object (or no longer exists)")
+                        row["status"] = "DRY_ENABLE"
+                        row["details"] = _enable_plan_detail(
+                            already_enabled=summary.enabled,
+                            destination=destination,
+                        )
+                    else:
+                        changed = client.enable_user_account(user_dn)
+                        final_dn = user_dn
+                        if destination:
+                            final_dn = client.move_user_to_ou(
+                                user_dn,
+                                destination,
+                                rename_on_collision=True,
+                                display_name=row.get("display_name", ""),
+                                sam_account_name=row.get("sam_account_name", ""),
+                                extension_attribute3=row.get("extension_attribute3", ""),
+                            )
+                        row["status"] = "ENABLED"
+                        row["details"] = _enable_result_detail(
+                            changed=changed,
+                            destination=destination,
+                            user_dn=user_dn,
+                            final_dn=final_dn,
+                        )
+                        row["distinguished_name"] = final_dn
+                    row["messages"] = [row["details"]]
+                except Exception as exc:
+                    row["status"] = "FAILED"
+                    row["details"] = str(exc)
+                    row["messages"] = [str(exc)]
+
+                self.audit.append_event(job, row)
+
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+
+        # The mirror of the retire correction: enabled again, and moved if the
+        # operator picked a destination.
+        moves = [
+            (item.get("distinguished_name", ""), row["distinguished_name"])
+            for item, row in zip(accounts, job.rows)
+            if row.get("status") == "ENABLED"
+        ]
+        if moves:
+            SnapshotService().mark_enabled(moves)
+        return job
 
     def delete_accounts(
         self,

@@ -37,6 +37,11 @@ USER_UNLOCK = "user.unlock"
 USER_PASSWORD_RESET = "user.password_reset"
 USER_UPDATE = "user.update"
 USER_DISABLE = "user.disable"
+# Putting an account back into service. Separate from USER_DISABLE on purpose:
+# taking access away and handing it back are different trusts, and an install
+# that wants operators to retire accounts may still want a smaller set of people
+# deciding which ones come back.
+USER_ENABLE = "user.enable"
 USER_RENAME = "user.rename"
 CLOUD_REMEDIATE = "cloud.remediate"
 SYNC_TRIGGER = "sync.trigger"
@@ -71,6 +76,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         USER_PASSWORD_RESET,
         USER_UPDATE,
         USER_DISABLE,
+        USER_ENABLE,
         USER_RENAME,
         CLOUD_REMEDIATE,
         SYNC_TRIGGER,
@@ -115,6 +121,7 @@ _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
     USER_PASSWORD_RESET,
     USER_UPDATE,
     USER_DISABLE,
+    USER_ENABLE,
     USER_RENAME,
     CLOUD_REMEDIATE,
     # Staged live import runs create → sync → license from the browser, so an
@@ -256,6 +263,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # --- remediation ---
     ("POST", "/api/ad/remediate"): USER_DISABLE,
     ("POST", "/api/ad/users/delete"): AD_DELETE,
+    ("POST", "/api/ad/users/enable"): USER_ENABLE,
     ("POST", "/api/ad/remediate/cloud-alias"): CLOUD_REMEDIATE,
     ("POST", "/api/ad/remediate/cloud"): ENTRA_DELETE,
     ("GET", "/api/ad/remediate/cloud/status"): JOB_VIEW,

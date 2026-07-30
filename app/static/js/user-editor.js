@@ -21,15 +21,15 @@ import {
   runRemediation,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=35";
+} from "./api.js?v=36";
 import {
   $,
   applyAccountDeleteGate,
   confirmHighImpact,
   showToast,
   withLoading,
-} from "./ui.js?v=49";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=4";
+} from "./ui.js?v=50";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=6";
 
 let currentUser = null;
 let createPlan = null;

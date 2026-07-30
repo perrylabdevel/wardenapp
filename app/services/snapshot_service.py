@@ -234,6 +234,13 @@ class DirectorySnapshot:
         two ways that matter most to duplicate cleanup. Correcting it costs
         nothing next to re-fetching the directory.
         """
+        return self._apply_state(old_dn, new_dn, enabled=False)
+
+    def apply_enable(self, old_dn: str, new_dn: str) -> bool:
+        """The restore path's mirror image: enabled again, and moved back out."""
+        return self._apply_state(old_dn, new_dn, enabled=True)
+
+    def _apply_state(self, old_dn: str, new_dn: str, *, enabled: bool) -> bool:
         target = normalize_key(old_dn)
         for index, user in enumerate(self.ad_users):
             if normalize_key(user.dn) != target:
@@ -243,7 +250,7 @@ class DirectorySnapshot:
                 user,
                 dn=resolved_dn,
                 ou=ou_from_dn(resolved_dn),
-                enabled=False,
+                enabled=enabled,
             )
             self._rebuild_indexes()
             return True
@@ -366,6 +373,16 @@ class SnapshotService:
         if snapshot is None:
             return 0
         applied = sum(1 for old_dn, new_dn in moves if snapshot.apply_disable(old_dn, new_dn))
+        if applied:
+            self.store(snapshot)
+        return applied
+
+    def mark_enabled(self, moves: list[tuple[str, str]]) -> int:
+        """Apply restore results (old DN -> new DN) to the stored snapshot."""
+        snapshot = self.current()
+        if snapshot is None:
+            return 0
+        applied = sum(1 for old_dn, new_dn in moves if snapshot.apply_enable(old_dn, new_dn))
         if applied:
             self.store(snapshot)
         return applied

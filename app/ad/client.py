@@ -15,6 +15,7 @@ from ldap3.core.exceptions import (
 from ldap3.protocol.rfc4512 import AttributeTypeInfo
 
 from app.ad.user_record import (
+    ACCOUNT_DISABLED_FLAG,
     ADUserRecord,
     build_unique_cn_candidates,
     is_account_enabled,
@@ -876,6 +877,45 @@ class ADClient:
             {"userAccountControl": [(MODIFY_REPLACE, [514])]},
             step="disable account",
         )
+
+    def enable_user_account(self, user_dn: str) -> bool:
+        """Clear the ACCOUNTDISABLE bit, leaving the rest of the flags alone.
+
+        Deliberately not a blind write of 512, which is how this client disables
+        and creates. Anything else set on the account — password never expires,
+        smartcard required, "user cannot change password" — lives in the same
+        integer, and an account that has been sitting in the DISABLED OU is
+        exactly the kind that had flags set on it by hand years ago. Reading
+        first costs one search and cannot silently undo someone's decision.
+
+        Returns True if a write happened, False if the account was already
+        enabled — a no-op is worth reporting, not worth an error.
+        """
+        dn = (user_dn or "").strip()
+        if not dn:
+            raise ValueError("distinguished_name is required")
+
+        entry = self.search_one(
+            f"(&(objectClass=user)(distinguishedName={self._escape(dn)}))",
+            attributes=["userAccountControl"],
+        )
+        if not entry:
+            raise ValueError(f"{dn} is not a user object (or no longer exists)")
+
+        try:
+            uac = int(entry.get("userAccountControl") or 0)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"enable account: unreadable userAccountControl on {dn}") from exc
+
+        if not uac & ACCOUNT_DISABLED_FLAG:
+            return False
+
+        self._modify(
+            dn,
+            {"userAccountControl": [(MODIFY_REPLACE, [uac & ~ACCOUNT_DISABLED_FLAG])]},
+            step="enable account",
+        )
+        return True
 
     def delete_user_account(self, user_dn: str) -> None:
         """Delete a user object outright.

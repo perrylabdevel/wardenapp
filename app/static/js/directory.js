@@ -8,17 +8,19 @@
 import {
   bulkHealAdUserProxies,
   deleteAdAccounts,
+  enableAdAccounts,
   fetchAdDirectory,
   runRemediation,
-} from "./api.js?v=35";
+} from "./api.js?v=36";
 import {
   $,
   applyAccountDeleteGate,
+  applyPermissionGate,
   confirmHighImpact,
   escapeHtml,
   showToast,
   withLoading,
-} from "./ui.js?v=49";
+} from "./ui.js?v=50";
 import {
   applySavedColumnOrder,
   cellText,
@@ -58,12 +60,30 @@ let limit = 100;
 let sortKey = "display_name";
 let sortOrder = "asc";
 let ouDns = {};
+// From the server config summary: the OUs an account is normally imported into,
+// and the one it was retired to. Both shape the restore list — the process OUs
+// are the usual destination, and offering to "restore" into DISABLED is absurd.
+let processOus = {};
+let disabledOu = "";
 let filterTimer = null;
 let loaded = false;
 let onSelectUser = null;
 // Keyed by DN so a selection survives paging — bulk actions send explicit DNs,
 // never "everything that matches", so carrying it across pages stays safe.
 let selected = new Map();
+
+/**
+ * Server config the restore-OU list needs. Called once, from app.js.
+ *
+ * It re-renders rather than only storing: a deep link into Users starts the
+ * directory load before /api/config answers, so the first list was built
+ * without the configured OUs and without knowing which OU to leave out.
+ */
+export function configureDirectory(config) {
+  processOus = config?.ous || {};
+  disabledOu = (config?.ad_audit?.disabled_ou || "").trim();
+  renderRestoreOuOptions();
+}
 
 function currentFilters() {
   return {
@@ -251,6 +271,14 @@ function renderSelectionBar() {
       ? `${total} selected`
       : `${total} selected (${onPage} on this page)`;
   }
+  applyPermissionGate($("ue-dir-enable-dry-btn"), "user.enable", {
+    enabledTitle: "Rehearse enabling the selected accounts — writes nothing",
+    roleHint: "Operator and above",
+  });
+  applyPermissionGate($("ue-dir-enable-btn"), "user.enable", {
+    enabledTitle: "Enable the selected accounts and move them to the chosen OU",
+    roleHint: "Operator and above",
+  });
   // Delete stays on screen whether or not it is available — the config switch
   // and the ad.delete permission both explain themselves on hover.
   applyAccountDeleteGate(
@@ -313,6 +341,45 @@ function renderOuFilter(facets) {
   }
 }
 
+/**
+ * The OUs an account can be restored into.
+ *
+ * The configured process OUs come first because that is where a returning
+ * account almost always belongs; everything else the scan actually saw follows,
+ * so an install with its own layout is not stuck. The DISABLED OU is left out —
+ * "restore" into the OU it is being rescued from is not a destination.
+ */
+function renderRestoreOuOptions() {
+  const select = $("ue-dir-enable-ou");
+  if (!select) return;
+  const previous = select.value;
+  const seen = new Set();
+  const option = (dn, label) => {
+    const key = dn.trim().toLowerCase();
+    if (!dn.trim() || seen.has(key)) return "";
+    if (disabledOu && key === disabledOu.toLowerCase()) return "";
+    seen.add(key);
+    return `<option value="${escapeHtml(dn)}">${escapeHtml(label)}</option>`;
+  };
+
+  const configured = [
+    option(processOus.student || "", `Student process OU — ${processOus.student || ""}`),
+    option(processOus.staff || "", `Staff process OU — ${processOus.staff || ""}`),
+  ].filter(Boolean).join("");
+  const discovered = Object.entries(ouDns)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, dn]) => option(dn, name))
+    .filter(Boolean)
+    .join("");
+
+  select.innerHTML = `<option value="">Leave in current OU</option>`
+    + (configured ? `<optgroup label="Configured">${configured}</optgroup>` : "")
+    + (discovered ? `<optgroup label="Seen in the directory">${discovered}</optgroup>` : "");
+  if (previous && select.querySelector(`option[value="${CSS.escape(previous)}"]`)) {
+    select.value = previous;
+  }
+}
+
 function renderNotice(result) {
   const el = $("ue-dir-notice");
   if (!el) return;
@@ -363,6 +430,7 @@ async function load({ refresh = false } = {}) {
   if (count) count.textContent = `${total.toLocaleString()} matching`;
 
   renderOuFilter(result.facets);
+  renderRestoreOuOptions();
   renderCacheState(result);
   renderNotice(result);
   render();
@@ -437,6 +505,48 @@ async function runBulkDisable(dryRun, button) {
     }
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
+}
+
+/**
+ * Re-enable the selected accounts, and move them where the operator chose.
+ *
+ * The undo for Disable. The OU is a deliberate question rather than a default:
+ * AD does not record where an account was retired from, so Warden cannot know,
+ * and an enabled account left sitting in the DISABLED OU is its own kind of
+ * wrong — hidden from the grid by `ad_audit.exclude_ous` while perfectly able
+ * to sign in.
+ */
+async function runBulkEnable(dryRun, button) {
+  const chosen = requireSelection();
+  const targetOu = $("ue-dir-enable-ou")?.value || "";
+  const where = targetOu ? `and move them to ${targetOu}` : "and leave them in their current OU";
+  if (!dryRun && !confirmHighImpact(
+    `Enable ${chosen.length} AD account(s) ${where}?`,
+    { phrase: "ENABLE" },
+  )) return;
+
+  const accounts = chosen.map((row) => ({
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    sam_account_name: row.sam_account_name || "",
+    mail: row.mail || "",
+    category: "DIRECTORY_SELECTION",
+  }));
+
+  await withLoading(button, async () => {
+    const data = await enableAdAccounts({ accounts, targetOu, dryRun });
+    showToast(
+      dryRun ? `Dry-run enable planned for ${chosen.length} account(s)` : `Enabled ${chosen.length} account(s)`,
+      dryRun ? "info" : "success",
+    );
+    openJobReport(data.job_id);
+    if (!dryRun) {
+      clearSelection();
+      await load();
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
 }
 
 /**
@@ -560,6 +670,8 @@ export function wireDirectory({ onSelect } = {}) {
   $("ue-dir-heal-btn")?.addEventListener("click", bulk((btn) => runBulkHeal(false, btn)));
   $("ue-dir-disable-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(true, btn)));
   $("ue-dir-disable-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(false, btn)));
+  $("ue-dir-enable-dry-btn")?.addEventListener("click", bulk((btn) => runBulkEnable(true, btn)));
+  $("ue-dir-enable-btn")?.addEventListener("click", bulk((btn) => runBulkEnable(false, btn)));
   $("ue-dir-delete-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(true, btn)));
   $("ue-dir-delete-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(false, btn)));
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));

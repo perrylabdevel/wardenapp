@@ -12,7 +12,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=35";
+} from "./api.js?v=36";
 import {
   $,
   appendActivityLog,
@@ -25,7 +25,7 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=49";
+} from "./ui.js?v=50";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -44,6 +44,7 @@ const COLUMN_PRESETS = {
   ad_compare: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_remediate: ["status", "action", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_delete: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "distinguished_name", "details"],
+  ad_enable: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "target_ou", "distinguished_name", "details"],
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "details", "messages"],
@@ -84,6 +85,7 @@ function runTypeLabel(job) {
   if (type === "ad_compare") return "CSV compare";
   if (type === "ad_remediate") return "AD remediation";
   if (type === "ad_delete") return job.dry_run ? "AD delete (dry run)" : "AD delete";
+  if (type === "ad_enable") return job.dry_run ? "AD enable (dry run)" : "AD enable";
   if (type === "cloud_alias_audit") return "Cloud alias audit";
   if (type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (type === "cloud_audit") return "Full cloud audit";

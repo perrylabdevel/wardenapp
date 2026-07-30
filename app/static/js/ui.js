@@ -3,7 +3,7 @@
  * Option B: these become React components (Toast, StatusPill, ResultsTable, etc.).
  */
 
-import { deleteAdAccounts, runRemediation } from "./api.js?v=35";
+import { deleteAdAccounts, runRemediation } from "./api.js?v=36";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -54,6 +54,23 @@ export function accountDeleteBlockedReason() {
 }
 
 /**
+ * The same treatment for a control gated on one permission alone.
+ *
+ * `roleHint` names the role that carries it, because "you need user.enable" is
+ * only actionable if you know who to ask for it.
+ */
+export function applyPermissionGate(button, permission, { enabledTitle = "", roleHint = "" } = {}) {
+  if (!button) return;
+  const allowed = hasPermission(permission);
+  button.disabled = !allowed;
+  button.classList.toggle("opacity-50", !allowed);
+  button.classList.toggle("cursor-not-allowed", !allowed);
+  button.title = allowed
+    ? enabledTitle
+    : `Needs the ${permission} permission${roleHint ? ` (${roleHint})` : ""}.`;
+}
+
+/**
  * Show a Delete control in whatever state the gates leave it: enabled, or
  * visible-but-disabled with the reason on hover. A missing button is a mystery;
  * a disabled one with a tooltip is an answer.
@@ -81,6 +98,8 @@ const STATUS_COLORS = {
   EMAIL_SUFFIXED: "feedback-info",
   DELETED: "feedback-danger",
   DRY_DELETE: "feedback-warning",
+  ENABLED: "feedback-success",
+  DRY_ENABLE: "feedback-info",
   FAILED: "feedback-danger",
 };
 
@@ -1196,6 +1215,7 @@ function auditSummaryBadgesForRunType(runType = "") {
   if (
     runType === "ad_remediate"
     || runType === "ad_delete"
+    || runType === "ad_enable"
     || runType === "cloud_remediate"
     || runType === "cloud_alias_batch_fix"
   ) {
@@ -1820,6 +1840,7 @@ function runTypeLabel(job) {
   if (job.run_type === "name_lookup") return "Name lookup";
   if (job.run_type === "ad_remediate") return "Remediation";
   if (job.run_type === "ad_delete") return job.dry_run ? "AD delete (dry run)" : "AD delete";
+  if (job.run_type === "ad_enable") return job.dry_run ? "AD enable (dry run)" : "AD enable";
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (job.run_type === "cloud_audit") return "Full cloud audit";
