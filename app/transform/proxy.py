@@ -5,7 +5,9 @@ from typing import Literal
 
 ProxyEntryStatus = Literal["ok", "stale", "missing", "duplicate_primary", "kept"]
 
-PRESERVED_PROXY_PREFIXES = frozenset({"x500", "sip", "eum", "ccmail", "merge"})
+# Named for the wording only. The rule is broader — see is_preserved_proxy_address:
+# anything that is not an smtp address is system-owned, whatever the prefix.
+PRESERVED_PROXY_PREFIXES = frozenset({"x500", "sip", "eum", "ccmail", "merge", "spo"})
 
 # Entra ID's proxy calculation discards on-prem addresses with these suffixes;
 # the onmicrosoft (MOERA) alias is cloud-owned and cannot be managed from local AD.
@@ -86,11 +88,33 @@ def is_pilot_legacy_smtp_alias(address: str, *, mail: str, upn: str) -> bool:
 
 
 def is_preserved_proxy_address(address: str) -> bool:
-    """Exchange/system proxy entries that should be kept on heal (not email aliases)."""
+    """Exchange/system proxy entries that should be kept on heal (not email aliases).
+
+    Any prefixed, non-smtp entry counts. This used to be an allowlist of the
+    prefixes we had happened to see — x500, sip, eum, ccmail, merge — which made
+    every unfamiliar system type a false positive: `SPO:` (SharePoint Online)
+    was reported as a stale alias and would have been stripped by a heal, on an
+    account the same panel called healthy.
+
+    The allowlist was the wrong shape for the question. Warden owns the **smtp**
+    routing set and computes it from mail and UPN; every other prefix belongs to
+    Exchange, SharePoint, Skype, or a migration tool, and is neither ours to
+    judge nor ours to delete. Naming them all is a race we cannot win, so the
+    rule is now "not smtp, not ours".
+    """
     text = _normalize_address(address)
     if ":" not in text:
         return False
-    return text.partition(":")[0].casefold() in PRESERVED_PROXY_PREFIXES
+    prefix = text.partition(":")[0].casefold()
+    return bool(prefix) and prefix != "smtp"
+
+
+def preserved_proxy_detail(address: str) -> str:
+    """Why an entry is being kept, naming an unfamiliar prefix rather than hiding it."""
+    prefix = _normalize_address(address).partition(":")[0]
+    if prefix.casefold() in PRESERVED_PROXY_PREFIXES:
+        return "Exchange/system address — preserved on heal"
+    return f"{prefix.upper()} address — system-owned, preserved on heal"
 
 
 def _has_reserved_cloud_suffix(email: str) -> bool:
@@ -224,7 +248,7 @@ def diff_proxy_addresses(
                 ProxyEntry(
                     address=address,
                     status="kept",
-                    detail="Exchange/system address — preserved on heal",
+                    detail=preserved_proxy_detail(address),
                 )
             )
             continue
@@ -279,6 +303,11 @@ def diff_proxy_addresses(
             entries.append(ProxyEntry(address=address, status="duplicate_primary", detail="unexpected primary"))
             continue
 
+        # Anything reaching here is an smtp entry we could not account for — a
+        # malformed one, since every other shape is classified above. Flagging
+        # it stale without failing the check let the panel show a ✗ while
+        # reporting "Aligned", which is worse than either verdict alone.
+        healthy = False
         entries.append(ProxyEntry(address=address, status="stale", detail="not in expected set"))
 
     for address in expected_norm:

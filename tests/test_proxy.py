@@ -285,3 +285,93 @@ def test_expected_proxy_ignores_case_only_upn_difference() -> None:
         onmicrosoft_domain="",
     )
     assert addresses == ["SMTP:John.Smith@mvsu.edu"]
+
+
+# --- system-owned prefixes -------------------------------------------------
+
+
+def test_spo_address_is_kept_not_flagged_stale() -> None:
+    """The bug this came from: a SharePoint address shown as drift on a healthy account."""
+    from app.transform.proxy import diff_proxy_addresses, expected_proxy_addresses
+
+    mail = "joshua.chavez@mvsu.edu"
+    spo = "SPO:SPO_9c6e2216-9022-464f-87a5-8064d1329a5c@SPO_00000000-0000-0000-0000-000000000001"
+    expected = expected_proxy_addresses(mail, mail, onmicrosoft_domain="mvsu.onmicrosoft.com")
+    diff = diff_proxy_addresses(
+        [f"SMTP:{mail}", "SIP:joshua.chavez@mvsu.edu", "smtp:joshua.chavez@mvsu.onmicrosoft.com", spo],
+        expected,
+        mail=mail,
+        upn=mail,
+        sam="joshua.chavez",
+    )
+
+    statuses = {entry.address: entry.status for entry in diff.entries}
+    assert statuses[spo] == "kept"
+    assert diff.healthy is True
+
+
+def test_an_unfamiliar_system_prefix_is_named_in_the_detail() -> None:
+    """Preserved, but not silently — an operator should see what it is."""
+    from app.transform.proxy import diff_proxy_addresses, expected_proxy_addresses
+
+    mail = "joshua.chavez@mvsu.edu"
+    expected = expected_proxy_addresses(mail, mail, onmicrosoft_domain="mvsu.onmicrosoft.com")
+    diff = diff_proxy_addresses(
+        [f"SMTP:{mail}", "TEAMS:something@example.com"],
+        expected,
+        mail=mail,
+        upn=mail,
+        sam="joshua.chavez",
+    )
+
+    details = {entry.address: entry.detail for entry in diff.entries}
+    assert details["TEAMS:something@example.com"] == "TEAMS address — system-owned, preserved on heal"
+    assert details[f"SMTP:{mail}"] == "expected"
+
+
+def test_heal_does_not_strip_a_system_address_it_has_never_seen() -> None:
+    """merge_proxy_addresses used the same allowlist, so a heal would have dropped SPO."""
+    from app.transform.proxy import expected_proxy_addresses, merge_proxy_addresses
+
+    mail = "joshua.chavez@mvsu.edu"
+    spo = "SPO:SPO_9c6e2216-9022-464f-87a5-8064d1329a5c@SPO_00000000-0000-0000-0000-000000000001"
+    expected = expected_proxy_addresses(mail, mail, onmicrosoft_domain="mvsu.onmicrosoft.com")
+    merged = merge_proxy_addresses(
+        [f"SMTP:{mail}", spo, "smtp:old.name@mvsu.edu"],
+        expected,
+        mail=mail,
+        upn=mail,
+        sam="joshua.chavez",
+    )
+
+    assert spo in merged
+    assert "smtp:old.name@mvsu.edu" not in merged  # stale smtp aliases still go
+
+
+def test_a_stale_entry_always_makes_the_check_unhealthy() -> None:
+    """A ✗ in the list and "Aligned" in the header cannot both be true."""
+    from app.transform.proxy import diff_proxy_addresses, expected_proxy_addresses
+
+    mail = "joshua.chavez@mvsu.edu"
+    expected = expected_proxy_addresses(mail, mail, onmicrosoft_domain="mvsu.onmicrosoft.com")
+    diff = diff_proxy_addresses(
+        [f"SMTP:{mail}", "smtp:"],
+        expected,
+        mail=mail,
+        upn=mail,
+        sam="joshua.chavez",
+    )
+
+    stale = [entry for entry in diff.entries if entry.status == "stale"]
+    assert stale, "expected the malformed entry to be flagged"
+    assert diff.healthy is False
+
+
+def test_a_bare_address_without_a_prefix_is_not_treated_as_system_owned() -> None:
+    from app.transform.proxy import is_preserved_proxy_address
+
+    assert is_preserved_proxy_address("joshua.chavez@mvsu.edu") is False
+    assert is_preserved_proxy_address("smtp:joshua.chavez@mvsu.edu") is False
+    assert is_preserved_proxy_address("SMTP:joshua.chavez@mvsu.edu") is False
+    assert is_preserved_proxy_address("SPO:SPO_a@SPO_b") is True
+    assert is_preserved_proxy_address("x500:/o=ExchangeLabs/ou=Exchange") is True

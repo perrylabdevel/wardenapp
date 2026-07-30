@@ -187,7 +187,11 @@ Load user → change fields → **Dry-run save** → **Apply changes**. Allowed 
 Checks **on-prem** `proxyAddresses` against expected `SMTP:{mail}` (+ `smtp:{upn}` when UPN ≠ mail).
 
 - Does **not** require `smtp:...@mvsu.onmicrosoft.com` on-prem — MOERA is cloud-owned; Entra discards on-prem `*.onmicrosoft.com` values.
-- Preserves `x500:`, `sip:`, and other Exchange system entries.
+- Preserves **every non-`smtp:` entry** — `x500:`, `SIP:`, `SPO:` (SharePoint Online), `EUM:`,
+  migration-tool prefixes, anything. Warden owns the smtp routing set and computes it from mail and
+  UPN; the other prefixes belong to Exchange, SharePoint, or Skype, and are neither ours to judge
+  nor ours to remove. They are listed as `○ … preserved on heal`, with an unfamiliar prefix named
+  rather than hidden.
 - Optional: keep stale `smtp:` aliases (checkbox) for mail continuity.
 
 Audit: `run_type: user_heal`. Optional delta sync after live heal.
@@ -303,7 +307,7 @@ user_editor:
 |---------|-------|---------|
 | `SMTP:user@mvsu.edu` | On-prem AD | User editor heal / rename → sync |
 | `smtp:user@mvsu.onmicrosoft.com` (MOERA) | Exchange Online | Fix cloud alias |
-| `x500:...` | Exchange internal | Leave alone (preserved on heal) |
+| `x500:...`, `SIP:...`, `SPO:...` | Exchange / Skype / SharePoint internal | Leave alone (preserved on heal) |
 
 ## Related
 

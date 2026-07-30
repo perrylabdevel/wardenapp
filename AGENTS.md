@@ -92,7 +92,11 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 3. **LDAPS required** for `unicodePwd`. Connection prefers port 636.
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
 5. **`Connection(raise_exceptions=True)`:** LDAP errors throw; wrap in `_modify()` with step names.
-6. **Entra protects directory-role holders.** No application permission lets you delete, disable, or
+6. **`proxyAddresses` holds more than email.** Only `smtp:`/`SMTP:` entries are Warden's — every
+   other prefix (`x500`, `SIP`, `SPO`, `EUM`, migration tools) is system-owned and must be preserved
+   by heal and never reported as drift. `is_preserved_proxy_address` is "not smtp", deliberately not
+   an allowlist: an allowlist made each unseen prefix a false positive that a heal would then strip.
+7. **Entra protects directory-role holders.** No application permission lets you delete, disable, or
    enable an account holding a directory role — Graph answers `Authorization_RequestDenied`
    regardless of consent. Cloud remediation looks the roles up and names them in the failed row
    (`_explain_graph_failure`); a batch where *every* row fails that way is a missing grant instead.
