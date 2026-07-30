@@ -133,6 +133,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
 - `GET /api/ad/users/directory` (browsable/filterable AD grid; reuses the shared TTL scan cache; `user.browse`)
 - `POST /api/ad/users/bulk-heal-proxies` (proxy heal across a directory selection; one `user_heal` job, `user_editor.bulk_max` cap)
+- `POST /api/ad/users/enable-cloud` (set `accountEnabled: true` on Entra accounts; `entra.enable`; refuses accounts synced from on-prem, since AD Connect would revert it. Distinct from RESTORE, which is recycle-bin only)
 - `POST /api/ad/users/enable` (re-enable AD accounts and optionally move them to a chosen OU; `user.enable`; clears the ACCOUNTDISABLE bit rather than writing 512, so other userAccountControl flags survive. Writes an `ad_enable` job)
 - `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, the import duplicate picker, and the Jobs report grid on `ad_audit`/`ad_compare`/`ad_remediate` reports. Writes an `ad_delete` job, exported in the remediation CSV shape)
 - `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP; `user.lookup_batch`)
@@ -203,7 +204,7 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
-- **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** via cloud remediation
+- **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).

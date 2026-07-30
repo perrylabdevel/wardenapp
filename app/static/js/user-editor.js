@@ -21,14 +21,14 @@ import {
   runRemediation,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=36";
+} from "./api.js?v=37";
 import {
   $,
   applyAccountDeleteGate,
   confirmHighImpact,
   showToast,
   withLoading,
-} from "./ui.js?v=50";
+} from "./ui.js?v=51";
 import { onDirectoryShown, wireDirectory } from "./directory.js?v=7";
 
 let currentUser = null;

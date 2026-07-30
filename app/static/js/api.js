@@ -640,6 +640,15 @@ export async function fetchAdDirectory({
   return parseJson(response);
 }
 
+export async function enableCloudAccounts({ actions = [], dryRun = true } = {}) {
+  const response = await fetch("/api/ad/users/enable-cloud", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actions, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function enableAdAccounts({ accounts = [], targetOu = "", dryRun = true } = {}) {
   const response = await fetch("/api/ad/users/enable", {
     method: "POST",

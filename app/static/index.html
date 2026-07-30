@@ -405,9 +405,11 @@
               <div id="audit-actions-cloud" class="hidden flex flex-wrap items-center gap-2">
                 <button type="button" id="cloud-remediate-restore-dry-btn" class="btn btn-secondary">Dry-run restore</button>
                 <button type="button" id="cloud-remediate-restore-btn" class="btn btn-primary">Restore in Entra</button>
+                <button type="button" id="cloud-remediate-enable-dry-btn" class="btn btn-secondary">Dry-run Entra enable</button>
+                <button type="button" id="cloud-remediate-enable-btn" class="btn btn-primary">Enable in Entra</button>
                 <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run delete</button>
                 <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live delete</button>
-                <span class="text-[11px] text-slate-500">Restore from recycle bin · soft-delete active accounts (~30d)</span>
+                <span class="text-[11px] text-slate-500">Restore from the recycle bin · enable DISABLED accounts · soft-delete active ones (~30d)</span>
               </div>
 
               <div id="audit-actions-cloud-alias" class="hidden flex flex-wrap items-center gap-2">
@@ -1084,6 +1086,8 @@
                   <span class="mx-1 h-4 w-px bg-slate-700"></span>
                   <button type="button" id="jobs-action-cloud-restore-dry-btn" class="btn btn-secondary hidden">Dry-run restore</button>
                   <button type="button" id="jobs-action-cloud-restore-btn" class="btn btn-primary hidden">Restore in Entra</button>
+                  <button type="button" id="jobs-action-cloud-enable-dry-btn" class="btn btn-secondary hidden">Dry-run Entra enable</button>
+                  <button type="button" id="jobs-action-cloud-enable-btn" class="btn btn-primary hidden">Enable in Entra</button>
                   <button type="button" id="jobs-action-cloud-delete-dry-btn" class="btn btn-secondary hidden">Dry-run delete</button>
                   <button type="button" id="jobs-action-cloud-delete-btn" class="btn btn-danger hidden">Live delete</button>
                   <button type="button" id="jobs-action-alias-fix-dry-btn" class="btn btn-secondary hidden">Dry-run alias fix</button>
@@ -1489,6 +1493,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=76"></script>
+  <script type="module" src="/static/js/app.js?v=77"></script>
 </body>
 </html>

@@ -1025,6 +1025,22 @@ async def enable_ad_accounts(request: AccountEnableRequest) -> dict[str, Any]:
     return _job_response(job)
 
 
+@router.post("/ad/users/enable-cloud")
+async def enable_cloud_accounts(request: CloudRemediationRequest) -> dict[str, Any]:
+    """Set accountEnabled = true on Entra accounts that are disabled, not deleted."""
+    try:
+        job = await asyncio.to_thread(
+            get_cloud_remediation_service().enable_accounts,
+            request.actions,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/ad/users/delete")
 async def delete_ad_accounts(request: AccountDeleteRequest) -> dict[str, Any]:
     """Delete AD user objects. Separate from /ad/remediate because it cannot be undone."""

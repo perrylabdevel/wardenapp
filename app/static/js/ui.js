@@ -3,7 +3,7 @@
  * Option B: these become React components (Toast, StatusPill, ResultsTable, etc.).
  */
 
-import { deleteAdAccounts, runRemediation } from "./api.js?v=36";
+import { deleteAdAccounts, runRemediation } from "./api.js?v=37";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -1270,6 +1270,21 @@ export function getSelectedAuditRowsForCloudRestore() {
   return getSelectedAuditRows().filter((row) => {
     if (!isAuditRowSelectable(row)) return false;
     return (row.category || row.status) === "SOFT_DELETED";
+  });
+}
+
+/**
+ * Cloud rows that can be switched back on.
+ *
+ * Anything still present in the tenant — DISABLED being the category that
+ * matters. A SOFT_DELETED row is in the recycle bin and needs Restore first;
+ * enabling a deleted object is not a thing.
+ */
+export function getSelectedAuditRowsForCloudEnable() {
+  if (auditRemediationMode !== "cloud") return [];
+  return getSelectedAuditRows().filter((row) => {
+    if (!isAuditRowSelectable(row)) return false;
+    return (row.category || row.status) !== "SOFT_DELETED";
   });
 }
 

@@ -11,7 +11,7 @@ import {
   enableAdAccounts,
   fetchAdDirectory,
   runRemediation,
-} from "./api.js?v=36";
+} from "./api.js?v=37";
 import {
   $,
   applyAccountDeleteGate,
@@ -20,8 +20,8 @@ import {
   escapeHtml,
   showToast,
   withLoading,
-} from "./ui.js?v=50";
-import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js?v=1";
+} from "./ui.js?v=51";
+import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js?v=2";
 import {
   applySavedColumnOrder,
   cellText,

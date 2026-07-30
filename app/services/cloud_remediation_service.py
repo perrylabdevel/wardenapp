@@ -36,6 +36,10 @@ class CloudRemediationAction(str, Enum):
     DELETE = "DELETE"
     DISABLE = "DISABLE"  # legacy alias — treated as DELETE
     RESTORE = "RESTORE"
+    # Distinct from RESTORE, which pulls an object back out of the deleted-users
+    # recycle bin. An account that is merely disabled was never deleted: it is
+    # sitting there with accountEnabled false, and restore has nothing to undo.
+    ENABLE = "ENABLE"
 
 
 class CloudRemediationService:
@@ -163,6 +167,23 @@ class CloudRemediationService:
                 if _ACTIVE_JOB_ID == job_id:
                     _ACTIVE_JOB_ID = None
 
+    def enable_accounts(self, actions: list[dict[str, Any]], *, dry_run: bool) -> ImportJob:
+        """Set accountEnabled = true on cloud accounts.
+
+        Its own entry point rather than another action on the remediation
+        endpoint: that route is classified `entra.delete`, and an operator who
+        may switch an account back on should not need the permission that lets
+        them remove one. Runs in the foreground — this is one PATCH per account
+        with no recycle-bin semantics to wait on.
+        """
+        self.reload_config()
+        if not actions:
+            raise ValueError("Select at least one cloud account with an Entra object ID.")
+        stamped = [{**item, "action": CloudRemediationAction.ENABLE.value} for item in actions]
+        job = self._create_job(dry_run=dry_run, total=len(stamped))
+        self._execute(job, stamped, dry_run=dry_run)
+        return job
+
     def execute(self, actions: list[dict[str, Any]], *, dry_run: bool) -> ImportJob:
         self.reload_config()
         if not actions:
@@ -259,6 +280,28 @@ class CloudRemediationService:
                     client.restore_deleted_user(cloud_id)
                     detail = "Account restored from Entra deleted users recycle bin"
                     row["status"] = "RESTORED"
+                    row["details"] = detail
+                    row["messages"] = [detail]
+            elif action == CloudRemediationAction.ENABLE:
+                # A synced account takes accountEnabled from on-premises AD, so
+                # flipping it here reads as success and is quietly reverted by
+                # the next AD Connect cycle. Refuse and name the real fix.
+                if row.get("on_premises_sync_enabled"):
+                    raise ValueError(
+                        "Account is synced from on-premises AD — Entra takes accountEnabled from "
+                        "AD Connect and would revert this on the next sync. Enable it on-premises "
+                        "instead (Users → Directory → Enable accounts)."
+                    )
+                if dry_run:
+                    detail = "Would set accountEnabled = true in Entra ID"
+                    row["status"] = "DRY_ENABLE"
+                    row["details"] = detail
+                    row["messages"] = [detail]
+                else:
+                    assert client is not None
+                    client.set_account_enabled(cloud_id, enabled=True)
+                    detail = "Account enabled in Entra ID"
+                    row["status"] = "ENABLED"
                     row["details"] = detail
                     row["messages"] = [detail]
             elif action == CloudRemediationAction.DELETE:

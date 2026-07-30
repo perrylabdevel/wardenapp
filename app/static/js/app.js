@@ -16,6 +16,7 @@ import {
   previewImport,
   readBootId,
   previewPasteList,
+  enableCloudAccounts,
   remediateCloud,
   remediateCloudAlias,
   restartServer,
@@ -32,7 +33,7 @@ import {
   waitForAdSyncCycle,
   waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=36";
+} from "./api.js?v=37";
 import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
 import {
   $,
@@ -56,6 +57,7 @@ import {
   getSelectedAuditRowsForAdRemediation,
   getSelectedAuditRowsForCloudRemediation,
   getSelectedAuditRowsForCloudRestore,
+  getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
   appendActivityLog,
   hideActivityPane,
@@ -78,17 +80,17 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=50";
+} from "./ui.js?v=51";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
-import { configureRestoreOus } from "./restore-ou.js?v=1";
+import { configureRestoreOus } from "./restore-ou.js?v=2";
 import {
   onUserEditorWorkspaceShown,
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
 } from "./user-editor.js?v=23";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=13";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=14";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
@@ -631,9 +633,61 @@ async function handleCloudDelete(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting in Entra…" });
 }
 
+/**
+ * Set accountEnabled = true on the selected cloud accounts.
+ *
+ * Restore's neighbour, and the one an operator actually wants when a cloud-only
+ * account shows up DISABLED. Synced accounts are refused server-side — Entra
+ * takes accountEnabled from AD Connect, so the fix for those is on-premises.
+ */
+async function handleCloudEnable(dryRun, button) {
+  const selected = getSelectedAuditRowsForCloudEnable();
+  if (!selected.length) {
+    throw new Error("Select at least one cloud audit row that is not SOFT_DELETED.");
+  }
+  if (!dryRun && !confirmHighImpact(
+    `Enable ${selected.length} Entra account(s)? They will be able to sign in again.`,
+    { phrase: "ENABLE" },
+  )) return;
+
+  resetActivityPane(dryRun ? "Cloud enable dry-run" : "Enable in Entra", [
+    { id: "run", label: dryRun ? "Dry-run enable selected accounts" : "Enable selected accounts in Entra ID" },
+  ]);
+
+  await withLoading(button, async () => {
+    const actions = selected.map((row) => ({
+      cloud_id: row.cloud_id,
+      display_name: row.display_name,
+      mail: row.mail,
+      user_principal_name: row.user_principal_name,
+      category: row.category,
+      on_premises_sync_enabled: row.on_premises_sync_enabled,
+      distinguished_name: row.distinguished_name,
+    }));
+    setActivityPhase("run", "active", `Submitting ${actions.length} account(s)…`);
+    appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} enable for ${actions.length} account(s)…`);
+
+    const data = await enableCloudAccounts({ actions, dryRun });
+    const failed = Number(data.summary?.FAILED || 0);
+    const done = actions.length - failed;
+    setActivityPhase("run", failed ? "warn" : "done", failed ? `${done} enabled, ${failed} failed` : "Complete");
+    showToast(
+      dryRun ? "Cloud enable dry-run complete" : `Enabled ${done} account(s) in Entra, ${failed} failed`,
+      failed ? "warning" : dryRun ? "info" : "success",
+    );
+    recordJob(data);
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
+}
+
 async function handleCloudRestore(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudRestore();
-  if (!selected.length) throw new Error("Select at least one SOFT_DELETED cloud audit row with an Entra object ID.");
+  if (!selected.length) {
+    throw new Error(
+      "Restore only applies to SOFT_DELETED rows — the Entra recycle bin. A DISABLED account was "
+      + "never deleted: use Enable in Entra to switch it back on.",
+    );
+  }
   if (!dryRun && !confirmHighImpact(
     `Restore ${selected.length} soft-deleted Entra account(s) from the recycle bin?`,
   )) return;
@@ -1481,6 +1535,14 @@ function wireEvents() {
 
   $("cloud-remediate-restore-btn")?.addEventListener("click", (e) => {
     handleCloudRestore(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+
+  $("cloud-remediate-enable-dry-btn")?.addEventListener("click", (e) => {
+    handleCloudEnable(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+
+  $("cloud-remediate-enable-btn")?.addEventListener("click", (e) => {
+    handleCloudEnable(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
 
   $("cloud-remediate-disable-dry-btn")?.addEventListener("click", (e) => {

@@ -37,7 +37,8 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 - **Full cloud audit** — cloud-only Entra accounts (stale sign-in, duplicates, disabled)
 - Source CSV vs AD compare
 - On-prem remediation dry-run / live (move to process OU, disable → DISABLED OU)
-- **Cloud remediation** — Entra soft-delete for selected cloud audit rows (recycle bin ~30 days)
+- **Cloud remediation** — Entra soft-delete for selected cloud audit rows (recycle bin ~30 days),
+  restore from the recycle bin, and **enable** accounts that are disabled rather than deleted
 - **Cloud alias audit** — batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix
 - Optional M365 sign-in enrichment (Graph)
 

@@ -143,9 +143,29 @@ Successful batch example: job `044e99dd-dae3-48ac-957a-b7e63d92182d` — 9× `CR
 
 Large live delete jobs (>50 rows) keep the prior audit table visible; progress is in the Activity pane and job History (`run_type: cloud_remediate`).
 
+## "Restore in Entra" refuses a row that plainly has a cloud id
+
+**Restore is recycle-bin only.** It calls the Graph *restore deleted user* API, so it applies to
+`SOFT_DELETED` rows and nothing else. A `DISABLED` row was never deleted — it is still in the
+tenant with `accountEnabled: false` — so there is nothing for restore to undo, and the refusal was
+never about the object id.
+
+Use **Enable in Entra** beside it: that sets `accountEnabled: true`. It is available on cloud audit
+and cloud remediation reports in **Jobs**, and in the **AD Audit** cloud action bar. Dry-run first
+as usual; the live run asks you to type `ENABLE`.
+
+Earlier builds worded the refusal as "Select SOFT_DELETED rows with a cloud_id", which read as a
+complaint about a missing id. It now names the categories you actually selected.
+
+**Synced accounts are refused.** If the account came from on-premises AD, Entra takes
+`accountEnabled` from AD Connect and would revert the change on the next cycle, so Warden records
+`FAILED` with a pointer rather than pretending. Enable those in **Users → Directory → Enable
+accounts**, which also lets you pick the OU to restore them to.
+
 ## Cloud remediation: Graph permission errors
 
-Live Entra soft-delete requires **`User.ReadWrite.All`** (application permission, admin consent). Read-only permissions are enough for cloud audit scan but not delete.
+Live Entra soft-delete requires **`User.ReadWrite.All`** (application permission, admin consent). Read-only permissions are enough for cloud audit scan but not delete. **Enable in Entra** patches the
+user object, so it needs the same `User.ReadWrite.All`.
 
 ## User editor: on-prem "Needs attention" but M365 portal looks fine
 

@@ -135,7 +135,7 @@ sheet. Actions call **existing** APIs; Jobs is the front-end workbench, not a se
 
 | Source job type | Typical selection | Actions offered |
 |-----------------|-------------------|-----------------|
-| `cloud_audit` | rows with `cloud_id` | Dry-run / live **soft-delete** (`POST /api/ad/remediate/cloud`) |
+| `cloud_audit` | rows with `cloud_id` | Dry-run / live **soft-delete** (`POST /api/ad/remediate/cloud`), **restore** for SOFT_DELETED rows, **enable** for the rest (`POST /api/ad/users/enable-cloud`) |
 | `cloud_remediate` | `FAILED` rows | **Retry delete** (same remediate API) |
 | `cloud_alias_audit` | actionable alias rows | Dry-run / live **batch alias fix** |
 | `ad_audit` / `ad_compare` | rows with DN | Dry-run / live **move** / **disable→DISABLED OU**, **enable→chosen OU** (`POST /api/ad/users/enable`), dry-run / live **delete** (`POST /api/ad/users/delete`) |

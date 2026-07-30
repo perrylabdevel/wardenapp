@@ -3,6 +3,7 @@ import {
   deleteAdAccounts,
   deleteJob,
   enableAdAccounts,
+  enableCloudAccounts,
   fetchConfig,
   fetchJob,
   fetchJobHistory,
@@ -13,7 +14,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=36";
+} from "./api.js?v=37";
 import {
   $,
   appendActivityLog,
@@ -27,8 +28,8 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=50";
-import { registerRestoreOuSelect } from "./restore-ou.js?v=1";
+} from "./ui.js?v=51";
+import { registerRestoreOuSelect } from "./restore-ou.js?v=2";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -332,6 +333,19 @@ function updateActionVisibility() {
   const show = (id, visible) => $(id)?.classList.toggle("hidden", !visible);
   show("jobs-action-cloud-restore-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-cloud-restore-btn", type === "cloud_audit" || type === "cloud_remediate");
+  const cloudRows = type === "cloud_audit" || type === "cloud_remediate";
+  show("jobs-action-cloud-enable-dry-btn", cloudRows);
+  show("jobs-action-cloud-enable-btn", cloudRows);
+  if (cloudRows) {
+    applyPermissionGate($("jobs-action-cloud-enable-dry-btn"), "entra.enable", {
+      enabledTitle: "Rehearse enabling the selected Entra accounts — writes nothing",
+      roleHint: "Operator and above",
+    });
+    applyPermissionGate($("jobs-action-cloud-enable-btn"), "entra.enable", {
+      enabledTitle: "Set accountEnabled = true on the selected Entra accounts",
+      roleHint: "Operator and above",
+    });
+  }
   show("jobs-action-cloud-delete-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-cloud-delete-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-alias-fix-dry-btn", type === "cloud_alias_audit");
@@ -773,9 +787,74 @@ function exportFiltered() {
   window.location.href = url;
 }
 
+/**
+ * Why a cloud action rejected the current selection.
+ *
+ * "Select rows with a cloud_id" was the old wording for every case, which is
+ * actively misleading when the rows do have one and the categories are simply
+ * wrong for the action — the operator stares at a populated cloud_id column
+ * wondering what the app cannot see. Name the categories actually selected.
+ */
+function explainCloudSelection(action, wanted) {
+  const selected = selectedRowsOnPage();
+  if (!selected.length) return `Select at least one row to ${action}.`;
+  const missingId = selected.filter((row) => !row.cloud_id).length;
+  if (missingId === selected.length) {
+    return `Selected ${selected.length} row(s) have no Entra object ID, so there is nothing to ${action}.`;
+  }
+  const categories = [...new Set(selected.map((row) => row.category || row.status || "?"))];
+  const detail = `selected ${categories.join(", ")}`;
+  if (wanted === "SOFT_DELETED") {
+    return `Restore only applies to SOFT_DELETED rows — the recycle bin — but you ${detail}. `
+      + "A DISABLED account was never deleted: use Enable in Entra to switch it back on.";
+  }
+  return `That action does not apply to SOFT_DELETED rows, and you ${detail}.`;
+}
+
+/**
+ * Switch disabled Entra accounts back on.
+ *
+ * The counterpart to Restore, which only covers the recycle bin. Cloud-only
+ * accounts are the whole audience here: a synced account takes accountEnabled
+ * from on-premises AD, and the API refuses those rather than make a change the
+ * next sync would quietly undo.
+ */
+async function runCloudEnableFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter(
+    (row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED",
+  );
+  if (!rows.length) throw new Error(explainCloudSelection("enable", "not SOFT_DELETED"));
+  if (!dryRun && !confirmHighImpact(
+    `Enable ${rows.length} Entra account(s)? They will be able to sign in again.`,
+    { phrase: "ENABLE" },
+  )) return;
+  const actions = rows.map((row) => ({
+    cloud_id: row.cloud_id,
+    display_name: row.display_name || "",
+    mail: row.mail || "",
+    user_principal_name: row.user_principal_name || "",
+    category: row.category || "",
+    on_premises_sync_enabled: row.on_premises_sync_enabled,
+    distinguished_name: row.distinguished_name || "",
+  }));
+  resetActivityPane(dryRun ? "Jobs · dry-run Entra enable" : "Jobs · Entra enable", [
+    { id: "run", label: dryRun ? "Dry-run enable" : "Enable in Entra" },
+  ]);
+  setActivityPhase("run", "active", `${actions.length} account(s)…`);
+  const data = await enableCloudAccounts({ actions, dryRun });
+  const failed = Number(data.summary?.FAILED || 0);
+  setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
+  showToast(
+    dryRun ? "Entra enable dry-run complete" : `Enabled ${actions.length - failed} account(s) in Entra`,
+    failed ? "warning" : dryRun ? "info" : "success",
+  );
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
 async function runCloudDeleteFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED");
-  if (!rows.length) throw new Error("Select rows with a cloud_id on this page.");
+  if (!rows.length) throw new Error(explainCloudSelection("delete", "not SOFT_DELETED"));
   if (!dryRun && !confirmHighImpact(`Soft-delete ${rows.length} Entra account(s)?`)) return;
   const actions = rows.map((row) => ({
     action: "DELETE",
@@ -807,7 +886,7 @@ async function runCloudRestoreFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter(
     (row) => row.cloud_id && (row.category || row.status) === "SOFT_DELETED",
   );
-  if (!rows.length) throw new Error("Select SOFT_DELETED rows with a cloud_id on this page.");
+  if (!rows.length) throw new Error(explainCloudSelection("restore", "SOFT_DELETED"));
   if (!dryRun && !confirmHighImpact(`Restore ${rows.length} soft-deleted Entra account(s)?`)) return;
   const actions = rows.map((row) => ({
     action: "RESTORE",
@@ -1099,6 +1178,8 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-cloud-restore-btn", () => runCloudRestoreFromJobs(false));
   bindAction("jobs-action-cloud-delete-dry-btn", () => runCloudDeleteFromJobs(true));
   bindAction("jobs-action-cloud-delete-btn", () => runCloudDeleteFromJobs(false));
+  bindAction("jobs-action-cloud-enable-dry-btn", () => runCloudEnableFromJobs(true));
+  bindAction("jobs-action-cloud-enable-btn", () => runCloudEnableFromJobs(false));
   bindAction("jobs-action-alias-fix-dry-btn", () => runAliasFixFromJobs(true));
   bindAction("jobs-action-alias-fix-btn", () => runAliasFixFromJobs(false));
   bindAction("jobs-action-ad-disable-dry-btn", () => runAdDisableFromJobs(true));

@@ -49,6 +49,10 @@ AUDIT_EXPORT = "audit.export"
 
 # Administrator
 ENTRA_RESTORE = "entra.restore"
+# Switching a cloud account back on. Not ENTRA_RESTORE: that pulls an object out
+# of the deleted-users recycle bin, which is a heavier thing to be trusted with
+# than flipping accountEnabled on an account that is still there.
+ENTRA_ENABLE = "entra.enable"
 ENTRA_DELETE = "entra.delete"
 # Deleting an on-prem account outright. Admin-tier, and deliberately not
 # USER_DISABLE: disable-and-move is reversible and this is not.
@@ -82,6 +86,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         SYNC_TRIGGER,
         AUDIT_EXPORT,
         ENTRA_RESTORE,
+        ENTRA_ENABLE,
         ENTRA_DELETE,
         AD_DELETE,
         LICENSE_MANAGE,
@@ -124,6 +129,7 @@ _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
     USER_ENABLE,
     USER_RENAME,
     CLOUD_REMEDIATE,
+    ENTRA_ENABLE,
     # Staged live import runs create → sync → license from the browser, so an
     # operator who may import must also be able to trigger the sync it needs.
     SYNC_TRIGGER,
@@ -264,6 +270,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/remediate"): USER_DISABLE,
     ("POST", "/api/ad/users/delete"): AD_DELETE,
     ("POST", "/api/ad/users/enable"): USER_ENABLE,
+    ("POST", "/api/ad/users/enable-cloud"): ENTRA_ENABLE,
     ("POST", "/api/ad/remediate/cloud-alias"): CLOUD_REMEDIATE,
     ("POST", "/api/ad/remediate/cloud"): ENTRA_DELETE,
     ("GET", "/api/ad/remediate/cloud/status"): JOB_VIEW,
