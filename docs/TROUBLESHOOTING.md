@@ -162,6 +162,28 @@ complaint about a missing id. It now names the categories you actually selected.
 `FAILED` with a pointer rather than pretending. Enable those in **Users → Directory → Enable
 accounts**, which also lets you pick the OU to restore them to.
 
+## `Authorization_RequestDenied` on one row, not the whole batch
+
+**The account is probably an admin.** Entra refuses application-permission writes against anything
+holding a **directory role**, no matter how the app registration is consented — you cannot delete,
+disable, or enable a role holder with `User.ReadWrite.All`. Service accounts like a mail relay
+often carry Exchange Administrator for exactly this reason.
+
+Warden asks Graph which roles the account holds when it sees this error, so the job row now reads:
+
+> `Authorization_RequestDenied: … — this account holds the Exchange Administrator role. Entra will
+> not let an application change or delete a directory-role holder.`
+
+Remove the role assignment first, then re-run — or do that one account in the Entra portal as a
+Global Administrator.
+
+**Tell the two causes apart by the shape of the failure:**
+
+| What failed | Cause |
+|-------------|-------|
+| One or two rows, the rest succeeded | Those accounts hold directory roles |
+| Every row, same message | The app registration is missing `User.ReadWrite.All` — run `PYTHONPATH=. python scripts/check_graph_permissions.py` |
+
 ## Cloud remediation: Graph permission errors
 
 Live Entra soft-delete requires **`User.ReadWrite.All`** (application permission, admin consent). Read-only permissions are enough for cloud audit scan but not delete. **Enable in Entra** patches the

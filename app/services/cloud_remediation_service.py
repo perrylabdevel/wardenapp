@@ -42,6 +42,48 @@ class CloudRemediationAction(str, Enum):
     ENABLE = "ENABLE"
 
 
+def _explain_graph_failure(
+    message: str,
+    *,
+    client: GraphDirectoryClient | None,
+    cloud_id: str,
+) -> str:
+    """Turn a bare Graph refusal into something an operator can act on.
+
+    `Authorization_RequestDenied` has two very different causes that read
+    identically: the app registration is missing User.ReadWrite.All, or the
+    target is a protected object — Entra refuses application-permission writes
+    against directory-role holders however the app is consented. The first
+    fails every row in the batch; the second fails exactly the admins in it.
+
+    So it asks. One extra call, only on this error, and only when a live client
+    is in hand; if the lookup itself fails the operator still gets both
+    possibilities rather than an exception on top of an exception.
+    """
+    if "Authorization_RequestDenied" not in message:
+        return message
+
+    roles: list[str] = []
+    if client is not None and cloud_id:
+        try:
+            roles = client.directory_roles_for(cloud_id)
+        except Exception:  # noqa: BLE001 - diagnosis is best-effort by design
+            logger.debug("Could not read directory roles for %s", cloud_id, exc_info=True)
+
+    if roles:
+        return (
+            f"{message} — this account holds the {', '.join(roles)} role. Entra will not let an "
+            "application change or delete a directory-role holder. Remove the role assignment "
+            "first, or do it in the Entra portal as a Global Administrator."
+        )
+    return (
+        f"{message} — either the account holds a directory role (Entra protects role holders from "
+        "application writes) or the app registration is missing User.ReadWrite.All. If other rows "
+        "in this job succeeded it is the former; if everything failed, run "
+        "scripts/check_graph_permissions.py."
+    )
+
+
 class CloudRemediationService:
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -325,7 +367,7 @@ class CloudRemediationService:
                 raise ValueError(f"Unsupported action: {action.value}")
         except Exception as exc:
             row["status"] = "FAILED"
-            row["details"] = str(exc)
-            row["messages"] = [str(exc)]
+            row["details"] = _explain_graph_failure(str(exc), client=client, cloud_id=cloud_id)
+            row["messages"] = [row["details"]]
 
         return row

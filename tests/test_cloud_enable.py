@@ -118,3 +118,73 @@ def test_enable_is_separate_from_restore_and_delete() -> None:
     assert ENTRA_ENABLE in DEFAULT_ROLE_PERMISSIONS[ROLE_ADMIN]
     # Restore stays admin-tier; enable must not have quietly widened it.
     assert ENTRA_RESTORE not in DEFAULT_ROLE_PERMISSIONS[ROLE_OPERATOR]
+
+
+def test_a_role_holder_refusal_names_the_role() -> None:
+    """One failed row out of a batch is almost always a protected admin, not a missing grant."""
+    service, client = _service()
+    client.set_account_enabled.side_effect = RuntimeError(
+        "Authorization_RequestDenied: Insufficient privileges to complete the operation."
+    )
+    client.directory_roles_for.return_value = ["Exchange Administrator"]
+
+    service.enable_accounts([{"cloud_id": CLOUD_ID}], dry_run=False)
+
+    details = service.audit.rows[0]["details"]
+    client.directory_roles_for.assert_called_once_with(CLOUD_ID)
+    assert "Exchange Administrator" in details
+    assert "will not let an application" in details
+
+
+def test_a_refusal_with_no_roles_offers_both_causes() -> None:
+    service, client = _service()
+    client.set_account_enabled.side_effect = RuntimeError(
+        "Authorization_RequestDenied: Insufficient privileges to complete the operation."
+    )
+    client.directory_roles_for.return_value = []
+
+    service.enable_accounts([{"cloud_id": CLOUD_ID}], dry_run=False)
+
+    details = service.audit.rows[0]["details"]
+    assert "User.ReadWrite.All" in details
+    assert "check_graph_permissions" in details
+
+
+def test_a_failed_role_lookup_does_not_mask_the_original_error() -> None:
+    service, client = _service()
+    client.set_account_enabled.side_effect = RuntimeError("Authorization_RequestDenied: nope")
+    client.directory_roles_for.side_effect = RuntimeError("Graph unavailable")
+
+    service.enable_accounts([{"cloud_id": CLOUD_ID}], dry_run=False)
+
+    details = service.audit.rows[0]["details"]
+    assert "Authorization_RequestDenied" in details
+    assert "Graph unavailable" not in details
+
+
+def test_unrelated_errors_are_passed_through_untouched() -> None:
+    service, client = _service()
+    client.set_account_enabled.side_effect = RuntimeError("Request_ResourceNotFound: no such user")
+
+    service.enable_accounts([{"cloud_id": CLOUD_ID}], dry_run=False)
+
+    assert service.audit.rows[0]["details"] == "Request_ResourceNotFound: no such user"
+    client.directory_roles_for.assert_not_called()
+
+
+def test_directory_roles_reads_only_role_memberships() -> None:
+    """transitiveMemberOf returns groups too; only directory roles explain a refusal."""
+    from app.azure.graph_client import GraphDirectoryClient
+
+    client = GraphDirectoryClient.__new__(GraphDirectoryClient)
+    client._request = MagicMock(  # type: ignore[method-assign]
+        return_value={
+            "value": [
+                {"@odata.type": "#microsoft.graph.group", "displayName": "All Staff"},
+                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "Exchange Administrator"},
+                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "User Administrator"},
+                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": ""},
+            ]
+        }
+    )
+    assert client.directory_roles_for(CLOUD_ID) == ["Exchange Administrator", "User Administrator"]

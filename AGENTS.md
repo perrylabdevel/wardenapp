@@ -92,6 +92,10 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 3. **LDAPS required** for `unicodePwd`. Connection prefers port 636.
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
 5. **`Connection(raise_exceptions=True)`:** LDAP errors throw; wrap in `_modify()` with step names.
+6. **Entra protects directory-role holders.** No application permission lets you delete, disable, or
+   enable an account holding a directory role — Graph answers `Authorization_RequestDenied`
+   regardless of consent. Cloud remediation looks the roles up and names them in the failed row
+   (`_explain_graph_failure`); a batch where *every* row fails that way is a missing grant instead.
 
 ## Infrastructure
 

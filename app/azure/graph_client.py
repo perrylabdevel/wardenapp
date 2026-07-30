@@ -298,8 +298,32 @@ class GraphDirectoryClient:
         )
         return payload or None
 
+    def directory_roles_for(self, user_id: str) -> list[str]:
+        """Directory roles this account holds, by display name.
+
+        Only ever called to explain a refusal. Entra protects role holders from
+        application-permission writes, so "Insufficient privileges" on one
+        account out of a batch usually means the target is an admin rather than
+        that the app is missing a grant — and naming the role is the difference
+        between an operator chasing app registrations for an hour and reading
+        one line. Needs no permission beyond the Directory.Read.All the audit
+        already uses.
+        """
+        payload = self._request(
+            "GET",
+            f"/users/{user_id.strip()}/transitiveMemberOf",
+            params={"$select": "id,displayName"},
+        )
+        roles = []
+        for entry in payload.get("value", []) or []:
+            if str(entry.get("@odata.type", "")).endswith("directoryRole"):
+                name = (entry.get("displayName") or "").strip()
+                if name:
+                    roles.append(name)
+        return sorted(set(roles))
+
     def set_account_enabled(self, user_id: str, *, enabled: bool) -> None:
-        """Patch accountEnabled. Not used by cloud remediation (soft-delete via delete_user)."""
+        """Patch accountEnabled — used by cloud enable remediation."""
         self._request(
             "PATCH",
             f"/users/{user_id.strip()}",
