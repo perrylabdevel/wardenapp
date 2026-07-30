@@ -525,6 +525,9 @@
               <button type="button" id="ue-dir-disable-dry-btn" class="btn btn-secondary text-xs">Dry-run disable</button>
               <button type="button" id="ue-dir-disable-btn" class="btn btn-danger text-xs">Disable accounts</button>
               <span class="text-slate-600">|</span>
+              <button type="button" id="ue-dir-delete-dry-btn" class="btn btn-secondary text-xs">Dry-run delete</button>
+              <button type="button" id="ue-dir-delete-btn" class="btn btn-danger text-xs">Delete accounts</button>
+              <span class="text-slate-600">|</span>
               <button type="button" id="ue-dir-copy-btn" class="btn btn-secondary text-xs">Copy TSV</button>
               <button type="button" id="ue-dir-clear-selection-btn" class="btn btn-secondary ml-auto text-xs">Clear</button>
             </div>
@@ -569,7 +572,7 @@
               <span id="ue-dup-selection-count" class="text-xs text-slate-300">0 selected</span>
               <div class="ml-auto flex flex-wrap items-center gap-2">
                 <button type="button" id="ue-dup-retire-btn" class="btn btn-secondary text-xs" title="Disable the selected accounts and move them to the DISABLED OU — reversible">Retire selected</button>
-                <button type="button" id="ue-dup-delete-btn" class="btn btn-danger hidden text-xs" title="Delete the selected accounts from Active Directory — cannot be undone">Delete selected</button>
+                <button type="button" id="ue-dup-delete-btn" class="btn btn-danger text-xs" title="Delete the selected accounts from Active Directory — cannot be undone">Delete selected</button>
                 <button type="button" id="ue-dup-clear-selection-btn" class="btn btn-secondary text-xs">Clear</button>
               </div>
             </div>
@@ -1462,6 +1465,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=68"></script>
+  <script type="module" src="/static/js/app.js?v=69"></script>
 </body>
 </html>

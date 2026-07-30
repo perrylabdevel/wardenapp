@@ -1,11 +1,24 @@
 // Users → Directory: browse and filter AD accounts, then click through to the
-// detail card. Read-only; every mutation stays in the detail card behind its
-// existing dry-run and confirmation gates.
+// detail card. Browsing is read-only; the bulk actions on a selection (proxy
+// heal, disable, delete) run behind the same dry-run, permission, and typed
+// confirmation gates the detail card uses.
 //
 // See docs/FUTURE-USERS-DIRECTORY.md.
 
-import { bulkHealAdUserProxies, fetchAdDirectory, runRemediation } from "./api.js?v=35";
-import { $, confirmHighImpact, escapeHtml, showToast, withLoading } from "./ui.js?v=48";
+import {
+  bulkHealAdUserProxies,
+  deleteAdAccounts,
+  fetchAdDirectory,
+  runRemediation,
+} from "./api.js?v=35";
+import {
+  $,
+  applyAccountDeleteGate,
+  confirmHighImpact,
+  escapeHtml,
+  showToast,
+  withLoading,
+} from "./ui.js?v=49";
 import {
   applySavedColumnOrder,
   cellText,
@@ -238,6 +251,16 @@ function renderSelectionBar() {
       ? `${total} selected`
       : `${total} selected (${onPage} on this page)`;
   }
+  // Delete stays on screen whether or not it is available — the config switch
+  // and the ad.delete permission both explain themselves on hover.
+  applyAccountDeleteGate(
+    $("ue-dir-delete-dry-btn"),
+    "Rehearse deleting the selected accounts — writes nothing",
+  );
+  applyAccountDeleteGate(
+    $("ue-dir-delete-btn"),
+    "Delete the selected accounts from Active Directory — cannot be undone",
+  );
 }
 
 function selectedRows() {
@@ -416,6 +439,47 @@ async function runBulkDisable(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
 }
 
+/**
+ * Delete the selected accounts outright.
+ *
+ * The same gates as everywhere else: admin-tier `ad.delete`, the
+ * `remediation.allow_account_delete` config switch, and a typed confirmation.
+ * The dry run is worth taking — it validates every DN against AD and reports
+ * what it would remove without writing.
+ */
+async function runBulkDelete(dryRun, button) {
+  const chosen = requireSelection();
+  if (!dryRun && !confirmHighImpact(
+    `Delete ${chosen.length} AD account(s)?\n\nThis cannot be undone from Warden. Recovery depends on the `
+    + "AD Recycle Bin, and the matching Entra accounts go on the next sync. Disable instead if you may want "
+    + "them back.",
+    { phrase: "DELETE" },
+  )) return;
+
+  const accounts = chosen.map((row) => ({
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    sam_account_name: row.sam_account_name || "",
+    mail: row.mail || "",
+    category: "DIRECTORY_SELECTION",
+  }));
+
+  await withLoading(button, async () => {
+    const data = await deleteAdAccounts({ accounts, dryRun, confirm: "DELETE" });
+    showToast(
+      dryRun ? `Dry-run delete planned for ${chosen.length} account(s)` : `Deleted ${chosen.length} account(s)`,
+      dryRun ? "info" : "success",
+    );
+    openJobReport(data.job_id);
+    if (!dryRun) {
+      clearSelection();
+      await load();
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Deleting…" });
+}
+
 async function copySelectionTsv() {
   const chosen = requireSelection();
   const cols = columns();
@@ -496,6 +560,8 @@ export function wireDirectory({ onSelect } = {}) {
   $("ue-dir-heal-btn")?.addEventListener("click", bulk((btn) => runBulkHeal(false, btn)));
   $("ue-dir-disable-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(true, btn)));
   $("ue-dir-disable-btn")?.addEventListener("click", bulk((btn) => runBulkDisable(false, btn)));
+  $("ue-dir-delete-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(true, btn)));
+  $("ue-dir-delete-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(false, btn)));
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);
 

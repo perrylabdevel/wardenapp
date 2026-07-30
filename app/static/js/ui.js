@@ -5,17 +5,67 @@
 
 import { deleteAdAccounts, runRemediation } from "./api.js?v=35";
 
-// Set from the server config summary. Only the duplicate-candidate picker reads
-// it, to decide whether Delete is offered at all; the API enforces the same gate
-// regardless of what the UI renders.
+// Set from the server config summary. Every Delete affordance reads it to decide
+// whether deletion is offered at all; the API enforces the same gate regardless
+// of what the UI renders.
 let remediationConfig = { allow_account_delete: false };
+
+// Set from /api/auth/me. null means "we never got an answer" — the identity call
+// is informational chrome and is allowed to fail, and a failed lookup must not
+// masquerade as "you lack the permission".
+let operatorPermissions = null;
+
+const AD_DELETE = "ad.delete";
 
 export function configureRemediation(config) {
   remediationConfig = config?.remediation || { allow_account_delete: false };
 }
 
-export function accountDeleteAllowed() {
-  return Boolean(remediationConfig?.allow_account_delete);
+/**
+ * Remember what the signed-in operator may do. With sign-in disabled the server
+ * hands back every permission, so this needs no special case for local dev.
+ */
+export function configureIdentity(identity) {
+  const permissions = identity?.permissions;
+  operatorPermissions = Array.isArray(permissions) ? new Set(permissions) : null;
+}
+
+function hasPermission(permission) {
+  return operatorPermissions === null || operatorPermissions.has(permission);
+}
+
+/**
+ * Why deleting an AD account is unavailable, or "" when it is on offer.
+ *
+ * Two independent gates keep it off: the config switch and the admin-tier
+ * permission. Both are legitimate, and the difference matters to whoever is
+ * looking for the button — so say which one is in the way rather than leaving
+ * an empty space where a button should be.
+ */
+export function accountDeleteBlockedReason() {
+  if (!remediationConfig?.allow_account_delete) {
+    return "Deleting AD accounts is off — set remediation.allow_account_delete: true in config.yaml. "
+      + "Retire (disable + move to the DISABLED OU) is the reversible alternative.";
+  }
+  if (!hasPermission(AD_DELETE)) {
+    return "Deleting AD accounts needs the ad.delete permission (Warden.Admin).";
+  }
+  return "";
+}
+
+/**
+ * Show a Delete control in whatever state the gates leave it: enabled, or
+ * visible-but-disabled with the reason on hover. A missing button is a mystery;
+ * a disabled one with a tooltip is an answer.
+ */
+export function applyAccountDeleteGate(button, enabledTitle) {
+  if (!button) return;
+  const reason = accountDeleteBlockedReason();
+  button.classList.remove("hidden");
+  button.disabled = Boolean(reason);
+  button.classList.toggle("opacity-50", Boolean(reason));
+  button.classList.toggle("cursor-not-allowed", Boolean(reason));
+  button.title = reason || enabledTitle || "";
 }
 
 const STATUS_COLORS = {
@@ -871,7 +921,7 @@ function buildResultRow(row) {
 function candidatePicker(row, candidates) {
   if (candidates.length < 2) return "";
   const selectedDn = (row.ad_existing || {}).distinguished_name || "";
-  const allowDelete = Boolean(remediationConfig?.allow_account_delete);
+  const deleteBlocked = accountDeleteBlockedReason();
   const items = candidates
     .map((candidate) => {
       const dn = candidate.distinguished_name || "";
@@ -884,9 +934,9 @@ function candidatePicker(row, candidates) {
         : [
             `<button type="button" class="candidate-pick text-slate-400 underline decoration-dotted hover:text-sky-400" data-dn="${dnAttr}">use this</button>`,
             `<button type="button" class="candidate-retire text-slate-400 underline decoration-dotted hover:text-amber-400" data-dn="${dnAttr}" title="Disable the account and move it to the DISABLED OU — reversible">retire</button>`,
-            allowDelete
-              ? `<button type="button" class="candidate-delete text-slate-400 underline decoration-dotted hover:text-rose-400" data-dn="${dnAttr}" title="Delete the account from Active Directory — cannot be undone from Warden">delete</button>`
-              : "",
+            deleteBlocked
+              ? `<span class="text-slate-600 line-through" title="${escapeAttr(deleteBlocked)}">delete</span>`
+              : `<button type="button" class="candidate-delete text-slate-400 underline decoration-dotted hover:text-rose-400" data-dn="${dnAttr}" title="Delete the account from Active Directory — cannot be undone from Warden">delete</button>`,
           ]
             .filter(Boolean)
             .join(" · ");

@@ -282,12 +282,17 @@ that matches the filter."
 |--------|----------|------------|
 | Proxy heal | `POST /api/ad/users/bulk-heal-proxies` | `user.update` |
 | Disable → DISABLED OU | `POST /api/ad/remediate` (existing) | `user.disable` |
+| Delete AD object | `POST /api/ad/users/delete` (existing) | `ad.delete` + `remediation.allow_account_delete` |
 | Copy TSV | none (clipboard) | — |
 
 Rules the grid does not get to relax:
 
 - **Dry-run first, always available.** Live runs additionally require a typed phrase (`HEAL`,
-  `DISABLE`) through `confirmHighImpact`, matching every other destructive path.
+  `DISABLE`, `DELETE`) through `confirmHighImpact`, matching every other destructive path.
+- **A gate that removes a button explains itself.** Delete is doubly gated — admin permission and a
+  config switch — so it renders disabled with the reason in its tooltip rather than vanishing.
+  Delete was previously offered only in the Duplicate IDs tab and the import duplicate picker, and
+  an operator working from the grid could not tell a missing feature from a closed gate.
 - **One job, one row per account.** Bulk heal writes a single `user_heal` job rather than N jobs,
   so a batch is reviewable as a unit, and the resulting job opens in the Jobs workspace.
 - **A single bad account does not abandon the batch** — it is recorded `FAILED` and the run
@@ -310,6 +315,6 @@ grid would have meant rebuilding it afterwards.
 - **Cloud-only accounts in the grid.** The scan is LDAP, so cloud-only Entra accounts are still
   reachable only through Find, which falls back to Graph. A cloud tab or a merged source column
   would close that, at the cost of a second expensive scan to cache.
-- **Bulk actions beyond heal and disable.** Licence assignment and cloud alias fix already have
+- **Bulk actions beyond heal, disable, and delete.** Licence assignment and cloud alias fix already have
   batch paths elsewhere (Jobs selection actions); pointing them at a directory selection is
   mechanical now that the selection model exists.

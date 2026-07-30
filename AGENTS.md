@@ -133,6 +133,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
 - `GET /api/ad/users/directory` (browsable/filterable AD grid; reuses the shared TTL scan cache; `user.browse`)
 - `POST /api/ad/users/bulk-heal-proxies` (proxy heal across a directory selection; one `user_heal` job, `user_editor.bulk_max` cap)
+- `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, and the import duplicate picker)
 - `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP; `user.lookup_batch`)
 - `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
@@ -186,6 +187,10 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Classify new routes** in `app/security/permissions.py` (see above).
 - **Reload config** on each request (`ImportService.reload_config()`), don't cache stale `config.yaml`.
 - **Never commit** `.env` or audit files with real user data.
+- **Don't hide a gated button** — render it disabled with the gate named in its `title`
+  (`applyAccountDeleteGate` in `app/static/js/ui.js`). An absent control looks like a broken build.
+- **Bump the `?v=` query** on any `app/static/js/*.js` you edit, in every importer and in
+  `index.html` — the UI is cached by that string, so a stale one ships old code.
 - **Don't paste** full job JSON in chat — read `data/audit/{job_id}-results.csv` or `.json` instead.
 - Add tests in `tests/` for pure logic (names, host matching); AD tests need live LDAP.
 

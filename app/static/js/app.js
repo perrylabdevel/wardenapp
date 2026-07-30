@@ -43,6 +43,7 @@ import {
   bindAuditSelectionHandlers,
   collectSettingsUpdates,
   configureAuditPanel,
+  configureIdentity,
   configureRemediation,
   confirmHighImpact,
   displayAuditJobResult,
@@ -77,7 +78,7 @@ import {
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=48";
+} from "./ui.js?v=49";
 import { initResizers } from "./resize.js?v=6";
 import { initThemeManager } from "./theme-manager.js?v=2";
 import {
@@ -85,7 +86,7 @@ import {
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=20";
+} from "./user-editor.js?v=21";
 import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=8";
 import {
   configureNameLookupPanel,
@@ -1528,10 +1529,12 @@ installFetchInterceptor();
 
 async function showSignedInOperator() {
   const target = $("operator-identity");
-  if (!target) return;
   try {
     const identity = await fetchIdentity();
     if (!identity) return;
+    // Permission-gated buttons read this, so record it before touching chrome.
+    configureIdentity(identity);
+    if (!target) return;
     const roles = (identity.roles || []).map((role) => role.replace("Warden.", "")).join(", ");
     if (identity.auth_enabled) {
       target.textContent = `${identity.user_principal_name}${roles ? ` · ${roles}` : ""}`;

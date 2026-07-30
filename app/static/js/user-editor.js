@@ -22,8 +22,14 @@ import {
   searchAdUsers,
   setAuthPhone,
 } from "./api.js?v=35";
-import { $, accountDeleteAllowed, confirmHighImpact, showToast, withLoading } from "./ui.js?v=48";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=3";
+import {
+  $,
+  applyAccountDeleteGate,
+  confirmHighImpact,
+  showToast,
+  withLoading,
+} from "./ui.js?v=49";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=4";
 
 let currentUser = null;
 let createPlan = null;
@@ -1176,7 +1182,12 @@ function renderDuplicateSelectionBar() {
   bar.classList.toggle("hidden", total === 0);
   bar.classList.toggle("flex", total > 0);
   if (count) count.textContent = `${total} account${total === 1 ? "" : "s"} selected`;
-  deleteBtn?.classList.toggle("hidden", !accountDeleteAllowed());
+  // Visible either way: hiding it left operators hunting for a button that the
+  // config switch or the ad.delete permission had quietly removed.
+  applyAccountDeleteGate(
+    deleteBtn,
+    "Delete the selected accounts from Active Directory — cannot be undone",
+  );
 }
 
 function clearDuplicateSelection() {

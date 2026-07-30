@@ -56,12 +56,19 @@ how many of those are on the page you are looking at.
 |--------|--------------|
 | Dry-run proxy heal / Heal proxies | Replaces `proxyAddresses` with the expected set on every selected account |
 | Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
+| Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
-Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL` or
-`DISABLE`, and the resulting job opens in the Jobs workspace — one job for the whole batch, one row
-per account. If a single account fails, it is recorded `FAILED` and the rest of the batch still
-runs.
+Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
+`DISABLE`, or `DELETE`, and the resulting job opens in the Jobs workspace — one job for the whole
+batch, one row per account. If a single account fails, it is recorded `FAILED` and the rest of the
+batch still runs.
+
+**Delete** is the same operation the Duplicate IDs tab offers, behind the same three gates: the
+`ad.delete` permission (Admin), `remediation.allow_account_delete: true` in `config.yaml`, and the
+typed `DELETE`. When either of the first two is missing, the button stays on screen but disabled and
+says which gate is in the way — hover it. Prefer disable: it is reversible and takes the account out
+of import lookups just as effectively.
 
 Two limits worth knowing: `user_editor.bulk_max` (default 50) caps a batch, and a bulk heal
 **never keeps stale aliases** — that is a per-account judgement, so it stays in the single-user
@@ -72,8 +79,9 @@ The grid reads the **same cached AD scan** the audit and name-lookup paths use
 how long ago, so you can tell a cached sweep from a live one; **Refresh** forces a new scan.
 Browsing therefore also warms the cache for the next audit.
 
-Requires the `user.browse` permission (Reader and above by default). Read-only — every change
-still happens in the detail card behind its usual dry-run and confirmation.
+Browsing requires the `user.browse` permission (Reader and above by default). Each bulk action
+carries its own permission on top of that — `user.update` to heal, `user.disable` to disable,
+`ad.delete` to delete — enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
 
