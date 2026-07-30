@@ -184,6 +184,15 @@ Global Administrator.
 | One or two rows, the rest succeeded | Those accounts hold directory roles |
 | Every row, same message | The app registration is missing `User.ReadWrite.All` — run `PYTHONPATH=. python scripts/check_graph_permissions.py` |
 
+To check an account **before** attempting anything, pass it to the same script — it now reports
+directory roles alongside the granted permissions:
+
+```bash
+PYTHONPATH=. python scripts/check_graph_permissions.py mailman@mvsu.edu
+```
+
+> `PROTECTED — holds directory role(s): Exchange Administrator`
+
 ## Cloud remediation: Graph permission errors
 
 Live Entra soft-delete requires **`User.ReadWrite.All`** (application permission, admin consent). Read-only permissions are enough for cloud audit scan but not delete. **Enable in Entra** patches the

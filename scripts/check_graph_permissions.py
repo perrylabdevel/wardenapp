@@ -93,6 +93,32 @@ def main() -> int:
                 return 1
             user_id = resp.json()["id"]
 
+            # Directory roles decide whether a write against this account can
+            # succeed at all: Entra refuses application-permission writes on a
+            # role holder no matter what the app is consented for, so a granted
+            # User.ReadWrite.All is not the whole answer to "why 403 on delete".
+            resp = client.get(
+                f"{GRAPH_ROOT}/users/{user_id}/transitiveMemberOf",
+                headers=headers,
+                params={"$select": "id,displayName"},
+            )
+            print(f"  GET /users/{user_id}/transitiveMemberOf -> {resp.status_code}")
+            if resp.status_code == 200:
+                roles = sorted(
+                    {
+                        (entry.get("displayName") or "").strip()
+                        for entry in resp.json().get("value", [])
+                        if str(entry.get("@odata.type", "")).endswith("directoryRole")
+                        and (entry.get("displayName") or "").strip()
+                    }
+                )
+                if roles:
+                    print(f"    PROTECTED — holds directory role(s): {', '.join(roles)}")
+                    print("    No application permission can delete, disable, or enable this")
+                    print("    account. Remove the role assignment, or act as a Global Admin.")
+                else:
+                    print("    (no directory roles — not protected from application writes)")
+
             resp = client.get(
                 f"{GRAPH_ROOT}/users/{user_id}/authentication/phoneMethods",
                 headers=headers,
