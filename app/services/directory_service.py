@@ -153,7 +153,7 @@ class DirectoryService:
             non_person_excluded = len(non_person)
 
         rules = self._user_type_rules()
-        all_rows = build_rows(users, rules)
+        all_rows = build_rows(users, rules, snapshot=snapshot)
         matched = filter_rows(all_rows, filters or DirectoryFilters())
         matched = sort_rows(matched, sort, order)
 

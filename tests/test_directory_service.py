@@ -25,8 +25,20 @@ STUDENT_OU = "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
 DISABLED_OU = "OU=DISABLED,DC=mvsu,DC=edu"
 
 
-def _user(sam: str, *, ou_dn: str = STUDENT_OU, display: str = "", enabled: bool = True) -> ADUserRecord:
+def _user(
+    sam: str,
+    *,
+    ou_dn: str = STUDENT_OU,
+    display: str = "",
+    enabled: bool = True,
+    last_logon_days: int | None = 2,
+) -> ADUserRecord:
     name = display or sam.title()
+    last_logon = (
+        datetime.now(timezone.utc) - timedelta(days=last_logon_days)
+        if last_logon_days is not None
+        else None
+    )
     return ADUserRecord(
         dn=f"CN={name},{ou_dn}",
         ou="",
@@ -41,7 +53,7 @@ def _user(sam: str, *, ou_dn: str = STUDENT_OU, display: str = "", enabled: bool
         surname="Jones",
         display_name=name,
         enabled=enabled,
-        last_logon=datetime.now(timezone.utc) - timedelta(days=2),
+        last_logon=last_logon,
         when_created=datetime.now(timezone.utc) - timedelta(days=300),
         extension_attribute1="Student",
     )
@@ -276,3 +288,93 @@ def test_build_filters_normalizes_route_input() -> None:
     assert filters.status == "all"
     assert filters.user_type == "staff"
     assert filters.stale_days is None
+
+
+# ---------------------------------------------------------------------------
+# last sign-in across both directories
+# ---------------------------------------------------------------------------
+
+
+def _cloud_user(dn: str, *, sign_in: datetime | None) -> dict:
+    return {
+        "userPrincipalName": "x@mvsu.edu",
+        "mail": "x@mvsu.edu",
+        "onPremisesDistinguishedName": dn,
+        "signInActivity": (
+            {"lastSignInDateTime": sign_in.isoformat().replace("+00:00", "Z")}
+            if sign_in
+            else None
+        ),
+    }
+
+
+def _service_with_cloud(monkeypatch, users, cloud_users) -> DirectoryService:
+    service = _pin_config(monkeypatch, DirectoryService())
+    snapshot = DirectorySnapshot(
+        captured_at=datetime.now(timezone.utc),
+        search_base="DC=mvsu,DC=edu",
+        ad_users=list(users),
+        cloud_users=list(cloud_users),
+        sources={
+            "ad": {"ok": True, "count": len(users), "error": ""},
+            "m365": {"ok": True, "count": len(cloud_users), "error": ""},
+        },
+    )
+    monkeypatch.setattr(service.snapshot_service, "reload_config", lambda: None)
+    monkeypatch.setattr(service.snapshot_service, "current_or_refresh", lambda **kw: snapshot)
+    return service
+
+
+def test_directory_reports_a_cloud_sign_in_the_ad_record_missed(monkeypatch) -> None:
+    """Outlook Web and Teams never move lastLogonTimestamp."""
+    user = _user("weblogin", last_logon_days=400)
+    service = _service_with_cloud(
+        monkeypatch,
+        [user],
+        [_cloud_user(user.dn, sign_in=datetime.now(timezone.utc) - timedelta(days=1))],
+    )
+    row = service.list_users()["rows"][0]
+    assert row["last_sign_in_source"] == "m365"
+    assert row["last_sign_in_days"] == 1
+    # The AD-only value is still there for callers that specifically want it.
+    assert row["last_logon_days"] == 400
+
+
+def test_stale_filter_no_longer_catches_cloud_active_accounts(monkeypatch) -> None:
+    """The bug this column exists to prevent: offering up an account in daily use."""
+    user = _user("weblogin", last_logon_days=400)
+    service = _service_with_cloud(
+        monkeypatch,
+        [user],
+        [_cloud_user(user.dn, sign_in=datetime.now(timezone.utc) - timedelta(days=1))],
+    )
+    stale = service.list_users(filters=build_filters(stale_days=365))
+    assert stale["total"] == 0
+
+
+def test_stale_filter_still_catches_a_genuinely_idle_account(monkeypatch) -> None:
+    user = _user("dormant", last_logon_days=400)
+    service = _service_with_cloud(
+        monkeypatch,
+        [user],
+        [_cloud_user(user.dn, sign_in=datetime.now(timezone.utc) - timedelta(days=500))],
+    )
+    stale = service.list_users(filters=build_filters(stale_days=365))
+    assert stale["total"] == 1
+
+
+def test_an_account_missing_from_m365_is_labelled_as_such(monkeypatch) -> None:
+    user = _user("unsynced", last_logon_days=None)
+    service = _service_with_cloud(monkeypatch, [user], [])
+    row = service.list_users()["rows"][0]
+    assert row["last_sign_in_state"] == "no_cloud_account"
+
+
+def test_rows_fall_back_to_ad_when_the_snapshot_has_no_cloud_data(monkeypatch) -> None:
+    """An AD-only snapshot must not claim accounts are missing from M365."""
+    user = _user("someone", last_logon_days=5)
+    service = _service(monkeypatch, [user])
+    row = service.list_users()["rows"][0]
+    assert row["last_sign_in_state"] == "seen"
+    assert row["last_sign_in_source"] == "ad"
+    assert row["last_sign_in_days"] == 5

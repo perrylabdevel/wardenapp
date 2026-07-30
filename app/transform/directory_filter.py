@@ -27,6 +27,7 @@ SORT_KEYS: frozenset[str] = frozenset(
         "ou",
         "enabled",
         "last_logon",
+        "last_sign_in",
         "when_created",
     }
 )
@@ -105,10 +106,23 @@ def _iso(value: Any) -> str:
     return value.isoformat() if value is not None else ""
 
 
-def build_rows(users: list[ADUserRecord], rules: UserTypeRules) -> list[dict[str, Any]]:
-    """Shape scan records into grid rows (the API response shape)."""
+def build_rows(
+    users: list[ADUserRecord],
+    rules: UserTypeRules,
+    *,
+    snapshot: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Shape scan records into grid rows (the API response shape).
+
+    With a snapshot, last sign-in is whichever of AD and M365 is later.
+    lastLogonTimestamp alone only moves on an on-prem authentication and
+    replicates lazily, so an account whose owner lives in Outlook Web and Teams
+    reads as long-dead — which is exactly the account a stale filter then
+    offers up for disabling.
+    """
     rows: list[dict[str, Any]] = []
     for user in users:
+        sign_in = snapshot.sign_in_for(user) if snapshot is not None else None
         rows.append(
             {
                 "distinguished_name": user.dn,
@@ -121,8 +135,20 @@ def build_rows(users: list[ADUserRecord], rules: UserTypeRules) -> list[dict[str
                 "user_type": infer_user_type(user, rules),
                 "ou": user.ou or ou_from_dn(user.dn),
                 "enabled": user.enabled,
+                # AD-only, kept for callers and columns that specifically mean
+                # "when did this account last authenticate on-prem".
                 "last_logon": _iso(user.last_logon),
                 "last_logon_days": user.days_since_logon,
+                "last_sign_in": _iso(sign_in.at) if sign_in else _iso(user.last_logon),
+                "last_sign_in_days": sign_in.days if sign_in else user.days_since_logon,
+                "last_sign_in_state": (
+                    sign_in.state
+                    if sign_in
+                    else ("seen" if user.last_logon else "never")
+                ),
+                "last_sign_in_source": (
+                    sign_in.source if sign_in else ("ad" if user.last_logon else "")
+                ),
                 "when_created": _iso(user.when_created),
                 "created_days": user.days_since_created,
             }
@@ -143,7 +169,7 @@ def _matches(row: dict[str, Any], filters: DirectoryFilters) -> bool:
         return False
 
     if filters.stale_days is not None:
-        days = row["last_logon_days"]
+        days = row["last_sign_in_days"]
         # Never signed in counts as stale — otherwise the accounts most worth
         # finding are the ones the filter silently drops.
         if days is not None and days < filters.stale_days:

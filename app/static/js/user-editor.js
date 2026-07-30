@@ -23,7 +23,7 @@ import {
   setAuthPhone,
 } from "./api.js?v=35";
 import { $, accountDeleteAllowed, confirmHighImpact, showToast, withLoading } from "./ui.js?v=48";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=2";
+import { onDirectoryShown, wireDirectory } from "./directory.js?v=3";
 
 let currentUser = null;
 let createPlan = null;

@@ -29,7 +29,10 @@ const COLUMNS = [
   ["user_type", "Type"],
   ["ou", "OU"],
   ["enabled", "Enabled"],
-  ["last_logon", "Last sign-in"],
+  // Combined AD + M365. last_logon is still on the row for anyone who
+  // specifically means "authenticated on-prem", but it is the wrong default:
+  // it never moves for someone who only uses Outlook Web and Teams.
+  ["last_sign_in", "Last sign-in"],
   ["when_created", "Created"],
 ];
 
@@ -79,9 +82,24 @@ function formatCacheAge(seconds) {
   return `${Math.round(minutes / 60)} h ago`;
 }
 
+/**
+ * Last sign-in from either directory, with the source appended.
+ *
+ * "Not in M365" is kept distinct from "Never": an account with no cloud object
+ * was never synced, which is a different fact from a synced account nobody uses
+ * — and the two want different remedies.
+ */
+function formatSignIn(row) {
+  if (row.last_sign_in_state === "no_cloud_account") return "Not in M365";
+  if (row.last_sign_in_days == null) return "Never";
+  const source = row.last_sign_in_source === "m365" ? " · M365" : " · AD";
+  return `${formatAge(row.last_sign_in_days)}${source}`;
+}
+
 function displayValue(row, col) {
   if (col === "enabled") return row.enabled ? "Yes" : "No";
   if (col === "user_type") return row.user_type ? row.user_type[0].toUpperCase() + row.user_type.slice(1) : "";
+  if (col === "last_sign_in") return formatSignIn(row);
   if (col === "last_logon") return formatAge(row.last_logon_days);
   if (col === "when_created") return row.when_created ? row.when_created.slice(0, 10) : "";
   return cellText(row[col]);
@@ -89,6 +107,14 @@ function displayValue(row, col) {
 
 /** Full value for the cell tooltip — the grid truncates, the title should not. */
 function titleValue(row, col) {
+  if (col === "last_sign_in") {
+    if (row.last_sign_in_state === "no_cloud_account") {
+      return "No matching Entra object — this account was never synced to M365";
+    }
+    if (!row.last_sign_in) return "No sign-in on record in AD or M365";
+    const which = row.last_sign_in_source === "m365" ? "M365 sign-in" : "AD logon";
+    return `${row.last_sign_in} (${which})`;
+  }
   if (col === "last_logon") return row.last_logon || "No sign-in on record";
   if (col === "when_created") return row.when_created || "";
   if (col === "ou") return row.distinguished_name || row.ou;
