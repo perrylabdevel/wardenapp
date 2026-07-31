@@ -1,0 +1,425 @@
+# Warden cleanup plan
+
+A multi-session backlog of oddities, dead code, duplication and UI work found by
+sweeping the whole tree on 2026-07-31. Every claim below was verified against the
+code at commit `7e60c93`; file:line references are from that commit.
+
+This document is the working memory for the cleanup. It is meant to be picked up
+cold by a session with no conversation history.
+
+---
+
+## How to use this plan
+
+**Resume protocol — do this first in every session:**
+
+1. `git log --oneline -5` and read the top of this file's changelog (bottom of the doc).
+2. Pick the lowest-numbered unchecked task in the current workstream.
+3. Do the task. Tick its box **in the same commit as the change**, and add a
+   changelog line. The plan and the code never drift.
+4. Run the gate (below) before committing.
+
+**The gate — every commit must pass:**
+
+```bash
+python -m pytest -q          # 711 passed, 1 skipped expected (see W6-1 for the 1 failure)
+```
+
+For UI tasks, additionally load `http://127.0.0.1:8080`, switch **both** palettes
+(Warden Midnight, MVSU Valley) and **both** modes (light, dark), and confirm the
+touched screen in all four combinations. Most of the visual bugs in W3 exist
+precisely because that check was skipped.
+
+**Ordering rule:** W1 is the headline request and ships first. W2 is pure deletion
+and is safe to interleave any time. W3 must land before any large markup edit,
+or the edit will be rewritten twice. W4/W5 are refactors — do them only when the
+workstream ahead of them is clean, because they touch a lot of lines.
+
+**Scope rule:** business rules in `AGENTS.md` ("Business rules — do not change
+without user approval") are off limits. Nothing in this plan changes AD write
+behaviour, the reconcile decision table, or the import defaults. If a task looks
+like it does, stop and ask.
+
+---
+
+## Workstream W1 — Persistent operator controls (the headline)
+
+**The complaint:** *Restart server* and *Refresh snapshot* are used constantly but
+each is buried inside a different workspace.
+
+**The evidence, and why it's worse than it looks:**
+
+- `Restart server` lives at `app/static/index.html:1191`, inside the **Settings**
+  workspace, inside a `<fieldset>`, below the Appearance block. Reaching it costs
+  a workspace switch and a scroll — and it throws away whatever workspace you were in.
+- `Refresh snapshot` lives at `app/static/index.html:576`, inside the **Users**
+  workspace, inside the *Duplicate campus IDs* panel — a panel that is `hidden` by
+  default (`index.html:571`). So the control for a **global** resource is behind
+  a sub-view of a sub-view.
+- The snapshot is explicitly app-wide. `app/services/snapshot_service.py:1-15`
+  calls it "one dated view of both directories" that "screens read and show its
+  age", and `ad_audit_service.py`, `directory_service.py` and the duplicates view
+  all read the same singleton. A global resource with a control in one leaf view
+  is a layout bug, not a preference.
+- Worse, **three different controls silently do the same expensive global refetch
+  under three different labels**, and a fourth and fifth reuse the word "Refresh"
+  for something cheap and local:
+
+  | Control | id | Actual effect |
+  |---|---|---|
+  | "Refresh snapshot" button | `ue-dup-refresh-btn` (`index.html:576`) | Global AD+M365 refetch |
+  | "Refresh" button (Users → Directory) | `ue-dir-refresh-btn` (`index.html:477`) | **Global AD+M365 refetch** |
+  | "Refresh cache" checkbox (AD Audit) | `audit-refresh-cache` (`index.html:342`) | **Global AD+M365 refetch** |
+  | "Refresh" button (Jobs) | `jobs-refresh-btn` (`index.html:997`) | Reloads the job list — cheap, local |
+  | "Refresh" link (sidebar history) | `refresh-history` (`index.html:128`) | Reloads history — cheap, local |
+
+  Only one of the three expensive ones tells you it is expensive, and only one
+  (`renderSnapshotAge`, `user-editor.js:1202`) shows the resulting age.
+
+- The plumbing for the fix already exists and is **unused**: `GET /api/snapshot`
+  (`routes.py:503`) returns age + contents, and `fetchSnapshotStatus()`
+  (`api.js:670`) is defined with zero callers. Someone built the pieces for a
+  global readout and never mounted it.
+
+**The design — a persistent System rail.**
+
+Put both controls in a sticky footer block at the bottom of `#app-sidebar`,
+outside the scroll region, present in every workspace:
+
+```
+┌─ sidebar ────────────────┐
+│ Workspace   …            │
+│ Directory   …            │
+│ Azure AD Connect  …      │
+│ Report history  (scrolls)│
+├──────────────────────────┤  ← sticky, never scrolls away
+│ ◷ Snapshot  14m · AD+M365│
+│                [Refresh] │
+│ ⏻ Server    up 2h · #1234│
+│                [Restart] │
+└──────────────────────────┘
+```
+
+Not the header: it already carries three theme buttons, three pills and Sign out
+(`index.html:47-63`) and has to survive narrow widths. The sidebar has vertical
+room, is on screen in every workspace, and cannot be collapsed below 160px
+(`resize.js:134`, `minPx: 160`) — so the rail is always visible by construction.
+
+**Tasks**
+
+- [ ] **W1-1** Add the sticky System rail container to `#app-sidebar`
+      (`index.html:69-140`). Restructure so the nav groups + Report history sit in
+      the scrolling region and the rail is a `shrink-0` sibling below it. Keep the
+      existing Activity-bar footnote (`index.html:137`) — move it above the rail.
+- [ ] **W1-2** Snapshot chip. Poll `GET /api/snapshot` via the already-written
+      `fetchSnapshotStatus()` on load, after any refresh, and on workspace switch.
+      Render age + whether M365 is present, reusing the vocabulary already in
+      `renderSnapshotAge` (`user-editor.js:1202-1215`). Amber when M365 is missing
+      (that rule already exists at `user-editor.js:1215`); amber when older than
+      the staleness threshold.
+- [ ] **W1-3** Move the Refresh action into the rail. Extract one
+      `refreshGlobalSnapshot()` that shows the Activity pane, calls
+      `refreshSnapshot()`, updates the chip, and re-renders whichever workspace is
+      open. `ue-dup-refresh-btn` becomes a thin caller of it, not the owner.
+- [ ] **W1-4** Server chip + Restart in the rail. Reuse `refreshServerStatus()`
+      (`app.js:261`) and `handleServerRestart()` (`app.js:272`) verbatim — the
+      confirm-phrase flow at `app.js:273-278` is good and must not be weakened.
+      Keep the Settings copy too (it explains *why* restart exists); the rail is
+      the shortcut, Settings stays the documentation.
+- [ ] **W1-5** Unify the refresh vocabulary. `ue-dir-refresh-btn` and
+      `audit-refresh-cache` currently trigger a hidden global refetch. Either
+      relabel them to say so ("Refresh snapshot") and point them at
+      `refreshGlobalSnapshot()`, or drop them in favour of the rail. Recommended:
+      **drop both**, since the rail is now always on screen — that removes two
+      controls and one whole class of "why did this take 40 seconds" surprise.
+      Leave `jobs-refresh-btn` and `refresh-history` alone; they are genuinely cheap.
+- [ ] **W1-6** Keyboard access: `R` for refresh snapshot is tempting but collides
+      with typing in the many text inputs. Use `Ctrl/Cmd+Shift+R` guarded on
+      `event.target` not being an input, or skip shortcuts entirely. Decide, don't
+      half-do it.
+- [ ] **W1-7** Update `AGENTS.md` UI section and `docs/UI-ACTIVITY-PANE.md` to
+      describe the rail as the home of global state.
+
+**Acceptance:** from any workspace, with no scrolling and no workspace switch, an
+operator can see how old the shared directory snapshot is and refresh it, and can
+see whether the server is up and restart it. No control anywhere else triggers a
+global refetch without saying so.
+
+---
+
+## Workstream W2 — Dead code (pure deletion, zero risk)
+
+Each item below was confirmed to have **no callers anywhere** in `app/`, `tests/`,
+`scripts/` or `docs/`.
+
+- [ ] **W2-1** Delete three `@deprecated` no-op shims in `app/static/js/ui.js:507-521`:
+      `resetImportProgress`, `setImportPhase`, `hideImportProgress`. They forward to
+      the Activity-pane functions and nothing imports them — the old import-progress
+      system is fully gone.
+- [ ] **W2-2** Delete `clearUserUrl()` (`app/static/js/user-editor.js:188`) — exported,
+      never imported.
+- [ ] **W2-3** Delete `getAuditUiMode()` (`app/static/js/ui.js:1309`) — exported,
+      never imported.
+- [ ] **W2-4** *Do not delete* `fetchSnapshotStatus()` (`api.js:670`) even though it
+      is also uncalled — **W1-2 consumes it**. Listed here so a future sweep doesn't
+      remove it out from under W1.
+- [ ] **W2-5** Delete `scripts/_patch_html.py`. It is a one-off migration that
+      string-matches a `<head>` block containing `cdn.tailwindcss.com` and
+      `styles.css?v=17`. The current head (`index.html:3-26`) has neither, so the
+      script cannot match anything and can only ever no-op or crash.
+- [ ] **W2-6** Python helpers with no callers — delete each after one final
+      `grep -rn` to confirm nothing new references them:
+      - `cached_scan_age_seconds` — `app/services/ad_audit_service.py:45`
+      - `clear_cloud_alias_cache` — `app/services/cloud_alias_service.py:29`
+      - `lookup_checker` — `app/ad/client.py:1040`
+      - `records_to_dicts` — `app/ad/audit_analyze.py:256`
+      - `suffix_email` — `app/transform/names.py:91`
+
+      Judgement call on the last one: `suffix_email` sits beside the live
+      `suffix_sam` logic. If it reads as a deliberately-kept sibling of a business
+      rule, leave it and add a one-line comment saying it is unused-on-purpose.
+      Silence is the problem, not the function.
+- [ ] **W2-7** CSS with no users in `app/static/styles.css`: `panel-warn`,
+      `shimmer` (+ the whole "Loading shimmer (optional, for skeletons)" block at
+      `styles.css:790`), `feedback-success-surface`, `feedback-danger-surface`.
+      **Verify each by hand first** — several classes in this file are built
+      dynamically (`` `status-${key}` `` at `ui.js:594`, `` `status-pill-${state}` ``
+      at `ui.js:561`), so a naive grep reports false positives. `status-*` and
+      `status-pill-*` are live; do not touch them.
+
+---
+
+## Workstream W3 — The palette compatibility layer (the biggest visual liability)
+
+**What it is:** `app/static/styles.css:1081-1186` is a ~100-line block that
+remaps Tailwind's literal colour utilities onto semantic theme tokens using
+substring attribute selectors and `!important`:
+
+```css
+.theme-text-dim, [class*="text-slate-400"] { color: var(--text-dim) !important; }
+.theme-accent,   [class*="text-sky-"]      { color: var(--accent)   !important; }
+```
+
+**Why it exists:** the markup carries **489 hardcoded palette utilities**
+(356 in `index.html`, 80 across the JS, plus the rest) written against the
+original slate/sky design, and the theme system arrived later. The layer is a
+retrofit that lets two palettes work without rewriting the markup.
+
+**Why it has to go:**
+
+1. **It is already visibly broken.** `violet-*` is not in the map — grep
+   `violet` in `styles.css` returns nothing. So `#ue-auth-phone-panel`
+   (`index.html:915`) and `#ue-pilot-panel` (`index.html:955`) render **purple**
+   under the MVSU Valley green-and-gold palette. Two panels that ignore the theme.
+   This is the class of bug the layer guarantees: any utility someone adds that
+   isn't in the map silently escapes theming.
+2. **`[class*=...]` is a substring match.** `[class*="text-slate-300"]` also
+   matches `hover:text-slate-300`, `group-hover:text-slate-300`, and
+   `md:text-slate-300` — so hover and responsive variants get flattened to the
+   base colour. `#refresh-history` (`index.html:128`) declares
+   `text-sky-400 hover:text-sky-300`; both arms collapse to `var(--accent)` and
+   the hover state does nothing.
+3. **Every rule is `!important`**, so nothing downstream can override it without
+   escalating, which is how you get a third layer.
+
+**Strategy — incremental, one region at a time. Never a big-bang rewrite.**
+
+- [ ] **W3-1** Fix the violet leak immediately as a standalone change. Add
+      `--accent-alt` / `--accent-alt-soft` tokens to both palette JSONs and
+      `boot.js` `TOKEN_KEYS`, and convert the two violet panels to semantic
+      classes. Smallest possible fix for the most visible bug. Ship this first.
+- [ ] **W3-2** Write down the target vocabulary in a comment block at the top of
+      `styles.css`: which semantic class replaces which utility family
+      (`text-slate-400` → `.theme-text-dim`, etc.). The map already exists implicitly
+      in the compat layer — make it the spec instead of the workaround.
+- [ ] **W3-3** Migrate the **header + sidebar** markup (`index.html:33-145`) to
+      semantic classes. Smallest region, and W1 is already editing it — do W3-3
+      immediately after W1 lands so the new rail is born clean.
+- [ ] **W3-4** Migrate the **Settings** workspace (`index.html:1150-1490`).
+- [ ] **W3-5** Migrate the **Users** workspace (`index.html:471-990`) — the largest
+      region, expect it to be its own session.
+- [ ] **W3-6** Migrate **Import**, **AD Audit**, **Jobs**.
+- [ ] **W3-7** Migrate the JS-generated markup (80 utility hits across
+      `ui.js`, `jobs.js`, `user-editor.js`, `directory.js`).
+- [ ] **W3-8** Delete the compatibility layer. Then re-run `npm run build:css` —
+      Tailwind's content scan will drop the now-unreferenced colour utilities and
+      `vendor/tailwind.css` should shrink noticeably. That size drop is the proof
+      the migration is complete.
+
+**Per-step acceptance:** the migrated region looks identical under Warden Midnight
+dark (the palette it was designed in) and now also correct under MVSU Valley and
+under light mode. Check all four before ticking.
+
+---
+
+## Workstream W4 — Duplicated logic
+
+**Frontend**
+
+- [ ] **W4-1** `escapeHtml` is defined twice: exported at `ui.js:1068`, and a
+      private copy at `user-editor.js:46`. Import the shared one. Two independent
+      HTML-escaping implementations in an app that renders directory data into
+      `innerHTML` is a correctness risk, not just tidiness — confirm the two bodies
+      are actually equivalent before collapsing them, and if they differ, the
+      stricter one wins.
+- [ ] **W4-2** `debounce` defined twice — `app.js:110` and `name-lookup.js:29`,
+      both `ms = 180`. Move to a shared module.
+- [ ] **W4-3** Relative-age formatting is reimplemented at least four times with
+      four different vocabularies:
+      - `directory.js:93` `formatCacheAge` → `"14 min ago"` / `"2 h ago"`
+      - `user-editor.js:1210` → `"14m ago"` / `"2h ago"` / `"just now"`
+      - `ui.js:297` → `"3d ago"`
+      - `user-editor.js:1196` → `"today"` / `"3d ago"`
+
+      One `formatRelativeAge()`, one vocabulary. W1-2 needs this anyway — the rail
+      chip must not invent a fifth dialect.
+- [ ] **W4-4** `formatWhen` (`jobs.js:104`) and `formatJobWhen` (`ui.js:1835`) both
+      format a job timestamp. Check whether they differ deliberately; collapse if not.
+
+**Backend**
+
+- [ ] **W4-5** `_ad_client()` is copy-pasted into **six** services —
+      `ad_audit_service.py`, `import_service.py`, `remediation_service.py`,
+      `snapshot_service.py`, `student_pilot_migration_service.py`,
+      `user_editor_service.py`. Five are byte-identical; `snapshot_service.py`
+      differs only in string wrapping. Extract one `build_ad_client(config, settings)`.
+      Six copies of the credential check means a fix to the error message reaches
+      one screen and not the other five.
+- [ ] **W4-6** `_graph_client()` duplicated across five services in two signatures
+      (`-> GraphDirectoryClient` and `-> GraphDirectoryClient | None`). Unify —
+      the nullable/non-nullable split is the interesting part; resolve it explicitly
+      rather than keeping both.
+- [ ] **W4-7** `reload_config()` — ten identical implementations, each doing
+      `load_yaml_config(project_root() / "config.yaml")`. Ten separate disk reads
+      of the same file, and they can observe **different** contents if config is
+      saved mid-request. A shared `ConfigBackedService` base (or a cached loader
+      invalidated on save) fixes both the duplication and the consistency hole.
+- [ ] **W4-8** Theme palette data is stored **three** times: `warden-midnight.json`
+      + `mvsu-valley.json`, again inline in `themes/boot.js:3`, and the mode/legacy-key
+      resolution logic is written a third time inline in `index.html:8-21` while
+      also living in `theme-manager.js:4-7`. `tests/test_themes.py:51` asserts
+      boot.js matches the JSON — so today a test is the only thing keeping three
+      hand-synced copies aligned. Add `scripts/build_themes.py` that generates
+      `boot.js` from the JSON, and have the test assert the generated file is
+      up to date instead of asserting hand-sync.
+
+---
+
+## Workstream W5 — Structural / maintainability
+
+- [ ] **W5-1** **Cache-bust versions are hand-maintained in 14 places.**
+      `index.html` versions `boot.js?v=2`, `styles.css?v=27`, `tailwind.css?v=1`,
+      `app.js?v=77`; `app.js:36-98` then versions each of its nine imports
+      separately (`api.js?v=37`, `ui.js?v=51`, `user-editor.js?v=23`, …). Static
+      assets are served `max-age=31536000, immutable` (`main.py:112-116`). So
+      **forgetting one bump pins that module in every operator's browser
+      permanently**, against freshly-restarted server code — a silent, confusing
+      failure mode. Someone has bumped `app.js` 77 times by hand.
+      Fix: compute the token from file mtime or content hash at startup and inject
+      it, or serve `index.html` through Jinja2 (already a dependency) with a
+      generated asset map. Delete all 14 literals.
+- [ ] **W5-2** `app/static/index.html` is 1498 lines holding five workspaces. Split
+      into Jinja2 partials (`templates/workspaces/*.html`) served by the existing
+      `index()` handler at `main.py:129`. Pairs naturally with W5-1, since both
+      change how index.html is served. Do it *after* W3, not before — migrating
+      colours across a split file is harder than across one.
+- [ ] **W5-3** `app/api/routes.py` is 1531 lines / 59 handlers, with
+      `except ValueError → 400` / `except Exception → 502` copy-pasted 26 and 36
+      times. Replace with FastAPI exception handlers registered once in `main.py`,
+      then split the router by domain (`routes/import.py`, `routes/audit.py`,
+      `routes/users.py`, `routes/jobs.py`, `routes/system.py`). Mechanical but wide
+      — its own session, and the 711-test suite is the safety net.
+- [ ] **W5-4** `app/static/js/app.js` is 1655 lines and mixes app bootstrap,
+      workspace routing, import, remediation, cloud audit and AD sync. Extract at
+      minimum `import.js` and `remediation.js`. Lower priority than the above.
+- [ ] **W5-5** Three inline `style=` attributes survive in `index.html` (lines 260,
+      471, 571) setting panel heights. Move to CSS classes so the resizer
+      (`resize.js`) and the stylesheet stop competing for the same property.
+
+---
+
+## Workstream W6 — Tests and CI
+
+- [ ] **W6-1** `tests/test_export_agent_transcripts.py::test_workspace_slug_windows_path`
+      **fails on Linux.** It builds `Path(r"C:\Users\admin\Projects\warden")`, which
+      on POSIX is one filename, not a path, so the slug comes out as
+      `home-user-warden-C:\Users\admin\Projects\warden`. Everything else passes
+      (711 passed, 1 skipped). Fix by testing `workspace_slug` against a
+      `PureWindowsPath`, or mark the test `@pytest.mark.skipif(os.name != "nt")`.
+      Prefer the former — it actually tests the Windows behaviour on every platform.
+- [ ] **W6-2** **There is no CI.** `.github/` has issue templates, a PR template,
+      a labels file and a backlog file, but no `workflows/` directory at all. 74
+      test files and 712 tests run only when someone remembers. Add
+      `.github/workflows/tests.yml`: checkout, Python 3.11, `pip install -r
+      requirements.txt`, `pytest -q`. This is the single highest-leverage item in
+      this document — it protects every other workstream.
+- [ ] **W6-3** Once W6-1 and W6-2 land, make CI required and add a
+      `ruff check` / `ruff format --check` step. Introduce lint rules gradually;
+      don't let a reformat land in the same PR as a behaviour change.
+- [ ] **W6-4** There is no frontend test of any kind. Not proposing a framework —
+      but a smoke check that every `id="…"` referenced by `$("…")` in the JS
+      actually exists in `index.html` would be ~30 lines of Python in the existing
+      pytest suite, and would have caught the class of bug W1 and W3 are about to
+      risk. Worth it.
+
+---
+
+## Workstream W7 — Docs and repo tidiness
+
+- [ ] **W7-1** All ten `docs/FUTURE-*.md` files are marked **Implemented** in their
+      own first lines (CLOUD-ALIAS-AUDIT, FILL-EXISTING, JOBS-DASHBOARD, MIXED-BATCH,
+      NAME-LOOKUP, NON-PERSON-FILTER, SERVER-RESTART, STUDENTS-DOMAIN-PILOT,
+      USER-CREATE, USERS-DIRECTORY). They are shipped-design records wearing a
+      "future" prefix. Move to `docs/design/` and drop the prefix; leave stub
+      redirects if anything links them. `docs/ROADMAP.md` is the actual future.
+- [ ] **W7-2** `docs/` is mounted at `/docs` (`main.py:105-107`). This is *correctly*
+      gated — `permissions.py:218` requires `AUTHENTICATED`. No action; noted so a
+      future reviewer doesn't re-raise it.
+- [ ] **W7-3** `AGENTS.md` records the repo path as `C:\Users\admin\Projects\warden`
+      and the Commands block assumes `.venv/Scripts/activate`. Sessions run on Linux
+      too (this plan was written on one). Add the POSIX equivalents so a fresh
+      session doesn't guess.
+- [ ] **W7-4** `SOW-MVSU-UPN-Standardization.md` and
+      `UPN-Standardization-Internal-Discussion.md` sit in the repo root next to
+      `README.md`. They are project/contract documents, not code docs. Move to
+      `docs/` (or `docs/project/`) so the root shows the codebase.
+- [ ] **W7-5** `scripts/__pycache__` is committed or untracked-and-noisy — confirm
+      `.gitignore` covers it.
+
+---
+
+## Suggested session sequence
+
+| Session | Content | Why here |
+|---|---|---|
+| 1 | **W6-2**, W6-1 | CI first. Everything after this is protected. Small, self-contained. |
+| 2 | **W1-1 → W1-4** | The headline. Rail visible, both controls working. |
+| 3 | W1-5 → W1-7, W3-1 | Finish the rail's semantics; kill the violet leak while in the CSS. |
+| 4 | **W2 entire** | Pure deletion, no dependencies, satisfying. Good short session. |
+| 5 | W4-1 → W4-4, W3-2, W3-3 | Frontend dedup + first colour migration region. |
+| 6 | W4-5 → W4-8 | Backend dedup. Test suite carries it. |
+| 7 | W5-1 | Kill the 14 hand-maintained version literals. |
+| 8+ | W3-4 → W3-8 | Colour migration, region per session, ending in deleting the compat layer. |
+| later | W5-2, W5-3, W5-4, W7 | Big structural splits and tidiness, once the above is stable. |
+
+---
+
+## Explicitly *not* doing
+
+- No changes to the reconcile decision table, import defaults, password
+  derivation, or any AD write path. `AGENTS.md` marks these as approval-gated.
+- No new frontend framework, build step, or dependency. The app's "no Node at
+  runtime" property (`package.json` description) is a feature; keep it.
+- No change to the snapshot's read-only contract
+  (`snapshot_service.py:11-15`: snapshots are for reading, writes re-read live).
+  W1 changes where the refresh button lives, never what a refresh means.
+
+---
+
+## Changelog
+
+Append one line per session. Newest at the bottom.
+
+- `2026-07-31` — Plan written. Full-tree sweep at `7e60c93`. Baseline: 712 tests
+  (711 pass, 1 platform-dependent failure), no CI, 489 hardcoded palette
+  utilities, 6 confirmed-dead JS/Python symbols, 1 dead script.
