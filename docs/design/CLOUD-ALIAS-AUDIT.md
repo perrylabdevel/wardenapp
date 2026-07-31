@@ -3,7 +3,7 @@
 > **Implemented** (2026-07). Operator guide: **AD Audit → Cloud alias audit** + batch fix. This file is the original design spec.
 
 **Status:** implemented (scan + batch remediation + EXO pre-check in AD Audit; sanitize-aware matching in shared proxy logic)
-**Related:** `app/services/ad_audit_service.py`, `app/transform/exo_script.py`, `app/ad/exo.py`, [USER-EDITOR.md](USER-EDITOR.md) (single-user fix, implemented)
+**Related:** `app/services/ad_audit_service.py`, `app/transform/exo_script.py`, `app/ad/exo.py`, [USER-EDITOR.md](../USER-EDITOR.md) (single-user fix, implemented)
 
 ## Problem
 
@@ -171,6 +171,6 @@ ad_audit:
 ## References
 
 - `data/stale_onmicrosoft_scan.json` — 2026-07-08 baseline scan (383 findings)
-- [USER-EDITOR.md](USER-EDITOR.md) — single-user cloud fix (implemented)
+- [USER-EDITOR.md](../USER-EDITOR.md) — single-user cloud fix (implemented)
 - `app/transform/exo_script.py`, `app/ad/exo.py` — plan + execution primitives to reuse
 - `app/services/ad_audit_service.py` — scan/cache/findings pattern to mirror

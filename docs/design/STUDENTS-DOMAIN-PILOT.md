@@ -1,7 +1,7 @@
 # Future feature — `@students.mvsu.edu` identity pilot
 
 **Status:** implemented (Phases 1–4)
-**Related:** `app/transform/names.py`, `app/transform/reconcile.py`, `app/services/import_service.py`, `config.yaml` (`domains`, `defaults.extension_attribute1`), [FIELD-MAPPING.md](FIELD-MAPPING.md), [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md)
+**Related:** `app/transform/names.py`, `app/transform/reconcile.py`, `app/services/import_service.py`, `config.yaml` (`domains`, `defaults.extension_attribute1`), [FIELD-MAPPING.md](../FIELD-MAPPING.md), [MIXED-BATCH.md](MIXED-BATCH.md), [NAME-LOOKUP.md](NAME-LOOKUP.md)
 
 ## Problem
 
@@ -364,8 +364,8 @@ On **staff** create:
 
 ## Related
 
-- [FIELD-MAPPING.md](FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; source `EXT` unused today  
-- [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md) — student vs staff batch routing  
-- [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md) — read-only name paste (no import); share delimiter/parsing ideas  
-- [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md) — manual create should share pilot planner  
+- [FIELD-MAPPING.md](../FIELD-MAPPING.md) — current `firstname.lastname@mvsu.edu` rules; source `EXT` unused today  
+- [MIXED-BATCH.md](MIXED-BATCH.md) — student vs staff batch routing  
+- [NAME-LOOKUP.md](NAME-LOOKUP.md) — read-only name paste (no import); share delimiter/parsing ideas  
+- [USER-CREATE.md](USER-CREATE.md) — manual create should share pilot planner  
 - [UPN-Standardization-Internal-Discussion.md](../UPN-Standardization-Internal-Discussion.md) / SOW (repo root) — broader UPN program context if present  

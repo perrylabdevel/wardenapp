@@ -1,7 +1,7 @@
 # Roadmap — outstanding work
 
 Single index of what is designed, what is built, and what is genuinely left.
-Compiled 2026-07 by auditing `docs/FUTURE-*.md`, `docs/OFFSITE-DEPLOYMENT.md`,
+Compiled 2026-07 by auditing `docs/design/*.md`, `docs/OFFSITE-DEPLOYMENT.md`,
 `.github/issues-backlog.yml`, **and every unmerged branch** against the code.
 
 **Read this first:** most of what once looked "missing" was never unbuilt — it was built
@@ -89,21 +89,21 @@ Nothing on it is unique.
 
 ## 2. Deferred polish inside shipped features
 
-All seven `docs/FUTURE-*.md` feature designs are implemented in their main path. These
+All seven `docs/design/*.md` feature designs are implemented in their main path. These
 are the explicit deferrals recorded in each doc's status line.
 
-### Jobs workspace ([FUTURE-JOBS-DASHBOARD.md](FUTURE-JOBS-DASHBOARD.md))
+### Jobs workspace ([design/JOBS-DASHBOARD.md](design/JOBS-DASHBOARD.md))
 
 Phases 1–5 shipped. Deferred: per-column show/hide menu; list/grid virtualization
 (paging keeps the DOM small enough at current history sizes).
 
-### Mixed student/staff batch ([FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md))
+### Mixed student/staff batch ([design/MIXED-BATCH.md](design/MIXED-BATCH.md))
 
 Phases 1–2 shipped; Phase 3 partial — `/api/ad/compare` rejects mixed uploads rather
 than comparing per file. Deferred: per-file `user_type` in compare; results-table
 user-type filter dropdown; splitting a single file containing both column sets.
 
-### Non-person account filter ([FUTURE-NON-PERSON-FILTER.md](FUTURE-NON-PERSON-FILTER.md))
+### Non-person account filter ([design/NON-PERSON-FILTER.md](design/NON-PERSON-FILTER.md))
 
 Phases 1–2 shipped. Deferred: **Phase 3** per-run "include non-person" override and
 `person_classification` / `exclusion_reason` CSV export columns; **Phase 4** applying the
@@ -111,14 +111,14 @@ classifier to cloud alias audit, name lookup, and the import planner;
 `description` / `adminDescription` deny patterns — blocked because the LDAP scan does not
 fetch `description`.
 
-### Name lookup ([FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md))
+### Name lookup ([design/NAME-LOOKUP.md](design/NAME-LOOKUP.md))
 
 Phases 1–3 shipped, and the candidate-pick deferral is now **closed**: ambiguous rows list their
 candidates as buttons that open the account in the detail card. The workspace itself is gone —
 the paste list is the **Paste list** mode of Users, `?workspace=name-lookup` redirects there, and
 the route moved from `audit.run` to its own `user.lookup_batch`.
 
-### Users directory ([FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md))
+### Users directory ([design/USERS-DIRECTORY.md](design/USERS-DIRECTORY.md))
 
 Phase 1 shipped: browsable, filterable account grid at **Users → Directory**, served from the
 shared TTL scan cache, with the grid helpers extracted to `app/static/js/grid.js` and a separable
@@ -146,7 +146,7 @@ Deferred:
   Jobs workspace; pointing them at a directory selection is mechanical now the selection model
   exists.
 
-### Student identity pilot ([FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md))
+### Student identity pilot ([design/STUDENTS-DOMAIN-PILOT.md](design/STUDENTS-DOMAIN-PILOT.md))
 
 Phases 1–4 shipped, including the Users-tab migrate action. Intentionally gated on pilot
 results, not on engineering: mass migration of existing `@mvsu.edu` students beyond the
@@ -154,7 +154,7 @@ results, not on engineering: mass migration of existing `@mvsu.edu` students bey
 toggle). Open design question: whether pilot naming should prefer the source `EXT` column
 when present and unique instead of always computing `{f}{lastname}{n}` in-app.
 
-### Cloud alias audit ([FUTURE-CLOUD-ALIAS-AUDIT.md](FUTURE-CLOUD-ALIAS-AUDIT.md))
+### Cloud alias audit ([design/CLOUD-ALIAS-AUDIT.md](design/CLOUD-ALIAS-AUDIT.md))
 
 Shipped. Explicit v1 non-goals still open if ever wanted: fixing on-prem `proxyAddresses`
 in the same batch; scheduled/automatic scans; bulk deleted-object purging.

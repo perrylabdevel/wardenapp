@@ -8,8 +8,8 @@ layout. Phase 3 — paste list folded into Users with candidate disambiguation, 
 and bulk actions.
 **Related:** `app/services/directory_service.py`, `app/api/routes.py`,
 `app/static/js/directory.js`, `app/static/js/grid.js`,
-[USER-EDITOR.md](USER-EDITOR.md), [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md),
-[FUTURE-JOBS-DASHBOARD.md](FUTURE-JOBS-DASHBOARD.md)
+[USER-EDITOR.md](../USER-EDITOR.md), [NAME-LOOKUP.md](NAME-LOOKUP.md),
+[JOBS-DASHBOARD.md](JOBS-DASHBOARD.md)
 
 ## Problem
 

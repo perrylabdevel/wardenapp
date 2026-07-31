@@ -8,7 +8,7 @@ How we track and ship work on **warden**.
 |------|----------|
 | Discover a bug or want a feature | **Open an issue** (or pick an existing one) |
 | Implement the fix/feature | **Pull request** that references the issue |
-| Large design | Keep `docs/FUTURE-*.md`; link the issue from the doc header |
+| Large design | Keep `docs/design/*.md`; link the issue from the doc header |
 
 **Do not** commit `.env`, `data/audit/*`, uploads, or scan caches. See `.gitignore`.
 
@@ -65,11 +65,11 @@ python scripts/create_github_issues.py --sync-labels
 python scripts/create_github_issues.py --repair-bodies
 ```
 
-After issues are created, add `Tracked in #N` to the matching `docs/FUTURE-*.md` header.
+After issues are created, add `Tracked in #N` to the matching `docs/design/*.md` header.
 
 ## What stays in docs vs issues
 
-| Keep in `docs/FUTURE-*.md` | Keep in GitHub issues |
+| Keep in `docs/design/*.md` | Keep in GitHub issues |
 |----------------------------|------------------------|
 | Architecture, UX mockups, field mapping | Actionable tasks, assignee, milestone |
 | Business rules and edge cases | Bug reports with repro steps |

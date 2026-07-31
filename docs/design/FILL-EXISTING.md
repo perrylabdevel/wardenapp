@@ -1,11 +1,11 @@
 # Filling gaps on accounts created outside Warden
 
-> **Implemented** (2026-07). Operator guide: [FIELD-MAPPING.md](FIELD-MAPPING.md) and the
+> **Implemented** (2026-07). Operator guide: [FIELD-MAPPING.md](../FIELD-MAPPING.md) and the
 > Import workspace.
 
 **Status:** implemented — `FILL` action, ID-match drift detection, bulk action setter.
 **Related:** `app/transform/reconcile.py`, `app/ad/client.py`, `app/services/import_service.py`,
-[FIELD-MAPPING.md](FIELD-MAPPING.md)
+[FIELD-MAPPING.md](../FIELD-MAPPING.md)
 
 ## Problem
 

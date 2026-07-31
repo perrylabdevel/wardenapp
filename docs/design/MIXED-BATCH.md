@@ -179,5 +179,5 @@ Toggle: **Allow mixed student/staff uploads** → writes `import.allow_mixed_bat
 
 - Student columns: `ID`, `FNAME`, `LNAME`, `UCID` — `STUDENT_REQUIRED_COLUMNS`
 - Staff columns: `ID`, `FIRST_NAME`, `LAST_NAME`, `UCID` — `STAFF_REQUIRED_COLUMNS`
-- [FIELD-MAPPING.md](FIELD-MAPPING.md)
-- [AGENTS.md](../AGENTS.md) — collision / reconcile rules apply per row regardless of type
+- [FIELD-MAPPING.md](../FIELD-MAPPING.md)
+- [AGENTS.md](../../AGENTS.md) — collision / reconcile rules apply per row regardless of type

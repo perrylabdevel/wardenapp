@@ -3,7 +3,7 @@
 > **Implemented** (2026-07). Operator guide: **Name lookup** sidebar tab — paste names, run, download CSV or copy an email summary. This file is the original design spec.
 
 
-> **Moved (2026-07).** This is no longer its own workspace — the paste list is the **Paste list** mode of **Users**, and `?workspace=name-lookup` redirects there. The Phase-4 deferral below (operator candidate-pick for ambiguous rows) is now **implemented**: candidates are buttons that open the account in the detail card. The route moved from `audit.run` to `user.lookup_batch`. See [FUTURE-USERS-DIRECTORY.md](FUTURE-USERS-DIRECTORY.md).
+> **Moved (2026-07).** This is no longer its own workspace — the paste list is the **Paste list** mode of **Users**, and `?workspace=name-lookup` redirects there. The Phase-4 deferral below (operator candidate-pick for ambiguous rows) is now **implemented**: candidates are buttons that open the account in the detail card. The route moved from `audit.run` to `user.lookup_batch`. See [USERS-DIRECTORY.md](USERS-DIRECTORY.md).
 **Status:** implemented (Phase 1 parser + cached match, Phase 2 targeted LDAP fallback + boilerplate stripping, Phase 3 "copy for email"; operator candidate-pick disambiguation remains view-only per v1)  
 **Tracked in:** #2  
 **Related:** `app/transform/name_lookup.py` (parser + matcher), `app/services/ad_audit_service.py` (`run_name_lookup`, AD scan cache), `app/ad/client.py` (`search_user_records`), `app/static/js/name-lookup.js` (workspace UI).
@@ -311,7 +311,7 @@ name_lookup:
 
 ## References
 
-- [FIELD-MAPPING.md](FIELD-MAPPING.md) — compound name rules (aligned with parser)
-- [FUTURE-MIXED-BATCH.md](FUTURE-MIXED-BATCH.md) — similar future-feature doc pattern
+- [FIELD-MAPPING.md](../FIELD-MAPPING.md) — compound name rules (aligned with parser)
+- [MIXED-BATCH.md](MIXED-BATCH.md) — similar future-feature doc pattern
 - `app/transform/names.py` — `name_tokens`, `primary_first_name`, `primary_last_name`
 - `app/ad/client.py` — `find_user_by_mail`, `find_user_by_sam`, `scan_users`

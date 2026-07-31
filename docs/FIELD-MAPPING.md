@@ -74,7 +74,7 @@ domains:
 **`@students.mvsu.edu` pilot (implemented):** when `student_identity_pilot.enabled`
 is true and the row is on the allowlist, students get
 `initial_lastname_number@students.mvsu.edu` instead of `firstname.lastname@mvsu.edu`.
-See [FUTURE-STUDENTS-DOMAIN-PILOT.md](FUTURE-STUDENTS-DOMAIN-PILOT.md).
+See [design/STUDENTS-DOMAIN-PILOT.md](design/STUDENTS-DOMAIN-PILOT.md).
 
 ## sAMAccountName truncation example
 
@@ -134,7 +134,7 @@ only touches rows marked `NEEDS_REVIEW`, never a `READY` create.
 `sAMAccountName` is never rewritten by either action; changing it breaks sign-in, and a roster
 import is not the place to decide that.
 
-Full design: [FUTURE-FILL-EXISTING.md](FUTURE-FILL-EXISTING.md).
+Full design: [design/FILL-EXISTING.md](design/FILL-EXISTING.md).
 
 ## Legacy manual template
 

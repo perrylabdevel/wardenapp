@@ -2,7 +2,7 @@
 
 **Status:** implemented (Phases 1–5 — Jobs tab, spreadsheet grid, filtered export, actions from selection, sidebar deep link, running badge + poll, `/api/jobs/stats`, job-index CSV export, side-by-side compare, gated job delete, column resize/reorder persistence. Deferred: per-column show/hide menu, list/grid virtualization — paging keeps the DOM small enough at current history sizes)  
 **Tracked in:** #5 and #6  
-**Related:** `app/audit/logger.py` (`_index.json`, row sidecars), `GET /api/jobs`, `GET /api/jobs/{id}`, sidebar `#job-history`, [PERFORMANCE.md](PERFORMANCE.md), [UI-ACTIVITY-PANE.md](UI-ACTIVITY-PANE.md)
+**Related:** `app/audit/logger.py` (`_index.json`, row sidecars), `GET /api/jobs`, `GET /api/jobs/{id}`, sidebar `#job-history`, [PERFORMANCE.md](../PERFORMANCE.md), [UI-ACTIVITY-PANE.md](../UI-ACTIVITY-PANE.md)
 
 ## Problem
 
@@ -369,7 +369,7 @@ Manual: open a multi-thousand-row `cloud_remediate` job; filter `FAILED`; select
 
 ## Related
 
-- [PERFORMANCE.md](PERFORMANCE.md) — index + gzip sidecars (foundation for this feature)
-- [UI-ACTIVITY-PANE.md](UI-ACTIVITY-PANE.md) — live progress vs historical Jobs
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — “checking a past import”
+- [PERFORMANCE.md](../PERFORMANCE.md) — index + gzip sidecars (foundation for this feature)
+- [UI-ACTIVITY-PANE.md](../UI-ACTIVITY-PANE.md) — live progress vs historical Jobs
+- [TROUBLESHOOTING.md](../TROUBLESHOOTING.md) — “checking a past import”
 - `data/audit/_index.json` — source of truth for the list pane

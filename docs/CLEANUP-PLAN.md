@@ -143,7 +143,7 @@ room, is on screen in every workspace, and cannot be collapsed below 160px
       navigation cost, and the rail removes that entirely: both controls are one
       click from anywhere. A shortcut would save a click on Refresh and add a
       misfire path to Restart, which signs out every operator. Not worth it.
-- [ ] **W1-7** Update `AGENTS.md` UI section and `docs/UI-ACTIVITY-PANE.md` to
+- [x] **W1-7** Update `AGENTS.md` UI section and `docs/UI-ACTIVITY-PANE.md` to
       describe the rail as the home of global state.
 
 **Acceptance:** from any workspace, with no scrolling and no workspace switch, an
@@ -416,7 +416,7 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 
 ## Workstream W7 — Docs and repo tidiness
 
-- [ ] **W7-1** All ten `docs/FUTURE-*.md` files are marked **Implemented** in their
+- [x] **W7-1** All ten `docs/FUTURE-*.md` files are marked **Implemented** in their
       own first lines (CLOUD-ALIAS-AUDIT, FILL-EXISTING, JOBS-DASHBOARD, MIXED-BATCH,
       NAME-LOOKUP, NON-PERSON-FILTER, SERVER-RESTART, STUDENTS-DOMAIN-PILOT,
       USER-CREATE, USERS-DIRECTORY). They are shipped-design records wearing a
@@ -425,15 +425,15 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 - [ ] **W7-2** `docs/` is mounted at `/docs` (`main.py:105-107`). This is *correctly*
       gated — `permissions.py:218` requires `AUTHENTICATED`. No action; noted so a
       future reviewer doesn't re-raise it.
-- [ ] **W7-3** `AGENTS.md` records the repo path as `C:\Users\admin\Projects\warden`
+- [x] **W7-3** `AGENTS.md` records the repo path as `C:\Users\admin\Projects\warden`
       and the Commands block assumes `.venv/Scripts/activate`. Sessions run on Linux
       too (this plan was written on one). Add the POSIX equivalents so a fresh
       session doesn't guess.
-- [ ] **W7-4** `SOW-MVSU-UPN-Standardization.md` and
+- [x] **W7-4** `SOW-MVSU-UPN-Standardization.md` and
       `UPN-Standardization-Internal-Discussion.md` sit in the repo root next to
       `README.md`. They are project/contract documents, not code docs. Move to
       `docs/` (or `docs/project/`) so the root shows the codebase.
-- [ ] **W7-5** `scripts/__pycache__` is committed or untracked-and-noisy — confirm
+- [x] **W7-5** `scripts/__pycache__` is committed or untracked-and-noisy — confirm
       `.gitignore` covers it.
 
 ---
@@ -470,6 +470,16 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W7 and W1-7 done.** Ten `FUTURE-*.md` files (all of which
+  declared themselves implemented) moved to `docs/design/` without the prefix,
+  and every inbound link in README, AGENTS and the other docs was rewritten and
+  then verified to resolve — a link checker over the whole tree now reports only
+  one dangling target, `BANNER-STUDENT-EMAIL-API.md`, which is a deliberate
+  pre-existing reference to another branch. The two UPN project documents moved
+  out of the repo root into `docs/`. `AGENTS.md` gained POSIX commands beside the
+  Windows ones, the new modules, and a note that the System rail owns the only
+  global refresh and that static assets are no longer hand-versioned.
+  `docs/UI-ACTIVITY-PANE.md` documents the rail's use of the pane.
 - `2026-07-31` — **W4 complete, plus W6-4.** New `app/services/base.py`:
   `ConfigBackedService` owns `reload_config`, `_ad_client`, and one Graph factory
   with an explicit `required=` flag replacing the two same-named methods that

@@ -134,3 +134,15 @@ Wire from `user-editor.js`; import shared API from `ui.js`.
 - Floating corner chip instead of top strip
 - Header pill next to AD/Sync status
 - Link mini-bar into Jobs for long cloud remediation
+
+## The System rail owns global refreshes
+
+The sidebar's System rail (`app/static/js/system-rail.js`) holds the snapshot and
+server controls, and `refreshGlobalSnapshot()` is the only thing in the app that
+re-fetches both directories. It drives this pane like any other long step: one
+`fetch` phase, a summary on success, the error text on failure.
+
+Screens that render snapshot-derived data subscribe with `onSnapshotRefreshed`
+rather than refreshing themselves — that is how the Users directory grid and the
+duplicate-ID table stay in step without each owning a button that silently costs
+a full directory read.

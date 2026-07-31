@@ -311,7 +311,7 @@ user_editor:
 
 ## Related
 
-- Manual **Create user** — implemented in Users workspace (see form at bottom of tab); design history in [FUTURE-USER-CREATE.md](FUTURE-USER-CREATE.md)
+- Manual **Create user** — implemented in Users workspace (see form at bottom of tab); design history in [design/USER-CREATE.md](design/USER-CREATE.md)
 - Batch stale onmicrosoft scan/fix: **AD Audit → Cloud alias audit**
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common errors
 - `app/transform/proxy.py`, `app/transform/exo_script.py` — core logic

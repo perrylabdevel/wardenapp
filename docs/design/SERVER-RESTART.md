@@ -8,7 +8,7 @@
 > **Related:** `app/server_supervision.py`, `app/server_process.py`, `app/server_restart.py`,
 > `app/api/routes.py` (`POST /api/server/restart`), `app/static/js/api.js`
 > (`waitForServerRestart`), `deploy/winsw/Warden.xml`,
-> [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md)
+> [OFFSITE-DEPLOYMENT.md](../OFFSITE-DEPLOYMENT.md)
 
 ## Problem
 
@@ -69,7 +69,7 @@ is what `/T` walks. Whether the supervisor survives long enough to reach
 
 - `/api/health` is classified `AUTHENTICATED` (`app/security/permissions.py`).
 - Sessions live in process memory, so **a restart signs out every operator** —
-  this is documented behavior, see [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+  this is documented behavior, see [SETUP-GUIDE-SERVER-2025.md](../SETUP-GUIDE-SERVER-2025.md).
 
 After a successful restart the poll therefore receives 401 for the full 120-second
 timeout and reports:
@@ -199,7 +199,7 @@ the command to run. Phase 1 is deliberately the honest-refusal version so this
 can be decided with the mechanism understood rather than in the abstract.
 
 **Running jobs are not protected.** Nothing checks for an import or audit in
-flight before restarting; [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md)
+flight before restarting; [SETUP-GUIDE-SERVER-2025.md](../SETUP-GUIDE-SERVER-2025.md)
 tells operators to check the Jobs workspace manually. A restart mid-import
 leaves AD half-written with no in-app record of where it stopped. Refusing (or
 hard-warning) when a job is running is arguably higher value than the restart

@@ -211,15 +211,15 @@ Full setup and emergency procedures: [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-D
 
 ## Implemented features (design docs retained)
 
-- [docs/FUTURE-JOBS-DASHBOARD.md](docs/FUTURE-JOBS-DASHBOARD.md) — Jobs workspace
-- [docs/FUTURE-NAME-LOOKUP.md](docs/FUTURE-NAME-LOOKUP.md) — paste name list → AD lookup
-- [docs/FUTURE-MIXED-BATCH.md](docs/FUTURE-MIXED-BATCH.md) — mixed student/staff CSV uploads
-- [docs/FUTURE-NON-PERSON-FILTER.md](docs/FUTURE-NON-PERSON-FILTER.md) — service / non-person account filter in audits
-- [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](docs/FUTURE-STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
-- [docs/FUTURE-CLOUD-ALIAS-AUDIT.md](docs/FUTURE-CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
-- [docs/FUTURE-USER-CREATE.md](docs/FUTURE-USER-CREATE.md) — manual user create in Users workspace
-- [docs/FUTURE-USERS-DIRECTORY.md](docs/FUTURE-USERS-DIRECTORY.md) — Users directory grid, deep links, and the merged paste list
-- [docs/FUTURE-FILL-EXISTING.md](docs/FUTURE-FILL-EXISTING.md) — filling gaps on accounts created outside Warden
+- [docs/design/JOBS-DASHBOARD.md](docs/design/JOBS-DASHBOARD.md) — Jobs workspace
+- [docs/design/NAME-LOOKUP.md](docs/design/NAME-LOOKUP.md) — paste name list → AD lookup
+- [docs/design/MIXED-BATCH.md](docs/design/MIXED-BATCH.md) — mixed student/staff CSV uploads
+- [docs/design/NON-PERSON-FILTER.md](docs/design/NON-PERSON-FILTER.md) — service / non-person account filter in audits
+- [docs/design/STUDENTS-DOMAIN-PILOT.md](docs/design/STUDENTS-DOMAIN-PILOT.md) — `@students.mvsu.edu` identity pilot
+- [docs/design/CLOUD-ALIAS-AUDIT.md](docs/design/CLOUD-ALIAS-AUDIT.md) — batch onmicrosoft-alias audit
+- [docs/design/USER-CREATE.md](docs/design/USER-CREATE.md) — manual user create in Users workspace
+- [docs/design/USERS-DIRECTORY.md](docs/design/USERS-DIRECTORY.md) — Users directory grid, deep links, and the merged paste list
+- [docs/design/FILL-EXISTING.md](docs/design/FILL-EXISTING.md) — filling gaps on accounts created outside Warden
 - [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) — Entra sign-in, RBAC, Tailscale Serve, WinSW
 
 ## Outstanding work

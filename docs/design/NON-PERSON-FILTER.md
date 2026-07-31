@@ -276,7 +276,7 @@ Integration: extend `tests/test_ad_audit_analyze.py` with filtered user list —
 
 ## References
 
-- [AGENTS.md](../AGENTS.md) — business rules, audit paths
-- [FUTURE-NAME-LOOKUP.md](FUTURE-NAME-LOOKUP.md) — name tokenization reuse
+- [AGENTS.md](../../AGENTS.md) — business rules, audit paths
+- [NAME-LOOKUP.md](NAME-LOOKUP.md) — name tokenization reuse
 - `app/ad/client.py` — `exclude_machine_accounts` LDAP filter (`!(sAMAccountName=*$)`)
 - Conversation notes: `AAD`, `ILS_ANONYMOUS_USER`, `VENDOR:` import failures, Services OU convention
