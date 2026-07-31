@@ -12,14 +12,11 @@ import {
   fetchConfigSettings,
   fetchJob,
   fetchJobHistory,
-  fetchServerStatus,
   previewImport,
-  readBootId,
   previewPasteList,
   enableCloudAccounts,
   remediateCloud,
   remediateCloudAlias,
-  restartServer,
   runCloudAliasAudit,
   runCloudAudit,
   runAdAudit,
@@ -30,11 +27,15 @@ import {
   startAdSync,
   runSyncUntilComplete,
   assignJobLicensesUntilComplete,
-  waitForAdSyncCycle,
-  waitForServerRestart,
   adSyncSchedulerSnapshot,
-} from "./api.js?v=37";
-import { fetchIdentity, installFetchInterceptor } from "./security.js?v=1";
+} from "./api.js";
+import { fetchIdentity, installFetchInterceptor } from "./security.js";
+import {
+  handleServerRestart,
+  initSystemRail,
+  refreshServerStatus,
+  refreshSnapshotChip,
+} from "./system-rail.js";
 import {
   $,
   applyAuditFilters,
@@ -50,10 +51,8 @@ import {
   displayAuditJobResult,
   displayJobResult,
   formatImportResultSummary,
-  getRowsForImport,
   getActionableRowsForImport,
   summarizeImportRows,
-  getSelectedAuditRows,
   getSelectedAuditRowsForAdRemediation,
   getSelectedAuditRowsForCloudRemediation,
   getSelectedAuditRowsForCloudRestore,
@@ -74,28 +73,26 @@ import {
   setWorkspace,
   showToast,
   updateFileList,
-  updateAuditSelectionCount,
-  updateAssignLicensesButton,
   updatePersonIdLabels,
   wireActivityPane,
   withLoading,
   setLoadingLabel,
-} from "./ui.js?v=51";
-import { initResizers } from "./resize.js?v=6";
-import { initThemeManager } from "./theme-manager.js?v=2";
-import { configureRestoreOus } from "./restore-ou.js?v=2";
+} from "./ui.js";
+import { initResizers } from "./resize.js";
+import { initThemeManager } from "./theme-manager.js";
+import { configureRestoreOus } from "./restore-ou.js";
 import {
   onUserEditorWorkspaceShown,
   openUserFromUrl,
   openUsersMode,
   wireUserEditor,
-} from "./user-editor.js?v=23";
-import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js?v=14";
+} from "./user-editor.js";
+import { onJobsWorkspaceShown, openJobInJobsWorkspace, wireJobsDashboard } from "./jobs.js";
 import {
   configureNameLookupPanel,
   displayNameLookupJobResult,
   wireNameLookup,
-} from "./name-lookup.js?v=3";
+} from "./name-lookup.js";
 
 let lastPreview = null;
 let importInputMode = "csv";
@@ -140,6 +137,8 @@ const RETIRED_WORKSPACE_MODES = {
 /** Keep the URL in step with the visible workspace so a copied link reopens it. */
 function goToWorkspace(workspace) {
   setWorkspace(workspace);
+  // Cheap: reads the stored snapshot's age, never re-fetches a directory.
+  refreshSnapshotChip().catch(() => {});
   const params = new URLSearchParams();
   // "users" reads better in a shared link than the internal id.
   params.set("workspace", workspace === "user-editor" ? "users" : workspace);
@@ -240,65 +239,6 @@ async function loadSettingsForm() {
   const data = await fetchConfigSettings();
   populateSettingsForm(data.settings || {});
   await refreshServerStatus();
-}
-
-function formatServerStatusText(status) {
-  if (!status) return "Server status unavailable.";
-  const host = status.host || "127.0.0.1";
-  const port = status.port || 8080;
-  const listenerPid = status.listener_pid;
-  const processPid = status.process_pid;
-  if (status.running) {
-    const pidBits = [];
-    if (listenerPid) pidBits.push(`listener PID ${listenerPid}`);
-    if (processPid && processPid !== listenerPid) pidBits.push(`this request PID ${processPid}`);
-    const pidText = pidBits.length ? ` (${pidBits.join(", ")})` : "";
-    return `Running on ${host}:${port}${pidText}`;
-  }
-  return `Not detected on ${host}:${port}`;
-}
-
-async function refreshServerStatus() {
-  const el = $("server-status-text");
-  if (!el) return;
-  try {
-    const status = await fetchServerStatus();
-    el.textContent = formatServerStatusText(status);
-  } catch (err) {
-    el.textContent = `Could not read server status: ${err.message || err}`;
-  }
-}
-
-async function handleServerRestart(button) {
-  if (!confirmHighImpact(
-    "Restart the Warden server?\n\n" +
-    "In-flight imports and background jobs may be interrupted, and every signed-in " +
-    "operator (including you) will be signed out — sessions live in the process being replaced.",
-    { phrase: "RESTART" },
-  )) {
-    return;
-  }
-  await withLoading(
-    button,
-    async () => {
-      // Read the current process id first: after the restart there is no session
-      // left to ask with, so this is the only baseline available.
-      let previousBootId = "";
-      try {
-        previousBootId = await readBootId();
-      } catch {
-        // Non-fatal — waitForServerRestart falls back to "went away and came back".
-      }
-      const result = await restartServer({ confirm: "RESTART" });
-      showToast("Server is restarting…", "info");
-      setDebugOutput(result);
-      await waitForServerRestart(previousBootId);
-      // Reloading lands on the login page when the session went with the old
-      // process, which is the honest outcome rather than an error.
-      window.location.reload();
-    },
-    { loadingLabel: "Restarting…" },
-  );
 }
 
 function applyConfigSummary(summary) {
@@ -1486,6 +1426,8 @@ function wireEvents() {
       .catch((err) => showToast(String(err), "error"));
   });
   $("server-restart-btn")?.addEventListener("click", (e) => {
+    // Settings keeps its own button because the surrounding copy explains what a
+    // restart costs; the System rail is the shortcut for people who know.
     handleServerRestart(e.currentTarget).catch((err) => {
       showToast(String(err), "error");
       setDebugOutput({ error: String(err) });
@@ -1631,6 +1573,7 @@ async function init() {
     },
   });
   initResizers();
+  initSystemRail();
   applyStartupDeepLink();
 
   try {

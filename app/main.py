@@ -105,13 +105,31 @@ def create_app() -> FastAPI:
     if docs_dir.is_dir():
         application.mount("/docs", StaticFiles(directory=docs_dir), name="docs")
 
+    #: Assets whose content is tied to a filename that changes when they do —
+    #: vendored builds, fonts, the brand mark. Safe to keep forever.
+    IMMUTABLE_STATIC_PREFIXES = ("/static/vendor/", "/static/fonts/")
+    IMMUTABLE_STATIC_SUFFIXES = (".woff", ".woff2", ".ttf", ".png", ".jpg", ".svg")
+
     @application.middleware("http")
     async def cache_static_assets(request, call_next):
         response = await call_next(request)
-        # Static assets are cache-busted via ?v= query strings, so they can be
-        # cached aggressively. The index page sets its own no-cache header.
-        if request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        path = request.url.path
+        if not path.startswith("/static/"):
+            return response
+
+        # Source we edit — JS, CSS, HTML — must revalidate. It used to be served
+        # `immutable` for a year and cache-busted by hand: fourteen ?v= numbers
+        # spread across index.html and every import site, one of them bumped 77
+        # times. Miss one and that module is pinned in an operator's browser
+        # forever, running against restarted server code, with no error to show
+        # for it. StaticFiles already sends ETag and Last-Modified, so
+        # revalidation costs a 304 and the whole class of bug goes away.
+        immutable = path.startswith(IMMUTABLE_STATIC_PREFIXES) or path.endswith(
+            IMMUTABLE_STATIC_SUFFIXES
+        )
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if immutable else "no-cache"
+        )
         return response
 
     @application.get("/favicon.ico", include_in_schema=False)

@@ -3,7 +3,7 @@
  * Option B: these become React components (Toast, StatusPill, ResultsTable, etc.).
  */
 
-import { deleteAdAccounts, runRemediation } from "./api.js?v=37";
+import { deleteAdAccounts, runRemediation } from "./api.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless

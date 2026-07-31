@@ -107,36 +107,42 @@ room, is on screen in every workspace, and cannot be collapsed below 160px
 
 **Tasks**
 
-- [ ] **W1-1** Add the sticky System rail container to `#app-sidebar`
+- [x] **W1-1** Add the sticky System rail container to `#app-sidebar`
       (`index.html:69-140`). Restructure so the nav groups + Report history sit in
       the scrolling region and the rail is a `shrink-0` sibling below it. Keep the
       existing Activity-bar footnote (`index.html:137`) — move it above the rail.
-- [ ] **W1-2** Snapshot chip. Poll `GET /api/snapshot` via the already-written
+- [x] **W1-2** Snapshot chip. Poll `GET /api/snapshot` via the already-written
       `fetchSnapshotStatus()` on load, after any refresh, and on workspace switch.
       Render age + whether M365 is present, reusing the vocabulary already in
       `renderSnapshotAge` (`user-editor.js:1202-1215`). Amber when M365 is missing
       (that rule already exists at `user-editor.js:1215`); amber when older than
       the staleness threshold.
-- [ ] **W1-3** Move the Refresh action into the rail. Extract one
+- [x] **W1-3** Move the Refresh action into the rail. Extract one
       `refreshGlobalSnapshot()` that shows the Activity pane, calls
       `refreshSnapshot()`, updates the chip, and re-renders whichever workspace is
       open. `ue-dup-refresh-btn` becomes a thin caller of it, not the owner.
-- [ ] **W1-4** Server chip + Restart in the rail. Reuse `refreshServerStatus()`
+- [x] **W1-4** Server chip + Restart in the rail. Reuse `refreshServerStatus()`
       (`app.js:261`) and `handleServerRestart()` (`app.js:272`) verbatim — the
       confirm-phrase flow at `app.js:273-278` is good and must not be weakened.
       Keep the Settings copy too (it explains *why* restart exists); the rail is
       the shortcut, Settings stays the documentation.
-- [ ] **W1-5** Unify the refresh vocabulary. `ue-dir-refresh-btn` and
-      `audit-refresh-cache` currently trigger a hidden global refetch. Either
-      relabel them to say so ("Refresh snapshot") and point them at
-      `refreshGlobalSnapshot()`, or drop them in favour of the rail. Recommended:
-      **drop both**, since the rail is now always on screen — that removes two
-      controls and one whole class of "why did this take 40 seconds" surprise.
-      Leave `jobs-refresh-btn` and `refresh-history` alone; they are genuinely cheap.
-- [ ] **W1-6** Keyboard access: `R` for refresh snapshot is tempting but collides
-      with typing in the many text inputs. Use `Ctrl/Cmd+Shift+R` guarded on
-      `event.target` not being an input, or skip shortcuts entirely. Decide, don't
-      half-do it.
+- [x] **W1-5** Unify the refresh vocabulary. **Done, but not as planned — the
+      plan was wrong about `audit-refresh-cache`.** It does not only refresh the
+      snapshot: it also sets `ttl=0` on the Graph audit cache (cloud audit, cloud
+      alias audit) and on the AD scan cache (source-vs-AD compare). The rail owns
+      none of those, so dropping it would have removed the only way to force a
+      fresh Graph pull. Outcome:
+      - `ue-dup-refresh-btn` — **removed**; the rail owns it.
+      - `ue-dir-refresh-btn` — **removed**; it did exactly one global snapshot
+        refresh behind a label that implied a local one.
+      - `audit-refresh-cache` — **kept, relabelled** "Fresh pull (bypass all
+        caches)" with a title naming all three caches and saying it is slow.
+      - `jobs-refresh-btn`, `refresh-history` — untouched; genuinely cheap.
+- [x] **W1-6** Keyboard access — **decided: no shortcut.** `Ctrl/Cmd+Shift+R`
+      is the browser's hard-reload and cannot be taken. The complaint was
+      navigation cost, and the rail removes that entirely: both controls are one
+      click from anywhere. A shortcut would save a click on Refresh and add a
+      misfire path to Restart, which signs out every operator. Not worth it.
 - [ ] **W1-7** Update `AGENTS.md` UI section and `docs/UI-ACTIVITY-PANE.md` to
       describe the rail as the home of global state.
 
@@ -179,6 +185,11 @@ Each item below was confirmed to have **no callers anywhere** in `app/`, `tests/
       `suffix_sam` logic. If it reads as a deliberately-kept sibling of a business
       rule, leave it and add a one-line comment saying it is unused-on-purpose.
       Silence is the problem, not the function.
+- [ ] **W2-8** Six imports in `app.js` that were never called — `waitForAdSyncCycle`,
+      `getRowsForImport`, `getSelectedAuditRows`, `updateAuditSelectionCount`,
+      `updateAssignLicensesButton` (plus `readBootId`, orphaned by W1-4). **Removed
+      with W1.** Their *exports* in `ui.js`/`api.js` may now be dead too — check
+      before deleting, `getRowsForImport` especially.
 - [ ] **W2-7** CSS with no users in `app/static/styles.css`: `panel-warn`,
       `shimmer` (+ the whole "Loading shimmer (optional, for skeletons)" block at
       `styles.css:790`), `feedback-success-surface`, `feedback-danger-surface`.
@@ -264,7 +275,7 @@ under light mode. Check all four before ticking.
       stricter one wins.
 - [ ] **W4-2** `debounce` defined twice — `app.js:110` and `name-lookup.js:29`,
       both `ms = 180`. Move to a shared module.
-- [ ] **W4-3** Relative-age formatting is reimplemented at least four times with
+- [x] **W4-3** Relative-age formatting is reimplemented at least four times with
       four different vocabularies:
       - `directory.js:93` `formatCacheAge` → `"14 min ago"` / `"2 h ago"`
       - `user-editor.js:1210` → `"14m ago"` / `"2h ago"` / `"just now"`
@@ -307,7 +318,7 @@ under light mode. Check all four before ticking.
 
 ## Workstream W5 — Structural / maintainability
 
-- [ ] **W5-1** **Cache-bust versions are hand-maintained in 14 places.**
+- [x] **W5-1** **Cache-bust versions are hand-maintained in 14 places.**
       `index.html` versions `boot.js?v=2`, `styles.css?v=27`, `tailwind.css?v=1`,
       `app.js?v=77`; `app.js:36-98` then versions each of its nine imports
       separately (`api.js?v=37`, `ui.js?v=51`, `user-editor.js?v=23`, …). Static
@@ -420,6 +431,19 @@ under light mode. Check all four before ticking.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W1 complete (W1-1 → W1-6), plus W5-1 and W4-3.** New
+  `system-rail.js` + `format.js`; sidebar split into a scrolling region and a
+  sticky System rail. Snapshot chip reads `GET /api/snapshot` (the endpoint that
+  had no callers), warns on missing M365 or age > 1h; server chip shows the
+  listener pid. `refreshGlobalSnapshot()` is now the only global re-fetch and
+  reports through the Activity pane; screens subscribe via `onSnapshotRefreshed`.
+  W1-5 deviated — see the task. W5-1 pulled forward because it bit immediately:
+  `system-rail.js` importing `api.js?v=38` while `app.js` imported `api.js?v=37`
+  would have loaded two copies of the module. Fixed at the root — all 14 `?v=`
+  literals deleted, and `main.py` now serves editable JS/CSS `no-cache`
+  (ETag revalidation, verified 304) while keeping `immutable` for vendor and
+  fonts. Verified in a real browser: 18/18 functional checks, all four
+  palette × mode combinations, rail unclipped at 900/560/420px viewport heights.
 - `2026-07-31` — **W6-1, W6-2 done.** CI added (`.github/workflows/tests.yml`:
   push + PR + manual, Python 3.11, pip cache, concurrency cancel). `workspace_slug`
   now takes a `PurePath` and only resolves concrete `Path`s, so the Windows branch

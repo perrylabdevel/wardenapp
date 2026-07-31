@@ -11,7 +11,7 @@ import {
   enableAdAccounts,
   fetchAdDirectory,
   runRemediation,
-} from "./api.js?v=37";
+} from "./api.js";
 import {
   $,
   applyAccountDeleteGate,
@@ -20,8 +20,10 @@ import {
   escapeHtml,
   showToast,
   withLoading,
-} from "./ui.js?v=51";
-import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js?v=2";
+} from "./ui.js";
+import { onSnapshotRefreshed } from "./system-rail.js";
+import { formatRelativeAge } from "./format.js";
+import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js";
 import {
   applySavedColumnOrder,
   cellText,
@@ -30,7 +32,7 @@ import {
   widthStyleFor,
   wireColumnDrag,
   wireColumnResize,
-} from "./grid.js?v=1";
+} from "./grid.js";
 
 const GRID_KEY = "directory.cols.v1";
 const FROZEN_COLS = new Set(["display_name"]);
@@ -90,13 +92,6 @@ function formatAge(days) {
   return `${Math.round(days / 365)} yr`;
 }
 
-function formatCacheAge(seconds) {
-  if (seconds == null) return "";
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  return `${Math.round(minutes / 60)} h ago`;
-}
 
 /**
  * Last sign-in from either directory, with the source appended.
@@ -348,7 +343,7 @@ function renderCacheState(result) {
   if (!el) return;
   const scanned = Number(result.scanned_total || 0).toLocaleString();
   el.textContent = result.cached
-    ? `${scanned} accounts scanned ${formatCacheAge(result.cache_age_seconds)} (cached)`
+    ? `${scanned} accounts scanned ${formatRelativeAge(result.cache_age_seconds)} (cached)`
     : `${scanned} accounts scanned just now`;
   el.title = `Search base ${result.search_base}`;
 }
@@ -600,11 +595,12 @@ export function wireDirectory({ onSelect } = {}) {
     load().catch((err) => showToast(String(err), "error"));
   });
 
-  $("ue-dir-refresh-btn")?.addEventListener("click", (event) => {
+  // This screen's "Refresh" was a global AD + M365 re-fetch wearing a local
+  // label. The System rail owns that now; here we just re-read the grid when
+  // the rail tells us the snapshot changed.
+  onSnapshotRefreshed(() => {
     offset = 0;
-    withLoading(event.currentTarget, () => load({ refresh: true })).catch((err) => (
-      showToast(String(err), "error")
-    ));
+    return load();
   });
 
   const bulk = (handler) => (event) => handler(event.currentTarget).catch((err) => (

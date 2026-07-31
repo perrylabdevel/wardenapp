@@ -82,7 +82,7 @@ function syncPaletteCards(paletteId) {
 function renderPaletteGallery() {
   const host = document.getElementById("theme-palette-gallery");
   if (!host) return;
-  fetch("/static/themes/manifest.json?v=2")
+  fetch("/static/themes/manifest.json")
     .then((r) => r.json())
     .then((manifest) => {
       host.innerHTML = "";

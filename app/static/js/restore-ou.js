@@ -9,7 +9,7 @@
 // are re-rendered whenever either lands, because a deep link can open a screen
 // before /api/config answers.
 
-import { escapeHtml } from "./ui.js?v=51";
+import { escapeHtml } from "./ui.js";
 
 let processOus = {};
 let disabledOu = "";

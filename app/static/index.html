@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Warden</title>
-  <script src="/static/themes/boot.js?v=2"></script>
+  <script src="/static/themes/boot.js"></script>
   <script>
     (function () {
       var KEY = "warden-theme-v1";
@@ -19,10 +19,10 @@
       document.documentElement.dataset.themeMode = mode;
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css" />
   <!-- Built from tailwind.src.css by `npm run build:css`; committed so the app needs no Node at runtime. -->
-  <link rel="stylesheet" href="/static/vendor/tailwind.css?v=1" />
+  <link rel="stylesheet" href="/static/vendor/tailwind.css" />
 </head>
 <body class="app-body h-full overflow-hidden font-sans antialiased">
 
@@ -66,7 +66,9 @@
     <div id="app-shell" class="flex min-h-0 flex-1">
 
       <!-- Sidebar: infrastructure actions -->
-      <aside id="app-sidebar" class="app-sidebar flex min-h-0 w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r p-3 lg:w-64">
+      <aside id="app-sidebar" class="app-sidebar flex min-h-0 w-56 shrink-0 flex-col border-r lg:w-64">
+        <!-- Scrolls. Everything an operator navigates to. -->
+        <div id="app-sidebar-scroll" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         <div>
           <h2 class="section-label mb-2">Workspace</h2>
           <div class="flex flex-col gap-1.5">
@@ -137,6 +139,41 @@
         <p class="text-[11px] leading-relaxed text-slate-600">
           Long-running steps use the <span class="text-slate-500">Activity</span> bar (minimize/expand; Clear when finished).
         </p>
+        </div>
+
+        <!--
+          System rail. Sits outside the scroll region on purpose: the shared
+          snapshot and the server are global state, and their controls used to
+          be buried one in the Users workspace and one in Settings. Every
+          workspace can reach them from here without navigating away.
+        -->
+        <section id="system-rail" class="system-rail shrink-0" aria-label="System">
+          <div class="system-chip">
+            <div class="system-chip-head">
+              <span id="rail-snapshot-led" class="system-led led-idle" aria-hidden="true"></span>
+              <span class="system-chip-name">Snapshot</span>
+              <span id="rail-snapshot-meta" class="system-chip-meta">—</span>
+            </div>
+            <p id="rail-snapshot-detail" class="system-chip-detail">Reading…</p>
+            <button type="button" id="rail-snapshot-refresh" class="btn btn-secondary system-chip-btn"
+                    title="Re-fetch Active Directory and M365 — replaces the snapshot every screen reads">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              Refresh snapshot
+            </button>
+          </div>
+          <div class="system-chip">
+            <div class="system-chip-head">
+              <span id="rail-server-led" class="system-led led-idle" aria-hidden="true"></span>
+              <span class="system-chip-name">Server</span>
+              <span id="rail-server-meta" class="system-chip-meta">—</span>
+            </div>
+            <button type="button" id="rail-server-restart" class="btn btn-secondary system-chip-btn"
+                    title="Stop this instance and start a fresh process — signs out every operator">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64A9 9 0 1 1 5.64 6.64"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              Restart server
+            </button>
+          </div>
+        </section>
       </aside>
 
       <!-- Main workspace -->
@@ -340,7 +377,7 @@
               </div>
               <label class="mb-1 flex items-center gap-1.5 text-xs text-slate-300">
                 <input id="audit-refresh-cache" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
-                Fresh pull
+                <span title="Bypasses every cache this audit reads — the shared snapshot, the Graph user list and the AD scan. Slow.">Fresh pull (bypass all caches)</span>
                 <span id="audit-cache-hint" class="text-slate-500"></span>
               </label>
               <button type="button" id="audit-run-btn" class="btn btn-primary" data-action="audit-run">Run AD audit</button>
@@ -474,7 +511,6 @@
               <span id="ue-dir-count" class="text-xs text-slate-400">—</span>
               <div class="ml-auto flex flex-wrap items-center gap-2">
                 <span id="ue-dir-cache" class="text-[11px] text-slate-500">—</span>
-                <button type="button" id="ue-dir-refresh-btn" class="btn btn-secondary text-xs" title="Re-scan Active Directory instead of using the cached sweep">Refresh</button>
                 <button type="button" id="ue-dir-reset-cols-btn" class="btn btn-secondary text-xs" title="Reset column order and widths">Reset columns</button>
               </div>
             </div>
@@ -573,7 +609,7 @@
               <h2 class="mr-1 text-sm font-semibold text-slate-200">Duplicate campus IDs</h2>
               <span id="ue-dup-count" class="text-xs text-slate-400">—</span>
               <span id="ue-dup-snapshot" class="text-[11px] text-slate-500"></span>
-              <button type="button" id="ue-dup-refresh-btn" class="btn btn-secondary ml-auto text-xs" title="Re-fetch Active Directory and M365 — replaces the snapshot every screen reads">Refresh snapshot</button>
+              
             </div>
             <p class="mb-2 text-xs text-slate-400">
               Every extensionAttribute3 held by more than one account. Two accounts on one ID is broken data in AD —
@@ -1493,6 +1529,6 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=77"></script>
+  <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

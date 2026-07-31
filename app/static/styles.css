@@ -285,6 +285,83 @@ body::before {
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, transparent);
 }
 
+/* ---------- System rail (sidebar footer) ----------
+   Global state, pinned below the sidebar's scroll region so it is reachable
+   from every workspace without navigating. Written against theme tokens only —
+   nothing here should ever need the palette compatibility layer. */
+.system-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem 0.75rem;
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+}
+.system-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.system-chip-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.system-chip-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.005em;
+}
+.system-chip-meta {
+  margin-left: auto;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.system-chip-detail {
+  margin: 0;
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+.system-chip-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 0.4rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+  font-size: 0.75rem;
+}
+.system-chip-btn svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: none;
+}
+
+/* Status dot. Three states only: reporting, warning, nothing read yet. */
+.system-led {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 9999px;
+  flex: none;
+  background: var(--text-faint);
+}
+.system-led.led-ok {
+  background: var(--success);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 65%, transparent);
+}
+.system-led.led-warn {
+  background: var(--warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 65%, transparent);
+}
+.system-led.led-idle {
+  background: var(--text-faint);
+  box-shadow: none;
+}
+
 /* ---------- Form fields ---------- */
 .field-label {
   display: block;

@@ -14,7 +14,7 @@ import {
   remediateCloud,
   remediateCloudAlias,
   runRemediation,
-} from "./api.js?v=37";
+} from "./api.js";
 import {
   $,
   appendActivityLog,
@@ -28,8 +28,8 @@ import {
   showToast,
   startActivityPhaseTimer,
   withLoading,
-} from "./ui.js?v=51";
-import { registerRestoreOuSelect } from "./restore-ou.js?v=2";
+} from "./ui.js";
+import { registerRestoreOuSelect } from "./restore-ou.js";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -37,7 +37,7 @@ import {
   savedColumnWidth,
   wireColumnDrag as wireGridColumnDrag,
   wireColumnResize as wireGridColumnResize,
-} from "./grid.js?v=1";
+} from "./grid.js";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],

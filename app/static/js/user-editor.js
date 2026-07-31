@@ -10,7 +10,6 @@ import {
   fetchAdUserDetail,
   fetchCreateTemplate,
   fetchDuplicateCampusIds,
-  refreshSnapshot,
   fixCloudAlias,
   getAuthPhone,
   healAdUserProxies,
@@ -21,15 +20,17 @@ import {
   runRemediation,
   searchAdUsers,
   setAuthPhone,
-} from "./api.js?v=37";
+} from "./api.js";
 import {
   $,
   applyAccountDeleteGate,
   confirmHighImpact,
   showToast,
   withLoading,
-} from "./ui.js?v=51";
-import { onDirectoryShown, wireDirectory } from "./directory.js?v=7";
+} from "./ui.js";
+import { onDirectoryShown, wireDirectory } from "./directory.js";
+import { onSnapshotRefreshed, publishSnapshot } from "./system-rail.js";
+import { formatRelativeAge } from "./format.js";
 
 let currentUser = null;
 let createPlan = null;
@@ -1200,18 +1201,20 @@ function signInCell(account) {
 }
 
 function renderSnapshotAge(snapshot) {
+  // Keep the rail chip in step: this table just read a snapshot, so the rail
+  // knows its age without asking the server again.
+  publishSnapshot(snapshot);
+
   const label = $("ue-dup-snapshot");
   if (!label) return;
   if (!snapshot) {
     label.textContent = "";
     return;
   }
-  const minutes = Math.floor((snapshot.age_seconds || 0) / 60);
-  const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
   const cloud = snapshot.has_cloud
-    ? `AD + M365`
+    ? "AD + M365"
     : `AD only — ${snapshot.sources?.m365?.error || "no M365 data"}`;
-  label.textContent = `snapshot: ${cloud}, ${age}`;
+  label.textContent = `snapshot: ${cloud}, ${formatRelativeAge(snapshot.age_seconds)}`;
   label.classList.toggle("text-amber-400/80", !snapshot.has_cloud);
 }
 
@@ -1382,17 +1385,12 @@ export function wireUserEditor() {
   $("user-editor-mode-duplicates")?.addEventListener("click", () => {
     if (setUserEditorMode("duplicates", { guard: true })) clearCreateTemplate();
   });
-  $("ue-dup-refresh-btn")?.addEventListener("click", (event) => {
-    withLoading(
-      event.currentTarget,
-      async () => {
-        // Replaces the snapshot every screen reads, not just this table.
-        await refreshSnapshot();
-        await loadDuplicateIds();
-        showToast("Snapshot refreshed from AD and M365", "success");
-      },
-      { loadingLabel: "Fetching…" },
-    );
+  // Refreshing the snapshot lives in the System rail now — it replaces what
+  // every screen reads, so it was never this panel's to own. Re-read the table
+  // when the rail says the snapshot changed underneath us.
+  onSnapshotRefreshed(() => {
+    if (!duplicateIdsLoaded) return;
+    return loadDuplicateIds();
   });
   $("ue-dup-retire-btn")?.addEventListener("click", (event) =>
     runDuplicateBulkAction("retire", event.currentTarget),
