@@ -22,7 +22,7 @@ cold by a session with no conversation history.
 **The gate — every commit must pass:**
 
 ```bash
-python -m pytest -q          # 711 passed, 1 skipped expected (see W6-1 for the 1 failure)
+python -m pytest -q          # 713 passed, 1 skipped expected
 ```
 
 For UI tasks, additionally load `http://127.0.0.1:8080`, switch **both** palettes
@@ -340,14 +340,14 @@ under light mode. Check all four before ticking.
 
 ## Workstream W6 — Tests and CI
 
-- [ ] **W6-1** `tests/test_export_agent_transcripts.py::test_workspace_slug_windows_path`
+- [x] **W6-1** `tests/test_export_agent_transcripts.py::test_workspace_slug_windows_path`
       **fails on Linux.** It builds `Path(r"C:\Users\admin\Projects\warden")`, which
       on POSIX is one filename, not a path, so the slug comes out as
       `home-user-warden-C:\Users\admin\Projects\warden`. Everything else passes
       (711 passed, 1 skipped). Fix by testing `workspace_slug` against a
       `PureWindowsPath`, or mark the test `@pytest.mark.skipif(os.name != "nt")`.
       Prefer the former — it actually tests the Windows behaviour on every platform.
-- [ ] **W6-2** **There is no CI.** `.github/` has issue templates, a PR template,
+- [x] **W6-2** **There is no CI.** `.github/` has issue templates, a PR template,
       a labels file and a backlog file, but no `workflows/` directory at all. 74
       test files and 712 tests run only when someone remembers. Add
       `.github/workflows/tests.yml`: checkout, Python 3.11, `pip install -r
@@ -420,6 +420,11 @@ under light mode. Check all four before ticking.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W6-1, W6-2 done.** CI added (`.github/workflows/tests.yml`:
+  push + PR + manual, Python 3.11, pip cache, concurrency cancel). `workspace_slug`
+  now takes a `PurePath` and only resolves concrete `Path`s, so the Windows branch
+  is exercised on Linux runners; added a POSIX case beside it. Suite is
+  **713 passed, 1 skipped, 0 failed** on Linux.
 - `2026-07-31` — Plan written. Full-tree sweep at `7e60c93`. Baseline: 712 tests
   (711 pass, 1 platform-dependent failure), no CI, 489 hardcoded palette
   utilities, 6 confirmed-dead JS/Python symbols, 1 dead script.

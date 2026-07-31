@@ -19,7 +19,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Iterator
 
 USER_QUERY_RE = re.compile(r"<user_query>\s*(.*?)\s*</user_query>", re.DOTALL)
@@ -57,8 +57,15 @@ def cursor_projects_dir() -> Path:
     return Path.home() / ".cursor" / "projects"
 
 
-def workspace_slug(repo_root: Path) -> str:
-    path = repo_root.resolve()
+def workspace_slug(repo_root: PurePath) -> str:
+    """Cursor's folder name for a workspace.
+
+    Takes a pure path so the Windows form can be exercised from any platform —
+    a `Path` built from a Windows literal on POSIX is one long filename, not a
+    path, so the drive branch below would never be reached in a test. Concrete
+    paths are still resolved, because Cursor keys off the real location.
+    """
+    path = repo_root.resolve() if isinstance(repo_root, Path) else repo_root
     posix = path.as_posix()
     if path.drive:
         tail = posix.split(":", 1)[-1].lstrip("/")

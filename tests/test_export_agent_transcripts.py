@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from scripts.export_agent_transcripts import (
     discover_main_transcripts,
@@ -14,8 +14,15 @@ from scripts.export_agent_transcripts import (
 
 
 def test_workspace_slug_windows_path() -> None:
-    root = Path(r"C:\Users\admin\Projects\warden")
+    # PureWindowsPath, not Path: on POSIX a Windows literal is a single
+    # filename, so the drive branch would go untested on every CI runner.
+    root = PureWindowsPath(r"C:\Users\admin\Projects\warden")
     assert workspace_slug(root) == "c-Users-admin-Projects-warden"
+
+
+def test_workspace_slug_posix_path() -> None:
+    root = PurePosixPath("/home/alex/projects/warden")
+    assert workspace_slug(root) == "home-alex-projects-warden"
 
 
 def test_parse_user_and_assistant_blocks() -> None:
