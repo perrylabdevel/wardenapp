@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
@@ -110,10 +109,26 @@ def test_liveness_stays_anonymous(client: TestClient) -> None:
 
 
 def test_boot_id_reveals_nothing_about_the_host(client: TestClient) -> None:
-    """It only has to differ across processes — never encode uptime, PID or host."""
+    """It only has to differ across processes — never encode uptime, PID or host.
+
+    This used to assert `str(os.getpid()) not in boot_id`, which is a test of
+    luck rather than of construction: the boot id is 32 random hex characters,
+    so a 4-digit pid lands inside one about once every 3,000 runs and reds the
+    build for nothing. It was also too weak to catch what it aimed at — a boot
+    id of `md5(str(pid))` would have passed it.
+
+    Two apps built in one process share a pid, a host and an uptime, so a boot
+    id derived from any of them would collide. Different ids prove it is derived
+    from none.
+    """
+    from app.main import create_app
+
     boot_id = client.get("/api/livez").json()["boot_id"]
     assert re.fullmatch(r"[0-9a-f]{32}", boot_id)
-    assert str(os.getpid()) not in boot_id
+
+    with TestClient(create_app()) as sibling:
+        assert sibling.get("/api/livez").json()["boot_id"] != boot_id
+
     # Stable within a process, so a poller can compare it to a later reading.
     assert client.get("/api/livez").json()["boot_id"] == boot_id
 

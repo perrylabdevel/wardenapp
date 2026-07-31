@@ -406,6 +406,15 @@ Not in the original sweep. Recorded because each was verified, not guessed.
       applies it in `_fetch_ad`, so the filter *is* honoured and the local was
       leftover — not a dropped filter. Removed, with the same check applied to a
       dead `adsync` local.
+- [x] **W8-5** **A flaky test, found by running the suite repeatedly after wiring
+      CI.** `test_boot_id_reveals_nothing_about_the_host` asserted
+      `str(os.getpid()) not in boot_id` against 32 random hex characters — a
+      4-digit pid lands inside one roughly once in 3,000 runs (measured), so it
+      would have reddened CI for nothing. It was also too weak for its own stated
+      purpose: a boot id of `md5(str(pid))` passed it. Now builds a second app in
+      the same process — same pid, same host, same uptime — and requires the two
+      boot ids to differ, which is the property actually being claimed. Verified
+      to fail against a deliberately pid-derived boot id.
 - [ ] **W8-4** `EMAIL_SUFFIXED` (`transform/planner.py:26`) is now demonstrably
       unreachable — `suffix_email` was its only producer and had no callers.
       `.status-EMAIL_SUFFIXED` in `styles.css` is dead with it. **Not touched:**
@@ -470,6 +479,11 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W8-5.** Running the suite repeatedly after wiring CI exposed a
+  flake in `test_boot_id_reveals_nothing_about_the_host` (~1 in 3,000).
+  Reassertion is both stable and stronger. Final state: **718 passed**, three
+  consecutive clean runs, pyflakes clean, themes generated, zero `?v=` literals,
+  zero hardcoded `violet-` utilities, 18/18 browser checks passing.
 - `2026-07-31` — **W7 and W1-7 done.** Ten `FUTURE-*.md` files (all of which
   declared themselves implemented) moved to `docs/design/` without the prefix,
   and every inbound link in README, AGENTS and the other docs was rewritten and
