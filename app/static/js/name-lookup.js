@@ -6,13 +6,13 @@
 import { runNameLookup } from "./api.js";
 import {
   $,
-  escapeHtml,
   setDebugOutput,
   setWorkspace,
   showToast,
   withLoading,
 } from "./ui.js";
 import { openUsersMode } from "./user-editor.js";
+import { debounce, escapeHtml } from "./format.js";
 
 let lookupRows = [];
 let onJobRecorded = null;
@@ -25,14 +25,6 @@ const STATUS_COLORS = {
 };
 
 const STATUS_ORDER = ["FOUND", "NOT_FOUND", "AMBIGUOUS", "PARSE_ERROR"];
-
-function debounce(fn, ms = 180) {
-  let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  };
-}
 
 function renderLookupSummary(summary) {
   const el = $("name-lookup-summary");

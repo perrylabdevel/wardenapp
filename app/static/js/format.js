@@ -34,3 +34,36 @@ export function formatDayAge(days, { today = "today" } = {}) {
   const whole = Math.max(0, Math.floor(Number(days)));
   return whole === 0 ? today : `${whole}d ago`;
 }
+
+/**
+ * Escape text for interpolation into HTML.
+ *
+ * There used to be two of these — an exported one in `ui.js` and a private copy
+ * in `user-editor.js` — and they disagreed. `ui.js` used `String(value)`, so a
+ * null directory attribute rendered as the literal word "null" in a table cell;
+ * the copy used `String(value ?? "")` and rendered nothing. The stricter one
+ * wins, because "null" is not a value any account has.
+ *
+ * `'` is escaped too. Neither original did, and single-quoted attributes are
+ * common enough in the templates here that leaving it out is a latent hole.
+ */
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Trailing-edge debounce. Defined twice before this, in `app.js` and
+ * `name-lookup.js`, both with the same 180ms default.
+ */
+export function debounce(fn, ms = 180) {
+  let timer = null;
+  return (...args) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}

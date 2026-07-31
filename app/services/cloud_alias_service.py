@@ -5,9 +5,7 @@ import time
 from typing import Any
 
 from app.ad.exo import ExoExecutionError, run_exo_script
-from app.audit.logger import ImportJob, build_audit_logger
-from app.azure.graph_client import GraphDirectoryClient
-from app.config import get_settings, load_yaml_config, project_root
+from app.audit.logger import ImportJob
 from app.transform.cloud_alias_scan import (
     apply_exo_precheck_to_findings,
     is_exo_alias_healthy,
@@ -21,19 +19,14 @@ from app.transform.exo_script import (
     parse_batch_alias_output,
     plan_cloud_alias_fix,
 )
+from app.services.base import ConfigBackedService
 
 _CLOUD_ALIAS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _CLOUD_ALIAS_LOCK = threading.Lock()
 
 
-class CloudAliasService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
+class CloudAliasService(ConfigBackedService):
+    def configure(self) -> None:
         audit_cfg = self.config.get("ad_audit", {}) or {}
         self.cloud_cfg = audit_cfg.get("cloud_alias", {}) or {}
         if not self.cloud_cfg:
@@ -122,24 +115,6 @@ class CloudAliasService:
             upn=upn,
             exo_proxies=exo_hit,
             onmicrosoft_domain=self.onmicrosoft_domain,
-        )
-
-    def _graph_client(self) -> GraphDirectoryClient:
-        if not all(
-            [
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            ]
-        ):
-            raise ValueError(
-                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
-                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
-            )
-        return GraphDirectoryClient(
-            self.settings.azure_tenant_id,
-            self.settings.azure_client_id,
-            self.settings.azure_client_secret,
         )
 
     def _load_users_cached(self, *, refresh: bool) -> list[dict[str, Any]]:

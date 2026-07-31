@@ -7,11 +7,8 @@ from typing import Any
 
 from app.ad.audit_analyze import analyze_users, non_person_finding
 from app.ad.compare_analyze import compare_source_to_ad
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
-from app.audit.logger import ImportJob, build_audit_logger
-from app.azure.graph_client import GraphSignInClient
-from app.config import get_settings, load_yaml_config, project_root
+from app.audit.logger import ImportJob
 from app.services.snapshot_service import DirectorySnapshot, SnapshotService
 from app.transform.source_parser import SourceRow
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
@@ -23,6 +20,7 @@ from app.transform.name_lookup import (
     parse_names_text,
     summarize_rows,
 )
+from app.services.base import ConfigBackedService
 
 # Process-wide TTL caches so an audit followed by a compare (or a repeat audit)
 # reuses one expensive AD scan / Graph fetch instead of redoing them.
@@ -60,15 +58,10 @@ def _snapshot_cloud_issues(snapshot: DirectorySnapshot) -> list[dict[str, str]]:
     ]
 
 
-class AdAuditService:
+class AdAuditService(ConfigBackedService):
     def __init__(self) -> None:
-        self.settings = get_settings()
         self.snapshot_service = SnapshotService()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
+        super().__init__()
 
     def get_config_summary(self) -> dict[str, Any]:
         audit_cfg = self.config.get("ad_audit", {})
@@ -78,7 +71,7 @@ class AdAuditService:
             "stale_days": audit_cfg.get("stale_days", 365),
             "exclude_machine_accounts": audit_cfg.get("exclude_machine_accounts", True),
             "include_cloud_sign_in": audit_cfg.get("include_cloud_sign_in", True),
-            "graph_configured": self._graph_client() is not None,
+            "graph_configured": self._graph_sign_in_client() is not None,
             "disabled_ou": audit_cfg.get("disabled_ou", ""),
             "exclude_ous": audit_cfg.get("exclude_ous", []),
             "non_person": {
@@ -88,25 +81,12 @@ class AdAuditService:
             },
         }
 
-    def _graph_client(self) -> GraphSignInClient | None:
-        settings = self.settings
-        if not all([settings.azure_tenant_id, settings.azure_client_id, settings.azure_client_secret]):
-            return None
-        try:
-            return GraphSignInClient(
-                settings.azure_tenant_id,
-                settings.azure_client_id,
-                settings.azure_client_secret,
-            )
-        except ValueError:
-            return None
-
     def _load_cloud_sign_in(self, audit_cfg: dict[str, Any]) -> tuple[dict[str, datetime], list[dict[str, str]]]:
         issues: list[dict[str, str]] = []
         if not audit_cfg.get("include_cloud_sign_in", True):
             return {}, issues
 
-        client = self._graph_client()
+        client = self._graph_sign_in_client()
         if client is None:
             issues.append(
                 {
@@ -140,19 +120,6 @@ class AdAuditService:
             }
         )
         return snapshot.by_identity, issues
-
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        ad_config = build_ad_config(self.config)
-        return ADClient(
-            ad_config,
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
 
     def _filter_scanned_users(self, users: list[ADUserRecord]) -> tuple[list[ADUserRecord], int]:
         exclude_ous = self.config.get("ad_audit", {}).get("exclude_ous", [])

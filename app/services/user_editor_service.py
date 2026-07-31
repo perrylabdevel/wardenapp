@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
-from app.audit.logger import ImportJob, build_audit_logger
-from app.config import get_settings, load_yaml_config, project_root
+from app.ad.client import ADClient
+from app.audit.logger import ImportJob
 from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.names import build_email, build_sam_account_base, display_name, truncate_for_suffix
 from app.transform.proxy import (
@@ -12,6 +11,7 @@ from app.transform.proxy import (
     expected_proxy_addresses,
     merge_proxy_addresses,
 )
+from app.services.base import ConfigBackedService
 
 if TYPE_CHECKING:
     from app.transform.auth_phone import AuthPhoneRisk
@@ -34,32 +34,13 @@ FIELD_TO_LDAP: dict[str, str] = {
 DEFAULT_EDITABLE_FIELDS = list(FIELD_TO_LDAP.keys())
 
 
-class UserEditorService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
+class UserEditorService(ConfigBackedService):
+    def configure(self) -> None:
         editor_cfg = self.config.get("user_editor", {}) or {}
         self.editor_cfg = editor_cfg
         self.onmicrosoft_domain = editor_cfg.get("onmicrosoft_domain", "mvsu.onmicrosoft.com")
         configured = editor_cfg.get("editable_attributes") or DEFAULT_EDITABLE_FIELDS
         self.editable_fields = [field for field in configured if field in FIELD_TO_LDAP]
-
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        ad_config = build_ad_config(self.config)
-        return ADClient(
-            ad_config,
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
 
     def _editor_enabled(self) -> None:
         if not self.editor_cfg.get("enabled", True):
@@ -78,7 +59,7 @@ class UserEditorService:
             if value
         }
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None or len(results) >= limit:
             return results[:limit]
 
@@ -113,7 +94,7 @@ class UserEditorService:
     def get_cloud_user(self, *, cloud_id: str = "", upn: str = "") -> dict[str, Any]:
         self.reload_config()
         self._editor_enabled()
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
@@ -216,26 +197,6 @@ class UserEditorService:
         detail["proxy_diff"] = diff.to_dict()
         return detail
 
-    def _graph_client(self):
-        from app.azure.graph_client import GraphDirectoryClient
-
-        if not all(
-            [
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            ]
-        ):
-            return None
-        try:
-            return GraphDirectoryClient(
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            )
-        except ValueError:
-            return None
-
     def cloud_check(self, user_dn: str = "", *, cloud_id: str = "") -> dict[str, Any]:
         from app.transform.cloud_check import build_cloud_check_result, normalize_deleted_users
 
@@ -252,7 +213,7 @@ class UserEditorService:
         else:
             raise ValueError("distinguished_name or cloud_id is required.")
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         graph_configured = graph is not None
         graph_error: str | None = None
         cloud_user: dict[str, Any] | None = None
@@ -335,7 +296,7 @@ class UserEditorService:
         if user_dn.strip():
             with self._ad_client() as client:
                 user = client.get_user_detail(user_dn.strip())
-            graph = self._graph_client()
+            graph = self._graph_client(required=False)
             if graph is None:
                 raise ValueError(
                     "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
@@ -361,7 +322,7 @@ class UserEditorService:
             raise ValueError("Authentication phone editing is disabled (user_editor.auth_phone.enabled).")
 
         entra_id, user = self._resolve_entra_user(user_dn, cloud_id=cloud_id)
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
@@ -407,7 +368,7 @@ class UserEditorService:
 
         resolved_type: PhoneType = phone_type if phone_type in {"mobile", "alternateMobile", "office"} else "mobile"
         entra_id, user = self._resolve_entra_user(user_dn, cloud_id=cloud_id)
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
@@ -509,7 +470,7 @@ class UserEditorService:
         upn = on_prem.get("user_principal_name", "")
         sam = on_prem.get("sam_account_name", "")
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
@@ -598,7 +559,7 @@ class UserEditorService:
                 "in config.yaml to enable this destructive action."
             )
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "

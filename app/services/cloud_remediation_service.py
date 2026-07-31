@@ -5,9 +5,9 @@ import threading
 from enum import Enum
 from typing import Any
 
-from app.audit.logger import ImportJob, build_audit_logger
+from app.audit.logger import ImportJob
 from app.azure.graph_client import GraphDirectoryClient
-from app.config import get_settings, load_yaml_config, project_root
+from app.services.base import ConfigBackedService
 
 logger = logging.getLogger(__name__)
 
@@ -84,36 +84,10 @@ def _explain_graph_failure(
     )
 
 
-class CloudRemediationService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
-
+class CloudRemediationService(ConfigBackedService):
     def active_job_id(self) -> str | None:
         with _REMEDIATION_LOCK:
             return _ACTIVE_JOB_ID
-
-    def _graph_client(self) -> GraphDirectoryClient:
-        if not all(
-            [
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            ]
-        ):
-            raise ValueError(
-                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
-                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
-            )
-        return GraphDirectoryClient(
-            self.settings.azure_tenant_id,
-            self.settings.azure_client_id,
-            self.settings.azure_client_secret,
-        )
 
     def _create_job(self, *, dry_run: bool, total: int) -> ImportJob:
         job = self.audit.create_job(

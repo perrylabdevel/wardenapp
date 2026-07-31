@@ -5,17 +5,15 @@ student account to the pilot identity scheme (``jsmith1@students.mvsu.edu``)
 while keeping the old @mvsu.edu address as a secondary smtp alias so mail to
 the old address still delivers. Sign-in is always the new assigned UPN.
 """
-
 from __future__ import annotations
 
 from typing import Any, Callable
 
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
-from app.audit.logger import ImportJob, build_audit_logger
-from app.config import get_settings, load_yaml_config, project_root
+from app.audit.logger import ImportJob
 from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.names import primary_first_name, primary_last_name, sanitize_account_part
 from app.transform.proxy import expected_proxy_addresses, merge_proxy_addresses
+from app.services.base import ConfigBackedService
 
 DEFAULT_PILOT_DOMAIN = "students.mvsu.edu"
 DEFAULT_NUMBER_START = 1
@@ -197,29 +195,8 @@ def build_migration_plan(
     }
 
 
-class StudentPilotMigrationService:
+class StudentPilotMigrationService(ConfigBackedService):
     """Migrate a single legacy student account to the pilot identity scheme."""
-
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
-
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        ad_config = build_ad_config(self.config)
-        return ADClient(
-            ad_config,
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
 
     def migrate(self, user_dn: str, *, dry_run: bool = True, run_adsync: bool = False) -> ImportJob:
         self.reload_config()

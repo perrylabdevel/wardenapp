@@ -17,12 +17,11 @@ import {
   applyAccountDeleteGate,
   applyPermissionGate,
   confirmHighImpact,
-  escapeHtml,
   showToast,
   withLoading,
 } from "./ui.js";
 import { onSnapshotRefreshed } from "./system-rail.js";
-import { formatRelativeAge } from "./format.js";
+import { escapeHtml, formatRelativeAge } from "./format.js";
 import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js";
 import {
   applySavedColumnOrder,

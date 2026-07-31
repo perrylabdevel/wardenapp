@@ -30,7 +30,7 @@ import {
 } from "./ui.js";
 import { onDirectoryShown, wireDirectory } from "./directory.js";
 import { onSnapshotRefreshed, publishSnapshot } from "./system-rail.js";
-import { formatRelativeAge } from "./format.js";
+import { escapeHtml, formatRelativeAge } from "./format.js";
 
 let currentUser = null;
 let createPlan = null;
@@ -43,14 +43,6 @@ let editBaseline = null;
 
 const RECENT_KEY = "warden.users.recent.v1";
 const RECENT_LIMIT = 8;
-
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function collectUpdates() {
   const updates = {};

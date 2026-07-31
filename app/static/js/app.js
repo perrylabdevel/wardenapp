@@ -93,6 +93,7 @@ import {
   displayNameLookupJobResult,
   wireNameLookup,
 } from "./name-lookup.js";
+import { debounce } from "./format.js";
 
 let lastPreview = null;
 let importInputMode = "csv";
@@ -103,14 +104,6 @@ let jobHistory = [];
 let importActivePhase = null;
 // Set by updateMixedBatchWarning from client-side per-file format detection.
 let mixedBatchState = { mixed: false, allowed: false };
-
-function debounce(fn, ms = 180) {
-  let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  };
-}
 
 function getImportMode() {
   return importInputMode;

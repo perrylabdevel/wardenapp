@@ -267,13 +267,13 @@ under light mode. Check all four before ticking.
 
 **Frontend**
 
-- [ ] **W4-1** `escapeHtml` is defined twice: exported at `ui.js:1068`, and a
+- [x] **W4-1** `escapeHtml` is defined twice: exported at `ui.js:1068`, and a
       private copy at `user-editor.js:46`. Import the shared one. Two independent
       HTML-escaping implementations in an app that renders directory data into
       `innerHTML` is a correctness risk, not just tidiness — confirm the two bodies
       are actually equivalent before collapsing them, and if they differ, the
       stricter one wins.
-- [ ] **W4-2** `debounce` defined twice — `app.js:110` and `name-lookup.js:29`,
+- [x] **W4-2** `debounce` defined twice — `app.js:110` and `name-lookup.js:29`,
       both `ms = 180`. Move to a shared module.
 - [x] **W4-3** Relative-age formatting is reimplemented at least four times with
       four different vocabularies:
@@ -284,23 +284,26 @@ under light mode. Check all four before ticking.
 
       One `formatRelativeAge()`, one vocabulary. W1-2 needs this anyway — the rail
       chip must not invent a fifth dialect.
-- [ ] **W4-4** `formatWhen` (`jobs.js:104`) and `formatJobWhen` (`ui.js:1835`) both
-      format a job timestamp. Check whether they differ deliberately; collapse if not.
+- [x] **W4-4** Checked — **not a duplicate, left alone.** `formatWhen` renders a
+      full `toLocaleString()` for the Jobs grid where the exact time matters;
+      `formatJobWhen` renders a compact `"Jul 31, 1:07 PM"` for the narrow sidebar
+      history. Same input, deliberately different output. Merging them would have
+      broken one of the two layouts.
 
 **Backend**
 
-- [ ] **W4-5** `_ad_client()` is copy-pasted into **six** services —
+- [x] **W4-5** `_ad_client()` is copy-pasted into **six** services —
       `ad_audit_service.py`, `import_service.py`, `remediation_service.py`,
       `snapshot_service.py`, `student_pilot_migration_service.py`,
       `user_editor_service.py`. Five are byte-identical; `snapshot_service.py`
       differs only in string wrapping. Extract one `build_ad_client(config, settings)`.
       Six copies of the credential check means a fix to the error message reaches
       one screen and not the other five.
-- [ ] **W4-6** `_graph_client()` duplicated across five services in two signatures
+- [x] **W4-6** `_graph_client()` duplicated across five services in two signatures
       (`-> GraphDirectoryClient` and `-> GraphDirectoryClient | None`). Unify —
       the nullable/non-nullable split is the interesting part; resolve it explicitly
       rather than keeping both.
-- [ ] **W4-7** `reload_config()` — ten identical implementations, each doing
+- [x] **W4-7** `reload_config()` — ten identical implementations, each doing
       `load_yaml_config(project_root() / "config.yaml")`. Ten separate disk reads
       of the same file, and they can observe **different** contents if config is
       saved mid-request. A shared `ConfigBackedService` base (or a cached loader
@@ -372,7 +375,7 @@ under light mode. Check all four before ticking.
       the lint scope to `tests/`. `conftest_security.py`'s unused `app` import may
       be load-bearing for an import side effect; check before removing. Making
       the workflow a required check is a GitHub setting, not a code change.
-- [ ] **W6-4** There is no frontend test of any kind. Not proposing a framework —
+- [x] **W6-4** There is no frontend test of any kind. Not proposing a framework —
       but a smoke check that every `id="…"` referenced by `$("…")` in the JS
       actually exists in `index.html` would be ~30 lines of Python in the existing
       pytest suite, and would have caught the class of bug W1 and W3 are about to
@@ -467,6 +470,19 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W4 complete, plus W6-4.** New `app/services/base.py`:
+  `ConfigBackedService` owns `reload_config`, `_ad_client`, and one Graph factory
+  with an explicit `required=` flag replacing the two same-named methods that
+  returned different types. Ten services rebased; subclasses override
+  `configure()` for derived state. **−326 lines** across `app/services/`, and 56
+  imports fell away with the duplication. Frontend: `escapeHtml` and `debounce`
+  moved to `format.js` — the two `escapeHtml` copies disagreed (`String(value)`
+  rendered a null attribute as the literal word "null"), so the stricter one won
+  and `'` escaping was added to both. W4-4 turned out not to be a duplicate.
+  W6-4 landed as `tests/test_frontend_wiring.py`, which **caught a real break
+  during this very refactor** — `restore-ou.js` still importing `escapeHtml` from
+  `ui.js` after it moved — and was then verified to fail on a deliberately
+  introduced typo. Suite: 718 passed.
 - `2026-07-31` — **W2 done (bar W2-7), plus W6-3 partial and a new W8.** Deleted
   6 dead JS exports, 5 dead Python helpers and `scripts/_patch_html.py`; removed
   6 never-called imports from `app.js`. Then ran pyflakes over the tree, which

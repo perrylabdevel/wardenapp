@@ -48,7 +48,7 @@ def _service():
     service.reload_config = lambda: None
     service.audit = _StubAudit()
     client = MagicMock()
-    service._graph_client = lambda: client
+    service._graph_client = lambda **_: client
     return service, client
 
 

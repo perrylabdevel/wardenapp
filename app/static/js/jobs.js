@@ -21,7 +21,6 @@ import {
   applyAccountDeleteGate,
   applyPermissionGate,
   confirmHighImpact,
-  escapeHtml,
   resetActivityPane,
   setActivityPhase,
   setWorkspace,
@@ -38,6 +37,7 @@ import {
   wireColumnDrag as wireGridColumnDrag,
   wireColumnResize as wireGridColumnResize,
 } from "./grid.js";
+import { escapeHtml } from "./format.js";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],

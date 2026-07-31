@@ -6,13 +6,11 @@ directory warms the cache the audit and name-lookup paths already share.
 
 See docs/FUTURE-USERS-DIRECTORY.md.
 """
-
 from __future__ import annotations
 
 from typing import Any
 
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
-from app.config import load_yaml_config, project_root
 from app.services.ad_audit_service import AdAuditService
 from app.services.snapshot_service import DirectorySnapshot, SnapshotService
 from app.transform.directory_filter import (
@@ -28,19 +26,20 @@ from app.transform.directory_filter import (
 )
 from app.transform.duplicate_ids import find_duplicate_ids, summarize_duplicate_clusters
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
+from app.services.base import ConfigBackedService
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
 
-class DirectoryService:
+class DirectoryService(ConfigBackedService):
+    #: Read-only — it has no job to record.
+    keeps_audit_log = False
+
     def __init__(self) -> None:
         self.audit_service = AdAuditService()
         self.snapshot_service = SnapshotService()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
+        super().__init__()
 
     def _user_type_rules(self) -> UserTypeRules:
         ous = self.config.get("ous") or {}

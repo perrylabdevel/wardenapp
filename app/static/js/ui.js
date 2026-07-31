@@ -4,6 +4,7 @@
  */
 
 import { deleteAdAccounts, runRemediation } from "./api.js";
+import { escapeHtml } from "./format.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -1044,14 +1045,6 @@ function actionOptions(selected) {
   return ROW_ACTIONS.map(
     (action) => `<option value="${action}"${action === selected ? " selected" : ""}>${action}</option>`,
   ).join("");
-}
-
-export function escapeHtml(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function escapeAttr(value) {

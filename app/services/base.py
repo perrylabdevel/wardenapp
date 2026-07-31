@@ -1,0 +1,119 @@
+"""What every Warden service shares: config, credentials, and clients.
+
+Ten services each carried their own `reload_config`, six carried a byte-identical
+`_ad_client`, and seven built a Graph client in two different shapes. That is not
+just repetition — it is ten independent reads of the same `config.yaml`, so two
+services answering one request could disagree about what the config said if it
+was saved in between, and a fix to the "AD credentials are not configured"
+message reached one screen out of six.
+
+Subclasses override `configure()` for whatever they derive from the config.
+It runs on construction and on every reload, so derived state can never go stale
+behind `self.config`.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
+from app.audit.logger import build_audit_logger
+from app.azure.graph_client import GraphDirectoryClient, GraphSignInClient
+from app.config import get_settings, load_yaml_config, project_root
+
+AD_CREDENTIALS_MISSING = (
+    "AD credentials are not configured. Copy .env.example to .env and set "
+    "AD_BIND_USER / AD_BIND_PASSWORD."
+)
+
+GRAPH_NOT_CONFIGURED = (
+    "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+    "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+)
+
+
+class ConfigBackedService:
+    """A service that reads `config.yaml` and talks to AD and/or Graph."""
+
+    #: Services that record jobs get an audit logger. The two read-only ones —
+    #: the directory grid and the snapshot — have nothing to record.
+    keeps_audit_log: ClassVar[bool] = True
+
+    config: dict[str, Any]
+
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        self.config = load_yaml_config(project_root() / "config.yaml")
+        if self.keeps_audit_log:
+            self.audit = build_audit_logger(self.config, project_root())
+        self.configure()
+
+    def configure(self) -> None:
+        """Derive service-specific state from `self.config`.
+
+        Called on construction and after every reload. Override instead of
+        overriding `reload_config`, so the base contract stays in one place.
+        """
+
+    # ------------------------------------------------------------------ AD
+
+    def _ad_client(self) -> ADClient:
+        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
+            raise ValueError(AD_CREDENTIALS_MISSING)
+        return ADClient(
+            build_ad_config(self.config),
+            self.settings.ad_bind_user,
+            self.settings.ad_bind_password,
+            deprioritize_ous=excluded_ous_from_config(self.config),
+        )
+
+    # --------------------------------------------------------------- Graph
+
+    def _graph_configured(self) -> bool:
+        return all(
+            [
+                self.settings.azure_tenant_id,
+                self.settings.azure_client_id,
+                self.settings.azure_client_secret,
+            ]
+        )
+
+    def _graph_client(self, *, required: bool = True) -> GraphDirectoryClient | None:
+        """Graph directory client, or None when Graph is optional here.
+
+        The two behaviours used to be separate copies with the same name and
+        different return types, so a caller could not tell which one it had.
+        `required` states it: a cloud-only operation cannot proceed without
+        Graph and says so, while a screen that merely enriches on-prem data with
+        cloud detail carries on without it.
+        """
+        if not self._graph_configured():
+            if required:
+                raise ValueError(GRAPH_NOT_CONFIGURED)
+            return None
+        try:
+            return GraphDirectoryClient(
+                self.settings.azure_tenant_id,
+                self.settings.azure_client_id,
+                self.settings.azure_client_secret,
+            )
+        except ValueError:
+            if required:
+                raise
+            return None
+
+    def _graph_sign_in_client(self) -> GraphSignInClient | None:
+        """Sign-in activity client. Always optional — it only adds detail."""
+        if not self._graph_configured():
+            return None
+        try:
+            return GraphSignInClient(
+                self.settings.azure_tenant_id,
+                self.settings.azure_client_id,
+                self.settings.azure_client_secret,
+            )
+        except ValueError:
+            return None

@@ -3,11 +3,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import parse_cn_from_dn
-from app.audit.logger import ImportJob, build_audit_logger
-from app.config import get_settings, load_yaml_config, project_root
+from app.audit.logger import ImportJob
 from app.services.snapshot_service import SnapshotService
+from app.services.base import ConfigBackedService
 
 
 class RemediationAction(str, Enum):
@@ -47,28 +46,7 @@ def _enable_result_detail(*, changed: bool, destination: str, user_dn: str, fina
     return f"{moved} (renamed to {parse_cn_from_dn(final_dn)})" if renamed else moved
 
 
-class RemediationService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
-
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        ad_config = build_ad_config(self.config)
-        return ADClient(
-            ad_config,
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
-
+class RemediationService(ConfigBackedService):
     def enable_accounts(
         self,
         accounts: list[dict[str, Any]],

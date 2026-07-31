@@ -4,9 +4,7 @@ import threading
 import time
 from typing import Any
 
-from app.audit.logger import ImportJob, build_audit_logger
-from app.azure.graph_client import GraphDirectoryClient
-from app.config import get_settings, load_yaml_config, project_root
+from app.audit.logger import ImportJob
 from app.transform.cloud_audit_analyze import (
     analyze_cloud_users,
     analyze_soft_deleted_users,
@@ -15,6 +13,7 @@ from app.transform.cloud_audit_analyze import (
     non_person_finding,
 )
 from app.transform.person_classify import parse_non_person_config, partition_cloud_users
+from app.services.base import ConfigBackedService
 
 _CLOUD_AUDIT_CACHE: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 _CLOUD_AUDIT_LOCK = threading.Lock()
@@ -25,37 +24,13 @@ def clear_cloud_audit_cache() -> None:
         _CLOUD_AUDIT_CACHE.clear()
 
 
-class CloudAuditService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
+class CloudAuditService(ConfigBackedService):
+    def configure(self) -> None:
         audit_cfg = self.config.get("ad_audit", {}) or {}
         self.audit_cfg = audit_cfg
         self.cloud_cfg = audit_cfg.get("cloud_audit", {}) or {}
         editor_cfg = self.config.get("user_editor", {}) or {}
         self.onmicrosoft_domain = editor_cfg.get("onmicrosoft_domain", "mvsu.onmicrosoft.com")
-
-    def _graph_client(self) -> GraphDirectoryClient:
-        if not all(
-            [
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            ]
-        ):
-            raise ValueError(
-                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
-                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
-            )
-        return GraphDirectoryClient(
-            self.settings.azure_tenant_id,
-            self.settings.azure_client_id,
-            self.settings.azure_client_secret,
-        )
 
     def _load_graph_audit_cache(self, *, refresh: bool) -> dict[str, list[dict[str, Any]]]:
         audit_cfg = self.audit_cfg

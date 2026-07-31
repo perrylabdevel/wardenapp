@@ -1,0 +1,100 @@
+"""Static checks on the browser code the Python suite otherwise never sees.
+
+Warden's UI is thirteen ES modules and a 1,500-line HTML file, with no frontend
+test framework and no build step to catch a mistake. Two failure modes are both
+silent until a human opens the page and reads the console:
+
+* importing a name a module does not export — the whole module graph fails to
+  evaluate, so the app renders as a dead page;
+* wiring a handler to an element id that is not in the markup — that one control
+  quietly does nothing.
+
+Neither needs a browser to detect. These are cheap, and they run in CI.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+STATIC_DIR = Path(__file__).resolve().parents[1] / "app" / "static"
+JS_DIR = STATIC_DIR / "js"
+
+EXPORT_RE = re.compile(
+    r"^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([\w$]+)", re.M
+)
+IMPORT_RE = re.compile(r"import\s*\{([^}]*)\}\s*from\s*[\"']\./([\w.-]+\.js)[\"']", re.S)
+DEFAULT_IMPORT_RE = re.compile(r"import\s+[\w$]+\s+from\s*[\"']\./([\w.-]+\.js)[\"']")
+DOLLAR_RE = re.compile(r"""\$\(\s*["']([\w-]+)["']\s*\)""")
+
+
+def _module_exports() -> dict[str, set[str]]:
+    return {
+        path.name: set(EXPORT_RE.findall(path.read_text(encoding="utf-8")))
+        for path in JS_DIR.glob("*.js")
+    }
+
+
+def test_every_import_resolves_to_a_real_export() -> None:
+    exports = _module_exports()
+    problems: list[str] = []
+
+    for path in sorted(JS_DIR.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        for match in IMPORT_RE.finditer(source):
+            module = match.group(2)
+            if module not in exports:
+                problems.append(f"{path.name} imports from missing module {module}")
+                continue
+            for raw in match.group(1).split(","):
+                name = raw.strip().split(" as ")[0].strip()
+                if name and name not in exports[module]:
+                    problems.append(f"{path.name} imports {name!r} from {module}, which does not export it")
+
+    assert not problems, "broken module imports:\n  " + "\n  ".join(problems)
+
+
+def test_every_module_referenced_by_an_import_exists() -> None:
+    missing = []
+    for path in sorted(JS_DIR.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        for module in set(IMPORT_RE.findall(source)):
+            if not (JS_DIR / module[1]).exists():
+                missing.append(f"{path.name} -> {module[1]}")
+        for module in DEFAULT_IMPORT_RE.findall(source):
+            if not (JS_DIR / module).exists():
+                missing.append(f"{path.name} -> {module}")
+    assert not missing, "imports pointing at files that do not exist:\n  " + "\n  ".join(missing)
+
+
+def test_element_ids_looked_up_by_the_js_exist_in_the_markup() -> None:
+    """`$("some-id")` must find something.
+
+    A typo here is invisible: the helper returns null, the optional-chained
+    `addEventListener` is skipped, and the control silently does nothing.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    present = set(re.findall(r'id="([\w-]+)"', html))
+
+    # Renderers build markup too — a table header that writes its own
+    # `id="jobs-select-page-check"` is as real as one in index.html. Collect
+    # those rather than keeping a hand-maintained allowlist that goes stale.
+    for path in JS_DIR.glob("*.js"):
+        present |= set(re.findall(r'id="([\w-]+)"', path.read_text(encoding="utf-8")))
+
+    # Built from a template literal, so the literal id never appears anywhere.
+    runtime_ids = {f"activity-phase-{suffix}" for suffix in ("fetch", "run", "sync", "license")}
+
+    missing: dict[str, set[str]] = {}
+    for path in sorted(JS_DIR.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        # DOLLAR_RE only matches quoted literals, so template-literal lookups
+        # (`$(`activity-phase-${id}`)`) are already excluded.
+        unknown = set(DOLLAR_RE.findall(source)) - present - runtime_ids
+        if unknown:
+            missing[path.name] = unknown
+
+    assert not missing, (
+        "JS looks up element ids that are not in index.html:\n  "
+        + "\n  ".join(f"{name}: {sorted(ids)}" for name, ids in missing.items())
+    )

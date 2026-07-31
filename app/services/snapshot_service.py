@@ -14,7 +14,6 @@ an account is disabled is not evidence it is still disabled. Anything that
 modifies AD re-reads its targets live at the moment it acts; the snapshot only
 decides what an operator is shown and asked about.
 """
-
 from __future__ import annotations
 
 import json
@@ -25,10 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import ADUserRecord, normalize_key, ou_from_dn
-from app.azure.graph_client import GraphDirectoryClient, parse_sign_in_activity
-from app.config import get_settings, load_yaml_config, project_root
+from app.azure.graph_client import parse_sign_in_activity
+from app.config import project_root
+from app.services.base import ConfigBackedService
 
 #: Bumped when the on-disk shape changes. A snapshot written by an older Warden
 #: is discarded rather than misread — it costs one refresh, not a wrong answer.
@@ -94,7 +93,6 @@ def record_from_dict(raw: dict[str, Any]) -> ADUserRecord:
         when_created=_parse_iso(raw.get("when_created", "")),
         extension_attribute1=raw.get("extension_attribute1", ""),
     )
-
 
 #: Why an account has no cloud sign-in date. These are three different facts and
 #: collapsing them loses the most useful one: an AD account with no cloud object
@@ -296,15 +294,11 @@ class DirectorySnapshot:
         }
 
 
-class SnapshotService:
+class SnapshotService(ConfigBackedService):
     """Builds, stores and serves the shared snapshot."""
 
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
+    #: Read-only — it has no job to record.
+    keeps_audit_log = False
 
     # -- storage ----------------------------------------------------------
 
@@ -399,34 +393,6 @@ class SnapshotService:
 
     # -- building ---------------------------------------------------------
 
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set "
-                "AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        return ADClient(
-            build_ad_config(self.config),
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
-
-    def _graph_client(self) -> GraphDirectoryClient | None:
-        if not all(
-            [
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            ]
-        ):
-            return None
-        return GraphDirectoryClient(
-            self.settings.azure_tenant_id,
-            self.settings.azure_client_id,
-            self.settings.azure_client_secret,
-        )
-
     def _fetch_ad(self, search_base: str, exclude_machine_accounts: bool) -> list[ADUserRecord]:
         with self._ad_client() as client:
             return client.scan_users(
@@ -434,7 +400,7 @@ class SnapshotService:
             )
 
     def _fetch_cloud(self) -> list[dict[str, Any]]:
-        client = self._graph_client()
+        client = self._graph_client(required=False)
         if client is None:
             raise ValueError(
                 "Microsoft Graph is not configured. Set AZURE_TENANT_ID, AZURE_CLIENT_ID "

@@ -173,7 +173,7 @@ def _auth_phone_service(tmp_path, graph):
     service.reload_config = lambda: None
     service.audit = AuditLogger(tmp_path)
     service.editor_cfg = {"enabled": True, "auth_phone": {"enabled": True}}
-    service._graph_client = lambda: graph
+    service._graph_client = lambda **_: graph
     service._resolve_entra_user = lambda _dn, cloud_id="": (
         "cloud-id",
         {"display_name": "Jane Smith", "distinguished_name": "CN=Jane,DC=mvsu,DC=edu"},

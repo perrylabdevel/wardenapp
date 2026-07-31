@@ -5,14 +5,12 @@ import time
 from collections import defaultdict
 from typing import Any
 
-from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
+from app.ad.client import ADClient, excluded_ous_from_config
 from app.services.remediation_service import account_delete_enabled
 from app.services.snapshot_service import SnapshotService
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
-from app.audit.logger import ImportJob, build_audit_logger
-from app.azure.graph_client import GraphDirectoryClient
+from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
-from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
@@ -21,6 +19,7 @@ from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
 from app.transform.student_pilot import StudentPilotConfig
 from app.transform.student_pilot_migration import build_pilot_migration_proxies
+from app.services.base import ConfigBackedService
 
 
 class MixedBatchError(ValueError):
@@ -45,15 +44,7 @@ def resolve_row_user_type(row: SourceRow, *, batch_mode: str, default_user_type:
     return default_user_type
 
 
-class ImportService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.reload_config()
-
-    def reload_config(self) -> None:
-        self.config = load_yaml_config(project_root() / "config.yaml")
-        self.audit = build_audit_logger(self.config, project_root())
-
+class ImportService(ConfigBackedService):
     def get_config_summary(self) -> dict[str, Any]:
         ad_cfg = self.config.get("ad", {})
         audit_cfg = self.config.get("ad_audit", {})
@@ -330,7 +321,7 @@ class ImportService:
         if not upns:
             return {"status": "skipped", "message": "No accounts to wait for", "pending": []}
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             return {
                 "status": "failed",
@@ -383,19 +374,6 @@ class ImportService:
                 f"Run AD discovery, set ous.{user_type} in config.yaml, or choose a target OU in the UI."
             )
         return target_ou
-
-    def _ad_client(self) -> ADClient:
-        if not self.settings.ad_bind_user or not self.settings.ad_bind_password:
-            raise ValueError(
-                "AD credentials are not configured. Copy .env.example to .env and set AD_BIND_USER / AD_BIND_PASSWORD."
-            )
-        ad_config = build_ad_config(self.config)
-        return ADClient(
-            ad_config,
-            self.settings.ad_bind_user,
-            self.settings.ad_bind_password,
-            deprioritize_ous=excluded_ous_from_config(self.config),
-        )
 
     def discover(self) -> dict[str, Any]:
         self.reload_config()
@@ -556,22 +534,6 @@ class ImportService:
         )
         return planned, [*parse_issues, *dedupe_issues]
 
-    def _graph_client(self) -> GraphDirectoryClient | None:
-        if not (
-            self.settings.azure_tenant_id
-            and self.settings.azure_client_id
-            and self.settings.azure_client_secret
-        ):
-            return None
-        try:
-            return GraphDirectoryClient(
-                self.settings.azure_tenant_id,
-                self.settings.azure_client_id,
-                self.settings.azure_client_secret,
-            )
-        except ValueError:
-            return None
-
     def _licensing_config(self) -> dict[str, Any]:
         return self.config.get("licensing", {}) or {}
 
@@ -615,7 +577,7 @@ class ImportService:
                 "entra_wait": entra_wait,
             }
 
-        graph = self._graph_client()
+        graph = self._graph_client(required=False)
         if graph is None:
             return {
                 "status": "failed",
