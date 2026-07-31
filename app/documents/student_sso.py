@@ -140,7 +140,6 @@ class StudentSsoDocumentService:
         SANS_SEMI = font["Sans-SemiBold"]
         SANS_BOLD = font["Sans-Bold"]
         SERIF = font["Serif"]
-        MONO = font["Mono"]
         MONO_MED = font["Mono-Medium"]
         MONO_SEMI = font["Mono-SemiBold"]
 
@@ -156,7 +155,6 @@ class StudentSsoDocumentService:
         body = colors.HexColor(Palette.BODY)
         muted = colors.HexColor(Palette.MUTED)
         tint = colors.HexColor(Palette.TINT)
-        tint_strong = colors.HexColor(Palette.TINT_STRONG)
         border = colors.HexColor(Palette.BORDER)
         border_soft = colors.HexColor(Palette.BORDER_SOFT)
         rule = colors.HexColor(Palette.RULE)

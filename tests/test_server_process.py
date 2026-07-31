@@ -41,3 +41,22 @@ def test_ensure_port_available_stops_previous_instance() -> None:
         stopped = ensure_port_available("127.0.0.1", 8080, auto_stop_existing=True)
         assert stopped == 1234
         stop_mock.assert_called_once_with(1234)
+
+
+def test_the_suite_never_touches_a_live_instance_pid_file() -> None:
+    """Running the tests must not disturb a Warden that is actually serving.
+
+    Five modules build `TestClient(app)` as a context manager, which runs the
+    real lifespan: startup writes the pid file, shutdown removes it. Pointed at
+    the configured `data/server.pid`, that overwrites a running instance's pid
+    with the test runner's and then deletes it — leaving `server_status`
+    reporting the live server as down. `tests/conftest.py` redirects the path;
+    this asserts the redirection is actually in force.
+    """
+    import app.main as main
+    from app.config import project_root
+
+    resolved = main.pid_file_path({"server": {"pid_file": "data/server.pid"}}).resolve()
+    assert not resolved.is_relative_to(project_root() / "data"), (
+        f"tests would write a pid file into the repo's data directory: {resolved}"
+    )

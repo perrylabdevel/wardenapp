@@ -351,7 +351,7 @@ def write_seed_ad_script(path: Path, people: list[Person], *, domain: str, stude
 
     lines.extend(
         [
-            f"Write-Host ''",
+            "Write-Host ''",
             f"Write-Host 'Seeded {len(seeded)} account(s). Import the CSVs in this directory to exercise reconcile.'",
         ]
     )
@@ -455,7 +455,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"  students-issues.csv      {len(problems)} rows the parser must reject")
     print(f"  staff-clean.csv          {len(staff)} rows")
     print(f"  Seed-TestAd.ps1          {seeded} accounts to pre-load")
-    print(f"  README.md                scenario manifest")
+    print("  README.md                scenario manifest")
     print()
     print("Upload students-clean.csv and staff-clean.csv together to trigger MIXED_BATCH.")
 

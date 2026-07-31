@@ -158,22 +158,22 @@ global refetch without saying so.
 Each item below was confirmed to have **no callers anywhere** in `app/`, `tests/`,
 `scripts/` or `docs/`.
 
-- [ ] **W2-1** Delete three `@deprecated` no-op shims in `app/static/js/ui.js:507-521`:
+- [x] **W2-1** Delete three `@deprecated` no-op shims in `app/static/js/ui.js:507-521`:
       `resetImportProgress`, `setImportPhase`, `hideImportProgress`. They forward to
       the Activity-pane functions and nothing imports them — the old import-progress
       system is fully gone.
-- [ ] **W2-2** Delete `clearUserUrl()` (`app/static/js/user-editor.js:188`) — exported,
+- [x] **W2-2** Delete `clearUserUrl()` (`app/static/js/user-editor.js:188`) — exported,
       never imported.
-- [ ] **W2-3** Delete `getAuditUiMode()` (`app/static/js/ui.js:1309`) — exported,
+- [x] **W2-3** Delete `getAuditUiMode()` (`app/static/js/ui.js:1309`) — exported,
       never imported.
 - [ ] **W2-4** *Do not delete* `fetchSnapshotStatus()` (`api.js:670`) even though it
       is also uncalled — **W1-2 consumes it**. Listed here so a future sweep doesn't
       remove it out from under W1.
-- [ ] **W2-5** Delete `scripts/_patch_html.py`. It is a one-off migration that
+- [x] **W2-5** Delete `scripts/_patch_html.py`. It is a one-off migration that
       string-matches a `<head>` block containing `cdn.tailwindcss.com` and
       `styles.css?v=17`. The current head (`index.html:3-26`) has neither, so the
       script cannot match anything and can only ever no-op or crash.
-- [ ] **W2-6** Python helpers with no callers — delete each after one final
+- [x] **W2-6** Python helpers with no callers — delete each after one final
       `grep -rn` to confirm nothing new references them:
       - `cached_scan_age_seconds` — `app/services/ad_audit_service.py:45`
       - `clear_cloud_alias_cache` — `app/services/cloud_alias_service.py:29`
@@ -185,7 +185,7 @@ Each item below was confirmed to have **no callers anywhere** in `app/`, `tests/
       `suffix_sam` logic. If it reads as a deliberately-kept sibling of a business
       rule, leave it and add a one-line comment saying it is unused-on-purpose.
       Silence is the problem, not the function.
-- [ ] **W2-8** Six imports in `app.js` that were never called — `waitForAdSyncCycle`,
+- [x] **W2-8** Six imports in `app.js` that were never called — `waitForAdSyncCycle`,
       `getRowsForImport`, `getSelectedAuditRows`, `updateAuditSelectionCount`,
       `updateAssignLicensesButton` (plus `readBootId`, orphaned by W1-4). **Removed
       with W1.** Their *exports* in `ui.js`/`api.js` may now be dead too — check
@@ -364,14 +364,50 @@ under light mode. Check all four before ticking.
       `.github/workflows/tests.yml`: checkout, Python 3.11, `pip install -r
       requirements.txt`, `pytest -q`. This is the single highest-leverage item in
       this document — it protects every other workstream.
-- [ ] **W6-3** Once W6-1 and W6-2 land, make CI required and add a
-      `ruff check` / `ruff format --check` step. Introduce lint rules gradually;
-      don't let a reformat land in the same PR as a behaviour change.
+- [x] **W6-3** *(partial)* CI now runs `pyflakes app/ scripts/` and
+      `build_themes.py --check`. Both directories are clean. **Still open:**
+      `tests/` has 8 unused imports (`test_adsync.py`, `test_proxy.py`,
+      `test_restart_endpoint.py`, `test_seed_test_data.py`,
+      `test_non_person_service.py`, `conftest_security.py`) — clear them and widen
+      the lint scope to `tests/`. `conftest_security.py`'s unused `app` import may
+      be load-bearing for an import side effect; check before removing. Making
+      the workflow a required check is a GitHub setting, not a code change.
 - [ ] **W6-4** There is no frontend test of any kind. Not proposing a framework —
       but a smoke check that every `id="…"` referenced by `$("…")` in the JS
       actually exists in `index.html` would be ~30 lines of Python in the existing
       pytest suite, and would have caught the class of bug W1 and W3 are about to
       risk. Worth it.
+
+---
+
+## Workstream W8 — Found while implementing
+
+Not in the original sweep. Recorded because each was verified, not guessed.
+
+- [x] **W8-1** **The test suite deleted a running server's pid file.** Five
+      modules build `TestClient(app)` as a context manager, so the real lifespan
+      runs: startup writes `data/server.pid` with the *test process's* pid,
+      shutdown removes it. Run the suite while Warden is serving — which is
+      exactly what a developer does — and `server_status` then reports the live
+      server as down and `stop_server` has nothing to stop. Fixed with an autouse
+      session fixture in a new `tests/conftest.py` that redirects the path to a
+      temp dir, plus a regression test that fails if it drifts back.
+- [x] **W8-2** Two annotation-only undefined names: `datetime` in
+      `ad_audit_service.py` and `Iterable` in `export_agent_transcripts.py` (which
+      imported `Iterator` and never used it). `from __future__ import annotations`
+      kept both from raising, so they were wrong for a type checker rather than
+      broken at runtime. Both imports added.
+- [x] **W8-3** `exclude_machine_accounts` was read from config in
+      `AdAuditService.run_audit` and never used. Checked before deleting: the
+      snapshot service reads the same `ad_audit.exclude_machine_accounts` key and
+      applies it in `_fetch_ad`, so the filter *is* honoured and the local was
+      leftover — not a dropped filter. Removed, with the same check applied to a
+      dead `adsync` local.
+- [ ] **W8-4** `EMAIL_SUFFIXED` (`transform/planner.py:26`) is now demonstrably
+      unreachable — `suffix_email` was its only producer and had no callers.
+      `.status-EMAIL_SUFFIXED` in `styles.css` is dead with it. **Not touched:**
+      `planner.py` holds approval-gated business rules. Raise it with the user
+      before removing either.
 
 ---
 
@@ -431,6 +467,13 @@ under light mode. Check all four before ticking.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W2 done (bar W2-7), plus W6-3 partial and a new W8.** Deleted
+  6 dead JS exports, 5 dead Python helpers and `scripts/_patch_html.py`; removed
+  6 never-called imports from `app.js`. Then ran pyflakes over the tree, which
+  found more: two annotation-only undefined names, two dead locals, and nine
+  unused imports. `app/` and `scripts/` are now pyflakes-clean and CI enforces it.
+  Chasing one of those locals turned up **W8-1** — the suite was deleting a live
+  server's pid file — now fixed and regression-tested. Suite: 715 passed.
 - `2026-07-31` — **W3-1 and W4-8 done.** Confirmed the violet leak in a browser
   before fixing it: both panels computed `rgb(139,92,246)` under *both* palettes
   while `--accent` swung from `#38bdf8` to `#EFB211`. Added an `accent-alt` token

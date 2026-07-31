@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 
 from app.ad.audit_analyze import analyze_users, non_person_finding
 from app.ad.compare_analyze import compare_source_to_ad
 from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
-from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
+from app.audit.logger import ImportJob, build_audit_logger
 from app.azure.graph_client import GraphSignInClient
 from app.config import get_settings, load_yaml_config, project_root
 from app.services.snapshot_service import DirectorySnapshot, SnapshotService
@@ -42,21 +42,6 @@ def clear_caches() -> None:
         _GRAPH_CACHE.clear()
 
 
-def cached_scan_age_seconds(search_base: str, exclude_machine_accounts: bool) -> int | None:
-    """Age of the cached scan, or None when no fresh entry exists.
-
-    The directory view reports this so an operator can see whether they are
-    looking at a live sweep or a cached one before acting on it.
-    """
-    key = (search_base, exclude_machine_accounts)
-    now = time.monotonic()
-    with _SCAN_LOCK:
-        hit = _SCAN_CACHE.get(key)
-        if hit and hit[0] > now:
-            return max(0, int(now - hit[2]))
-    return None
-
-
 def _snapshot_cloud_issues(snapshot: DirectorySnapshot) -> list[dict[str, str]]:
     """Report the snapshot's M365 state in the audit's own issue vocabulary."""
     m365 = snapshot.sources.get("m365", {})
@@ -86,7 +71,6 @@ class AdAuditService:
         self.audit = build_audit_logger(self.config, project_root())
 
     def get_config_summary(self) -> dict[str, Any]:
-        adsync = self.config.get("adsync", {})
         audit_cfg = self.config.get("ad_audit", {})
         base_dn = (self.config.get("ad", {}).get("base_dn") or "").strip()
         return {
@@ -229,7 +213,6 @@ class AdAuditService:
         audit_cfg = self.config.get("ad_audit", {})
         resolved_base = (search_base or audit_cfg.get("search_base") or self.config["ad"]["base_dn"]).strip()
         resolved_stale_days = stale_days if stale_days is not None else int(audit_cfg.get("stale_days", 365))
-        exclude_machine_accounts = bool(audit_cfg.get("exclude_machine_accounts", True))
 
         job = self.audit.create_job(
             dry_run=False,

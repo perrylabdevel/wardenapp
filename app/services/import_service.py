@@ -9,13 +9,13 @@ from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.services.remediation_service import account_delete_enabled
 from app.services.snapshot_service import SnapshotService
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
-from app.audit.logger import AuditLogger, ImportJob, build_audit_logger
+from app.audit.logger import ImportJob, build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config import get_settings, load_yaml_config, project_root
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
-from app.transform.source_parser import SourceRow, ParseIssue, dedupe_rows, summarize_batch_formats
+from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile

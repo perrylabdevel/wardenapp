@@ -28,7 +28,15 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest pyflakes
 
       - name: Run tests
         run: python -m pytest -q
+
+      # Scoped to shipped code. tests/ still has unused imports to clear before
+      # it can join — see W6-3 in docs/CLEANUP-PLAN.md.
+      - name: Lint (pyflakes)
+        run: python -m pyflakes app/ scripts/
+
+      - name: Themes are generated, not hand-synced
+        run: python scripts/build_themes.py --check

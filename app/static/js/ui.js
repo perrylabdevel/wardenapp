@@ -504,21 +504,6 @@ export function wireActivityPane() {
   }
 }
 
-/** @deprecated use resetActivityPane */
-export function resetImportProgress(phases) {
-  resetActivityPane("Live import", phases);
-}
-
-/** @deprecated use setActivityPhase */
-export function setImportPhase(id, state, detail = "") {
-  setActivityPhase(id, state, detail);
-}
-
-/** @deprecated use hideActivityPane */
-export function hideImportProgress() {
-  hideActivityPane();
-}
-
 export async function withLoading(button, asyncFn, { loadingLabel } = {}) {
   if (!button || button.disabled) return;
   // Snapshot markup (not textContent) so SVG icons survive the label swap.
@@ -666,10 +651,6 @@ function rowKey(row) {
 function findRowIndex(row) {
   const key = rowKey(row);
   return allRows.findIndex((item) => rowKey(item) === key);
-}
-
-export function getRowsForImport() {
-  return allRows.map((row) => ({ ...row }));
 }
 
 function rowImportAction(row) {
@@ -1304,10 +1285,6 @@ export function setAuditUiMode(mode) {
   updateAuditToolbar();
   updateAuditActionBar();
   updateAuditSelectionCount();
-}
-
-export function getAuditUiMode() {
-  return auditUiMode;
 }
 
 function updateAuditToolbar() {

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import asdict
 from datetime import datetime
 from typing import Any, Callable
 
@@ -253,5 +252,3 @@ def non_person_finding(
     return row
 
 
-def records_to_dicts(users: list[ADUserRecord]) -> list[dict[str, Any]]:
-    return [asdict(user) for user in users]

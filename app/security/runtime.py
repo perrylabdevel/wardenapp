@@ -28,7 +28,6 @@ def configure(config: dict[str, Any]) -> SecurityConfig:
 
 def security_config() -> SecurityConfig:
     """The active security configuration, loading config.yaml on first use."""
-    global _config
     with _lock:
         if _config is not None:
             return _config

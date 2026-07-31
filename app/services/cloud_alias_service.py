@@ -26,11 +26,6 @@ _CLOUD_ALIAS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _CLOUD_ALIAS_LOCK = threading.Lock()
 
 
-def clear_cloud_alias_cache() -> None:
-    with _CLOUD_ALIAS_LOCK:
-        _CLOUD_ALIAS_CACHE.clear()
-
-
 class CloudAliasService:
     def __init__(self) -> None:
         self.settings = get_settings()

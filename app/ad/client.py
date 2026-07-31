@@ -3,7 +3,7 @@ from __future__ import annotations
 import ssl
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
 from ldap3.core.exceptions import (
@@ -1037,5 +1037,3 @@ def excluded_ous_from_config(raw: dict[str, Any]) -> list[str]:
     return [str(ou) for ou in (audit.get("exclude_ous") or [])]
 
 
-def lookup_checker(client: ADClient) -> tuple[Callable[[str], bool], Callable[[str], bool], Callable[[str], bool]]:
-    return client.student_id_exists, client.sam_account_name_exists, client.mail_exists

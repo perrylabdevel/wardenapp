@@ -186,11 +186,6 @@ function writeUserUrl(user) {
   window.history.replaceState({}, "", `${window.location.pathname}?${params}`);
 }
 
-export function clearUserUrl() {
-  if (!window.location.search) return;
-  window.history.replaceState({}, "", window.location.pathname);
-}
-
 /** Switch the Users workspace to a named mode from outside this module. */
 export function openUsersMode(mode) {
   setUserEditorMode(mode, { guard: true });
@@ -1017,7 +1012,6 @@ function setUserEditorMode(mode, { guard = false } = {}) {
   if (active === "duplicates") onDuplicatesShown();
   return true;
 }
-
 
 // Loaded once per session — a full-domain grouping is stable enough that
 // re-fetching on every visit to the tab would just spend the scan cache.

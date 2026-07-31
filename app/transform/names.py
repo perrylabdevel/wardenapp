@@ -88,11 +88,6 @@ def sam_from_email(email: str, *, max_length: int = 20) -> str:
     return local[:max_length].rstrip(".")
 
 
-def suffix_email(email: str, suffix: int) -> str:
-    local, _, domain = email.partition("@")
-    return f"{local}{suffix}@{domain}"
-
-
 def build_pilot_student_base(first_name: str, last_name: str) -> str:
     first_initial = sanitize_account_part(primary_first_name(first_name))[:1]
     last = sanitize_account_part(primary_last_name(last_name))
