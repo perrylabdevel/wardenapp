@@ -1095,7 +1095,7 @@ const AUDIT_CATEGORY_COLORS = {
   DUPLICATE_UPN: "text-rose-400",
   DUPLICATE_SAM: "text-rose-400",
   STALE: "text-amber-400",
-  SOFT_DELETED: "text-violet-300",
+  SOFT_DELETED: "accent-alt-text",
   MISSING_EXT3: "text-orange-400",
   DISABLED: "text-slate-400",
   OU_SUMMARY: "text-sky-400",
@@ -1106,7 +1106,7 @@ const AUDIT_CATEGORY_COLORS = {
   CSV_DUPLICATE_ID_IN_AD: "text-rose-300",
   MISSPELLING: "text-rose-400",
   NAME_ORDER: "text-amber-400",
-  DOMAIN_GLUED: "text-violet-400",
+  DOMAIN_GLUED: "accent-alt-text",
   STALE_ONMICROSOFT: "text-rose-300",
   GRAPH_LAG: "text-emerald-400",
 };

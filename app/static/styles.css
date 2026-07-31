@@ -285,6 +285,24 @@ body::before {
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, transparent);
 }
 
+/* ---------- Secondary accent panels ----------
+   Auth phone and the students.mvsu.edu pilot are adjacent to the main flow, not
+   part of it, so they read in a second accent rather than the primary one.
+   These were written as `border-violet-500/30 bg-violet-500/5 text-violet-200`,
+   and `violet` is not in the palette compatibility layer — so both panels stayed
+   purple under every palette while everything around them changed colour. A
+   token fixes the leak at the source; the compat layer never could. */
+.accent-alt-panel {
+  border: 1px solid color-mix(in srgb, var(--accent-alt) 32%, transparent);
+  background: color-mix(in srgb, var(--accent-alt) 7%, transparent);
+}
+.accent-alt-heading {
+  color: color-mix(in srgb, var(--accent-alt) 82%, var(--text));
+}
+.accent-alt-text {
+  color: var(--accent-alt);
+}
+
 /* ---------- System rail (sidebar footer) ----------
    Global state, pinned below the sidebar's scroll region so it is reachable
    from every workspace without navigating. Written against theme tokens only —

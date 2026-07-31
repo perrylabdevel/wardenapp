@@ -235,7 +235,7 @@ retrofit that lets two palettes work without rewriting the markup.
 
 **Strategy — incremental, one region at a time. Never a big-bang rewrite.**
 
-- [ ] **W3-1** Fix the violet leak immediately as a standalone change. Add
+- [x] **W3-1** Fix the violet leak immediately as a standalone change. Add
       `--accent-alt` / `--accent-alt-soft` tokens to both palette JSONs and
       `boot.js` `TOKEN_KEYS`, and convert the two violet panels to semantic
       classes. Smallest possible fix for the most visible bug. Ship this first.
@@ -305,7 +305,7 @@ under light mode. Check all four before ticking.
       of the same file, and they can observe **different** contents if config is
       saved mid-request. A shared `ConfigBackedService` base (or a cached loader
       invalidated on save) fixes both the duplication and the consistency hole.
-- [ ] **W4-8** Theme palette data is stored **three** times: `warden-midnight.json`
+- [x] **W4-8** Theme palette data is stored **three** times: `warden-midnight.json`
       + `mvsu-valley.json`, again inline in `themes/boot.js:3`, and the mode/legacy-key
       resolution logic is written a third time inline in `index.html:8-21` while
       also living in `theme-manager.js:4-7`. `tests/test_themes.py:51` asserts
@@ -431,6 +431,15 @@ under light mode. Check all four before ticking.
 
 Append one line per session. Newest at the bottom.
 
+- `2026-07-31` — **W3-1 and W4-8 done.** Confirmed the violet leak in a browser
+  before fixing it: both panels computed `rgb(139,92,246)` under *both* palettes
+  while `--accent` swung from `#38bdf8` to `#EFB211`. Added an `accent-alt` token
+  (violet beside sky, MVSU green beside gold) and `.accent-alt-panel` /
+  `-heading` / `-text` classes; the two panels and the two violet status colours
+  in `ui.js` now follow the palette. W4-8 came first so the fix could not create
+  a fourth hand-synced copy: `scripts/build_themes.py` generates `boot.js` from
+  the palette JSON (`--check` for CI), and the test suite now asserts the file is
+  generated rather than merely matching.
 - `2026-07-31` — **W1 complete (W1-1 → W1-6), plus W5-1 and W4-3.** New
   `system-rail.js` + `format.js`; sidebar split into a scrolling region and a
   sticky System rail. Snapshot chip reads `GET /api/snapshot` (the endpoint that

@@ -21,6 +21,7 @@ REQUIRED_TOKEN_KEYS = (
     "accent-strong",
     "accent-soft",
     "accent-contrast",
+    "accent-alt",
     "success",
     "warning",
     "danger",
@@ -101,6 +102,20 @@ def test_boot_payload_matches_palette_sources() -> None:
     for filename in PALETTE_FILES:
         data = _load_json(THEMES_DIR / filename)
         assert boot_palettes[data["id"]] == data["variants"]
+
+
+def test_boot_js_is_generated_from_the_palette_sources() -> None:
+    """boot.js is built, not hand-synced.
+
+    The assertion above catches drift; this one says whose job it is to fix.
+    A failure here means someone edited a palette without regenerating.
+    """
+    from scripts.build_themes import render
+
+    current = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
+    assert current == render(), (
+        "boot.js is stale — run: python scripts/build_themes.py"
+    )
 
 
 def test_theme_compatibility_layer_covers_legacy_color_utilities() -> None:
