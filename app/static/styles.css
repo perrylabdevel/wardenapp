@@ -1571,6 +1571,12 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 /* Long values — a DN, a proxy address, an OU path — must wrap inside a 320px
    pane rather than push a horizontal scrollbar onto it. */
 .shell-inspector-body :is(dd, code, .font-mono, p) { overflow-wrap: anywhere; }
+/* The duplicate-account picker was written for a full-width detail row, where
+   its action column and the DN beside it sat comfortably side by side. In a
+   320px pane they cannot, so they stack. */
+.shell-inspector-body .candidate-row { flex-direction: column; gap: 0.1rem; }
+.shell-inspector-body .candidate-row > span:first-child { width: auto; }
+
 .shell-field { display: flex; flex-direction: column; gap: 0.1rem; }
 .shell-field dt {
   font-size: 10px;
@@ -1580,6 +1586,17 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 }
 .shell-field dd { margin: 0; font-size: 12.5px; color: var(--text); }
 .shell-field dd:empty::after { content: "—"; color: var(--text-faint); }
+.shell-field dd.font-mono { font-size: 11.5px; }
+.shell-notes {
+  margin: 0.15rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 12px;
+  color: var(--text-dim);
+}
 
 /* The selected row has to stay legible over the staleness shading it already
    carries, so this is a left marker plus a wash rather than a background swap. */
@@ -1745,16 +1762,12 @@ html[data-density="dense"] .empty-illustration { display: none; }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
-/* The results panel's default height. This used to be an inline style, where it
-   beat every stylesheet rule including the density tiers. resize.js still
-   overwrites it inline when an operator drags the divider — that is the one
-   thing that should outrank a default. */
-.results-panel {
-  height: 55vh;
-  min-height: 200px;
-}
-html[data-density="compact"] .results-panel { height: 62vh; }
-html[data-density="dense"] .results-panel { height: 70vh; }
+/* The results panel used to own an explicit height — 55vh, once an inline style
+   that beat every stylesheet rule including the density tiers, later three
+   density-tiered rules and a drag handle. On the shell it owns none: it is the
+   results pane, and it takes whatever width the source pane and inspector are
+   not using at whatever height the workspace has. The density tiers earn their
+   extra rows through row padding now, which is where they always belonged. */
 
 /* ---------- Schema-driven grid cells ----------
    Cells rendered by grid.js carry .grid-cell rather than Tailwind's px-2 py-2,

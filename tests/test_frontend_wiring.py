@@ -162,3 +162,42 @@ def test_confirm_dialog_shell_is_in_the_markup() -> None:
     ]
     missing = [name for name in required if f'id="{name}"' not in html]
     assert not missing, f"consent dialog shell is missing ids: {missing}"
+
+
+def test_every_arbitrary_tailwind_class_exists_in_the_vendored_build() -> None:
+    """Arbitrary Tailwind values only exist if the build saw them.
+
+    Tailwind generates `text-[11.5px]` by scanning the source; the app serves a
+    committed `vendor/tailwind.css` and has no build step at runtime. So writing
+    a bracket class that was never in the source at build time produces a class
+    name that matches no rule — the element silently keeps whatever it inherited.
+    Nothing errors, nothing logs, and the only symptom is text that is the wrong
+    size in a pane nobody measured.
+
+    This caught `text-[11.5px]` and `text-[12px]` in the shell inspectors, both
+    written by hand and both no-ops. Two ways out when this fails: use a value
+    the build already has, or put the rule in styles.css — which is where the
+    shell's own typography lives by the project's Tailwind-vs-tokens split.
+    Re-running `npm run build:css` is the third, and it needs Node.
+    """
+    vendored = (STATIC_DIR / "vendor" / "tailwind.css").read_text(encoding="utf-8")
+    # Minified Tailwind escapes the brackets: `.text-\[11px\]{font-size:11px}`.
+    built = set(re.findall(r"\.((?:[\w-]+:)*[\w-]+)\\\[([^\]\\]+)\\\]", vendored))
+
+    arbitrary = re.compile(r"(?<![\w-])((?:[a-z-]+:)*[a-z][\w-]*)-\[([^\]\s\"'`]+)\]")
+    sources = [STATIC_DIR / "index.html", *sorted(JS_DIR.glob("*.js"))]
+
+    missing: list[str] = []
+    for path in sources:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for prefix, value in arbitrary.findall(line):
+                if (f"{prefix}-", value) in built or (prefix, value) in built:
+                    continue
+                # Tailwind writes the whole `prefix-[value]` as one escaped name.
+                if (prefix, value) not in built and f"{prefix}\\[{value}\\]" not in vendored:
+                    missing.append(f"{path.name}:{lineno}: {prefix}-[{value}]")
+
+    assert not missing, (
+        "these Tailwind classes are not in vendor/tailwind.css, so they do nothing:\n  "
+        + "\n  ".join(missing)
+    )

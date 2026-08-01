@@ -720,6 +720,7 @@ export function renderRows(rows) {
   }));
   showUserTypeBadges =
     new Set(allRows.map((row) => row.user_type).filter(Boolean)).size > 1;
+  closeImportInspector();
   applyFilters();
 }
 
@@ -814,6 +815,7 @@ export function applyFilters() {
     schema: RESULTS_COLUMNS,
     escape: escapeHtml,
     tableEl: table,
+    leadHtml: resultsLeadHeaderHtml(),
     onReorder: applyFilters,
   });
   renderColumnMenu({
@@ -829,14 +831,16 @@ export function applyFilters() {
   if (!filtered.length) {
     const tr = document.createElement("tr");
     const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
-    tr.innerHTML = `<td colspan="${resultsGridCols.length}" class="px-3 py-12 text-center text-slate-500">${icon}${
+    tr.innerHTML = `<td colspan="${resultsGridCols.length + 1}" class="px-3 py-12 text-center text-slate-500">${icon}${
       allRows.length ? "No rows match the current filters." : "No results yet."
     }</td>`;
     tbody.appendChild(tr);
+    refreshImportInspector();
     return;
   }
 
-  renderRowsChunked(tbody, filtered, buildResultRow, resultsGridCols.length);
+  renderRowsChunked(tbody, filtered, buildResultRow, resultsGridCols.length + 1);
+  refreshImportInspector();
 }
 
 const RENDER_CHUNK = 200;
@@ -965,54 +969,179 @@ const RESULTS_COLUMNS = [
       return escapeHtml(label) + badge;
     },
   },
-  {
-    key: "expand",
-    label: "",
-    cls: "text-center",
-    sortable: false,
-    render: (row) => {
-      const messages = (row.messages || []).join("; ");
-      const candidates = row.ad_candidates || [];
-      return messages || candidates.length > 1
-        ? '<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">\u25b8</button>'
-        : "";
-    },
-  },
 ];
+
+/**
+ * The inspect affordance \u2014 a lead cell, outside the schema.
+ *
+ * It was a schema column, and at any realistic window width it sat off the
+ * right-hand edge of a grid that scrolls sideways: the one control that opens
+ * the inspector was the one you had to scroll to find. Like the audit grid's
+ * checkbox it is chrome rather than data, so it never moves, hides or reorders.
+ *
+ * Every row can be inspected, not only the ones carrying a message. The arrow
+ * is dimmed when there is nothing extra to read, so the column still says at a
+ * glance which rows want attention.
+ */
+function resultsLeadHeaderHtml() {
+  return '<th class="grid-col-check px-2 py-2 w-7"><span class="sr-only">Inspect</span></th>';
+}
+
+function resultsLeadCellHtml(row) {
+  const notable = Boolean((row.messages || []).length) || (row.ad_candidates || []).length > 1;
+  return '<td class="grid-cell grid-col-check text-center"><button type="button" class="row-inspect '
+    + (notable ? "text-amber-400/90 hover:text-sky-400" : "text-slate-600 hover:text-sky-400")
+    + '" aria-label="Inspect this row" title="Inspect this row">\u25b8</button></td>';
+}
 
 let resultsGridCols = [];
 
 function buildResultRow(row) {
   const tr = document.createElement("tr");
   tr.className = row.status === "NEEDS_REVIEW" ? "hover:bg-slate-800/40 bg-amber-950/10" : "hover:bg-slate-800/40";
-  const candidates = row.ad_candidates || [];
-  const messages = (row.messages || []).join("; ");
+  const key = rowKey(row);
+  tr.dataset.rowKey = key;
+  if (key === inspectedImportKey) tr.classList.add("shell-row-selected");
 
-  tr.innerHTML = renderGridCells(resultsGridCols, row, RESULTS_GRID_KEY);
+  tr.innerHTML = resultsLeadCellHtml(row) + renderGridCells(resultsGridCols, row, RESULTS_GRID_KEY);
 
   bindRowEditor(tr, row);
 
-  if (messages || candidates.length > 1) {
-    const expandBtn = tr.querySelector(".row-expand");
-    expandBtn.addEventListener("click", () => {
-      const detail = tr.nextElementSibling;
-      if (detail?.classList.contains("row-detail")) {
-        detail.remove();
-        expandBtn.textContent = "▸";
-        return;
-      }
-      const detailTr = document.createElement("tr");
-      detailTr.className = "row-detail bg-slate-950/60";
-      detailTr.innerHTML = `<td colspan="${resultsGridCols.length}" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(
-        messages,
-      )}${candidatePicker(row, candidates)}</td>`;
-      bindCandidatePicker(detailTr, row, candidates);
-      tr.after(detailTr);
-      expandBtn.textContent = "▾";
-    });
-  }
+  // Messages and the duplicate-account picker used to open as a full-width
+  // detail row wedged under this one, which pushed every following row down and
+  // was thrown away on the next filter pass. They live in the inspector now.
+  tr.querySelector(".row-inspect")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (key === inspectedImportKey) {
+      importShell?.closeInspector();
+      return;
+    }
+    inspectImportRow(key);
+  });
 
   return tr;
+}
+
+/**
+ * The Import workspace on the shell.
+ *
+ * The grid here is editable in place — nearly every cell is an input — so
+ * clicking a row cannot be what opens the inspector the way it is in Audit;
+ * a click almost always lands in a field the operator is trying to type in.
+ * The arrow column is the affordance instead, which is the one it already had.
+ */
+let importShell = null;
+let inspectedImportKey = "";
+
+export function initImportShell() {
+  importShell = initShell({
+    name: "import",
+    containerId: "import-shell",
+    sourceId: "import-config",
+    sourceDividerId: "import-source-divider",
+    sourceToggleId: "import-source-toggle",
+    inspectorId: "import-inspector",
+    inspectorDividerId: "import-inspector-divider",
+    inspectorCloseId: "import-inspector-close",
+    minSourcePx: 260,
+    maxSourcePx: 520,
+  });
+  importShell?.onInspectorClose(() => clearInspectedImportRow());
+}
+
+function clearInspectedImportRow() {
+  inspectedImportKey = "";
+  document
+    .querySelectorAll("#results-table tr.shell-row-selected")
+    .forEach((tr) => tr.classList.remove("shell-row-selected"));
+}
+
+function inspectImportRow(key) {
+  const row = allRows.find((candidate) => rowKey(candidate) === key);
+  if (!row || !importShell) return;
+  clearInspectedImportRow();
+  inspectedImportKey = key;
+  document
+    .querySelector(`#results-table tr[data-row-key="${CSS.escape(key)}"]`)
+    ?.classList.add("shell-row-selected");
+  importShell.openInspector(renderImportInspector(row));
+}
+
+/** Close the inspector — a new preview's rows are not the row being read. */
+export function closeImportInspector() {
+  importShell?.closeInspector({ notify: false });
+  clearInspectedImportRow();
+}
+
+/**
+ * Re-render the inspector against the row as it now stands.
+ *
+ * Picking a candidate rewrites the row and re-runs the filters, which rebuilds
+ * every `<tr>` — including the selected marker, which `buildResultRow` restores
+ * from `inspectedImportKey`. The pane has to follow, or it would keep showing
+ * the account the operator just replaced.
+ */
+function refreshImportInspector() {
+  if (!inspectedImportKey || !importShell?.isInspectorOpen()) return;
+  const row = allRows.find((candidate) => rowKey(candidate) === inspectedImportKey);
+  if (row) importShell.openInspector(renderImportInspector(row));
+  else closeImportInspector();
+}
+
+function renderImportInspector(row) {
+  const wrap = document.createElement("div");
+  const action = rowImportAction(row);
+  const status = row.status || "";
+  const statusClass = STATUS_COLORS[status] || "text-slate-300";
+  const existing = row.ad_existing || {};
+  const candidates = row.ad_candidates || [];
+  const messages = row.messages || [];
+
+  // The planned change, stated as a change: what is in AD now against what the
+  // import will write. A grid cell can only show one of the two.
+  const diff = (label, before, after) => {
+    if (!after || before === after) return inspectorField(label, after || before);
+    return `<div class="shell-field"><dt>${escapeHtml(label)}</dt><dd class="font-mono">`
+      + (before
+        ? `<span class="text-slate-500 line-through">${escapeHtml(before)}</span> `
+        : "")
+      + `<span class="text-sky-300">${escapeHtml(after)}</span></dd></div>`;
+  };
+
+  wrap.innerHTML = `
+    <div class="shell-field">
+      <p class="text-sm font-semibold text-slate-100">${escapeHtml(
+        [row.given_name, row.surname].filter(Boolean).join(" ") || "(no name)",
+      )}</p>
+      <p class="mt-0.5 text-xs"><span class="${statusClass}">${escapeHtml(status)}</span>
+        <span class="text-slate-500"> · will ${escapeHtml(action)}</span></p>
+    </div>
+    <dl class="flex flex-col gap-2.5">
+      ${inspectorField(personIdLabel(personIdType), row.student_id, { mono: true })}
+      ${diff("sAMAccountName", existing.sam_account_name, row.sam_account_name)}
+      ${diff("Mail / UPN", existing.mail || existing.user_principal_name, row.mail || row.user_principal_name)}
+      ${inspectorField("Source", `${row.source_file || ""}:${row.line_number ?? ""}`, { mono: true })}
+      ${inspectorField("AD account", existing.distinguished_name, { mono: true })}
+    </dl>`;
+
+  if (messages.length) {
+    const note = document.createElement("div");
+    note.className = "shell-field";
+    note.innerHTML = `<dt>Messages</dt><ul class="shell-notes">${messages
+      .map((message) => `<li>${escapeHtml(message)}</li>`)
+      .join("")}</ul>`;
+    wrap.appendChild(note);
+  }
+
+  if (candidates.length > 1) {
+    const picker = document.createElement("div");
+    picker.className = "shell-field";
+    picker.innerHTML = `<dt>${candidates.length} accounts share this ID</dt>`
+      + candidatePicker(row, candidates);
+    bindCandidatePicker(picker, row, candidates);
+    wrap.appendChild(picker);
+  }
+  return wrap;
 }
 
 /**
@@ -1042,7 +1171,7 @@ function candidatePicker(row, candidates) {
           ]
             .filter(Boolean)
             .join(" · ");
-      return `<div class="flex items-start gap-2"><span class="w-40 shrink-0">${actions}</span><span class="${
+      return `<div class="candidate-row flex items-start gap-2"><span class="w-40 shrink-0">${actions}</span><span class="${
         selected ? "text-sky-300" : "text-slate-500"
       }">${escapeHtml(dn)}</span></div>`;
     })
@@ -1996,7 +2125,7 @@ export function closeAuditInspector() {
 function inspectorField(label, value, { mono = false } = {}) {
   if (value == null || value === "") return "";
   return `<div class="shell-field"><dt>${escapeHtml(label)}</dt>`
-    + `<dd${mono ? ' class="font-mono text-[11.5px]"' : ""}>${escapeHtml(String(value))}</dd></div>`;
+    + `<dd${mono ? ' class="font-mono"' : ""}>${escapeHtml(String(value))}</dd></div>`;
 }
 
 function renderAuditInspector(row) {

@@ -52,6 +52,7 @@ import {
   bindAuditSelectionHandlers,
   collectSettingsUpdates,
   initAuditShell,
+  initImportShell,
   configureAuditPanel,
   configureIdentity,
   configureRemediation,
@@ -1659,6 +1660,7 @@ async function init() {
     },
   });
   initResizers();
+  initImportShell();
   initAuditShell();
   // The inspector's handoff to the Users workspace. It goes through an event
   // rather than a direct call so ui.js does not have to import user-editor.js,

@@ -63,6 +63,28 @@ FINDINGS = """[
 ]"""
 
 
+# Two preview rows: one clean CREATE, one that needs review and has two AD
+# accounts sharing its campus ID — the case the detail row existed for.
+PREVIEW_ROWS = """[
+  {
+    source_file: 'roster.csv', line_number: 4, status: 'READY', action: 'CREATE',
+    student_id: 'V00195688', given_name: 'Maria', surname: 'Elliott',
+    sam_account_name: 'melliott3', mail: 'melliott3@mvsu.edu', messages: []
+  },
+  {
+    source_file: 'roster.csv', line_number: 9, status: 'NEEDS_REVIEW', action: 'LINK',
+    student_id: 'V00243241', given_name: 'Theo', surname: 'Ward',
+    sam_account_name: 'tward2', mail: 'tward2@mvsu.edu',
+    messages: ['Two accounts carry this ID.'],
+    ad_existing: {distinguished_name: 'CN=Theo Ward,OU=Staff,DC=mvsu,DC=edu', sam_account_name: 'tward'},
+    ad_candidates: [
+      {distinguished_name: 'CN=Theo Ward,OU=Staff,DC=mvsu,DC=edu'},
+      {distinguished_name: 'CN=Theo Ward,OU=Students,DC=mvsu,DC=edu'}
+    ]
+  }
+]"""
+
+
 def _chromium_path() -> str | None:
     for candidate in CHROMIUM_CANDIDATES:
         if Path(candidate).exists():
@@ -139,6 +161,20 @@ def _show_findings(page) -> None:
     )
     # renderRowsChunked hands the rows over in batches across frames.
     page.wait_for_selector("#audit-table tr[data-audit-key='k1']", timeout=5000)
+
+
+def _show_preview(page) -> None:
+    """Put the Import workspace on screen with two preview rows in the grid."""
+    page.evaluate(
+        f"""
+        import('/static/js/ui.js').then((m) => {{
+            m.setWorkspace('import');
+            m.renderRows({PREVIEW_ROWS});
+        }});
+        void 0;
+        """
+    )
+    page.wait_for_selector("#results-table tr[data-row-key='roster.csv:9']", timeout=5000)
 
 
 def _width(page, selector: str) -> float:
@@ -305,3 +341,126 @@ def test_dragging_the_source_grip_right_widens_the_source(page):
     page.wait_for_timeout(200)
 
     assert _width(page, "#audit-toolbar") > before + 60
+
+
+# --------------------------------------------------------------------------
+# Import — the second workspace on the shell.
+#
+# Its grid is editable in place, so the inspector opens from the arrow column
+# rather than from a row click: in Import a click almost always lands in a field
+# the operator is trying to type in.
+# --------------------------------------------------------------------------
+
+
+def test_import_has_the_three_panes_and_no_height_resizer(page):
+    _show_preview(page)
+    source = page.locator("#import-config").bounding_box()
+    results = page.locator("#results-panel").bounding_box()
+
+    assert source["x"] + source["width"] <= results["x"] + 1
+    # The old horizontal grip and the 55vh panel it dragged are both gone: the
+    # results pane is sized by the shell now, like every other results pane.
+    assert page.locator("#results-resizer").count() == 0
+    assert results["height"] > 400, "the results pane is still pinned to a fraction of the viewport"
+
+
+def test_the_arrow_opens_the_row_in_the_inspector(page):
+    _show_preview(page)
+    assert page.locator("#import-inspector").is_visible() is False
+
+    page.click("#results-table tr[data-row-key='roster.csv:9'] .row-inspect")
+    page.wait_for_timeout(250)
+
+    body = page.inner_text("#import-inspector-body")
+    assert page.locator("#import-inspector").is_visible() is True
+    assert "Theo Ward" in body
+    assert "Two accounts carry this ID." in body
+    # The planned change, stated as a change — a grid cell can only show one side.
+    assert "tward" in body and "tward2" in body
+
+
+def test_the_detail_row_is_gone_from_the_grid(page):
+    """Why the pane exists.
+
+    The messages and candidate picker used to open as a full-width row wedged
+    under the row they described — pushing every row below it down the screen,
+    and thrown away again on the next filter pass. Nothing is inserted now: the
+    grid holds the same rows before and after, and the detail is beside it.
+
+    Pixel positions are deliberately not asserted here. The inspector takes
+    width, so the columns re-wrap when it opens, and a row moving by a few
+    pixels for that reason is the feature rather than the regression.
+    """
+    _show_preview(page)
+    before = page.locator("#results-table tbody tr").count()
+
+    page.click("#results-table tr[data-row-key='roster.csv:9'] .row-inspect")
+    page.wait_for_timeout(250)
+
+    assert page.locator("#results-table tr.row-detail").count() == 0
+    assert page.locator("#results-table tbody tr").count() == before, (
+        "opening the inspector inserted a row into the grid"
+    )
+    assert "Two accounts carry this ID." in page.inner_text("#import-inspector-body")
+
+
+def test_every_row_can_be_inspected_not_only_flagged_ones(page):
+    _show_preview(page)
+    page.click("#results-table tr[data-row-key='roster.csv:4'] .row-inspect")
+    page.wait_for_timeout(250)
+    assert "Maria Elliott" in page.inner_text("#import-inspector-body")
+
+
+def test_picking_a_candidate_updates_the_pane_it_was_picked_from(page):
+    """The picker rewrites the row and re-runs the filters, rebuilding every
+    `<tr>`. The pane has to follow, or it keeps showing the account the operator
+    just replaced."""
+    _show_preview(page)
+    page.click("#results-table tr[data-row-key='roster.csv:9'] .row-inspect")
+    page.wait_for_timeout(250)
+    assert "OU=Students" in page.inner_text("#import-inspector-body")
+
+    # "use this" only appears on the account the row is *not* currently using.
+    page.click("#import-inspector-body .candidate-pick")
+    page.wait_for_timeout(400)
+
+    body = page.inner_text("#import-inspector-body")
+    assert "Operator selected" in body, "the pane did not re-read the row it just changed"
+    assert page.locator("#import-inspector").is_visible() is True
+
+
+def test_a_new_preview_drops_the_row_being_read(page):
+    _show_preview(page)
+    page.click("#results-table tr[data-row-key='roster.csv:9'] .row-inspect")
+    page.wait_for_timeout(250)
+    assert page.locator("#import-inspector").is_visible() is True
+
+    _show_preview(page)
+    page.wait_for_timeout(300)
+    assert page.locator("#import-inspector").is_visible() is False
+
+
+def test_collapsing_the_import_source_pane_gives_the_grid_the_width(page):
+    _show_preview(page)
+    before = _width(page, "#results-panel")
+
+    page.click("#import-source-toggle")
+    page.wait_for_timeout(400)
+
+    assert page.get_attribute("#import-config", "data-collapsed") == "true"
+    assert page.locator("#import-form").is_visible() is False
+    assert _width(page, "#results-panel") > before + 150
+
+
+def test_the_two_shells_keep_their_own_sizes(page):
+    """`warden.shell.<name>.*` — the width that suits a scan toolbar is not the
+    width that suits an import form, and collapsing one must not collapse both."""
+    _show_preview(page)
+    page.click("#import-source-toggle")
+    page.wait_for_timeout(300)
+
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;")
+    page.wait_for_timeout(300)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false", (
+        "collapsing Import's source pane collapsed Audit's too"
+    )

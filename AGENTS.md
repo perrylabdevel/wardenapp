@@ -245,22 +245,30 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Static assets are not versioned by hand.** There are no `?v=` query strings; `main.py` serves
   editable JS/CSS with `Cache-Control: no-cache` (ETag revalidation) and reserves `immutable` for
   `static/vendor/` and fonts. Do not reintroduce version literals.
-- **Draggable pane dividers:** `resize.js` — `makeSplitResizer` drives the app sidebar (pixel width),
-  Jobs (list vs report sheet), Users (master vs detail) and both of the shell's grips. One grip per
-  split, vertical when the panes are side by side and horizontal when they stack; each orientation
-  persists separately. Pass `invert: true` when the pane being sized sits *after* the grip, as the
-  inspector does. Import keeps its own older `makeResizer` (preset snapping) for the results panel.
-- **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by **AD Audit**
-  so far and intended for the other four. `initShell({name, containerId, sourceId, …})` wires a
-  collapsible source pane, a results pane that takes the remaining width, and an inspector that is
-  shown only while a row is selected; it returns a controller the workspace's own module drives.
-  Sizes and the collapsed choice persist under `warden.shell.<name>.*`; whether the inspector is
-  open deliberately does not — it mirrors the selection. Below 1024px the panes stack and the
+- **Draggable pane dividers:** `resize.js` — one implementation, `makeSplitResizer`, driving the app
+  sidebar (pixel width), Jobs (list vs report sheet), Users (master vs detail) and all four of the
+  shell's grips. One grip per split, vertical when the panes are side by side and horizontal when
+  they stack; each orientation persists separately. Pass `invert: true` when the pane being sized
+  sits *after* the grip, as an inspector does. There is no longer a second height-only resizer —
+  Import's results panel is a shell pane now, so `makeResizer` and the `55vh` default are both gone.
+- **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by **Import** and
+  **AD Audit** so far and intended for the other three. `initShell({name, containerId, sourceId, …})`
+  wires a collapsible source pane, a results pane that takes the remaining width, and an inspector
+  that is shown only while a row is selected; it returns a controller the workspace's own module
+  drives. Sizes and the collapsed choice persist under `warden.shell.<name>.*`; whether the inspector
+  is open deliberately does not — it mirrors the selection. Below 1024px the panes stack and the
   inspector becomes a right-hand drawer so the grid keeps its height. Call `initShell` *after*
   `initResizers()`: `makeSplitResizer`'s restore clears inline sizing and would expand a pane saved
-  as collapsed. Selecting a row for the inspector is not the same as checking its box — the
-  checkboxes are what remediation acts on, and reading a finding must never stage it.
-  Covered by `tests/test_shell_browser.py` (Playwright, opt-in).
+  as collapsed. What opens the inspector differs by grid and should: Audit is a read-only grid, so a
+  row click does it; Import's cells are all inputs, so a click would land in a field the operator is
+  typing in, and a fixed lead-column arrow does it instead. Selecting a row for the inspector is
+  never the same as checking its box — the checkboxes are what remediation acts on, and reading a
+  finding must not stage it. Covered by `tests/test_shell_browser.py` (Playwright, opt-in).
+- **Arbitrary Tailwind classes need the build.** `text-[11.5px]` and friends only exist in
+  `vendor/tailwind.css` if they were in the source when `npm run build:css` last ran, and a class
+  with no rule fails silently — the element keeps whatever it inherited. Prefer a value the build
+  already has, or put the rule in `styles.css`. `test_frontend_wiring.py` fails on any bracket class
+  the vendored build does not contain.
 - **Users workspace:** Directory (filterable grid, multi-select bulk heal/disable), Find, Paste list, Create.
   Deep links `?workspace=users&dn=…`; unsaved-edit guard. See [docs/design/USERS-DIRECTORY.md](docs/design/USERS-DIRECTORY.md).
 - **Paste list (was Name lookup):** read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest

@@ -191,17 +191,30 @@
       <main class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 lg:p-4">
 
 
+        <!--
+          Import on the three-pane shell (see js/shell.js): the source form on
+          the left, the planned changes in the middle, and a row's messages and
+          duplicate candidates in the inspector rather than wedged into the grid
+          as a full-width detail row.
+        -->
         <div id="workspace-import" class="flex min-h-0 flex-1 flex-col">
-        <div id="import-config" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+        <div id="import-shell" class="shell" data-inspector="closed">
+        <div id="import-config" class="panel shell-pane shell-source">
+          <button type="button" id="import-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="import-config" title="Collapse the source pane">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            <span class="sr-only">Collapse the source pane</span>
+          </button>
+          <span class="shell-pane-rail-label" aria-hidden="true">Source</span>
+          <div class="shell-pane-body p-3 lg:p-4">
         <!-- Import panel: compact grid -->
-        <section class="panel shrink-0 p-3 lg:p-4">
-          <form id="import-form" class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
-            <div class="lg:col-span-2 xl:col-span-3 flex flex-wrap gap-2">
+        <section class="shrink-0">
+          <form id="import-form" class="grid gap-3">
+            <div class="flex flex-wrap gap-2">
               <button type="button" id="import-mode-csv" class="btn btn-secondary text-xs" data-import-mode="csv">CSV file</button>
               <button type="button" id="import-mode-paste" class="btn btn-secondary text-xs" data-import-mode="paste">Paste list</button>
             </div>
 
-            <div id="import-csv-panel" class="lg:col-span-2 xl:col-span-3">
+            <div id="import-csv-panel">
               <label class="field-label" for="csv-files">source CSV files</label>
               <div id="drop-zone" class="drop-zone">
                 <input id="csv-files" type="file" accept=".csv" multiple class="sr-only" />
@@ -214,13 +227,13 @@
             </div>
             </div>
 
-            <div id="import-paste-panel" class="hidden lg:col-span-2 xl:col-span-3">
+            <div id="import-paste-panel" class="hidden">
               <label class="field-label" for="paste-list">Paste list (Name-ID per line)</label>
               <textarea id="paste-list" rows="8" class="field-input font-mono text-xs" placeholder="Tyler Crowell-V00191090&#10;Sidney Marshall-202354414"></textarea>
               <p class="mt-1 text-xs text-slate-500">One entry per line: <span class="font-mono">Display Name-{ID}</span> — ID is <span class="font-mono">V…</span> or 9-digit numeric.</p>
             </div>
 
-            <div id="student-pilot-toggle-wrap" class="lg:col-span-2 xl:col-span-3">
+            <div id="student-pilot-toggle-wrap">
               <label class="flex cursor-pointer items-start gap-2 text-sm text-slate-300">
                 <input id="student-identity-pilot" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500/40" />
                 <span>
@@ -247,15 +260,15 @@
               </select>
             </div>
 
-            <div class="flex items-end lg:col-span-2 xl:col-span-3">
+            <div class="flex items-end">
               <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
                 <input id="run-adsync" type="checkbox" checked class="rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500/40" />
                 Force Azure AD Connect sync after live import
               </label>
             </div>
-            <p id="run-adsync-hint" class="text-xs text-slate-500 lg:col-span-2 xl:col-span-3"></p>
+            <p id="run-adsync-hint" class="text-xs text-slate-500"></p>
 
-            <div class="flex flex-wrap gap-2 lg:col-span-2 xl:col-span-3">
+            <div class="flex flex-wrap gap-2">
               <button type="button" id="preview-btn" class="btn btn-primary" data-action="preview">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
                 Preview
@@ -271,14 +284,15 @@
             </div>
           </form>
         </section>
+          </div>
         </div>
 
-        <div id="results-resizer" class="pane-resizer" role="separator" aria-orientation="horizontal" aria-label="Drag to resize results" title="Drag to resize" tabindex="0">
-          <span class="pane-resizer-grip"></span>
+        <div id="import-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the source pane" title="Drag to resize · double-click to reset">
+          <span class="pane-resizer-grip" aria-hidden="true"></span>
         </div>
 
         <!-- Results toolbar -->
-        <section id="results-panel" class="panel flex min-h-0 flex-col results-panel">
+        <section id="results-panel" class="panel shell-results flex min-h-0 flex-1 flex-col">
           <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
             <h2 class="mr-2 text-sm font-semibold text-slate-200">Results</h2>
             <div id="summary" class="flex flex-wrap gap-1.5"></div>
@@ -333,6 +347,22 @@
             <pre id="connection-output" class="max-h-48 overflow-auto bg-slate-950 p-3 text-xs text-slate-400"></pre>
           </details>
         </section>
+
+        <div id="import-inspector-divider" class="pane-resizer pane-resizer-split-lg shell-inspector-divider hidden" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the inspector" title="Drag to resize · double-click to reset">
+          <span class="pane-resizer-grip" aria-hidden="true"></span>
+        </div>
+
+        <aside id="import-inspector" class="panel shell-pane shell-inspector hidden" aria-label="Row detail">
+          <div class="shell-pane-head">
+            <h2 class="text-sm font-semibold text-slate-200">Row</h2>
+            <button type="button" id="import-inspector-close" class="shell-pane-close" title="Close the inspector (Esc)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              <span class="sr-only">Close the inspector</span>
+            </button>
+          </div>
+          <div id="import-inspector-body" class="shell-pane-body shell-inspector-body" data-shell-inspector-body></div>
+        </aside>
+        </div>
         </div>
 
         <!--

@@ -654,13 +654,13 @@
       below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
       are designed to combine — the closing section recommends an order.
       <strong>Plans 01, 02, 04, 06, 08 and 10 are now built and merged</strong> — six of ten, including all of
-      Wave I — and <strong>plan 03's shell is built, with AD Audit on it</strong>. Their wireframes describe
+      Wave I — and <strong>plan 03's shell is built, with Import and AD Audit on it</strong>. Their wireframes describe
       shipped behaviour, and the measured numbers below come from Chromium, not estimates. Plans 05, 07 and 09
       remain proposals.
     </p>
     <dl class="facts">
       <div class="fact"><dt>Browser popups</dt><dd>0 <small>was 24 · plan 01</small></dd></div>
-      <div class="fact"><dt>Workspaces</dt><dd>1 of 5 <small>on the shared shell</small></dd></div>
+      <div class="fact"><dt>Workspaces</dt><dd>2 of 5 <small>on the shared shell</small></dd></div>
       <div class="fact"><dt>Tables</dt><dd>5 <small>all share grid.js</small></dd></div>
       <div class="fact"><dt>Front-end JS</dt><dd>9,032 <small>lines, 14 modules</small></dd></div>
       <div class="fact"><dt>Markup</dt><dd>1,534 <small>lines, one file</small></dd></div>
@@ -895,22 +895,41 @@
           slides in when a row is selected. One divider implementation, sizes persisted per workspace.
         </p>
 
-        <h4>Shipped so far — AD Audit</h4>
+        <h4>Shipped so far — AD Audit and Import</h4>
         <p>
-          <code>shell.js</code> is built and <strong>Audit is on it</strong>, which was the plan's own
-          recommendation: land one workspace first, and the busiest grid is where the frame gets tested. The
-          scan controls became the source pane, the findings table became the results pane, and clicking a row
-          opens an inspector that names the account and hands off to Users.
+          <code>shell.js</code> is built and <strong>two of the five workspaces are on it</strong>, landed one
+          at a time as the plan recommended. Audit went first — the busiest grid is where the frame gets
+          tested — with the scan controls as the source pane and a row click opening an inspector that names
+          the account and hands off to Users.
         </p>
         <p>
-          Measured in Chromium at 1440&nbsp;px: the source pane holds 280&nbsp;px and collapses to a 34&nbsp;px
-          labelled strip, handing the grid <strong>+246&nbsp;px</strong>. The inspector takes 320&nbsp;px of
-          <em>width</em> — the row count barely moves, because nothing above the grid grew.
+          Import followed, and it is the one that shows what the frame is worth. Its results panel had owned an
+          explicit height since it was an inline <code>55vh</code>: at a 900&nbsp;px viewport, 495&nbsp;px, with
+          the form above it and a drag handle between. As a shell pane it owns no height at all and measures
+          <strong>799&nbsp;px</strong> — <strong>+304&nbsp;px</strong>, because the form moved beside the grid
+          rather than above it. Its messages and duplicate-account picker moved too: they used to open as a
+          full-width row wedged under the row they described, pushing everything below it down the screen and
+          being thrown away on the next filter pass. They are the inspector now, and the grid is left alone.
         </p>
         <p>
-          Both grips are <code>makeSplitResizer</code>, the sidebar's, with one new option: the inspector sits
+          Measured in Chromium at 1440&nbsp;px: the source pane holds 280&nbsp;px in both and collapses to a
+          34&nbsp;px labelled strip, handing the grid <strong>+246&nbsp;px</strong>. The inspector takes
+          320&nbsp;px of <em>width</em> — the row count barely moves, because nothing above the grid grew.
+        </p>
+        <p>
+          Every grip is <code>makeSplitResizer</code>, the sidebar's, with one new option: an inspector sits
           <em>after</em> its grip, so the drag delta is inverted. Below 1024&nbsp;px the panes stack and the
           inspector becomes a right-hand drawer — stacking three panes on a laptop left the grid with two rows.
+          The plan promised the shell would absorb the separate divider wirings, and it has begun to:
+          <code>resize.js</code> is down to one implementation. Import's height-only resizer, the last caller
+          of the second one, went with the <code>55vh</code> it was dragging.
+        </p>
+        <p>
+          What <em>opens</em> the inspector differs by workspace, and should. Audit's grid is read-only, so a
+          row click does it. Import's cells are all inputs — a row click would land in a field the operator is
+          typing in — so a fixed lead-column arrow does it instead. That arrow started as a schema column and
+          sat off the right edge of a grid that scrolls sideways: the one control that opens the pane was the
+          one you had to scroll to find.
         </p>
         <p>
           One rule the shell fixed in place: <strong>inspecting a row is not selecting it.</strong> The
@@ -919,10 +938,10 @@
         </p>
 
         <h4>Still to come</h4>
-        <p>Import, Users, Jobs and Settings. Each is markup plus one <code>initShell</code> call.</p>
+        <p>Users, Jobs and Settings. Each is markup plus one <code>initShell</code> call.</p>
 
         <h4>Files</h4>
-        <p class="files">index.html (audit workspace done; four to go) · <em>js/shell.js</em> (new, built)<br>resize.js — <code>makeSplitResizer</code> exported, <code>invert</code> added</p>
+        <p class="files">index.html (import + audit done; three to go) · <em>js/shell.js</em> (new, built)<br>resize.js — <code>makeSplitResizer</code> exported, <code>invert</code> added, <code>makeResizer</code> removed</p>
 
         <dl class="scorecard">
           <div><dt>Effort</dt><dd class="lv-high">2–3 wks</dd></div>
@@ -1483,7 +1502,7 @@
       <tbody>
         <tr><td>01 Consent Layer</td><td>24 browser popups; no impact preview</td><td class="num">2–3 d</td><td><span class="dot s"></span>Low</td><td>—</td><td>—</td></tr>
         <tr><td>02 Command Rail</td><td>Sidebar clamps at 160px, never collapses</td><td class="num">2 d</td><td><span class="dot s"></span>Low</td><td>+208 px width</td><td>—</td></tr>
-        <tr><td>03 Three-Pane Shell</td><td>Five layouts, three dividers, one workflow</td><td class="num">2–3 wk</td><td><span class="dot m"></span>Med</td><td>+246 px on Audit</td><td>02</td></tr>
+        <tr><td>03 Three-Pane Shell</td><td>Five layouts, three dividers, one workflow</td><td class="num">2–3 wk</td><td><span class="dot m"></span>Med</td><td>+246 px wide, +304 tall</td><td>02</td></tr>
         <tr><td>04 Finish grid.js</td><td>5 tables, only 2 adopt the module</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>High</td><td>—</td></tr>
         <tr><td>05 Action Tray</td><td>19 always-visible action buttons</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>+2 rows</td><td>01, 04</td></tr>
         <tr><td>06 Activity Dock</td><td>Layout reflow mid-job</td><td class="num">3–4 d</td><td><span class="dot s"></span>Low</td><td>No reflow</td><td>—</td></tr>
@@ -1520,7 +1539,7 @@
       <p class="when">04 and 08 merged · 03 started, Audit landed</p>
       <ol>
         <li><strong>04 Finish grid.js. Done</strong> — all five tables share one grid, with column hiding new to every one of them.</li>
-        <li><strong>03 Three-Pane Shell. Started</strong> — <code>shell.js</code> is built and AD Audit is on it, one workspace at a time as recommended. Import, Users, Jobs and Settings follow; each is markup plus one <code>initShell</code> call.</li>
+        <li><strong>03 Three-Pane Shell. Started</strong> — <code>shell.js</code> is built, with AD Audit and Import on it, one workspace at a time as recommended. Users, Jobs and Settings follow; each is markup plus one <code>initShell</code> call. Import's arrival retired the last height-only resizer, and the <code>55vh</code> results panel with it.</li>
         <li><strong>Saved layouts</strong> — named pane/column/filter sets — remain, now that density itself has shipped.</li>
       </ol>
     </div>
@@ -1545,11 +1564,19 @@
       utility-class work.
     </p>
     <p>
-      <strong>The Audit shell took the split below.</strong> Its geometry — the panes, the collapsed strip, the
-      drawer breakpoint, the selected-row marker — is a <code>.shell-*</code> block in <code>styles.css</code>
+      <strong>The shell took the split below.</strong> Its geometry — the panes, the collapsed strip, the
+      drawer breakpoint, the selected-row marker, the inspector's own typography — is a <code>.shell-*</code> block in <code>styles.css</code>
       built on the palette tokens; the utility classes that survived inside the panes are local spacing on
       controls that were already written that way. The breakpoint appears in exactly two places, the stylesheet
       and <code>SPLIT_QUERY</code> in <code>shell.js</code>, and each names the other.
+    </p>
+    <p>
+      Building it turned up the sharpest argument for the split yet. Vendoring means no build step at runtime,
+      so an arbitrary utility like <code>text-[11.5px]</code> exists only if it was in the source the last time
+      <code>build:css</code> ran. Write a new one by hand and you get a class name matching no rule: nothing
+      errors, nothing logs, and the element quietly keeps whatever it inherited. Two had already slipped into
+      the inspectors. They are tokens now, and <code>test_frontend_wiring.py</code> fails on any bracket class
+      the vendored build does not contain.
     </p>
     <p>
       My recommendation is to let the tokens own layout and theming, and keep Tailwind for local one-off spacing —
