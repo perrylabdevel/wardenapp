@@ -1651,3 +1651,45 @@ html[data-density="dense"] .results-panel { height: 70vh; }
 }
 .grid-col-menu-item:hover { background: var(--surface-hover); color: var(--text); }
 .grid-col-menu-reset { margin-top: 0.35rem; width: 100%; justify-content: center; }
+
+/* ---------- Activity dock ----------
+   The activity pane used to be a block in <main>'s normal flow. Starting a job
+   pushed the results panel down; clearing a finished one let everything jump
+   back. On a long audit that costs an operator their scroll position and their
+   place in the table, at exactly the moment they are watching something happen.
+
+   It is docked to the bottom of the viewport now. Collapsed it is a status
+   strip; expanded it overlays the grid rather than displacing it, so the
+   geometry behind it never changes. */
+
+.activity-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  margin: 0;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  background: var(--panel-solid);
+  box-shadow: 0 -8px 24px -12px rgba(0, 0, 0, 0.5);
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+}
+.activity-dock .activity-pane-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* No padding is reserved on <main> for the dock, deliberately. Adding it moved
+   the results panel 32px the moment a job started — which is the exact reflow
+   this change exists to remove. The dock overlays the bottom of the content
+   instead, and the grids it covers scroll inside their own containers. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .activity-dock { transition: max-height 0.15s ease; }
+}
