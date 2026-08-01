@@ -277,6 +277,13 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   after `populateForm` toggles `.ue-onprem-only`: which tabs apply is a property of the account. The
   action bar sits **outside** the tabs and carries a live unsaved-change count, because the hazard tabs
   introduce is an edit going off screen, not an edit being discarded — switching tabs discards nothing.
+- **Command palette (`palette.js`, Ctrl+K):** one field resolving navigation (read from the workspace
+  tabs, so a new workspace needs no change here), commands (registered by `app.js` via
+  `registerCommands`), and people (the user editor's search endpoint, debounced, late responses
+  dropped by token). **Commands click the control that owns the action, never the handler behind it**,
+  so a destructive command still meets the consent dialog. Do not add a command that calls a
+  remediation handler directly — that is a second path around the guard rail. Every command shows its
+  shortcut; that listing is how operators learn Ctrl+B and Alt+1…5 exist.
 - **Action tray (`action-tray.js`):** the audit action bar. Actions are a **registry** passed from
   `app.js` (`createActionTray(...).setActions([...])`), not button ids in markup — sixteen ids became
   six entries, and a registry is readable by other features in a way markup is not. The tray mounts

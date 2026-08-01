@@ -653,10 +653,10 @@
       browser dialogs</strong> standing between an operator and a live change to Active Directory. Every plan
       below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
       are designed to combine — the closing section recommends an order.
-      <strong>Plans 01, 02, 04, 06, 08 and 10 are now built and merged</strong> — six of ten, including all of
-      Wave I — and <strong>plan 03 is built and all five workspaces are on the shell</strong>. Their wireframes describe
-      shipped behaviour, and the measured numbers below come from Chromium, not estimates. Plans 05, 07 and 09
-      remain proposals.
+      <strong>All ten are now built and merged</strong>, in the three waves the closing section recommends,
+      with one exception stated where it belongs: plan 05 is short its staged-queue bullet, and the reason is
+      under that plan rather than buried here. So the wireframes below describe shipped behaviour rather than
+      proposals, and every number is measured in Chromium.
     </p>
     <dl class="facts">
       <div class="fact"><dt>Browser popups</dt><dd>0 <small>was 24 · plan 01</small></dd></div>
@@ -1262,7 +1262,7 @@
     <div class="plan-head">
       <span class="plan-num">07</span>
       <h3>Command palette — the whole console behind <code>Ctrl&nbsp;K</code></h3>
-      <span class="plan-tag">Speed</span>
+      <span class="plan-shipped">Shipped</span><span class="plan-tag">Speed</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -1278,8 +1278,31 @@
           <li>Destructive commands route through the Consent Layer, never straight through.</li>
         </ul>
 
-        <h4>Prerequisite</h4>
-        <p>Needs a registry of actions — which Plan 05 already builds for the tray. Do it after 05, not before.</p>
+        <h4>Prerequisite — met</h4>
+        <p>
+          Needs a registry of actions, which plan 05 built for the tray. Sequenced after 05, and it mattered:
+          the palette reads a registry, and could never have read sixteen button ids in <code>index.html</code>.
+        </p>
+
+        <h4>Shipped</h4>
+        <p>
+          All three kinds resolve in one field. Navigation is read from the workspace tabs themselves, so a
+          workspace added to the markup is reachable without touching <code>palette.js</code>. Records hit the
+          same search endpoint the user editor uses, debounced, with late responses dropped by token rather
+          than by time — typing <code>mel</code> then <code>mell</code> can land in either order, and the older
+          answer arriving second would otherwise replace the newer one.
+        </p>
+        <p>
+          The rule the palette does not get to bend: <strong>it never performs a destructive action itself.</strong>
+          Every command clicks the control that already owns the action, so &ldquo;Restart the Warden server&rdquo;
+          still meets the consent dialog with its typed <code>RESTART</code> phrase. A palette that called the
+          handler directly would be a second path around the guard rail plan 01 built. A test asserts the dialog
+          opens and the confirm button is still disabled.
+        </p>
+        <p>
+          And every command carries its shortcut, which is the quiet win: <code>Ctrl+B</code> and
+          <code>Alt+1…5</code> shipped in Wave I and nothing had ever told an operator they existed.
+        </p>
 
         <h4>Files</h4>
         <p class="files">new <em>js/palette.js</em> + <em>js/commands.js</em><br>api.js (search reuse) · app.js (registration)</p>
@@ -1584,7 +1607,7 @@
         <tr><td>04 Finish grid.js</td><td>5 tables, only 2 adopt the module</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>High</td><td>—</td></tr>
         <tr><td>05 Action Tray <strong>·&nbsp;mostly</strong></td><td>19 always-visible action buttons</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>+2 rows</td><td>01, 04</td></tr>
         <tr><td>06 Activity Dock</td><td>Layout reflow mid-job</td><td class="num">3–4 d</td><td><span class="dot s"></span>Low</td><td>No reflow</td><td>—</td></tr>
-        <tr><td>07 Command Palette</td><td>Four clicks to reach one person</td><td class="num">1 wk</td><td><span class="dot s"></span>Low</td><td>Indirect</td><td>05</td></tr>
+        <tr><td>07 Command Palette <strong>·&nbsp;done</strong></td><td>Four clicks to reach one person</td><td class="num">1 wk</td><td><span class="dot s"></span>Low</td><td>Indirect</td><td>05</td></tr>
         <tr><td>08 Density &amp; Layouts</td><td>Hard-coded <code>55vh</code>, fixed rows</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>+40% rows</td><td>04</td></tr>
         <tr><td>09 User Inspector <strong>·&nbsp;done</strong></td><td>Nine stacked panels, six button pairs</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>Removes scroll</td><td>01, 03</td></tr>
         <tr><td>10 Settings Console</td><td>60 controls in one scrolling form</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>Removes scroll</td><td>03</td></tr>
@@ -1622,12 +1645,12 @@
       </ol>
     </div>
     <div class="wave">
-      <h3>Wave III — the refinements</h3>
-      <p class="when">~3 weeks · low risk</p>
+      <h3>Wave III — built</h3>
+      <p class="when">05 partly · 07, 09, 10 done</p>
       <ol>
         <li><strong>05 Action Tray. Mostly done</strong> — registry, selection-gated tray and dry run as a mode; the staged queue is not built.</li>
         <li><strong>09 User Inspector. Done</strong> — five tabs in the shell's inspector pane, with a dirty count outside them.</li>
-        <li><strong>10 Settings Console</strong> and <strong>07 Command Palette</strong>, both reusing the action registry.</li>
+        <li><strong>10 Settings Console. Done</strong> and <strong>07 Command Palette. Done</strong> — the palette on the registry 05 built, as sequenced.</li>
       </ol>
     </div>
   </div>
