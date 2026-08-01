@@ -464,3 +464,68 @@ def test_the_two_shells_keep_their_own_sizes(page):
     assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false", (
         "collapsing Import's source pane collapsed Audit's too"
     )
+
+
+# --------------------------------------------------------------------------
+# Jobs — the third workspace, and the one that had the shell's geometry
+# already. It kept the third separately-wired divider; now there is one.
+# --------------------------------------------------------------------------
+
+
+def _show_jobs(page) -> None:
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('jobs')); void 0;")
+    page.wait_for_timeout(400)
+
+
+def test_jobs_filters_and_list_share_one_source_pane(page):
+    """Choosing a job is one step, so it is one pane.
+
+    The filters used to be a full-width band above everything, permanently
+    costing the report sheet that height whether or not anyone was filtering.
+    """
+    _show_jobs(page)
+    source = page.locator("#jobs-source").bounding_box()
+    report = page.locator("#jobs-report-panel").bounding_box()
+
+    assert page.locator("#jobs-filter-type").is_visible() is True
+    assert page.locator("#jobs-list").is_visible() is True
+    # Both are inside the one pane, and that pane is left of the sheet.
+    assert page.locator("#jobs-source #jobs-filter-type").count() == 1
+    assert page.locator("#jobs-source #jobs-list").count() == 1
+    assert source["x"] + source["width"] <= report["x"] + 1
+    assert report["height"] > 600, "the report sheet is still under a full-width filter band"
+
+
+def test_the_old_jobs_divider_is_gone(page):
+    """resize.js wired this one by hand; shell.js wires it now."""
+    _show_jobs(page)
+    assert page.locator("#jobs-divider").count() == 0
+    assert page.locator("#jobs-split").count() == 0
+    assert page.locator("#jobs-source-divider").count() == 1
+
+
+def test_collapsing_the_jobs_source_pane_gives_the_sheet_the_width(page):
+    _show_jobs(page)
+    before = _width(page, "#jobs-report-panel")
+
+    page.click("#jobs-source-toggle")
+    page.wait_for_timeout(400)
+
+    assert page.get_attribute("#jobs-source", "data-collapsed") == "true"
+    assert page.locator("#jobs-list").is_visible() is False
+    assert _width(page, "#jobs-report-panel") > before + 150
+
+
+def test_each_workspace_keeps_its_own_collapsed_choice(page):
+    """`warden.shell.<name>.*` — three shells, three sets of state."""
+    _show_jobs(page)
+    page.click("#jobs-source-toggle")
+    page.wait_for_timeout(300)
+
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('import')); void 0;")
+    page.wait_for_timeout(300)
+    assert page.get_attribute("#import-config", "data-collapsed") == "false"
+
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;")
+    page.wait_for_timeout(300)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false"

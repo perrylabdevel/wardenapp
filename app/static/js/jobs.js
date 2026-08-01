@@ -16,6 +16,7 @@ import {
   runRemediation,
 } from "./api.js";
 import { CONFIRMED, accountRows, confirmAction } from "./confirm-dialog.js";
+import { initShell } from "./shell.js";
 import {
   $,
   appendActivityLog,
@@ -1173,6 +1174,19 @@ export async function openJobInJobsWorkspace(jobId) {
 }
 
 export function wireJobsDashboard() {
+  // Jobs has no inspector: the thing a report row opens is a person, and that
+  // is the Users workspace, which the row already links to. The shell supports
+  // two panes for exactly this case.
+  initShell({
+    name: "jobs",
+    containerId: "jobs-shell",
+    sourceId: "jobs-source",
+    sourceDividerId: "jobs-source-divider",
+    sourceToggleId: "jobs-source-toggle",
+    minSourcePx: 240,
+    maxSourcePx: 520,
+  });
+
   $("jobs-refresh-btn")?.addEventListener("click", () => {
     refreshJobsList().catch((err) => showToast(String(err), "error"));
   });

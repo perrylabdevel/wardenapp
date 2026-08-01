@@ -1047,20 +1047,29 @@
           </div>
         </div>
 
-        <div id="workspace-jobs" class="hidden min-h-0 flex-1 flex-col gap-3">
-          <section class="panel shrink-0 p-3 lg:p-4">
-            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h2 class="text-sm font-semibold text-slate-200">Jobs</h2>
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" id="jobs-compare-btn" class="btn btn-secondary">Compare</button>
-                <button type="button" id="jobs-export-index-btn" class="btn btn-secondary" title="Download the filtered job list as CSV">Export job list</button>
-                <button type="button" id="jobs-refresh-btn" class="btn btn-secondary">Refresh</button>
-              </div>
+        <!--
+          Jobs on the shell. Choosing a job is the source step, so the filters
+          and the job list are one pane; the report sheet is the results pane.
+          No inspector: the thing a job row opens is a person, and that lives in
+          the Users workspace, which the row already links to.
+        -->
+        <div id="workspace-jobs" class="hidden min-h-0 flex-1 flex-col">
+          <div id="jobs-shell" class="shell">
+          <aside id="jobs-source" class="panel shell-pane shell-source">
+            <button type="button" id="jobs-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="jobs-source" title="Collapse the source pane">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+              <span class="sr-only">Collapse the source pane</span>
+            </button>
+            <span class="shell-pane-rail-label" aria-hidden="true">Jobs</span>
+            <div class="shell-pane-body p-3">
+          <section class="shrink-0">
+            <h2 class="mb-1.5 text-sm font-semibold text-slate-200">Jobs</h2>
+            <div class="mb-2 flex flex-wrap items-center gap-1.5">
+              <button type="button" id="jobs-compare-btn" class="btn btn-secondary text-xs">Compare</button>
+              <button type="button" id="jobs-refresh-btn" class="btn btn-secondary text-xs">Refresh</button>
+              <button type="button" id="jobs-export-index-btn" class="btn btn-secondary text-xs" title="Download the filtered job list as CSV">Export list</button>
             </div>
-            <p class="mb-3 text-xs leading-relaxed text-slate-400">
-              Full job history with a spreadsheet-style report grid — filter, select, export, and run actions without leaving the UI.
-            </p>
-            <div class="flex flex-wrap items-end gap-2">
+            <div class="flex flex-col items-stretch gap-2">
               <div>
                 <label class="field-label" for="jobs-filter-type">Type</label>
                 <select id="jobs-filter-type" class="field-input min-w-[10rem]">
@@ -1075,7 +1084,7 @@
                   <option value="dry">Dry-run</option>
                 </select>
               </div>
-              <div class="min-w-[12rem] flex-1">
+              <div class="min-w-0">
                 <label class="field-label" for="jobs-filter-q">Search jobs</label>
                 <input id="jobs-filter-q" type="search" class="field-input" placeholder="Job id, file, OU, summary…" />
               </div>
@@ -1091,18 +1100,19 @@
             <p id="jobs-snapshot" class="mt-2 text-[11px] text-slate-500">Loading history…</p>
           </section>
 
-          <div id="jobs-split" class="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-            <aside id="jobs-sidebar" class="panel flex max-h-64 min-h-0 w-full shrink-0 flex-col overflow-hidden p-2 lg:max-h-none lg:w-72">
-              <div id="jobs-list" class="min-h-0 flex-1 overflow-y-auto space-y-1">
-                <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
-              </div>
-            </aside>
-
-            <div id="jobs-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize the job list and report panes" title="Drag to resize · double-click to even out">
-              <span class="pane-resizer-grip" aria-hidden="true"></span>
+          <!-- The list is the rest of the source step, so it shares the pane
+               with the filters that narrow it and scrolls on its own. -->
+          <div id="jobs-list" class="min-h-0 flex-1 overflow-y-auto space-y-1">
+            <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
+          </div>
             </div>
+          </aside>
 
-            <section class="panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3">
+          <div id="jobs-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the job list pane" title="Drag to resize · double-click to reset">
+            <span class="pane-resizer-grip" aria-hidden="true"></span>
+          </div>
+
+            <section id="jobs-report-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3">
               <div id="jobs-detail-empty" class="flex flex-1 items-center justify-center text-sm text-slate-500">
                 Select a job to open its report sheet.
               </div>

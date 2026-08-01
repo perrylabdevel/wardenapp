@@ -224,18 +224,6 @@ export function initResizers() {
     storageKey: "warden.usersSplit",
   });
 
-  // Jobs: the job list beside its report sheet.
-  makeSplitResizer({
-    resizerId: "jobs-divider",
-    leadId: "jobs-sidebar",
-    containerId: "jobs-split",
-    mediaQuery: "(min-width: 1024px)",
-    storageKey: "warden.jobsSplit",
-    doubleClick: "default",
-    minFraction: 0.12,
-    maxFraction: 0.6,
-  });
-
   // App shell: the navigation rail. It never stacks, and it wants a fixed width
   // rather than a share of the window — a rail that grows with the monitor is
   // not what anyone means by "make the sidebar wider".
@@ -252,6 +240,7 @@ export function initResizers() {
       if (next !== isSidebarCollapsed()) setSidebarCollapsed(next);
     },
   });
-  // Import and AD Audit no longer appear here: their grips are the shell's, and
-  // shell.js wires them from the same makeSplitResizer this file exports.
+  // Import, AD Audit and Jobs no longer appear here: their grips are the
+  // shell's, and shell.js wires them from the same makeSplitResizer this file
+  // exports. Only the app sidebar and the Users master/detail split are left.
 }
