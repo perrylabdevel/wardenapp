@@ -1246,29 +1246,49 @@
           </div>
         </div>
 
-        <div id="workspace-settings" class="hidden min-h-0 flex-1 flex-col overflow-y-auto">
-          <section class="panel shrink-0 p-3 lg:p-4">
-            <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div>
+        <!--
+          Settings on the shell. Plan 10 gave it a search box and a section nav
+          in a two-column grid of its own — the right idea, its own layout. That
+          grid is the shell's source pane now, which also means Save and Reload
+          stop scrolling away: they sit at the top of the form pane, and only the
+          form beneath them scrolls.
+        -->
+        <div id="workspace-settings" class="hidden min-h-0 flex-1 flex-col">
+          <div id="settings-shell" class="shell">
+          <aside id="settings-source" class="panel shell-pane shell-source">
+            <button type="button" id="settings-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="settings-source" title="Collapse the source pane">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+              <span class="sr-only">Collapse the source pane</span>
+            </button>
+            <span class="shell-pane-rail-label" aria-hidden="true">Sections</span>
+            <div class="shell-pane-body settings-nav-wrap p-3">
+              <label class="sr-only" for="settings-search">Search settings</label>
+              <input id="settings-search" type="search" class="field-input field-input-compact"
+                     placeholder="Search settings or config key…" autocomplete="off" />
+              <p id="settings-search-status" class="settings-search-status hidden"></p>
+              <nav id="settings-nav" class="settings-nav" aria-label="Settings sections"></nav>
+            </div>
+          </aside>
+
+          <div id="settings-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the sections pane" title="Drag to resize · double-click to reset">
+            <span class="pane-resizer-grip" aria-hidden="true"></span>
+          </div>
+
+          <section id="settings-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col">
+            <!-- Pinned. On a form this long, a Save button that scrolls with the
+                 content is a Save button you have to go looking for. -->
+            <div class="shell-pane-head shrink-0">
+              <div class="min-w-0">
                 <h2 class="text-sm font-semibold text-slate-200">Application settings</h2>
-                <p class="mt-1 text-xs text-slate-400">Changes are saved to <code class="text-sky-400/90">config.yaml</code>. AD bind credentials stay in <code class="text-sky-400/90">.env</code>. Inline YAML comments may be removed on save.</p>
+                <p class="mt-0.5 text-[11px] text-slate-400">Saved to <code class="text-sky-400/90">config.yaml</code>. AD bind credentials stay in <code class="text-sky-400/90">.env</code>.</p>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex shrink-0 flex-wrap gap-2">
                 <button type="button" id="settings-reload-btn" class="btn btn-secondary">Reload</button>
                 <button type="button" id="settings-save-btn" class="btn btn-primary">Save settings</button>
               </div>
             </div>
 
-            <div class="settings-console">
-              <aside class="settings-nav-wrap">
-                <label class="sr-only" for="settings-search">Search settings</label>
-                <input id="settings-search" type="search" class="field-input field-input-compact"
-                       placeholder="Search settings or config key…" autocomplete="off" />
-                <p id="settings-search-status" class="settings-search-status hidden"></p>
-                <nav id="settings-nav" class="settings-nav" aria-label="Settings sections"></nav>
-              </aside>
-
-            <form id="settings-form" class="settings-form grid gap-4">
+            <form id="settings-form" class="settings-form grid min-h-0 flex-1 gap-4 overflow-y-auto p-3 lg:p-4">
               <fieldset class="settings-group lg:col-span-2">
                 <legend class="settings-legend">Appearance</legend>
                 <p class="mb-3 text-xs leading-relaxed text-slate-400">
@@ -1600,8 +1620,8 @@
                 </div>
               </fieldset>
             </form>
-            </div>
           </section>
+          </div>
         </div>
 
       </main>

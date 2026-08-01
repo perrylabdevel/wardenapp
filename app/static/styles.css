@@ -1543,8 +1543,14 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 }
 .shell-pane-toggle { position: absolute; top: 0.4rem; right: 0.4rem; z-index: 2; }
 /* The toggle floats over the pane's own first row, so that row has to leave it
-   somewhere to sit — otherwise the last mode button ends up underneath it. */
-.shell-source .shell-pane-body > :first-child { padding-right: 1.7rem; }
+   somewhere to sit — otherwise the last mode button ends up underneath it.
+   Margin rather than padding, so the row actually ends short of the toggle
+   instead of merely keeping its text clear of it; a search input padded on the
+   right still draws its border under the chevron. The second selector is for
+   panes whose first child is a screen-reader-only label, as Settings' is. */
+.shell-source .shell-pane-body > :first-child,
+.shell-source .shell-pane-body > .sr-only + * { margin-right: 1.8rem; }
+.shell-source .shell-pane-body > .sr-only:first-child { margin-right: 0; }
 .shell-pane[data-collapsed="true"] .shell-pane-toggle { position: static; margin: 0 auto; }
 .shell-pane-toggle svg,
 .shell-pane-close svg { width: 0.85rem; height: 0.85rem; }
@@ -1865,17 +1871,11 @@ html[data-density="dense"] .empty-illustration { display: none; }
    A section nav on the left, one section at a time on the right — the standard
    preferences shape, and the same geometry the three-pane shell will use. */
 
-.settings-console {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-@media (min-width: 900px) {
-  .settings-console { grid-template-columns: 15rem minmax(0, 1fr); }
-  .settings-nav-wrap { position: sticky; top: 0.5rem; }
-}
-
+/* The search box and section nav are the shell's source pane now. This used to
+   be a two-column grid of its own with a 900px breakpoint — a fourth answer to
+   "when do panes stack", after the shell's 1024, Users' 1280 and Jobs' 1024.
+   The grid and its breakpoint are gone; what is left is the stacking inside the
+   pane, which is the part that was never workspace-specific. */
 .settings-nav-wrap {
   display: flex;
   flex-direction: column;

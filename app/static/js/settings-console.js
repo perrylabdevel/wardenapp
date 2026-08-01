@@ -21,6 +21,7 @@
  *   config.yaml the same mental model instead of two.
  */
 
+import { initShell } from "./shell.js";
 import { $ } from "./ui.js";
 import { debounce } from "./format.js";
 
@@ -84,6 +85,20 @@ function markActive(nav, button) {
 }
 
 export function initSettingsConsole() {
+  // The nav and search box are the shell's source pane. Plan 10 built them into
+  // a two-column grid of their own; the frame is shared now, so they collapse,
+  // resize and persist like every other source pane. No inspector: a setting is
+  // a control, not a row you open.
+  initShell({
+    name: "settings",
+    containerId: "settings-shell",
+    sourceId: "settings-source",
+    sourceDividerId: "settings-source-divider",
+    sourceToggleId: "settings-source-toggle",
+    minSourcePx: 200,
+    maxSourcePx: 420,
+  });
+
   const form = $("settings-form");
   const nav = $("settings-nav");
   const search = $("settings-search");

@@ -251,8 +251,8 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   they stack; each orientation persists separately. Pass `invert: true` when the pane being sized
   sits *after* the grip, as an inspector does. There is no longer a second height-only resizer —
   Import's results panel is a shell pane now, so `makeResizer` and the `55vh` default are both gone.
-- **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by **Import**,
-  **AD Audit**, **Jobs** and **Users** so far, with Settings left. The inspector is optional —
+- **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by
+  **all five workspaces**. The inspector is optional —
   Jobs takes source + results only, because the thing a report row opens is a person and that is the
   Users workspace. `initShell({name, containerId, sourceId, …})`
   wires a collapsible source pane, a results pane that takes the remaining width, and an inspector

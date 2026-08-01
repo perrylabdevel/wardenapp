@@ -632,3 +632,87 @@ def test_no_hand_wired_dividers_are_left(page):
     for gone in ("user-editor-divider", "jobs-divider", "results-resizer", "makeResizer("):
         assert gone not in source, f"resize.js still wires {gone}"
     assert "app-sidebar-divider" in source
+
+
+# --------------------------------------------------------------------------
+# Settings — the fifth and last, and the one that had grown its own two-column
+# console in plan 10. Its 900px breakpoint was a fourth answer to "when do
+# panes stack", after the shell's 1024, Users' 1280 and Jobs' 1024.
+# --------------------------------------------------------------------------
+
+
+def _show_settings(page) -> None:
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('settings')); void 0;")
+    page.wait_for_timeout(500)
+
+
+def test_settings_nav_is_the_source_pane(page):
+    _show_settings(page)
+    source = page.locator("#settings-source").bounding_box()
+    panel = page.locator("#settings-panel").bounding_box()
+
+    assert page.locator("#settings-source #settings-search").count() == 1
+    assert page.locator("#settings-source #settings-nav").count() == 1
+    assert page.locator("#settings-nav button").count() >= 8, "the section nav did not build"
+    assert source["x"] + source["width"] <= panel["x"] + 1
+
+
+def test_save_no_longer_scrolls_away(page):
+    """Sixty controls in ten fieldsets, and Save used to scroll with them.
+
+    The whole workspace was one scroll region, so on any section past the first
+    the Save button was somewhere above the viewport. Only the form scrolls now.
+    """
+    _show_settings(page)
+    before = page.locator("#settings-save-btn").bounding_box()
+    page.eval_on_selector("#settings-form", "el => el.scrollTop = el.scrollHeight")
+    page.wait_for_timeout(300)
+    after = page.locator("#settings-save-btn").bounding_box()
+
+    assert page.locator("#settings-save-btn").is_visible() is True
+    assert abs(after["y"] - before["y"]) < 2, "Save moved when the form scrolled"
+
+
+def test_the_source_toggle_never_sits_on_the_pane_content(page):
+    """The toggle floats over the pane's top-right corner.
+
+    In Settings the first child is a screen-reader-only label, so a rule written
+    for "the first child" reserved space on an invisible element and the chevron
+    landed on the search box's border.
+    """
+    def overlaps(a, b):
+        return (
+            a["x"] < b["x"] + b["width"]
+            and b["x"] < a["x"] + a["width"]
+            and a["y"] < b["y"] + b["height"]
+            and b["y"] < a["y"] + a["height"]
+        )
+
+    # Rectangles, not horizontal extent: a control that ends past the toggle's
+    # left edge is fine as long as it sits below it, which most of them do.
+    for show, content_sel, toggle_sel in (
+        (_show_settings, "#settings-search", "#settings-source-toggle"),
+        (_show_findings, ".audit-mode-btn:last-of-type", "#audit-source-toggle"),
+        (_show_preview, "#import-mode-paste", "#import-source-toggle"),
+        (_show_users, "#user-editor-mode-directory", "#user-editor-source-toggle"),
+    ):
+        show(page)
+        content = page.locator(content_sel).bounding_box()
+        toggle = page.locator(toggle_sel).bounding_box()
+        assert not overlaps(content, toggle), f"{content_sel} sits under {toggle_sel}"
+
+
+def test_every_workspace_is_on_the_shell(page):
+    """Plan 03, stated as one assertion."""
+    _show_settings(page)
+    for container in (
+        "#import-shell",
+        "#audit-shell",
+        "#jobs-shell",
+        "#users-shell",
+        "#settings-shell",
+    ):
+        assert page.locator(container).count() == 1, f"{container} is missing"
+        assert page.locator(f"{container} > .shell-source").count() == 1, (
+            f"{container} has no source pane"
+        )

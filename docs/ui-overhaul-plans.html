@@ -654,13 +654,13 @@
       below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
       are designed to combine — the closing section recommends an order.
       <strong>Plans 01, 02, 04, 06, 08 and 10 are now built and merged</strong> — six of ten, including all of
-      Wave I — and <strong>plan 03's shell is built, with four of the five workspaces on it</strong>. Their wireframes describe
+      Wave I — and <strong>plan 03 is built and all five workspaces are on the shell</strong>. Their wireframes describe
       shipped behaviour, and the measured numbers below come from Chromium, not estimates. Plans 05, 07 and 09
       remain proposals.
     </p>
     <dl class="facts">
       <div class="fact"><dt>Browser popups</dt><dd>0 <small>was 24 · plan 01</small></dd></div>
-      <div class="fact"><dt>Workspaces</dt><dd>4 of 5 <small>on the shared shell</small></dd></div>
+      <div class="fact"><dt>Workspaces</dt><dd>5 of 5 <small>on the shared shell</small></dd></div>
       <div class="fact"><dt>Tables</dt><dd>5 <small>all share grid.js</small></dd></div>
       <div class="fact"><dt>Front-end JS</dt><dd>9,032 <small>lines, 14 modules</small></dd></div>
       <div class="fact"><dt>Markup</dt><dd>1,534 <small>lines, one file</small></dd></div>
@@ -870,7 +870,7 @@
     <div class="plan-head">
       <span class="plan-num">03</span>
       <h3>One shell for five workspaces — source, results, inspector</h3>
-      <span class="plan-shipped">Partly shipped</span><span class="plan-tag">Consistency</span>
+      <span class="plan-shipped">Shipped</span><span class="plan-tag">Consistency</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -895,7 +895,7 @@
           slides in when a row is selected. One divider implementation, sizes persisted per workspace.
         </p>
 
-        <h4>Shipped so far — AD Audit, Import, Jobs and Users</h4>
+        <h4>Shipped — all five workspaces</h4>
         <p>
           <code>shell.js</code> is built and <strong>two of the five workspaces are on it</strong>, landed one
           at a time as the plan recommended. Audit went first — the busiest grid is where the frame gets
@@ -929,8 +929,16 @@
           absent now until an account is chosen, and the grid holds that width in the meantime.
         </p>
         <p>
+          Settings came last and was the least like the others: no grid, one long form. Plan 10 had already
+          given it a search box and a section nav — the right idea, in a two-column grid of its own, with a
+          900&nbsp;px breakpoint that was a <em>fourth</em> answer to &ldquo;when do panes stack&rdquo; after
+          the shell's 1024, Users' 1280 and Jobs' 1024. That grid is the shell's source pane now, and one
+          thing fell out of it that no one had planned: Save and Reload used to scroll away with the sixty
+          controls beneath them, because the whole workspace was one scroll region. Only the form scrolls now.
+        </p>
+        <p>
           That leaves <code>initResizers()</code> wiring exactly one grip, the app sidebar. All three of the
-          dividers this plan opened by counting are gone.
+          dividers this plan opened by counting are gone, and so are three of the four breakpoints.
         </p>
         <p>
           Measured in Chromium at 1440&nbsp;px: the source pane holds 280&nbsp;px in all three and collapses to
@@ -959,11 +967,11 @@
           it. <code>tests/test_shell_browser.py</code> asserts exactly that, alongside the inverted drag.
         </p>
 
-        <h4>Still to come</h4>
-        <p>Settings, which is a single scrolling form and the least like the others.</p>
+        <h4>What is left</h4>
+        <p>Nothing in this plan. Plans 05 and 09 build on the panes it created.</p>
 
         <h4>Files</h4>
-        <p class="files">index.html (four done; Settings to go) · <em>js/shell.js</em> (new, built)<br>resize.js — one function left, wiring one grip</p>
+        <p class="files">index.html (all five workspaces) · <em>js/shell.js</em> (new, built)<br>resize.js — one function left, wiring one grip</p>
 
         <dl class="scorecard">
           <div><dt>Effort</dt><dd class="lv-high">2–3 wks</dd></div>
@@ -1557,11 +1565,11 @@
       </ol>
     </div>
     <div class="wave">
-      <h3>Wave II — partly built</h3>
-      <p class="when">04 and 08 merged · 03 started, Audit landed</p>
+      <h3>Wave II — built</h3>
+      <p class="when">03, 04 and 08 merged</p>
       <ol>
         <li><strong>04 Finish grid.js. Done</strong> — all five tables share one grid, with column hiding new to every one of them.</li>
-        <li><strong>03 Three-Pane Shell. Started</strong> — <code>shell.js</code> is built, with AD Audit, Import and Jobs on it, one workspace at a time as recommended. Users and Settings follow; each is markup plus one <code>initShell</code> call. Import's arrival retired the height-only resizer and the <code>55vh</code> results panel with it; Jobs took the third bespoke divider wiring with it. Two of the three the plan named are gone.</li>
+        <li><strong>03 Three-Pane Shell. Done</strong> — all five workspaces share one frame, landed one at a time as recommended. Every bespoke divider this plan opened by counting is gone, along with the <code>55vh</code> results panel and three of the four different pane-stacking breakpoints.</li>
         <li><strong>Saved layouts</strong> — named pane/column/filter sets — remain, now that density itself has shipped.</li>
       </ol>
     </div>
