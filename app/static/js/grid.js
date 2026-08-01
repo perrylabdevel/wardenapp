@@ -188,6 +188,11 @@ export function setColumnHidden(gridId, key, hidden) {
  * `leadHtml` is for a table that owns a column the schema does not describe —
  * a select-all checkbox, say — which must not be draggable or resizable.
  */
+/** A column label may be a function, for headings that depend on app state. */
+export function columnLabel(col) {
+  return typeof col.label === "function" ? col.label() : col.label;
+}
+
 export function renderGridHead({
   headEl,
   gridId,
@@ -206,7 +211,7 @@ export function renderGridHead({
     .map((col) =>
       headerCellHtml({
         col: col.key,
-        label: col.label,
+        label: columnLabel(col),
         gridId,
         sortMark: col.sortable === false ? "" : sortMark(col.key),
         frozen: Boolean(col.frozen),
@@ -271,7 +276,7 @@ export function renderColumnMenu({ container, gridId, schema, onChange }) {
       onChange?.();
     });
     label.appendChild(box);
-    label.appendChild(document.createTextNode(` ${col.label}`));
+    label.appendChild(document.createTextNode(` ${columnLabel(col)}`));
     container.appendChild(label);
   }
 

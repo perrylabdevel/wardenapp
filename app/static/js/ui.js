@@ -6,6 +6,11 @@
 import { deleteAdAccounts, runRemediation } from "./api.js";
 import { CONFIRMED, confirmAction } from "./confirm-dialog.js";
 import { escapeHtml } from "./format.js";
+import {
+  renderColumnMenu,
+  renderGridCells,
+  renderGridHead,
+} from "./grid.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -111,6 +116,11 @@ function personIdLabel(userType = "student") {
   return userType === "staff" ? "Staff ID" : "Student ID";
 }
 
+// Which ID the grids are labelling. The audit header is rendered from a schema
+// now, so the label has to survive a re-render rather than being written once
+// onto a <th> that the next filter pass replaces.
+let personIdType = "student";
+
 function initialRowAction(row) {
   if (row.action) return row.action;
   const suggested = row.suggested_action || "CREATE";
@@ -120,11 +130,14 @@ function initialRowAction(row) {
 
 export function updatePersonIdLabels(userType = "student") {
   const label = personIdLabel(userType);
+  personIdType = userType === "staff" ? "staff" : "student";
   const resultsHeader = $("results-id-header");
-  const auditHeader = $("audit-id-header");
   const searchFilter = $("search-filter");
   if (resultsHeader) resultsHeader.textContent = label;
-  if (auditHeader) auditHeader.textContent = label;
+  // Rendered from AUDIT_COLUMNS, so update the live cell and let the schema's
+  // label function keep it right on every later render.
+  const auditHeader = document.querySelector('#audit-table thead th[data-col="extension_attribute3"]');
+  if (auditHeader) auditHeader.childNodes[0]?.replaceWith(label);
   if (searchFilter) {
     searchFilter.placeholder = `Search ${userType === "staff" ? "staff" : "student"} ID or name…`;
     searchFilter.setAttribute("aria-label", `Search ${label.toLowerCase()} or name`);
@@ -1653,20 +1666,124 @@ function updateAuditCategoryFilter(rows) {
   else select.value = "";
 }
 
+const AUDIT_GRID_KEY = "audit.cols.v1";
+
+/**
+ * The audit findings grid, as data.
+ *
+ * This is the table an operator spends the most time in — thousands of rows,
+ * triaged by eye — and it was the one with the least control over its own
+ * layout: a fixed header in index.html and no way to widen, reorder or drop a
+ * column. The selection checkbox is deliberately not in here; it is chrome
+ * rather than a finding, and it must never be draggable or hidden.
+ */
+const AUDIT_COLUMNS = [
+  {
+    key: "category",
+    label: "Category",
+    cls: "text-xs font-medium",
+    render: (row) => {
+      const category = row.category || row.status || "";
+      const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
+      return `<span class="${color}">${escapeHtml(category.replace(/_/g, " "))}</span>`;
+    },
+  },
+  {
+    key: "extension_attribute3",
+    label: () => personIdLabel(personIdType),
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.extension_attribute3 || ""),
+  },
+  { key: "display_name", label: "Name", render: (row) => escapeHtml(row.display_name || "") },
+  {
+    key: "sam_account_name",
+    label: "SAM",
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.sam_account_name || ""),
+  },
+  {
+    key: "mail",
+    label: "Mail / UPN",
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.mail || row.user_principal_name || ""),
+  },
+  {
+    key: "target_ou",
+    label: "OU",
+    cls: "text-xs text-slate-400",
+    render: (row) => escapeHtml(row.target_ou || ""),
+  },
+  {
+    key: "when_created",
+    label: "Created",
+    cls: "text-xs text-slate-400 whitespace-nowrap",
+    title: (row) => escapeAttr(row.when_created || ""),
+    render: (row) => escapeHtml(formatAuditDateTime(row.when_created)),
+  },
+  {
+    key: "last_logon",
+    label: "AD last logon",
+    cls: "text-xs text-slate-400 whitespace-nowrap",
+    title: (row) => escapeAttr(row.last_logon || ""),
+    render: (row) => escapeHtml(formatAuditDaysAgo(row.days_since_logon, row.last_logon)),
+  },
+  {
+    key: "cloud_last_sign_in",
+    label: "M365 last sign-in",
+    cls: "text-xs text-slate-400 whitespace-nowrap",
+    title: (row) => escapeAttr(row.cloud_last_sign_in || ""),
+    render: (row) => escapeHtml(formatAuditDaysAgo(row.days_since_cloud_sign_in, row.cloud_last_sign_in)),
+  },
+  {
+    key: "details",
+    label: "Details",
+    cls: "text-xs text-slate-400",
+    sortable: false,
+    render: (row) => escapeHtml(row.details || row.stale_alias || ""),
+  },
+];
+
+/** The header's select-all cell — outside the schema, so it never moves. */
+function auditLeadHeaderHtml() {
+  return '<th class="grid-col-check px-2 py-2 w-8">'
+    + '<input id="audit-select-all" type="checkbox" class="rounded border-slate-600 bg-slate-800" title="Select all" />'
+    + "</th>";
+}
+
+let auditGridCols = [];
+
 export function applyAuditFilters() {
   const category = $("audit-category-filter")?.value ?? "";
   const search = $("audit-search-filter")?.value.trim().toLowerCase() ?? "";
-  const tbody = document.querySelector("#audit-table tbody");
+  const table = document.querySelector("#audit-table");
+  const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+
+  auditGridCols = renderGridHead({
+    headEl: table.querySelector("thead"),
+    gridId: AUDIT_GRID_KEY,
+    schema: AUDIT_COLUMNS,
+    escape: escapeHtml,
+    tableEl: table,
+    leadHtml: auditLeadHeaderHtml(),
+    onReorder: applyAuditFilters,
+  });
+  renderColumnMenu({
+    container: $("audit-column-menu"),
+    gridId: AUDIT_GRID_KEY,
+    schema: AUDIT_COLUMNS,
+    onChange: applyAuditFilters,
+  });
   tbody.innerHTML = "";
 
   const filtered = auditRows.filter((row) => rowMatchesAuditFilter(row, { category, search }));
 
   if (!filtered.length) {
     const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
-    tbody.innerHTML = `<tr><td colspan="11" class="px-3 py-12 text-center text-slate-500">${icon}${
+    tbody.innerHTML = `<tr><td colspan="${auditGridCols.length + 1}" class="px-3 py-12 text-center text-slate-500">${icon}${
       auditRows.length ? "No findings match the current filters." : "No audit results yet."
     }</td></tr>`;
+    syncAuditSelectAllCheckbox();
     return;
   }
 
@@ -1676,36 +1793,18 @@ export function applyAuditFilters() {
 }
 
 function buildAuditRow(row) {
-  const category = row.category || row.status || "";
   const tr = document.createElement("tr");
   const staleLevel = auditRowStalenessLevel(row);
   tr.className = staleLevel
     ? AUDIT_STALE_ROW_CLASS[staleLevel]
     : "hover:bg-slate-800/40";
-  const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
-  const mail = row.mail || row.user_principal_name || "";
   const key = auditRowKey(row);
   const checked = key && selectedAuditKeys.has(key) ? " checked" : "";
   const checkbox = key
     ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-audit-key="${escapeAttr(key)}"${checked} />`
     : "";
-  const details = row.details || row.stale_alias || "";
-  const created = formatAuditDateTime(row.when_created);
-  const adLogon = formatAuditDaysAgo(row.days_since_logon, row.last_logon);
-  const m365SignIn = formatAuditDaysAgo(row.days_since_cloud_sign_in, row.cloud_last_sign_in);
-  tr.innerHTML = `
-    <td class="px-2 py-2">${checkbox}</td>
-    <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml(category.replace(/_/g, " "))}</td>
-    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.extension_attribute3 || "")}</td>
-    <td class="px-2 py-2">${escapeHtml(row.display_name || "")}</td>
-    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
-    <td class="px-2 py-2 font-mono text-xs">${escapeHtml(mail)}</td>
-    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
-    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.when_created || "")}">${escapeHtml(created)}</td>
-    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.last_logon || "")}">${escapeHtml(adLogon)}</td>
-    <td class="px-2 py-2 text-xs text-slate-400 whitespace-nowrap" title="${escapeAttr(row.cloud_last_sign_in || "")}">${escapeHtml(m365SignIn)}</td>
-    <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(details)}</td>
-  `;
+  tr.innerHTML = `<td class="grid-cell grid-col-check">${checkbox}</td>`
+    + renderGridCells(auditGridCols, row, AUDIT_GRID_KEY);
   tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
     const value = event.target.dataset.auditKey;
     if (!value) return;
@@ -1718,7 +1817,11 @@ function buildAuditRow(row) {
 }
 
 export function bindAuditSelectionHandlers() {
-  $("audit-select-all")?.addEventListener("change", (event) => {
+  // Delegated, because the header is re-rendered from the schema on every
+  // filter pass — a listener bound straight to #audit-select-all would be
+  // thrown away with the old <thead> the first time anything changed.
+  document.querySelector("#audit-table")?.addEventListener("change", (event) => {
+    if (!event.target.matches("#audit-select-all")) return;
     const checked = event.target.checked;
     for (const row of getFilteredAuditRows()) {
       const key = auditRowKey(row);
