@@ -1506,3 +1506,99 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 @media (prefers-reduced-motion: no-preference) {
   .app-sidebar { transition: width 0.14s ease, flex-basis 0.14s ease; }
 }
+
+/* ---------- Display density ----------
+   A token tier, not per-component CSS: one switch has to move rows, panel
+   padding, buttons and inputs together, or a tightened grid ends up sitting
+   under a toolbar that never changed.
+
+   The overrides below deliberately outrank Tailwind's utilities. Table padding
+   is written as `px-2 py-2` in markup and in the row renderers, so a density
+   that did not beat a single utility class would do nothing at all. An
+   attribute selector plus an element selector clears .px-2 without !important. */
+
+:root {
+  --density-row-py: 0.5rem;
+  --density-row-px: 0.5rem;
+  --density-panel-pad: 0.75rem;
+  --density-control-py: 0.5rem;
+  --density-gap: 0.75rem;
+}
+
+html[data-density="compact"] {
+  --density-row-py: 0.3rem;
+  --density-row-px: 0.45rem;
+  --density-panel-pad: 0.55rem;
+  --density-control-py: 0.35rem;
+  --density-gap: 0.5rem;
+}
+
+html[data-density="dense"] {
+  --density-row-py: 0.15rem;
+  --density-row-px: 0.4rem;
+  --density-panel-pad: 0.4rem;
+  --density-control-py: 0.25rem;
+  --density-gap: 0.35rem;
+}
+
+/* Rows. Scoped to real data grids so the layout tables inside cards, which are
+   doing a different job, keep their own spacing. */
+html[data-density] :is(.table-wrap, .jobs-sheet-wrap) :is(td, th) {
+  padding-top: var(--density-row-py);
+  padding-bottom: var(--density-row-py);
+  padding-left: var(--density-row-px);
+  padding-right: var(--density-row-px);
+}
+
+/* Panels and controls, so the chrome tightens with the data. */
+html[data-density]:not([data-density="comfortable"]) .panel { padding: var(--density-panel-pad); }
+html[data-density]:not([data-density="comfortable"]) .panel.flex { padding: 0; }
+html[data-density]:not([data-density="comfortable"]) .btn {
+  padding-top: var(--density-control-py);
+  padding-bottom: var(--density-control-py);
+}
+html[data-density]:not([data-density="comfortable"]) .field-input {
+  padding-top: var(--density-control-py);
+  padding-bottom: var(--density-control-py);
+}
+
+/* Dense drops the empty-state illustrations: at 22px rows they are the tallest
+   thing on screen, and they are decoration. */
+html[data-density="dense"] .empty-illustration { display: none; }
+
+.density-toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.15rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.density-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.density-btn:hover { color: var(--text); }
+.density-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* The results panel's default height. This used to be an inline style, where it
+   beat every stylesheet rule including the density tiers. resize.js still
+   overwrites it inline when an operator drags the divider — that is the one
+   thing that should outrank a default. */
+.results-panel {
+  height: 55vh;
+  min-height: 200px;
+}
+html[data-density="compact"] .results-panel { height: 62vh; }
+html[data-density="dense"] .results-panel { height: 70vh; }
