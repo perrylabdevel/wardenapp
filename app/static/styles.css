@@ -1997,13 +1997,17 @@ html[data-density="dense"] .empty-illustration { display: none; }
    rows touched the frame while Jobs, Settings and Users all sat 12px inside it.
    Measured before the fix: 1px against 13px.
 
-   The gutter goes on the table rather than the panel on purpose. The header and
-   action bands above the grid are full-bleed by design — their bottom rule is
-   what separates chrome from data, and a rule stopping 12px short of the panel
-   edge stops reading as a divider. So the bands keep the edge and the data
-   moves off it, which is the part that looked wrong. */
-.shell-results .table-wrap :is(th, td):first-child { padding-left: 0.75rem; }
-.shell-results .table-wrap :is(th, td):last-child { padding-right: 0.75rem; }
+   The gutter goes on the scroll container, not on the cells and not on the
+   panel. Not the panel, because the header and action bands above the grid are
+   full-bleed by design — their bottom rule is what separates chrome from data.
+   Not the cells: a first/last-child rule looks right only while the whole grid
+   fits, and a real directory is wider than its pane, so the last cell is off
+   screen and the visible right edge is a hard clip against the frame. Padding
+   the scroll box gives both sides a gutter at any width. */
+.table-wrap, .jobs-sheet-wrap { padding-inline: 0.75rem; }
+/* The sticky header spans the scroll width, so it has to bleed back over the
+   gutter or the rows would slide out from under it at the sides. */
+.table-wrap thead th, .jobs-sheet-wrap thead th { background-clip: padding-box; }
 
 /* ---------- Action tray ----------
    Dry run is the tray's mode, stated once, rather than a twin of every button.

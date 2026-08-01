@@ -959,23 +959,42 @@ def test_grid_rows_do_not_touch_the_panel_frame(page):
     The header bands above the grid keep the edge on purpose — their bottom
     rule is what separates chrome from data — so this checks the cells.
     """
-    _show_findings(page)
-    audit = page.eval_on_selector(
-        "#audit-table tbody tr td:first-child",
-        "el => parseInt(getComputedStyle(el).paddingLeft, 10)",
-    )
-    assert audit >= 12, f"audit rows sit {audit}px from the frame"
+    def gutter(selector):
+        return page.eval_on_selector(
+            selector,
+            "el => [parseInt(getComputedStyle(el).paddingLeft, 10),"
+            " parseInt(getComputedStyle(el).paddingRight, 10)]",
+        )
 
+    _show_findings(page)
+    assert gutter("#audit-findings-panel .table-wrap") == [12, 12]
     _show_preview(page)
-    imported = page.eval_on_selector(
-        "#results-table tbody tr td:first-child",
-        "el => parseInt(getComputedStyle(el).paddingLeft, 10)",
+    assert gutter("#results-panel .table-wrap") == [12, 12]
+
+
+def test_the_gutter_survives_a_grid_wider_than_its_pane(page):
+    """The reason it is on the scroll box and not on the cells.
+
+    A first/last-child rule looks right only while the whole grid fits. A real
+    directory is wider than its pane, so the last cell is off screen and the
+    visible right edge is a hard clip against the frame — which is what was
+    still wrong after the first attempt at this.
+    """
+    _show_users(page)
+    page.wait_for_timeout(400)
+    wrap = "#user-editor-directory-panel .table-wrap"
+    if page.locator(wrap).count() == 0:
+        pytest.skip("the directory grid is not mounted without an AD backend")
+    left, right = page.eval_on_selector(
+        wrap,
+        "el => [parseInt(getComputedStyle(el).paddingLeft, 10),"
+        " parseInt(getComputedStyle(el).paddingRight, 10)]",
     )
-    assert imported >= 12, f"import rows sit {imported}px from the frame"
+    assert (left, right) == (12, 12)
 
 
 def test_the_grid_keeps_its_row_dividers(page):
-    """The first attempt at the gutter set border-collapse: separate, which
+    """An earlier attempt at the gutter set border-collapse: separate, which
     silently dropped every row rule the divide-y classes draw."""
     _show_findings(page)
     width = page.eval_on_selector(
