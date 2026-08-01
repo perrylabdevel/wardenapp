@@ -34,6 +34,7 @@ import {
   withLoading,
 } from "./ui.js";
 import { formatRelativeAge } from "./format.js";
+import { CONFIRMED, confirmAction } from "./confirm-dialog.js";
 
 const $ = (id) => document.getElementById(id);
 

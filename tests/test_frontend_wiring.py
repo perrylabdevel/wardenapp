@@ -201,3 +201,53 @@ def test_every_arbitrary_tailwind_class_exists_in_the_vendored_build() -> None:
         "these Tailwind classes are not in vendor/tailwind.css, so they do nothing:\n  "
         + "\n  ".join(missing)
     )
+
+
+def test_no_module_uses_a_name_it_forgot_to_import() -> None:
+    """The mirror of the import check above, and the half that was missing.
+
+    `test_every_import_resolves_to_a_real_export` proves an import names a real
+    export. It says nothing about a module that *calls* something it never
+    imported — which throws `X is not defined` at the moment the operator clicks,
+    not at load, so the page looks perfectly healthy until then.
+
+    That is how `system-rail.js` shipped calling `confirmAction` and comparing
+    against `CONFIRMED` with neither imported: the Restart server button threw on
+    click and nothing else in the app noticed.
+
+    Only names another module exports are reported. Browser globals, local
+    helpers and anything defined in the file are all left alone, so this stays a
+    check on the module graph rather than a half-built linter.
+    """
+    exports = _module_exports()
+    owners: dict[str, list[str]] = {}
+    for module, names in exports.items():
+        for name in names:
+            owners.setdefault(name, []).append(module)
+
+    local_def = re.compile(r"(?:^|\n)\s*(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([\w$]+)")
+    called = re.compile(r"(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(")
+    # Exported constants are compared, not called, so they need naming directly.
+    constants = re.compile(r"(?<![\w.$])([A-Z][A-Z0-9_]{2,})\b")
+
+    problems: list[str] = []
+    for path in sorted(JS_DIR.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        imported = {
+            raw.strip().split(" as ")[-1].strip()
+            for match in IMPORT_RE.finditer(source)
+            for raw in match.group(1).split(",")
+            if raw.strip()
+        }
+        known = imported | set(local_def.findall(source)) | exports[path.name]
+        for name in sorted(set(called.findall(source)) | set(constants.findall(source))):
+            if name in known:
+                continue
+            elsewhere = [mod for mod in owners.get(name, []) if mod != path.name]
+            if elsewhere:
+                problems.append(
+                    f"{path.name} uses {name!r} without importing it "
+                    f"(exported by {', '.join(sorted(elsewhere))})"
+                )
+
+    assert not problems, "missing imports:\n  " + "\n  ".join(problems)
