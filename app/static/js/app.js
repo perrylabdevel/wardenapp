@@ -88,6 +88,7 @@ import { initResizers } from "./resize.js";
 import { initSidebar } from "./sidebar.js";
 import { initThemeManager } from "./theme-manager.js";
 import { initDensity } from "./density.js";
+import { initSettingsConsole } from "./settings-console.js";
 import { configureRestoreOus } from "./restore-ou.js";
 import {
   onUserEditorWorkspaceShown,
@@ -1639,6 +1640,7 @@ async function showSignedInOperator() {
 async function init() {
   initThemeManager();
   initDensity();
+  initSettingsConsole();
   await showSignedInOperator();
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);

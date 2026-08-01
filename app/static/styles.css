@@ -1693,3 +1693,66 @@ html[data-density="dense"] .results-panel { height: 70vh; }
 @media (prefers-reduced-motion: no-preference) {
   .activity-dock { transition: max-height 0.15s ease; }
 }
+
+/* ---------- Settings console ----------
+   Ten fieldsets and about sixty controls used to share one scroll position.
+   A section nav on the left, one section at a time on the right — the standard
+   preferences shape, and the same geometry the three-pane shell will use. */
+
+.settings-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .settings-console { grid-template-columns: 15rem minmax(0, 1fr); }
+  .settings-nav-wrap { position: sticky; top: 0.5rem; }
+}
+
+.settings-nav-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.settings-nav { display: flex; flex-direction: column; gap: 0.15rem; }
+.settings-nav-item {
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.settings-nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.settings-nav-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  font-weight: 600;
+}
+/* While filtering, the section choice is not what is on screen — so it should
+   not look like it is. */
+.settings-nav-dimmed { opacity: 0.5; }
+
+.settings-search-status { font-size: 0.6875rem; color: var(--accent); margin: 0; }
+
+.settings-form { min-width: 0; }
+.settings-section-hidden { display: none !important; }
+.settings-row-hidden { display: none !important; }
+
+/* The dotted path each control writes in config.yaml. Shown so the UI and the
+   file stop being two mental models for the same setting. */
+.settings-key {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.625rem;
+  color: var(--text-faint);
+  background: transparent;
+  padding: 0;
+  overflow-wrap: anywhere;
+}

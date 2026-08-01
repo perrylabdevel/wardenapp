@@ -1150,7 +1150,16 @@
               </div>
             </div>
 
-            <form id="settings-form" class="grid gap-4 lg:grid-cols-2">
+            <div class="settings-console">
+              <aside class="settings-nav-wrap">
+                <label class="sr-only" for="settings-search">Search settings</label>
+                <input id="settings-search" type="search" class="field-input field-input-compact"
+                       placeholder="Search settings or config key…" autocomplete="off" />
+                <p id="settings-search-status" class="settings-search-status hidden"></p>
+                <nav id="settings-nav" class="settings-nav" aria-label="Settings sections"></nav>
+              </aside>
+
+            <form id="settings-form" class="settings-form grid gap-4">
               <fieldset class="settings-group lg:col-span-2">
                 <legend class="settings-legend">Appearance</legend>
                 <p class="mb-3 text-xs leading-relaxed text-slate-400">
@@ -1482,6 +1491,7 @@
                 </div>
               </fieldset>
             </form>
+            </div>
           </section>
         </div>
 
