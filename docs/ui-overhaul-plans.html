@@ -1,0 +1,1521 @@
+<title>Warden — Ten UI Overhaul Plans</title>
+<style>
+  :root {
+    --ground: #e9edec;
+    --surface: #ffffff;
+    --surface-2: #f2f6f5;
+    --surface-3: #e2e8e7;
+    --line: #ccd6d4;
+    --line-soft: #dde4e3;
+    --ink: #131b1a;
+    --ink-2: #4c5b59;
+    --ink-3: #74827f;
+    --accent: #146b63;
+    --accent-soft: rgba(20, 107, 99, 0.10);
+    --safe: #2f7d4f;
+    --warn: #a86c14;
+    --crit: #ab362d;
+    --shadow: 0 1px 2px rgba(19, 27, 26, .06), 0 12px 28px -18px rgba(19, 27, 26, .45);
+
+    --display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #0d1213;
+      --surface: #151d1e;
+      --surface-2: #1b2526;
+      --surface-3: #232f30;
+      --line: #2c3a3a;
+      --line-soft: #222d2e;
+      --ink: #dee6e4;
+      --ink-2: #9aa9a6;
+      --ink-3: #74847f;
+      --accent: #4ec3b3;
+      --accent-soft: rgba(78, 195, 179, 0.12);
+      --safe: #67c98c;
+      --warn: #d9a24a;
+      --crit: #e2776b;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 14px 30px -20px rgba(0,0,0,.8);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #0d1213;
+    --surface: #151d1e;
+    --surface-2: #1b2526;
+    --surface-3: #232f30;
+    --line: #2c3a3a;
+    --line-soft: #222d2e;
+    --ink: #dee6e4;
+    --ink-2: #9aa9a6;
+    --ink-3: #74847f;
+    --accent: #4ec3b3;
+    --accent-soft: rgba(78, 195, 179, 0.12);
+    --safe: #67c98c;
+    --warn: #d9a24a;
+    --crit: #e2776b;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 14px 30px -20px rgba(0,0,0,.8);
+  }
+
+  :root[data-theme="light"] {
+    --ground: #e9edec;
+    --surface: #ffffff;
+    --surface-2: #f2f6f5;
+    --surface-3: #e2e8e7;
+    --line: #ccd6d4;
+    --line-soft: #dde4e3;
+    --ink: #131b1a;
+    --ink-2: #4c5b59;
+    --ink-3: #74827f;
+    --accent: #146b63;
+    --accent-soft: rgba(20, 107, 99, 0.10);
+    --safe: #2f7d4f;
+    --warn: #a86c14;
+    --crit: #ab362d;
+    --shadow: 0 1px 2px rgba(19, 27, 26, .06), 0 12px 28px -18px rgba(19, 27, 26, .45);
+  }
+
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 96px; }
+
+  /* ---------- masthead ---------- */
+  .masthead { padding: 64px 0 36px; border-bottom: 1px solid var(--line); }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 18px;
+  }
+  h1 {
+    font-family: var(--display);
+    font-size: clamp(38px, 6vw, 62px);
+    line-height: 1.02;
+    letter-spacing: -.015em;
+    font-weight: 600;
+    margin: 0 0 20px;
+    text-wrap: balance;
+  }
+  .standfirst {
+    max-width: 62ch;
+    font-size: 17.5px;
+    color: var(--ink-2);
+    margin: 0 0 28px;
+  }
+  .standfirst strong { color: var(--ink); font-weight: 600; }
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fact { background: var(--surface); padding: 14px 16px; }
+  .fact dt {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 4px;
+  }
+  .fact dd {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 19px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .fact dd small { font-size: 12px; color: var(--ink-2); font-family: var(--body); }
+
+  /* ---------- index ---------- */
+  .index-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--ground) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+    margin: 0 -24px 0;
+    padding: 10px 24px;
+  }
+  .index-scroll { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+  .index-scroll a {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .04em;
+    text-decoration: none;
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 5px 9px;
+    white-space: nowrap;
+    background: var(--surface);
+    transition: color .15s, border-color .15s;
+  }
+  .index-scroll a:hover, .index-scroll a:focus-visible { color: var(--accent); border-color: var(--accent); }
+
+  /* ---------- prose sections ---------- */
+  .section-head { padding: 56px 0 8px; }
+  .section-head h2 {
+    font-family: var(--display);
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+    margin: 0 0 10px;
+  }
+  .section-head p { max-width: 66ch; color: var(--ink-2); margin: 0; }
+
+  .callout {
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--crit);
+    background: var(--surface);
+    border-radius: 3px;
+    padding: 20px 22px;
+    margin: 24px 0 0;
+    box-shadow: var(--shadow);
+  }
+  .callout h3 { font-family: var(--body); font-size: 15px; font-weight: 650; margin: 0 0 8px; }
+  .callout p { margin: 0 0 12px; color: var(--ink-2); max-width: 70ch; font-size: 15px; }
+  .callout p:last-child { margin-bottom: 0; }
+  code {
+    font-family: var(--mono);
+    font-size: .86em;
+    background: var(--surface-3);
+    padding: 1px 5px;
+    border-radius: 2px;
+    color: var(--ink);
+  }
+  .callout ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 14.5px; }
+  .callout li { margin-bottom: 5px; }
+
+  /* ---------- plan cards ---------- */
+  .plan {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    box-shadow: var(--shadow);
+    margin-top: 26px;
+    overflow: hidden;
+    scroll-margin-top: 64px;
+  }
+  .plan-head {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .plan-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .1em;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-radius: 2px;
+    padding: 3px 7px;
+  }
+  .plan-head h3 {
+    font-family: var(--display);
+    font-size: 25px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+    margin: 0;
+    flex: 1 1 300px;
+    text-wrap: balance;
+  }
+  .plan-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 3px 7px;
+  }
+
+  .plan-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  @media (min-width: 900px) {
+    .plan-body { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); }
+    .plan-meta { border-right: 1px solid var(--line-soft); border-bottom: 0 !important; }
+  }
+  .plan-meta { padding: 20px 24px 24px; border-bottom: 1px solid var(--line-soft); }
+  .plan-meta h4 {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 7px;
+  }
+  .plan-meta h4:not(:first-child) { margin-top: 20px; }
+  .plan-meta p { margin: 0; font-size: 14.5px; color: var(--ink-2); }
+  .plan-meta ul { margin: 0; padding-left: 17px; font-size: 14.5px; color: var(--ink-2); }
+  .plan-meta li { margin-bottom: 5px; }
+  .plan-meta .files { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); line-height: 1.75; }
+
+  .scorecard {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--line-soft);
+    border: 1px solid var(--line-soft);
+    border-radius: 3px;
+    margin-top: 20px;
+  }
+  .scorecard div { background: var(--surface-2); padding: 9px 10px; }
+  .scorecard dt {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .scorecard dd {
+    margin: 2px 0 0;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink);
+  }
+  .lv-low { color: var(--safe); }
+  .lv-med { color: var(--warn); }
+  .lv-high { color: var(--crit); }
+
+  .plan-visual {
+    padding: 22px 24px 26px;
+    background: var(--surface-2);
+    min-width: 0;
+  }
+  .visual-cap {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .08em;
+    color: var(--ink-3);
+    margin: 12px 0 0;
+  }
+
+  /* ================= WIREFRAME KIT ================= */
+  .wf {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--ink-2);
+    display: flex;
+    flex-direction: column;
+    min-height: 250px;
+  }
+  .wf * { box-sizing: border-box; }
+
+  .wf-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+    flex: none;
+  }
+  .wf-brand { color: var(--accent); font-weight: 700; letter-spacing: .06em; }
+  .wf-spacer { margin-left: auto; }
+
+  .wf-main { display: flex; flex: 1; min-height: 0; }
+  .wf-col { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+
+  .wf-side {
+    flex: none;
+    border-right: 1px solid var(--line);
+    background: var(--surface-2);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .wf-side.right { border-right: 0; border-left: 1px solid var(--line); }
+
+  .wf-rail {
+    flex: none;
+    width: 34px;
+    border-right: 1px solid var(--line);
+    background: var(--surface-3);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 0;
+  }
+  .wf-glyph {
+    width: 22px; height: 22px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: var(--surface);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    color: var(--ink-3);
+  }
+  .wf-glyph.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+  .wf-item {
+    border: 1px solid var(--line-soft);
+    background: var(--surface);
+    border-radius: 2px;
+    padding: 3px 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wf-item.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .wf-item.dim { color: var(--ink-3); }
+
+  .wf-panel {
+    border: 1px solid var(--line-soft);
+    background: var(--surface);
+    border-radius: 2px;
+    margin: 6px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-height: 0;
+  }
+  .wf-panel.grow { flex: 1; }
+  .wf-panel.flat { margin: 0; border: 0; border-radius: 0; }
+
+  .wf-label {
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-size: 8.5px;
+  }
+  .wf-title { color: var(--ink); font-weight: 700; font-size: 10px; }
+
+  .wf-bar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .wf-btn {
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 2px 7px;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 9px;
+    white-space: nowrap;
+  }
+  .wf-btn.pri { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .wf-btn.safe { border-color: var(--safe); color: var(--safe); }
+  .wf-btn.crit { border-color: var(--crit); color: var(--crit); background: color-mix(in srgb, var(--crit) 9%, transparent); }
+
+  .wf-field {
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: var(--surface-2);
+    color: var(--ink-3);
+    padding: 3px 6px;
+    font-size: 9px;
+    flex: 1;
+    min-width: 40px;
+  }
+
+  .wf-grid { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: hidden; }
+  .wf-row { display: flex; gap: 4px; align-items: center; }
+  .wf-cell {
+    height: 9px;
+    border-radius: 1px;
+    background: var(--surface-3);
+    flex: 1;
+  }
+  .wf-cell.w2 { flex: 2; }
+  .wf-cell.w3 { flex: 3; }
+  .wf-cell.narrow { flex: none; width: 14px; }
+  .wf-row.head .wf-cell { background: color-mix(in srgb, var(--accent) 26%, transparent); height: 7px; }
+  .wf-row.sel .wf-cell { background: var(--accent-soft); outline: 1px solid var(--accent); }
+  .wf-row.crit .wf-cell:first-child { background: var(--crit); flex: none; width: 3px; }
+  .wf-row.warn .wf-cell:first-child { background: var(--warn); flex: none; width: 3px; }
+  .wf-row.ok .wf-cell:first-child { background: var(--safe); flex: none; width: 3px; }
+
+  .wf-pill {
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    padding: 1px 7px;
+    font-size: 8.5px;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .wf-pill.ok { border-color: var(--safe); color: var(--safe); }
+  .wf-pill.warn { border-color: var(--warn); color: var(--warn); }
+  .wf-pill.crit { border-color: var(--crit); color: var(--crit); }
+  .wf-pill.acc { border-color: var(--accent); color: var(--accent); }
+
+  .wf-dock {
+    flex: none;
+    border-top: 1px solid var(--line);
+    background: var(--surface-2);
+    padding: 5px 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wf-meter { flex: 1; height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  .wf-meter i { display: block; height: 100%; width: 62%; background: var(--accent); }
+
+  .wf-scrim {
+    position: relative;
+    flex: 1;
+    display: grid;
+    place-items: center;
+    background:
+      repeating-linear-gradient(135deg, transparent 0 6px, var(--line-soft) 6px 7px);
+    padding: 12px;
+    min-height: 0;
+  }
+  .wf-modal {
+    width: min(100%, 300px);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    box-shadow: 0 18px 40px -20px rgba(0,0,0,.6);
+    overflow: hidden;
+  }
+  .wf-modal-head {
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--line-soft);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wf-modal-body { padding: 9px; display: flex; flex-direction: column; gap: 6px; }
+  .wf-modal-foot {
+    padding: 7px 9px;
+    border-top: 1px solid var(--line-soft);
+    background: var(--surface-2);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .wf-diff { display: flex; flex-direction: column; gap: 3px; }
+  .wf-diff span { display: flex; gap: 5px; align-items: center; }
+  .wf-strike { color: var(--ink-3); text-decoration: line-through; }
+  .wf-new { color: var(--safe); }
+
+  .wf-os {
+    width: min(100%, 290px);
+    background: var(--surface-3);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    overflow: hidden;
+    box-shadow: 0 18px 40px -22px rgba(0,0,0,.6);
+  }
+  .wf-os-head {
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    padding: 5px 9px;
+    font-size: 9px;
+    color: var(--ink-3);
+  }
+  .wf-os-body { padding: 12px 10px; font-size: 10px; color: var(--ink-2); }
+  .wf-os-foot { padding: 8px 10px; display: flex; justify-content: flex-end; gap: 6px; }
+
+  .wf-split { display: flex; gap: 6px; padding: 6px; flex: 1; min-height: 0; }
+  .wf-tabs { display: flex; gap: 3px; border-bottom: 1px solid var(--line-soft); padding-bottom: 4px; }
+  .wf-tab { padding: 2px 6px; border-radius: 2px 2px 0 0; color: var(--ink-3); font-size: 9px; }
+  .wf-tab.on { color: var(--accent); border-bottom: 2px solid var(--accent); font-weight: 700; }
+
+  .wf-note {
+    font-size: 8.5px;
+    color: var(--ink-3);
+    letter-spacing: .04em;
+  }
+
+  .wf-handle {
+    flex: none;
+    width: 5px;
+    background: var(--surface-3);
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    position: relative;
+  }
+  .wf-handle::after {
+    content: "";
+    position: absolute;
+    inset: 45% 1px;
+    background: var(--accent);
+    border-radius: 999px;
+  }
+
+  /* ---------- comparison matrix ---------- */
+  .matrix-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); box-shadow: var(--shadow); margin-top: 26px; }
+  table { border-collapse: collapse; width: 100%; min-width: 780px; font-size: 14px; }
+  thead th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .11em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 500;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tbody td { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); color: var(--ink-2); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; }
+  td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; margin-right: 7px; vertical-align: 1px; }
+  .dot.s { background: var(--safe); }
+  .dot.m { background: var(--warn); }
+  .dot.h { background: var(--crit); }
+
+  /* ---------- sequencing ---------- */
+  .waves { display: grid; gap: 14px; margin-top: 26px; }
+  @media (min-width: 800px) { .waves { grid-template-columns: repeat(3, 1fr); } }
+  .wave {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--accent);
+    border-radius: 3px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+  }
+  .wave h3 { font-family: var(--body); font-size: 15px; font-weight: 650; margin: 0 0 3px; }
+  .wave .when { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 12px; }
+  .wave ol { margin: 0; padding-left: 18px; font-size: 14.5px; color: var(--ink-2); }
+  .wave li { margin-bottom: 6px; }
+
+  footer {
+    margin-top: 64px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">Warden · Interface Program · August 2026</p>
+    <h1>Ten ways to rebuild the console</h1>
+    <p class="standfirst">
+      Warden today is five workspaces that each invented their own layout, a results pane pinned to
+      <code>55vh</code>, five tables of which only two share a grid module, and <strong>twenty-four native
+      browser dialogs</strong> standing between an operator and a live change to Active Directory. Every plan
+      below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
+      are designed to combine — the closing section recommends an order.
+    </p>
+    <dl class="facts">
+      <div class="fact"><dt>Browser popups</dt><dd>24 <small>confirm / prompt</small></dd></div>
+      <div class="fact"><dt>Workspaces</dt><dd>5 <small>no shared shell</small></dd></div>
+      <div class="fact"><dt>Tables</dt><dd>5 <small>2 share grid.js</small></dd></div>
+      <div class="fact"><dt>Front-end JS</dt><dd>9,032 <small>lines, 14 modules</small></dd></div>
+      <div class="fact"><dt>Markup</dt><dd>1,534 <small>lines, one file</small></dd></div>
+    </dl>
+
+    <div class="callout" style="border-left-color: var(--safe); margin-top: 26px;">
+      <h3>Already landed — these plans build on it, not over it</h3>
+      <p>
+        Drawn against <code>claude/codebase-cleanup-plan-c43tje</code>, which is 43 commits ahead of
+        <code>master</code>. Recent work has already moved in this direction, and nothing below proposes undoing it:
+      </p>
+      <ul>
+        <li><strong>Tailwind is vendored</strong> (<code>7d021d7</code>) — built to <code>static/vendor/tailwind.css</code>, Inter self-hosted, CSP down to <code>script-src 'self' 'unsafe-inline'</code> with <code>unsafe-eval</code> gone. No external origin remains. Plans below assume this and keep it.</li>
+        <li><strong>The sidebar is resizable</strong> with a keyboard-accessible divider clamping at 160&nbsp;px, and the <strong>System rail</strong> pins global controls — restart, snapshot refresh — outside the scroll region in every workspace.</li>
+        <li><strong><code>grid.js</code> exists</strong>: saved column widths, drag-reorder, resize handles, header cells. <code>jobs.js</code> and <code>directory.js</code> use it.</li>
+        <li><strong>Pane dividers</strong> now exist in Users and Jobs; the Users directory sits beside the detail card rather than behind it.</li>
+      </ul>
+    </div>
+  </header>
+
+  <nav class="index-bar" aria-label="Plan index">
+    <div class="index-scroll">
+      <a href="#p1">01 · Consent Layer</a>
+      <a href="#p2">02 · Command Rail</a>
+      <a href="#p3">03 · Three-Pane Shell</a>
+      <a href="#p4">04 · One Grid</a>
+      <a href="#p5">05 · Action Tray</a>
+      <a href="#p6">06 · Activity Dock</a>
+      <a href="#p7">07 · Command Palette</a>
+      <a href="#p8">08 · Density &amp; Layouts</a>
+      <a href="#p9">09 · User Inspector</a>
+      <a href="#p10">10 · Settings Console</a>
+      <a href="#matrix">Matrix</a>
+      <a href="#sequence">Sequencing</a>
+    </div>
+  </nav>
+
+  <section class="section-head">
+    <h2>The popup problem, stated precisely</h2>
+    <p>
+      You called this out first, so it leads. It is not a cosmetic complaint — it is the weakest link in
+      Warden's safety story, and it appears in every workspace.
+    </p>
+  </section>
+
+  <div class="callout">
+    <h3>What <code>window.confirm</code> costs you today</h3>
+    <p>
+      Twenty-four call sites across five files gate the destructive paths — AD disable, cloud soft-delete and
+      restore, alias rewrites, live import, licence assignment, MFA phone changes, renames, account delete, and the
+      typed-phrase purge in <code>confirmHighImpact()</code>. The count is growing, not shrinking:
+      <code>user-editor.js</code> went from 7 to 12 as delete and re-enable landed, because a native dialog is
+      the path of least resistance when there is nothing else to reach for.
+    </p>
+    <ul>
+      <li><strong>No context.</strong> A native dialog renders one line of plain text. "Apply DISABLE to 47 selected account(s)?" cannot show you <em>which</em> 47, or that 6 of them are service accounts.</li>
+      <li><strong>Unstyleable and untestable.</strong> It ignores your theme tokens entirely, and Playwright has to intercept it rather than drive it.</li>
+      <li><strong>Two stacked popups for the riskiest paths.</strong> The purge flow fires <code>confirm()</code> then <code>prompt()</code> — the second is a bare OS text box with no reference to what is being purged.</li>
+      <li><strong>Suppressible.</strong> A browser that has shown several dialogs offers "prevent this page from creating more" — which silently removes your guard rail.</li>
+      <li><strong>Blocks the event loop.</strong> Polling, the activity pane, and running-job badges all freeze while the dialog is open.</li>
+    </ul>
+  </div>
+
+  <!-- =========================== PLAN 01 =========================== -->
+  <article class="plan" id="p1">
+    <div class="plan-head">
+      <span class="plan-num">01</span>
+      <h3>The Consent Layer — every destructive action gets a real review step</h3>
+      <span class="plan-tag">Safety</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>What changes</h4>
+        <p>
+          One <code>&lt;dialog&gt;</code>-based component replaces all 19 native popups. It renders the exact
+          impact: the row count, a scrollable manifest of the affected accounts, the attribute diff, the target
+          OU, and the typed-phrase field inline rather than in a second OS box.
+        </p>
+
+        <h4>Why it is more than a skin</h4>
+        <ul>
+          <li>Risk tier drives the form: <em>low</em> gets a one-key confirm, <em>high</em> requires the typed phrase the API already enforces.</li>
+          <li>"Run as dry-run instead" sits inside the dialog — the safe path is one click from the dangerous one.</li>
+          <li>Focus trap, <code>Esc</code>, and restore-focus come free from the native element; no library.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">
+          new <em>js/confirm-dialog.js</em><br>
+          ui.js ×2 · app.js ×5 · user-editor.js ×12<br>
+          jobs.js ×4 · directory.js ×1 · index.html
+        </p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-low">2–3 days</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd>—</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf" style="min-height: 300px;">
+          <div class="wf-top"><span class="wf-brand">WARDEN</span><span class="wf-item dim">AD Audit</span><span class="wf-spacer"></span><span class="wf-pill ok">AD ok</span></div>
+          <div class="wf-scrim">
+            <div class="wf-modal">
+              <div class="wf-modal-head">
+                <span class="wf-pill crit">HIGH IMPACT</span>
+                <span class="wf-title">Disable 47 accounts</span>
+              </div>
+              <div class="wf-modal-body">
+                <div class="wf-bar"><span class="wf-label">Move to</span><span style="color:var(--ink)">OU=DISABLED,DC=mvsu</span></div>
+                <div class="wf-grid" style="gap:2px">
+                  <div class="wf-row crit"><span class="wf-cell"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row crit"><span class="wf-cell"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row warn"><span class="wf-cell"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row crit"><span class="wf-cell"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                </div>
+                <span class="wf-note">↕ scroll — 47 rows · 6 flagged non-person</span>
+                <div class="wf-bar"><span class="wf-label">Type</span><span class="wf-pill crit">CONFIRM</span><span class="wf-field">▏</span></div>
+              </div>
+              <div class="wf-modal-foot">
+                <span class="wf-btn safe">Dry-run instead</span>
+                <span class="wf-spacer"></span>
+                <span class="wf-btn">Cancel</span>
+                <span class="wf-btn crit">Disable 47</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">Replaces: <code>confirm()</code> → <code>prompt()</code>, two stacked OS boxes, no manifest, no diff, no escape hatch to dry-run.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 02 =========================== -->
+  <article class="plan" id="p2">
+    <div class="plan-head">
+      <span class="plan-num">02</span>
+      <h3>Command Rail — a collapsed state for the sidebar you already made resizable</h3>
+      <span class="plan-tag">Real estate</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>What is already right</h4>
+        <p>
+          The sidebar resizer and the System rail solved the two hard parts: width is the operator's choice, and
+          global controls stay reachable from every workspace. This plan finishes that idea rather than replacing it.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Below the 160&nbsp;px clamp the sidebar <em>collapses</em> to a 48&nbsp;px icon rail instead of refusing to shrink — labels on hover, and <code>Alt+1…5</code> regardless of state.</li>
+          <li>The System rail survives the collapse as glyphs; it is the one thing that must never be scrolled or squeezed away.</li>
+          <li>Directory and Azure AD Connect actions become a <em>Connections</em> popover — infrastructure, not navigation, and irrelevant in four of five workspaces.</li>
+          <li>Report history folds into Jobs, where the same list already renders from the same data.</li>
+        </ul>
+
+        <h4>Measured gain</h4>
+        <p>Collapsed, ~208&nbsp;px returns to the grid at 1440&nbsp;px — roughly two more table columns without horizontal scroll — and the state persists per workspace.</p>
+
+        <h4>Files</h4>
+        <p class="files">index.html:69–180 · styles.css · resize.js (clamp → collapse)<br>system-rail.js (glyph mode) · app.js (tab wiring)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-low">2 days</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">+208px</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">AD Audit / Cloud</span><span class="wf-spacer"></span><span class="wf-pill ok">AD</span><span class="wf-pill acc">Sync</span><span class="wf-pill">bphillips</span></div>
+          <div class="wf-main">
+            <div class="wf-rail">
+              <span class="wf-glyph">↧</span>
+              <span class="wf-glyph on">◎</span>
+              <span class="wf-glyph">⌸</span>
+              <span class="wf-glyph">✎</span>
+              <span class="wf-glyph">▤</span>
+              <span class="wf-glyph" style="margin-top:auto">⚙</span>
+            </div>
+            <div class="wf-col">
+              <div class="wf-panel flat" style="border-bottom:1px solid var(--line);padding:6px 8px">
+                <div class="wf-bar"><span class="wf-btn pri">AD audit</span><span class="wf-btn">Cloud</span><span class="wf-btn">Aliases</span><span class="wf-btn">Compare</span><span class="wf-spacer"></span><span class="wf-field" style="max-width:110px">Search…</span></div>
+              </div>
+              <div class="wf-panel grow flat" style="padding:6px 8px">
+                <div class="wf-grid">
+                  <div class="wf-row head"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+                </div>
+                <span class="wf-note">2 columns recovered from the old sidebar →</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">Rail glyphs: Import · Audit · Lookup · Users · Jobs · Settings. Connections and history move off the permanent chrome.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 03 =========================== -->
+  <article class="plan" id="p3">
+    <div class="plan-head">
+      <span class="plan-num">03</span>
+      <h3>One shell for five workspaces — source, results, inspector</h3>
+      <span class="plan-tag">Consistency</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The inconsistency today</h4>
+        <ul>
+          <li>Import: form on top, table below, horizontal divider.</li>
+          <li>Audit: toolbar on top, table below, no divider.</li>
+          <li>Jobs: left list, right detail, own divider (<code>#jobs-divider</code>).</li>
+          <li>Users: directory beside detail, own divider (<code>#user-editor-divider</code>), then nine stacked cards.</li>
+          <li>Settings: a single scrolling <code>&lt;form&gt;</code>.</li>
+        </ul>
+        <p>
+          Five layouts and <em>three separately-wired dividers</em> for one mental model:
+          <em>choose a source → get rows → act on a row.</em> The dividers landing independently is the signal —
+          each workspace re-solved the same problem.
+        </p>
+
+        <h4>What changes</h4>
+        <p>
+          Every workspace adopts the Jobs geometry, generalised: a collapsible <strong>source</strong> pane, a
+          <strong>results</strong> grid that owns the remaining space, and an <strong>inspector</strong> that
+          slides in when a row is selected. One divider implementation, sizes persisted per workspace.
+        </p>
+
+        <h4>Files</h4>
+        <p class="files">index.html (all five workspace divs) · new <em>js/shell.js</em><br>resize.js generalised (absorbs 3 divider wirings)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-high">2–3 wks</dd></div>
+          <div><dt>Risk</dt><dd class="lv-med">Medium</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">High</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item on">Import</span><span class="wf-item dim">Audit</span><span class="wf-item dim">Users</span><span class="wf-spacer"></span><span class="wf-pill ok">AD ok</span></div>
+          <div class="wf-main">
+            <div class="wf-rail"><span class="wf-glyph on">↧</span><span class="wf-glyph">◎</span><span class="wf-glyph">⌸</span><span class="wf-glyph">▤</span></div>
+            <div class="wf-side" style="width:96px">
+              <span class="wf-label">Source</span>
+              <span class="wf-item on">CSV file</span>
+              <span class="wf-item">Paste list</span>
+              <div class="wf-panel" style="margin:4px 0;padding:5px;gap:4px">
+                <span class="wf-note">roster_fa26.csv</span>
+                <span class="wf-note">1,204 rows</span>
+              </div>
+              <span class="wf-btn pri">Preview</span>
+              <span class="wf-btn safe">Dry run</span>
+              <span class="wf-btn crit">Live import</span>
+            </div>
+            <div class="wf-handle"></div>
+            <div class="wf-col">
+              <div class="wf-panel flat" style="border-bottom:1px solid var(--line-soft);padding:5px 7px">
+                <div class="wf-bar"><span class="wf-title">Results</span><span class="wf-pill ok">981 create</span><span class="wf-pill warn">203 link</span><span class="wf-pill crit">20 review</span></div>
+              </div>
+              <div class="wf-panel grow flat" style="padding:6px 7px">
+                <div class="wf-grid">
+                  <div class="wf-row head"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row sel"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+                  <div class="wf-row warn"><span class="wf-cell"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                  <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span></div>
+                </div>
+              </div>
+            </div>
+            <div class="wf-handle"></div>
+            <div class="wf-side right" style="width:104px">
+              <span class="wf-label">Inspector</span>
+              <span class="wf-title">M. Elliott</span>
+              <span class="wf-note">V00195688</span>
+              <div class="wf-panel" style="margin:2px 0;padding:5px;gap:3px">
+                <div class="wf-diff">
+                  <span class="wf-strike">melliott2</span>
+                  <span class="wf-new">melliott3</span>
+                </div>
+              </div>
+              <span class="wf-pill warn">SAM collision</span>
+              <span class="wf-btn">Open in Users</span>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">The same three-pane frame carries Import, Audit, Lookup, Users and Jobs — only the pane contents differ.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 04 =========================== -->
+  <article class="plan" id="p4">
+    <div class="plan-head">
+      <span class="plan-num">04</span>
+      <h3>Finish <code>grid.js</code> — five tables, two adopters</h3>
+      <span class="plan-tag">Consolidation</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>Where the extraction stopped</h4>
+        <p>
+          <code>grid.js</code> already exists and is the right module: saved column widths and order, drag-reorder,
+          resize handles, header-cell rendering. But only <code>jobs.js</code> and <code>directory.js</code> import
+          it. <code>#results-table</code>, <code>#audit-table</code> and <code>#name-lookup-table</code> still carry
+          hand-written <code>&lt;th&gt;</code> lists in markup and get none of it.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Three remaining tables adopt <code>grid.js</code> — the largest single consistency win available, and mostly deletion.</li>
+          <li>Grow the module from <em>helpers</em> to a schema: columns declared once as data, rendering and export derived from it, so the <code>&lt;thead&gt;</code> blocks leave markup entirely.</li>
+          <li>Severity as a left stripe rather than row tint, so it survives selection and hover.</li>
+          <li>Column-hiding menu — the fastest real-estate win on a wide grid — implemented once, inherited five times.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">grid.js (140 → ~350 lines, schema layer)<br>app.js · name-lookup.js · index.html (3 thead blocks)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">1 wk</dd></div>
+          <div><dt>Risk</dt><dd class="lv-med">Medium</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">High</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Findings · cloud</span><span class="wf-spacer"></span><span class="wf-btn">Columns ▾</span><span class="wf-btn">Density ▾</span><span class="wf-btn">Export</span></div>
+          <div class="wf-panel flat" style="padding:5px 8px;border-bottom:1px solid var(--line-soft)">
+            <div class="wf-bar">
+              <span class="wf-pill acc">Category ▾</span><span class="wf-pill">Stale &gt; 365d</span><span class="wf-pill">Cloud-only</span>
+              <span class="wf-field" style="max-width:120px">Search findings…</span>
+              <span class="wf-spacer"></span><span class="wf-note">1,842 rows · 100/page</span>
+            </div>
+          </div>
+          <div class="wf-panel grow flat" style="padding:6px 8px">
+            <div class="wf-grid">
+              <div class="wf-row head"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row crit"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row crit"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row warn"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row warn"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+              <div class="wf-row ok"><span class="wf-cell"></span><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span><span class="wf-cell"></span></div>
+            </div>
+          </div>
+          <div class="wf-dock"><span class="wf-note">Severity stripe ▮ 2× stale · ▮ past threshold · ▮ within</span><span class="wf-spacer"></span><span class="wf-btn">Prev</span><span class="wf-btn">Next</span></div>
+        </div>
+        <p class="visual-cap">One schema-driven grid: filter chips above, severity stripe at the left edge, paging docked at the bottom.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 05 =========================== -->
+  <article class="plan" id="p5">
+    <div class="plan-head">
+      <span class="plan-num">05</span>
+      <h3>Action Tray — stage work, review once, execute once</h3>
+      <span class="plan-tag">Workflow</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The problem</h4>
+        <p>
+          Warden currently exposes eleven action buttons in the Jobs bar and eight in the audit bar, each in a
+          dry-run/live pair. That is a wall of similarly-shaped buttons where half of them modify production
+          directory objects.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Selecting rows opens a tray at the bottom of the grid, not a button strip that is always mounted.</li>
+          <li>The tray offers only the actions valid for that selection and job type — cloud rows never show AD disable.</li>
+          <li><em>Dry run</em> becomes a mode switch on the tray, not a duplicate button per action.</li>
+          <li>Staged actions accumulate, so an operator can queue "disable 12, alias-fix 5" and review it as one plan through the Consent Layer.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">index.html:400–427, 917–933 · app.js · jobs.js · new <em>js/action-tray.js</em></p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">1 wk</dd></div>
+          <div><dt>Risk</dt><dd class="lv-med">Medium</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">+2 rows</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Findings</span><span class="wf-spacer"></span><span class="wf-pill">1,842 rows</span></div>
+          <div class="wf-panel grow flat" style="padding:6px 8px">
+            <div class="wf-grid">
+              <div class="wf-row head"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row sel"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row sel"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row sel"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell narrow"></span><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+            </div>
+          </div>
+          <div class="wf-panel flat" style="border-top:2px solid var(--accent);background:var(--surface-2);padding:7px 9px;gap:6px">
+            <div class="wf-bar">
+              <span class="wf-title">12 selected</span>
+              <span class="wf-pill acc">cloud rows only</span>
+              <span class="wf-spacer"></span>
+              <span class="wf-label">Mode</span><span class="wf-btn safe">Dry run</span><span class="wf-btn">Live</span>
+            </div>
+            <div class="wf-bar">
+              <span class="wf-btn">Soft-delete in Entra</span>
+              <span class="wf-btn">Restore</span>
+              <span class="wf-btn">Fix alias</span>
+              <span class="wf-btn">Assign licence</span>
+              <span class="wf-spacer"></span>
+              <span class="wf-btn pri">Stage →</span>
+            </div>
+            <div class="wf-bar">
+              <span class="wf-note">STAGED:</span><span class="wf-pill warn">disable ×12</span><span class="wf-pill warn">alias fix ×5</span>
+              <span class="wf-spacer"></span><span class="wf-btn crit">Review &amp; run 17</span>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">The tray appears on selection and disappears when it clears — no permanently mounted wall of live buttons.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 06 =========================== -->
+  <article class="plan" id="p6">
+    <div class="plan-head">
+      <span class="plan-num">06</span>
+      <h3>Activity Dock — progress that never pushes the grid</h3>
+      <span class="plan-tag">Real estate</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The problem</h4>
+        <p>
+          <code>#activity-pane</code> is a block in the normal flow. When a job starts it appears and shoves the
+          results panel down; when it finishes and is cleared, everything jumps back. On a long audit the operator
+          loses their scroll position and their place in the table.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Activity becomes a bottom dock, permanently 26&nbsp;px tall, expanding upward over the content as an overlay.</li>
+          <li>Collapsed state shows phase, elapsed time, and a progress meter — enough to leave it collapsed all day.</li>
+          <li>Concurrent jobs get tabs in the dock instead of competing for one pane.</li>
+          <li>The log becomes a resizable drawer with copy-to-clipboard, replacing the 112&nbsp;px capped <code>&lt;details&gt;</code>.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">index.html:166–188 · ui.js (activity phases) · styles.css<br>docs/UI-ACTIVITY-PANE.md needs a rewrite</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-low">3–4 days</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">No reflow</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">AD Audit</span><span class="wf-spacer"></span><span class="wf-pill acc">2 running</span></div>
+          <div class="wf-panel grow flat" style="padding:6px 8px">
+            <div class="wf-grid">
+              <div class="wf-row head"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+              <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell w2"></span><span class="wf-cell"></span></div>
+            </div>
+            <span class="wf-note">Grid geometry never changes when a job starts or ends</span>
+          </div>
+          <div class="wf-panel flat" style="border-top:1px solid var(--accent);background:var(--surface-2);margin:0;padding:6px 8px;gap:5px">
+            <div class="wf-bar">
+              <span class="wf-tab on">Cloud audit</span><span class="wf-tab">Delta sync</span>
+              <span class="wf-spacer"></span><span class="wf-note">phase 3/5 · 02:14</span><span class="wf-btn">Expand ▴</span>
+            </div>
+            <div class="wf-bar">
+              <span class="wf-pill ok">✓ connect</span><span class="wf-pill ok">✓ enumerate</span><span class="wf-pill acc">◐ graph enrich</span><span class="wf-pill">analyse</span><span class="wf-pill">report</span>
+            </div>
+            <div class="wf-bar"><div class="wf-meter"><i></i></div><span class="wf-note">1,142 / 1,842</span></div>
+          </div>
+        </div>
+        <p class="visual-cap">Docked at the bottom edge like a terminal drawer; expanding overlays the grid rather than displacing it.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 07 =========================== -->
+  <article class="plan" id="p7">
+    <div class="plan-head">
+      <span class="plan-num">07</span>
+      <h3>Command palette — the whole console behind <code>Ctrl&nbsp;K</code></h3>
+      <span class="plan-tag">Speed</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>What changes</h4>
+        <p>
+          One search field that resolves three things at once: <em>navigation</em> (any workspace or mode),
+          <em>commands</em> (run delta sync, discover OUs, export filtered CSV), and <em>records</em> (a person, by
+          ID, SAM, mail or display name, hitting the same endpoint the user editor already uses).
+        </p>
+        <ul>
+          <li>Turns the most common task — "find this one person" — from four clicks into two keystrokes.</li>
+          <li>Every command lists its own shortcut, which is how operators learn the shortcuts.</li>
+          <li>Destructive commands route through the Consent Layer, never straight through.</li>
+        </ul>
+
+        <h4>Prerequisite</h4>
+        <p>Needs a registry of actions — which Plan 05 already builds for the tray. Do it after 05, not before.</p>
+
+        <h4>Files</h4>
+        <p class="files">new <em>js/palette.js</em> + <em>js/commands.js</em><br>api.js (search reuse) · app.js (registration)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">1 wk</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">Indirect</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf" style="min-height:290px">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Jobs</span><span class="wf-spacer"></span><span class="wf-pill">⌘K</span></div>
+          <div class="wf-scrim">
+            <div class="wf-modal">
+              <div class="wf-modal-head"><span class="wf-label">Search</span><span style="color:var(--ink);flex:1">teresa▏</span><span class="wf-pill">esc</span></div>
+              <div class="wf-modal-body" style="gap:3px">
+                <span class="wf-label">People</span>
+                <div class="wf-item on">Teresa Jones · tjones · 201247742</div>
+                <div class="wf-item">Teresa R. Jones-Hall · tjones2 <span style="color:var(--warn)">· cloud-only</span></div>
+                <span class="wf-label" style="margin-top:5px">Commands</span>
+                <div class="wf-item">Open Users → Teresa Jones <span style="float:right;color:var(--ink-3)">↵</span></div>
+                <div class="wf-item">Cloud check for Teresa Jones</div>
+                <div class="wf-item">Run alias audit <span style="float:right;color:var(--ink-3)">⌥A</span></div>
+                <div class="wf-item dim">Force delta sync <span style="float:right">⌥S</span></div>
+              </div>
+              <div class="wf-modal-foot"><span class="wf-note">↑↓ navigate · ↵ open · ⇥ commands only</span></div>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">People and commands in one ranked list — the palette is the fastest route to the user editor.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 08 =========================== -->
+  <article class="plan" id="p8">
+    <div class="plan-head">
+      <span class="plan-num">08</span>
+      <h3>Density modes and saved layouts</h3>
+      <span class="plan-tag">Real estate</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The problem</h4>
+        <p>
+          The results panel is hard-coded to <code>height: 55vh</code> inline in markup. Padding is
+          <code>p-3 lg:p-4</code> everywhere regardless of what the panel holds. Row height is fixed. On a 27&#8243;
+          monitor an operator sees roughly the same row count as on a laptop.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Three densities — comfortable, compact, and <em>dense</em> (22&nbsp;px rows) — as a token switch, not per-component CSS.</li>
+          <li>Panel sizes become fractions of the shell, remembered per workspace, so 55vh stops being a magic number.</li>
+          <li>Focus mode (<code>F</code>) collapses rail, source pane, and header into a full-bleed grid.</li>
+          <li>Named layouts: "Triage", "Import review", "Compare" — restore pane sizes, columns, filters and density together.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">styles.css (token tiers) · index.html:277 inline style<br>resize.js · theme-manager.js (persist alongside theme)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">4–5 days</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">+40% rows</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Layout</span><span class="wf-spacer"></span><span class="wf-btn">Triage ▾</span><span class="wf-btn pri">Dense</span><span class="wf-btn">Focus F</span></div>
+          <div class="wf-split">
+            <div class="wf-panel" style="flex:1;margin:0">
+              <span class="wf-label">Comfortable — 14 rows</span>
+              <div class="wf-grid" style="gap:5px">
+                <div class="wf-row head"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell"></span></div>
+                <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell"></span></div>
+                <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell"></span></div>
+                <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell"></span></div>
+                <div class="wf-row"><span class="wf-cell w2"></span><span class="wf-cell w3"></span><span class="wf-cell"></span></div>
+              </div>
+            </div>
+            <div class="wf-panel" style="flex:1;margin:0;border-color:var(--accent)">
+              <span class="wf-label" style="color:var(--accent)">Dense — 26 rows</span>
+              <div class="wf-grid" style="gap:1px">
+                <div class="wf-row head"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+                <div class="wf-row"><span class="wf-cell w2" style="height:5px"></span><span class="wf-cell w3" style="height:5px"></span><span class="wf-cell" style="height:5px"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="wf-dock"><span class="wf-note">Saved layouts</span><span class="wf-pill acc">Triage</span><span class="wf-pill">Import review</span><span class="wf-pill">Compare</span><span class="wf-spacer"></span><span class="wf-btn">Save current</span></div>
+        </div>
+        <p class="visual-cap">Same viewport, same data. Density is a token tier, so it applies to grids, panels, forms and the dock at once.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 09 =========================== -->
+  <article class="plan" id="p9">
+    <div class="plan-head">
+      <span class="plan-num">09</span>
+      <h3>User Inspector — nine stacked cards become a tabbed record</h3>
+      <span class="plan-tag">Clarity</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The problem</h4>
+        <p>
+          Splitting the directory out beside the detail card fixed the horizontal half of this. The detail card
+          itself is still ~200 lines of markup rendering nine panels in one scrolling column: attributes, read-only
+          facts, proxy addresses, cloud check, auth phone, rename, pilot migration, plus two more action rows. Six
+          carry their own dry-run/live pair, so "Apply changes" is far from the fields it applies to — and
+          <code>user-editor.js</code> now holds <strong>12 of the 24 browser popups</strong>, more than any other file.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>A persistent identity header — name, SAM, UPN, enabled state, sync state, cloud state — always visible.</li>
+          <li>Tabs: <em>Identity · Mail &amp; proxies · Cloud · Authentication · Lifecycle</em>.</li>
+          <li>One sticky footer action bar owning save/dry-run for the active tab, with a dirty-field count.</li>
+          <li>Unsaved-change guard when switching tabs or records — currently nothing warns you.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">index.html (detail card, below #user-editor-divider)<br>user-editor.js · docs/USER-EDITOR.md</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">1 wk</dd></div>
+          <div><dt>Risk</dt><dd class="lv-med">Medium</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">No scroll</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Users</span><span class="wf-spacer"></span><span class="wf-field" style="max-width:120px">Find user…</span></div>
+          <div class="wf-panel flat" style="padding:7px 9px;border-bottom:1px solid var(--line);gap:4px">
+            <div class="wf-bar">
+              <span class="wf-title" style="font-size:11px">Teresa Jones</span>
+              <span class="wf-pill ok">enabled</span><span class="wf-pill acc">synced</span><span class="wf-pill warn">alias drift</span>
+              <span class="wf-spacer"></span><span class="wf-btn">Use as template</span>
+            </div>
+            <span class="wf-note">tjones · teresa.jones@mvsu.edu · OU=Staff,DC=mvsu · ext3 201247742</span>
+          </div>
+          <div class="wf-panel flat" style="padding:6px 9px 0">
+            <div class="wf-tabs">
+              <span class="wf-tab on">Identity</span><span class="wf-tab">Mail &amp; proxies</span><span class="wf-tab">Cloud</span><span class="wf-tab">Authentication</span><span class="wf-tab">Lifecycle</span>
+            </div>
+          </div>
+          <div class="wf-split" style="padding:8px 9px">
+            <div style="flex:1;display:flex;flex-direction:column;gap:5px">
+              <span class="wf-label">Given name</span><span class="wf-field">Teresa</span>
+              <span class="wf-label">Surname</span><span class="wf-field">Jones</span>
+              <span class="wf-label">Display name</span><span class="wf-field" style="border-color:var(--warn)">Teresa R. Jones</span>
+            </div>
+            <div style="flex:1;display:flex;flex-direction:column;gap:5px">
+              <span class="wf-label">sAMAccountName</span><span class="wf-field">tjones</span>
+              <span class="wf-label">UPN</span><span class="wf-field">teresa.jones@mvsu.edu</span>
+              <span class="wf-label">ext3 / ext9</span><span class="wf-field">201247742 · —</span>
+            </div>
+          </div>
+          <div class="wf-dock" style="border-top:2px solid var(--accent)">
+            <span class="wf-pill warn">1 unsaved field</span>
+            <span class="wf-spacer"></span>
+            <span class="wf-btn">Revert</span><span class="wf-btn safe">Dry-run save</span><span class="wf-btn pri">Apply changes</span>
+          </div>
+        </div>
+        <p class="visual-cap">Header and action bar stay put; tabs carry the nine panels. Rename and pilot migration live under Lifecycle.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== PLAN 10 =========================== -->
+  <article class="plan" id="p10">
+    <div class="plan-head">
+      <span class="plan-num">10</span>
+      <h3>Settings console — searchable, grouped, and honest about restarts</h3>
+      <span class="plan-tag">Configuration</span>
+    </div>
+    <div class="plan-body">
+      <div class="plan-meta">
+        <h4>The problem</h4>
+        <p>
+          Settings is one 340-line form with ten fieldsets and roughly sixty controls, in a two-column grid that
+          puts unrelated settings side by side. Finding <code>ad_audit.cloud_alias.stop_after_failures</code>
+          means scrolling and reading. Save is all-or-nothing with no indication of what changed.
+        </p>
+
+        <h4>What changes</h4>
+        <ul>
+          <li>Left nav of sections, right pane of settings — the standard preferences shape, and it matches Plan 03's geometry.</li>
+          <li>A filter field that matches label, description <em>and</em> the underlying YAML key.</li>
+          <li>Each row shows its config key in mono, so the UI and <code>config.yaml</code> stop being two mental models.</li>
+          <li>Changed rows are marked; save shows a diff of the YAML about to be written and flags which keys need a server restart.</li>
+        </ul>
+
+        <h4>Files</h4>
+        <p class="files">index.html:974–1313 · app.js (settings load/save)<br>config_store.py (expose key metadata)</p>
+
+        <dl class="scorecard">
+          <div><dt>Effort</dt><dd class="lv-med">4–5 days</dd></div>
+          <div><dt>Risk</dt><dd class="lv-low">Low</dd></div>
+          <div><dt>Screen gain</dt><dd class="lv-low">No scroll</dd></div>
+        </dl>
+      </div>
+      <div class="plan-visual">
+        <div class="wf">
+          <div class="wf-top"><span class="wf-brand">W</span><span class="wf-item dim">Settings</span><span class="wf-spacer"></span><span class="wf-pill warn">3 changed</span><span class="wf-btn">Discard</span><span class="wf-btn pri">Review &amp; save</span></div>
+          <div class="wf-main">
+            <div class="wf-side" style="width:104px">
+              <span class="wf-field" style="flex:none">stale▏</span>
+              <span class="wf-item dim">Appearance</span>
+              <span class="wf-item dim">Server</span>
+              <span class="wf-item dim">OUs &amp; domains</span>
+              <span class="wf-item dim">Import</span>
+              <span class="wf-item on">AD audit <span style="color:var(--accent)">2</span></span>
+              <span class="wf-item dim">Licensing</span>
+              <span class="wf-item dim">SSO documents</span>
+              <span class="wf-item dim">Retention</span>
+            </div>
+            <div class="wf-col">
+              <div class="wf-panel grow" style="gap:7px">
+                <span class="wf-title">AD audit · 2 matches for "stale"</span>
+                <div style="display:flex;flex-direction:column;gap:3px">
+                  <div class="wf-bar"><span style="color:var(--ink);flex:1">Stale threshold (days)</span><span class="wf-field" style="max-width:52px;border-color:var(--warn)">365</span></div>
+                  <span class="wf-note">ad_audit.stale_days — flags accounts with no logon past this age</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:3px">
+                  <div class="wf-bar"><span style="color:var(--ink);flex:1">Disabled accounts OU</span><span class="wf-field" style="max-width:96px">OU=DISABLED…</span></div>
+                  <span class="wf-note">ad_audit.disabled_ou — where stale accounts are moved on remediation</span>
+                </div>
+                <div class="wf-bar" style="margin-top:4px"><span class="wf-pill crit">restart required</span><span class="wf-note">2 pending keys affect the running process</span></div>
+                <div class="wf-panel" style="margin:2px 0 0;background:var(--surface-2)">
+                  <span class="wf-label">Pending diff</span>
+                  <div class="wf-diff">
+                    <span class="wf-strike">ad_audit.stale_days: 180</span>
+                    <span class="wf-new">ad_audit.stale_days: 365</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="visual-cap">Search matches YAML keys as well as labels; the save step shows the exact diff headed for <code>config.yaml</code>.</p>
+      </div>
+    </div>
+  </article>
+
+  <!-- =========================== MATRIX =========================== -->
+  <section class="section-head" id="matrix">
+    <h2>The ten side by side</h2>
+    <p>
+      Effort assumes one developer working in the existing vanilla-JS-modules architecture — no framework
+      migration is proposed or required by any plan here.
+    </p>
+  </section>
+
+  <div class="matrix-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Plan</th>
+          <th>Fixes</th>
+          <th>Effort</th>
+          <th>Risk</th>
+          <th>Real estate</th>
+          <th>Depends on</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>01 Consent Layer</td><td>24 browser popups; no impact preview</td><td class="num">2–3 d</td><td><span class="dot s"></span>Low</td><td>—</td><td>—</td></tr>
+        <tr><td>02 Command Rail</td><td>Sidebar clamps at 160px, never collapses</td><td class="num">2 d</td><td><span class="dot s"></span>Low</td><td>+208 px width</td><td>—</td></tr>
+        <tr><td>03 Three-Pane Shell</td><td>Five layouts, three dividers, one workflow</td><td class="num">2–3 wk</td><td><span class="dot m"></span>Med</td><td>High</td><td>02</td></tr>
+        <tr><td>04 Finish grid.js</td><td>5 tables, only 2 adopt the module</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>High</td><td>—</td></tr>
+        <tr><td>05 Action Tray</td><td>19 always-visible action buttons</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>+2 rows</td><td>01, 04</td></tr>
+        <tr><td>06 Activity Dock</td><td>Layout reflow mid-job</td><td class="num">3–4 d</td><td><span class="dot s"></span>Low</td><td>No reflow</td><td>—</td></tr>
+        <tr><td>07 Command Palette</td><td>Four clicks to reach one person</td><td class="num">1 wk</td><td><span class="dot s"></span>Low</td><td>Indirect</td><td>05</td></tr>
+        <tr><td>08 Density &amp; Layouts</td><td>Hard-coded <code>55vh</code>, fixed rows</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>+40% rows</td><td>04</td></tr>
+        <tr><td>09 User Inspector</td><td>Nine stacked panels, six button pairs</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>Removes scroll</td><td>01, 03</td></tr>
+        <tr><td>10 Settings Console</td><td>60 controls in one scrolling form</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>Removes scroll</td><td>03</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- =========================== SEQUENCE =========================== -->
+  <section class="section-head" id="sequence">
+    <h2>Recommended sequencing</h2>
+    <p>
+      These are not ten alternatives — they are one overhaul that can be landed in three shippable waves. Each
+      wave is independently useful, and nothing later invalidates anything earlier.
+    </p>
+  </section>
+
+  <div class="waves">
+    <div class="wave">
+      <h3>Wave I — visible in a week</h3>
+      <p class="when">~2 weeks · low risk</p>
+      <ol>
+        <li><strong>01 Consent Layer.</strong> Kills every browser popup and immediately makes the destructive paths legible.</li>
+        <li><strong>02 Command Rail.</strong> Returns 208 px to every workspace with no logic changes.</li>
+        <li><strong>06 Activity Dock.</strong> Stops the grid jumping mid-job.</li>
+      </ol>
+    </div>
+    <div class="wave">
+      <h3>Wave II — the structural one</h3>
+      <p class="when">~5 weeks · medium risk</p>
+      <ol>
+        <li><strong>04 Finish grid.js.</strong> Three remaining tables adopt the existing module, then the schema layer.</li>
+        <li><strong>03 Three-Pane Shell.</strong> Land it one workspace at a time, Audit first.</li>
+        <li><strong>08 Density &amp; Layouts.</strong> Cheap once the shell owns pane sizing.</li>
+      </ol>
+    </div>
+    <div class="wave">
+      <h3>Wave III — the refinements</h3>
+      <p class="when">~3 weeks · low risk</p>
+      <ol>
+        <li><strong>05 Action Tray</strong> on the unified grid.</li>
+        <li><strong>09 User Inspector</strong> into the shell's inspector pane.</li>
+        <li><strong>10 Settings Console</strong> and <strong>07 Command Palette</strong>, both reusing the action registry.</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="callout" style="border-left-color: var(--accent);">
+    <h3>One thing worth deciding before Wave II</h3>
+    <p>
+      Two systems still describe the same surfaces: the vendored Tailwind utility layer and 1,000+ lines of
+      token-driven CSS behind <code>theme-manager.js</code> and the palette JSON files. Vendoring settled the
+      <em>delivery</em> question — no external origin, no <code>unsafe-eval</code> — but not the authoring one, and
+      the shell rewrite is where it will start to hurt: a three-pane layout with persisted sizes is token work, not
+      utility-class work.
+    </p>
+    <p>
+      My recommendation is to let the tokens own layout and theming, and keep Tailwind for local one-off spacing —
+      an explicit split, written down, rather than the current case-by-case choice. The palette files are already
+      the stronger system and the only one the theme switcher can drive.
+    </p>
+    <p>
+      No plan above assumes a framework. If a React migration is ever wanted, Plans 03 and 04 are the natural
+      seam — but they are worth doing regardless.
+    </p>
+  </div>
+
+  <footer>
+    <span>Warden · UI overhaul proposals</span>
+    <span>Drawn against claude/codebase-cleanup-plan-c43tje (cc12606)</span>
+    <span>All wireframes are live HTML — resize the window</span>
+  </footer>
+
+</div>
