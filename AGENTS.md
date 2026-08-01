@@ -271,6 +271,12 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   with no rule fails silently — the element keeps whatever it inherited. Prefer a value the build
   already has, or put the rule in `styles.css`. `test_frontend_wiring.py` fails on any bracket class
   the vendored build does not contain.
+- **User inspector (`user-inspector.js`):** the account detail card as five tabs — Identity, Mail &
+  proxies, Cloud, Authentication, Lifecycle — built from `data-ue-tab` attributes on the existing
+  panels, the same progressive-enhancement pattern as `settings-console.js`. Call `renderUserTabs()`
+  after `populateForm` toggles `.ue-onprem-only`: which tabs apply is a property of the account. The
+  action bar sits **outside** the tabs and carries a live unsaved-change count, because the hazard tabs
+  introduce is an edit going off screen, not an edit being discarded — switching tabs discards nothing.
 - **Users workspace:** Directory (filterable grid, multi-select bulk heal/disable), Find, Paste list, Create.
   Deep links `?workspace=users&dn=…`; unsaved-edit guard. See [docs/design/USERS-DIRECTORY.md](docs/design/USERS-DIRECTORY.md).
 - **Paste list (was Name lookup):** read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest

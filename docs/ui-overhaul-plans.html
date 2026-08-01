@@ -1363,7 +1363,7 @@
     <div class="plan-head">
       <span class="plan-num">09</span>
       <h3>User Inspector — nine stacked cards become a tabbed record</h3>
-      <span class="plan-tag">Clarity</span>
+      <span class="plan-shipped">Shipped</span><span class="plan-tag">Clarity</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -1372,8 +1372,9 @@
           Splitting the directory out beside the detail card fixed the horizontal half of this. The detail card
           itself is still ~200 lines of markup rendering nine panels in one scrolling column: attributes, read-only
           facts, proxy addresses, cloud check, auth phone, rename, pilot migration, plus two more action rows. Six
-          carry their own dry-run/live pair, so "Apply changes" is far from the fields it applies to — and
-          <code>user-editor.js</code> now holds <strong>12 of the 24 browser popups</strong>, more than any other file.
+          carry their own dry-run/live pair, so "Apply changes" is far from the fields it applies to. On the
+          shell's 420&nbsp;px pane, further still. <em>(The popup count this plan originally cited is obsolete:
+          plan 01 shipped and there are none left anywhere.)</em>
         </p>
 
         <h4>What changes</h4>
@@ -1383,6 +1384,26 @@
           <li>One sticky footer action bar owning save/dry-run for the active tab, with a dirty-field count.</li>
           <li>Unsaved-change guard when switching tabs or records — currently nothing warns you.</li>
         </ul>
+
+        <h4>Shipped</h4>
+        <p>
+          All five tabs, over the panels that already existed. <code>user-inspector.js</code> reads the markup
+          rather than replacing it — each group carries a <code>data-ue-tab</code>, the strip is built from what
+          it finds, and a panel added to <code>index.html</code> joins a tab without the module knowing what any
+          setting means. That is <code>settings-console.js</code>'s pattern, reused rather than re-derived.
+        </p>
+        <p>
+          The tab strip is rebuilt per account, because which tabs <em>apply</em> is a property of the account:
+          a cloud-only record has no on-prem panels, so it is offered no Lifecycle tab that would do nothing.
+        </p>
+        <p>
+          The unsaved-change guard turned out to be the wrong shape for tabs. Switching tabs discards nothing —
+          the fields stay in the DOM — so a confirmation would be a prompt about a risk that does not exist.
+          The real hazard tabs introduce is <em>invisibility</em>: change a surname, switch to Cloud, and the
+          pending edit is off screen with nothing saying so. So the action bar sits outside the tabs with a live
+          count, and the tab holding an edit carries a dot. The guard on switching <em>records</em>, which is a
+          real loss, already existed and is untouched.
+        </p>
 
         <h4>Files</h4>
         <p class="files">index.html (detail card, below #user-editor-divider)<br>user-editor.js · docs/USER-EDITOR.md</p>
@@ -1538,7 +1559,7 @@
         <tr><td>06 Activity Dock</td><td>Layout reflow mid-job</td><td class="num">3–4 d</td><td><span class="dot s"></span>Low</td><td>No reflow</td><td>—</td></tr>
         <tr><td>07 Command Palette</td><td>Four clicks to reach one person</td><td class="num">1 wk</td><td><span class="dot s"></span>Low</td><td>Indirect</td><td>05</td></tr>
         <tr><td>08 Density &amp; Layouts</td><td>Hard-coded <code>55vh</code>, fixed rows</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>+40% rows</td><td>04</td></tr>
-        <tr><td>09 User Inspector</td><td>Nine stacked panels, six button pairs</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>Removes scroll</td><td>01, 03</td></tr>
+        <tr><td>09 User Inspector <strong>·&nbsp;done</strong></td><td>Nine stacked panels, six button pairs</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>Removes scroll</td><td>01, 03</td></tr>
         <tr><td>10 Settings Console</td><td>60 controls in one scrolling form</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>Removes scroll</td><td>03</td></tr>
       </tbody>
     </table>
@@ -1578,7 +1599,7 @@
       <p class="when">~3 weeks · low risk</p>
       <ol>
         <li><strong>05 Action Tray</strong> on the unified grid.</li>
-        <li><strong>09 User Inspector</strong> into the shell's inspector pane.</li>
+        <li><strong>09 User Inspector. Done</strong> — five tabs in the shell's inspector pane, with a dirty count outside them.</li>
         <li><strong>10 Settings Console</strong> and <strong>07 Command Palette</strong>, both reusing the action registry.</li>
       </ol>
     </div>

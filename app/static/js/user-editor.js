@@ -4,6 +4,11 @@
 
 import { initShell } from "./shell.js";
 import {
+  initUserInspector,
+  renderUserTabs,
+  resetUserDirtyBaseline,
+} from "./user-inspector.js";
+import {
   cloudCheckAdUser,
   createAdUser,
   deleteAdAccounts,
@@ -331,6 +336,11 @@ function populateForm(user) {
   // Re-baseline after every load, including the reloads that follow a live
   // mutation — those are saved changes, not unsaved ones.
   editBaseline = editSignature();
+
+  // After the .ue-onprem-only toggles above: which tabs apply is a property of
+  // the account, and a cloud-only record has no on-prem panels to put in them.
+  renderUserTabs();
+  resetUserDirtyBaseline();
 }
 
 function resetPilotPanel(user) {
@@ -1534,6 +1544,8 @@ export function wireUserEditor() {
     minInspectorPx: 380,
     maxInspectorPx: 760,
   });
+
+  initUserInspector();
 
   wireDirectory({
     onSelect: async ({ dn }) => {

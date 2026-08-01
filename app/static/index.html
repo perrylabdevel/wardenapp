@@ -886,8 +886,11 @@
               </div>
             </div>
 
-            <form id="user-editor-form" class="grid gap-4 lg:grid-cols-2">
-              <div class="ue-onprem-only grid gap-3">
+            <!-- Built by user-inspector.js from the data-ue-tab groups below. -->
+            <div id="ue-tabs" class="ue-tabs" role="tablist" aria-label="Account detail sections"></div>
+
+            <form id="user-editor-form" class="grid gap-4">
+              <div class="ue-onprem-only grid gap-3" data-ue-tab="identity" data-ue-tab-label="Identity">
                 <div>
                   <label class="field-label" for="ue-given-name">Given name</label>
                   <input id="ue-given-name" class="field-input" data-user-field="given_name" />
@@ -934,8 +937,8 @@
                 </label>
               </div>
 
-              <div class="grid gap-3">
-                <div class="rounded-md border border-slate-800 bg-slate-950/40 p-3 text-xs">
+              <div class="grid gap-3 ue-card-stack">
+                <div class="rounded-md border border-slate-800 bg-slate-950/40 p-3 text-xs" data-ue-tab="identity">
                   <h3 class="mb-2 font-semibold text-slate-300">Read-only</h3>
                   <dl class="grid gap-1.5">
                     <div><dt class="text-slate-500">OU</dt><dd id="ue-read-ou" class="font-mono text-slate-300">—</dd></div>
@@ -946,7 +949,7 @@
                   </dl>
                 </div>
 
-                <div class="ue-onprem-only rounded-md border border-slate-800 bg-slate-950/40 p-3">
+                <div class="ue-onprem-only rounded-md border border-slate-800 bg-slate-950/40 p-3" data-ue-tab="mail" data-ue-tab-label="Mail &amp; proxies">
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <h3 class="text-xs font-semibold text-slate-300">Proxy addresses (on-prem)</h3>
                     <span id="ue-proxy-health" class="text-xs text-slate-500">—</span>
@@ -962,7 +965,7 @@
                   </div>
                 </div>
 
-                <div class="rounded-md border border-sky-500/30 bg-sky-500/5 p-3">
+                <div class="rounded-md border border-sky-500/30 bg-sky-500/5 p-3" data-ue-tab="cloud" data-ue-tab-label="Cloud">
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <h3 class="text-xs font-semibold text-sky-200">Cloud check (Entra ID)</h3>
                     <span id="ue-cloud-health" class="text-xs text-slate-500">Not checked</span>
@@ -1001,7 +1004,7 @@
                   <ul id="ue-cloud-recommendations" class="mt-3 space-y-1 text-xs text-slate-400"></ul>
                 </div>
 
-                <div id="ue-auth-phone-panel" class="accent-alt-panel rounded-md p-3">
+                <div id="ue-auth-phone-panel" class="accent-alt-panel rounded-md p-3" data-ue-tab="auth" data-ue-tab-label="Authentication">
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <h3 class="accent-alt-heading text-xs font-semibold">Authentication phone (Entra MFA)</h3>
                     <span id="ue-auth-phone-status" class="text-xs text-slate-500">Not loaded</span>
@@ -1028,7 +1031,7 @@
                   <p id="ue-auth-phone-result" class="mt-2 hidden text-xs text-slate-300"></p>
                 </div>
 
-                <div class="ue-onprem-only rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+                <div class="ue-onprem-only rounded-md border border-amber-500/30 bg-amber-500/5 p-3" data-ue-tab="lifecycle" data-ue-tab-label="Lifecycle">
                   <h3 class="mb-2 text-xs font-semibold text-amber-200">Rename account</h3>
                   <p class="mb-2 text-xs text-slate-400">Updates identity attributes, renames CN, and heals proxy addresses from the given/family name below.</p>
                   <div class="flex flex-wrap gap-2">
@@ -1041,7 +1044,7 @@
                   </label>
                 </div>
 
-                <div id="ue-pilot-panel" class="ue-onprem-only accent-alt-panel hidden rounded-md p-3">
+                <div id="ue-pilot-panel" class="ue-onprem-only accent-alt-panel hidden rounded-md p-3" data-ue-tab="lifecycle">
                   <h3 class="accent-alt-heading mb-2 text-xs font-semibold">Migrate to students.mvsu.edu (pilot)</h3>
                   <p id="ue-pilot-intro" class="mb-2 text-xs text-slate-400"></p>
                   <div class="flex flex-wrap gap-2">
@@ -1067,7 +1070,12 @@
               </div>
             </form>
 
-            <div class="ue-onprem-only mt-4 flex flex-wrap gap-2 border-t border-slate-800 pt-4">
+            <!-- Sticky, and outside the tabs on purpose: an edit made on the
+                 Identity tab is still pending while you are reading Cloud, and a
+                 save button that scrolled away with its fields was the thing
+                 plan 09 was written about. -->
+            <div class="ue-onprem-only ue-action-bar">
+              <span id="ue-dirty-count" class="ue-dirty-count" role="status">No changes</span>
               <button type="button" id="ue-edit-dry-btn" class="btn btn-secondary">Dry-run save</button>
               <button type="button" id="ue-edit-btn" class="btn btn-primary">Apply changes</button>
             </div>

@@ -716,3 +716,74 @@ def test_every_workspace_is_on_the_shell(page):
         assert page.locator(f"{container} > .shell-source").count() == 1, (
             f"{container} has no source pane"
         )
+
+
+# --------------------------------------------------------------------------
+# Plan 09 — the account record as tabs, in the pane plan 03 built for it.
+# --------------------------------------------------------------------------
+
+
+def test_the_account_record_is_tabbed(page):
+    _show_users(page)
+    _open_account(page)
+
+    labels = page.locator("#ue-tabs .ue-tab").all_inner_texts()
+    assert labels == ["Identity", "Mail & proxies", "Cloud", "Authentication", "Lifecycle"]
+    # One tab's panels at a time — nine panels in one scrolling column is the
+    # thing this replaced.
+    assert page.locator("#ue-given-name").is_visible() is True
+    assert page.locator("#ue-cloud-check-btn").is_visible() is False
+
+    page.click("#ue-tabs .ue-tab >> nth=2")
+    page.wait_for_timeout(200)
+    assert page.locator("#ue-cloud-check-btn").is_visible() is True
+    assert page.locator("#ue-given-name").is_visible() is False
+
+
+def test_a_pending_edit_is_visible_from_every_tab(page):
+    """Why the action bar is outside the tabs.
+
+    Tabs create a new way to lose an edit: change a surname, switch to Cloud,
+    and the pending change is off screen with nothing saying so. The count is
+    visible from every tab, and the tab holding the edit is marked.
+    """
+    _show_users(page)
+    _open_account(page)
+    assert page.inner_text("#ue-dirty-count") == "No changes"
+
+    page.fill("#ue-given-name", "Maria R")
+    page.wait_for_timeout(250)
+    assert page.inner_text("#ue-dirty-count") == "1 unsaved change"
+    assert page.locator("#ue-tabs .ue-tab-dirty").count() == 1
+
+    page.click("#ue-tabs .ue-tab >> nth=2")
+    page.wait_for_timeout(250)
+    assert page.locator("#ue-given-name").is_visible() is False
+    assert page.inner_text("#ue-dirty-count") == "1 unsaved change", (
+        "the pending edit vanished when its tab did"
+    )
+    assert page.locator("#ue-tabs .ue-tab-dirty").count() == 1
+    assert page.locator("#ue-dirty-count").is_visible() is True
+
+
+def test_reloading_a_record_clears_the_count(page):
+    """A reload after a live save is saved changes, not unsaved ones."""
+    _show_users(page)
+    _open_account(page)
+    page.fill("#ue-given-name", "Maria R")
+    page.wait_for_timeout(250)
+    assert page.inner_text("#ue-dirty-count") == "1 unsaved change"
+
+    _open_account(page)
+    page.wait_for_timeout(300)
+    assert page.inner_text("#ue-dirty-count") == "No changes"
+
+
+def test_the_tab_strip_stays_one_row(page):
+    """Two-row-sometimes is worse than scrolling: it moves the fields beneath it
+    every time the pane is resized."""
+    _show_users(page)
+    _open_account(page)
+    strip = page.locator("#ue-tabs").bounding_box()
+    tab = page.locator("#ue-tabs .ue-tab").first.bounding_box()
+    assert strip["height"] < tab["height"] * 1.8, "the tab strip wrapped to two rows"
