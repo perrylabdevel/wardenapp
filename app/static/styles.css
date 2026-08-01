@@ -1992,6 +1992,19 @@ html[data-density="dense"] .empty-illustration { display: none; }
 .ue-dirty-count { margin-right: auto; font-size: 11px; color: var(--text-faint); }
 .ue-dirty-count.is-dirty { color: var(--warning); font-weight: 600; }
 
+/* ---------- Results pane gutter ----------
+   Audit and Import inset their content by nothing but the panel border, so
+   rows touched the frame while Jobs, Settings and Users all sat 12px inside it.
+   Measured before the fix: 1px against 13px.
+
+   The gutter goes on the table rather than the panel on purpose. The header and
+   action bands above the grid are full-bleed by design — their bottom rule is
+   what separates chrome from data, and a rule stopping 12px short of the panel
+   edge stops reading as a divider. So the bands keep the edge and the data
+   moves off it, which is the part that looked wrong. */
+.shell-results .table-wrap :is(th, td):first-child { padding-left: 0.75rem; }
+.shell-results .table-wrap :is(th, td):last-child { padding-right: 0.75rem; }
+
 /* ---------- Action tray ----------
    Dry run is the tray's mode, stated once, rather than a twin of every button.
    The mode is loud on purpose: it is the difference between planning a change

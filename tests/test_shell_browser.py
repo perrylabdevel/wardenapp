@@ -949,3 +949,37 @@ def test_the_palette_never_runs_a_destructive_action_itself(page):
         "the restart was armed without the typed phrase"
     )
     page.evaluate("document.getElementById('consent-cancel').click()")
+
+
+def test_grid_rows_do_not_touch_the_panel_frame(page):
+    """Audit and Import inset their content by nothing but the panel border,
+    so rows sat against the frame while Jobs, Settings and Users sat 12px
+    inside it. Measured before the fix: 1px against 13px.
+
+    The header bands above the grid keep the edge on purpose — their bottom
+    rule is what separates chrome from data — so this checks the cells.
+    """
+    _show_findings(page)
+    audit = page.eval_on_selector(
+        "#audit-table tbody tr td:first-child",
+        "el => parseInt(getComputedStyle(el).paddingLeft, 10)",
+    )
+    assert audit >= 12, f"audit rows sit {audit}px from the frame"
+
+    _show_preview(page)
+    imported = page.eval_on_selector(
+        "#results-table tbody tr td:first-child",
+        "el => parseInt(getComputedStyle(el).paddingLeft, 10)",
+    )
+    assert imported >= 12, f"import rows sit {imported}px from the frame"
+
+
+def test_the_grid_keeps_its_row_dividers(page):
+    """The first attempt at the gutter set border-collapse: separate, which
+    silently dropped every row rule the divide-y classes draw."""
+    _show_findings(page)
+    width = page.eval_on_selector(
+        "#audit-table tbody tr:nth-child(2)",
+        "el => parseFloat(getComputedStyle(el).borderTopWidth)",
+    )
+    assert width > 0, "the row dividers are gone"
