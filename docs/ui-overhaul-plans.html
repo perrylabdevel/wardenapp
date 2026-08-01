@@ -1101,7 +1101,7 @@
     <div class="plan-head">
       <span class="plan-num">05</span>
       <h3>Action Tray — stage work, review once, execute once</h3>
-      <span class="plan-tag">Workflow</span>
+      <span class="plan-shipped">Partly shipped</span><span class="plan-tag">Workflow</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -1119,6 +1119,33 @@
           <li><em>Dry run</em> becomes a mode switch on the tray, not a duplicate button per action.</li>
           <li>Staged actions accumulate, so an operator can queue "disable 12, alias-fix 5" and review it as one plan through the Consent Layer.</li>
         </ul>
+
+        <h4>Shipped — the first three</h4>
+        <p>
+          The audit bar's sixteen button ids are six registry entries in <code>app.js</code>, rendered by
+          <code>action-tray.js</code>. The tray mounts on selection rather than on "the grid has rows", and
+          shows only what the current mode supports — the move target OU field travels with the move action
+          rather than sitting in the bar permanently.
+        </p>
+        <p>
+          Dry run is the mode, stated once and loudly: in dry run every button is secondary, because a planned
+          change is a read; switch it off and the tray turns red and says <em>writes are live</em>. That is
+          worth more than the button count. "Dry-run disable" and "Live disable" differed by one word and sat
+          side by side, and one of them wrote to production.
+        </p>
+        <p>
+          The mode is deliberately <strong>not</strong> persisted, which a test caught this code getting wrong
+          — it had been storing the choice, so a reload came back armed. Pane widths are a preference worth
+          remembering; "armed to write to Active Directory" is not one.
+        </p>
+
+        <h4>Not built — the fourth bullet</h4>
+        <p>
+          Staging several different actions and executing them as one queued plan needs a batching layer across
+          the remediation services, on the paths that write to AD and Entra. That is not worth building without
+          an operator saying which combinations they actually queue. Nothing here forecloses it: a queue is a
+          list of the same registry entries the tray already holds.
+        </p>
 
         <h4>Files</h4>
         <p class="files">index.html:400–427, 917–933 · app.js · jobs.js · new <em>js/action-tray.js</em></p>
@@ -1555,7 +1582,7 @@
         <tr><td>02 Command Rail</td><td>Sidebar clamps at 160px, never collapses</td><td class="num">2 d</td><td><span class="dot s"></span>Low</td><td>+208 px width</td><td>—</td></tr>
         <tr><td>03 Three-Pane Shell</td><td>Five layouts, three dividers, one workflow</td><td class="num">2–3 wk</td><td><span class="dot m"></span>Med</td><td>+246 px wide, +304 tall</td><td>02</td></tr>
         <tr><td>04 Finish grid.js</td><td>5 tables, only 2 adopt the module</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>High</td><td>—</td></tr>
-        <tr><td>05 Action Tray</td><td>19 always-visible action buttons</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>+2 rows</td><td>01, 04</td></tr>
+        <tr><td>05 Action Tray <strong>·&nbsp;mostly</strong></td><td>19 always-visible action buttons</td><td class="num">1 wk</td><td><span class="dot m"></span>Med</td><td>+2 rows</td><td>01, 04</td></tr>
         <tr><td>06 Activity Dock</td><td>Layout reflow mid-job</td><td class="num">3–4 d</td><td><span class="dot s"></span>Low</td><td>No reflow</td><td>—</td></tr>
         <tr><td>07 Command Palette</td><td>Four clicks to reach one person</td><td class="num">1 wk</td><td><span class="dot s"></span>Low</td><td>Indirect</td><td>05</td></tr>
         <tr><td>08 Density &amp; Layouts</td><td>Hard-coded <code>55vh</code>, fixed rows</td><td class="num">4–5 d</td><td><span class="dot s"></span>Low</td><td>+40% rows</td><td>04</td></tr>
@@ -1598,7 +1625,7 @@
       <h3>Wave III — the refinements</h3>
       <p class="when">~3 weeks · low risk</p>
       <ol>
-        <li><strong>05 Action Tray</strong> on the unified grid.</li>
+        <li><strong>05 Action Tray. Mostly done</strong> — registry, selection-gated tray and dry run as a mode; the staged queue is not built.</li>
         <li><strong>09 User Inspector. Done</strong> — five tabs in the shell's inspector pane, with a dirty count outside them.</li>
         <li><strong>10 Settings Console</strong> and <strong>07 Command Palette</strong>, both reusing the action registry.</li>
       </ol>

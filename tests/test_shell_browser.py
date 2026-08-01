@@ -787,3 +787,75 @@ def test_the_tab_strip_stays_one_row(page):
     strip = page.locator("#ue-tabs").bounding_box()
     tab = page.locator("#ue-tabs .ue-tab").first.bounding_box()
     assert strip["height"] < tab["height"] * 1.8, "the tab strip wrapped to two rows"
+
+
+# --------------------------------------------------------------------------
+# Plan 05 — the action tray. Dry run as a mode, not a twin of every button.
+# --------------------------------------------------------------------------
+
+
+def _select_first_finding(page):
+    _show_findings(page)
+    page.check("#audit-table tr[data-audit-key='k1'] .audit-row-select")
+    page.wait_for_timeout(350)
+
+
+def test_the_tray_is_absent_until_rows_are_selected(page):
+    """It was mounted whenever the grid had rows — eight controls, half of them
+    writes to production, offering to act on an empty selection."""
+    _show_findings(page)
+    assert page.locator("#audit-action-bar").is_visible() is False
+
+    _select_first_finding(page)
+    assert page.locator("#audit-action-bar").is_visible() is True
+
+    page.uncheck("#audit-table tr[data-audit-key='k1'] .audit-row-select")
+    page.wait_for_timeout(350)
+    assert page.locator("#audit-action-bar").is_visible() is False
+
+
+def test_dry_run_is_a_mode_not_a_second_button(page):
+    """Two buttons where there were four, and the same two either way."""
+    _select_first_finding(page)
+    dry = page.locator("#audit-tray-actions button").all_inner_texts()
+    assert dry == ["Dry-run Move OU", "Dry-run Disable"]
+    assert page.get_attribute("#audit-action-bar", "data-mode") == "dry"
+
+    page.uncheck("#audit-dry-run")
+    page.wait_for_timeout(250)
+    live = page.locator("#audit-tray-actions button").all_inner_texts()
+    assert live == ["Move OU", "Disable"]
+    assert page.get_attribute("#audit-action-bar", "data-mode") == "live"
+    # Same count: the mode replaced the twin, it did not hide it.
+    assert len(dry) == len(live)
+
+
+def test_dry_run_is_the_default_a_reload_comes_back_to(page):
+    """An operator who last ran live should not return to an armed tray."""
+    _select_first_finding(page)
+    page.uncheck("#audit-dry-run")
+    page.wait_for_timeout(250)
+    assert page.get_attribute("#audit-action-bar", "data-mode") == "live"
+
+    page.reload(wait_until="commit")
+    page.wait_for_timeout(1500)
+    _select_first_finding(page)
+    assert page.get_attribute("#audit-action-bar", "data-mode") == "dry", (
+        "the tray came back armed for live writes"
+    )
+
+
+def test_the_tray_offers_only_what_the_mode_supports(page):
+    """Cloud rows are never offered AD disable."""
+    _select_first_finding(page)
+    assert page.locator("#audit-tray-actions [data-tray-action='disable']").count() == 1
+    assert page.locator("#audit-tray-actions [data-tray-action='cloud-delete']").count() == 0
+    # The move target OU belongs to one action and travels with it.
+    assert page.locator("[data-tray-field-for='move']").is_visible() is True
+
+    page.evaluate(
+        "import('/static/js/ui.js').then((m) => m.renderAuditResults({rows: [], run_type: 'cloud_audit'})); void 0;"
+    )
+    page.wait_for_timeout(400)
+    assert page.locator("#audit-tray-actions [data-tray-action='disable']").count() == 0
+    assert page.locator("[data-tray-field-for='move']").is_visible() is False

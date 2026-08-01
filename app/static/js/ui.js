@@ -1548,23 +1548,28 @@ function updateAuditToolbar() {
   $("cloud-alias-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud_alias");
 }
 
-function updateAuditActionBar() {
-  const bar = $("audit-action-bar");
-  const ad = $("audit-actions-ad");
-  const cloud = $("audit-actions-cloud");
-  const alias = $("audit-actions-cloud-alias");
-  const openJobs = $("audit-open-in-jobs");
-  const hasRows = auditRows.length > 0;
-  bar?.classList.toggle("hidden", !hasRows);
-  if (bar) bar.classList.toggle("flex", hasRows);
+/**
+ * The tray, set by app.js once the action registry exists.
+ *
+ * ui.js decides *when* actions apply — which mode the audit is in, how many rows
+ * are ticked — and knows nothing about what any of them do. app.js owns the
+ * handlers. Keeping that seam is why this is a setter rather than an import.
+ */
+let auditTray = null;
 
-  const mode = auditRemediationMode;
-  ad?.classList.toggle("hidden", mode !== "ad");
-  if (ad) ad.classList.toggle("flex", mode === "ad");
-  cloud?.classList.toggle("hidden", mode !== "cloud");
-  if (cloud) cloud.classList.toggle("flex", mode === "cloud");
-  alias?.classList.toggle("hidden", mode !== "cloud_alias");
-  if (alias) alias.classList.toggle("flex", mode === "cloud_alias");
+export function setAuditTray(tray) {
+  auditTray = tray;
+  updateAuditActionBar();
+}
+
+function updateAuditActionBar() {
+  const openJobs = $("audit-open-in-jobs");
+
+  // The tray is shown by selection, not by "there are rows on screen". Eight
+  // controls above an empty selection were eight controls offering to do
+  // nothing, and half of them wrote to production.
+  auditTray?.setMode(auditRemediationMode);
+  auditTray?.setSelection(selectedAuditKeys.size);
 
   if (openJobs) {
     const show = Boolean(lastAuditJobId);
@@ -1651,6 +1656,10 @@ function syncAuditSelectAllCheckbox() {
 export function updateAuditSelectionCount() {
   const el = $("audit-selection-count");
   const selected = getSelectedAuditRows().length;
+  // Selection is what mounts the tray, so every path that changes it comes
+  // through here.
+  auditTray?.setMode(auditRemediationMode);
+  auditTray?.setSelection(selectedAuditKeys.size);
   const selectable = getFilteredAuditRows().filter(isAuditRowSelectable).length;
   if (!el) return;
   if (auditRemediationMode === "ad") {

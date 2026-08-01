@@ -453,33 +453,24 @@
               </div>
             </div>
 
-            <div id="audit-action-bar" class="hidden shrink-0 flex-wrap items-center gap-2 border-b border-amber-900/40 bg-amber-950/20 px-3 py-1.5 text-xs">
+            <div id="audit-action-bar" class="hidden shrink-0 flex-wrap items-center gap-2 border-b border-amber-900/40 bg-amber-950/20 px-3 py-1.5 text-xs action-tray">
               <span id="audit-selection-count" class="font-medium text-amber-200/90">0 selected</span>
               <span id="cloud-remediation-selection-count" class="sr-only">0</span>
               <span id="cloud-alias-selection-count" class="sr-only">0</span>
 
-              <div id="audit-actions-ad" class="flex flex-wrap items-center gap-2">
+              <!-- Dry run is the tray's mode, not a twin of every button. -->
+              <label class="tray-mode" title="Plan and report without writing to Active Directory or Entra">
+                <input id="audit-dry-run" type="checkbox" class="rounded border-slate-600 bg-slate-800" checked />
+                <span>Dry run</span>
+              </label>
+
+              <label data-tray-field-for="move" class="hidden items-center gap-1.5">
+                <span class="sr-only">Move target OU</span>
                 <input id="remediate-target-ou" type="text" class="field-input field-input-compact w-56 font-mono text-[11px]" placeholder="Move target OU" title="Move target OU" />
-                <button type="button" id="remediate-move-dry-btn" class="btn btn-secondary">Dry-run move</button>
-                <button type="button" id="remediate-move-btn" class="btn btn-danger">Live move</button>
-                <button type="button" id="remediate-disable-dry-btn" class="btn btn-secondary">Dry-run disable</button>
-                <button type="button" id="remediate-disable-btn" class="btn btn-danger">Live disable</button>
-              </div>
+              </label>
 
-              <div id="audit-actions-cloud" class="hidden flex flex-wrap items-center gap-2">
-                <button type="button" id="cloud-remediate-restore-dry-btn" class="btn btn-secondary">Dry-run restore</button>
-                <button type="button" id="cloud-remediate-restore-btn" class="btn btn-primary">Restore in Entra</button>
-                <button type="button" id="cloud-remediate-enable-dry-btn" class="btn btn-secondary">Dry-run Entra enable</button>
-                <button type="button" id="cloud-remediate-enable-btn" class="btn btn-primary">Enable in Entra</button>
-                <button type="button" id="cloud-remediate-disable-dry-btn" class="btn btn-secondary">Dry-run delete</button>
-                <button type="button" id="cloud-remediate-disable-btn" class="btn btn-danger">Live delete</button>
-                <span class="text-[11px] text-slate-500">Restore from the recycle bin · enable DISABLED accounts · soft-delete active ones (~30d)</span>
-              </div>
-
-              <div id="audit-actions-cloud-alias" class="hidden flex flex-wrap items-center gap-2">
-                <button type="button" id="cloud-alias-fix-dry-btn" class="btn btn-secondary">Dry-run alias fix</button>
-                <button type="button" id="cloud-alias-fix-btn" class="btn btn-danger">Fix aliases</button>
-              </div>
+              <!-- Rendered from the registry in app.js — see js/action-tray.js. -->
+              <div id="audit-tray-actions" class="flex flex-wrap items-center gap-2"></div>
 
               <a href="#" id="audit-open-in-jobs" class="ml-auto text-[11px] text-sky-400 hover:text-sky-300 hidden">Open in Jobs</a>
             </div>

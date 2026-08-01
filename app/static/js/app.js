@@ -53,6 +53,7 @@ import {
   collectSettingsUpdates,
   initAuditShell,
   initImportShell,
+  setAuditTray,
   configureAuditPanel,
   configureIdentity,
   configureRemediation,
@@ -86,6 +87,7 @@ import {
   withLoading,
   setLoadingLabel,
 } from "./ui.js";
+import { createActionTray } from "./action-tray.js";
 import { initResizers } from "./resize.js";
 import { initSidebar } from "./sidebar.js";
 import { initThemeManager } from "./theme-manager.js";
@@ -1555,37 +1557,63 @@ function wireEvents() {
     });
   });
 
-  $("cloud-remediate-restore-dry-btn")?.addEventListener("click", (e) => {
-    handleCloudRestore(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  // The audit action tray. One entry per action; dry run is the tray's mode.
+  // Sixteen button ids used to live in index.html for the same six actions, and
+  // nothing could read them — plan 07's palette can read this.
+  auditTray = createActionTray({
+    trayId: "audit-action-bar",
+    actionsId: "audit-tray-actions",
+    modeId: "audit-dry-run",
   });
+  auditTray?.setActions([
+    {
+      id: "move",
+      label: "Move OU",
+      tone: "danger",
+      modes: ["ad"],
+      title: "Move the selected accounts to the OU named beside this button",
+      run: (dry, btn) => handleRemediation("MOVE_OU", dry, btn).catch(toastError),
+    },
+    {
+      id: "disable",
+      label: "Disable",
+      tone: "danger",
+      modes: ["ad"],
+      run: (dry, btn) => handleRemediation("DISABLE", dry, btn).catch(toastError),
+    },
+    {
+      id: "cloud-restore",
+      label: "Restore in Entra",
+      tone: "primary",
+      modes: ["cloud"],
+      title: "Recycle bin only — a DISABLED account needs enable, not restore",
+      run: (dry, btn) => handleCloudRestore(dry, btn).catch(toastError),
+    },
+    {
+      id: "cloud-enable",
+      label: "Enable in Entra",
+      tone: "primary",
+      modes: ["cloud"],
+      run: (dry, btn) => handleCloudEnable(dry, btn).catch(toastError),
+    },
+    {
+      id: "cloud-delete",
+      label: "Delete in Entra",
+      tone: "danger",
+      modes: ["cloud"],
+      title: "Soft-delete — recoverable from the recycle bin for about 30 days",
+      run: (dry, btn) => handleCloudDelete(dry, btn).catch(toastError),
+    },
+    {
+      id: "alias-fix",
+      label: "Fix aliases",
+      tone: "danger",
+      modes: ["cloud_alias"],
+      run: (dry, btn) => handleCloudAliasFix(dry, btn).catch(toastError),
+    },
+  ]);
+  setAuditTray(auditTray);
 
-  $("cloud-remediate-restore-btn")?.addEventListener("click", (e) => {
-    handleCloudRestore(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-remediate-enable-dry-btn")?.addEventListener("click", (e) => {
-    handleCloudEnable(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-remediate-enable-btn")?.addEventListener("click", (e) => {
-    handleCloudEnable(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-remediate-disable-dry-btn")?.addEventListener("click", (e) => {
-    handleCloudDelete(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-remediate-disable-btn")?.addEventListener("click", (e) => {
-    handleCloudDelete(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-alias-fix-dry-btn")?.addEventListener("click", (e) => {
-    handleCloudAliasFix(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-
-  $("cloud-alias-fix-btn")?.addEventListener("click", (e) => {
-    handleCloudAliasFix(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
   $("audit-category-filter")?.addEventListener("change", applyAuditFilters);
   $("audit-search-filter")?.addEventListener("input", debounce(applyAuditFilters));
   $("compare-run-btn")?.addEventListener("click", (e) => {
@@ -1593,18 +1621,6 @@ function wireEvents() {
       showToast(String(err), "error");
       setDebugOutput({ error: String(err) });
     });
-  });
-  $("remediate-move-dry-btn")?.addEventListener("click", (e) => {
-    handleRemediation("MOVE_OU", true, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-  $("remediate-move-btn")?.addEventListener("click", (e) => {
-    handleRemediation("MOVE_OU", false, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-  $("remediate-disable-dry-btn")?.addEventListener("click", (e) => {
-    handleRemediation("DISABLE", true, e.currentTarget).catch((err) => showToast(String(err), "error"));
-  });
-  $("remediate-disable-btn")?.addEventListener("click", (e) => {
-    handleRemediation("DISABLE", false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   bindAuditSelectionHandlers();
 
@@ -1638,6 +1654,11 @@ async function showSignedInOperator() {
     // Identity is informational chrome; never block the app on it.
   }
 }
+
+let auditTray = null;
+
+/** Every tray action reports failures the same way. */
+const toastError = (err) => showToast(String(err), "error");
 
 async function init() {
   initThemeManager();

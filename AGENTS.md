@@ -277,6 +277,13 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   after `populateForm` toggles `.ue-onprem-only`: which tabs apply is a property of the account. The
   action bar sits **outside** the tabs and carries a live unsaved-change count, because the hazard tabs
   introduce is an edit going off screen, not an edit being discarded — switching tabs discards nothing.
+- **Action tray (`action-tray.js`):** the audit action bar. Actions are a **registry** passed from
+  `app.js` (`createActionTray(...).setActions([...])`), not button ids in markup — sixteen ids became
+  six entries, and a registry is readable by other features in a way markup is not. The tray mounts
+  only while rows are selected and renders only the actions whose `modes` include the current audit
+  mode. **Dry run is the tray's mode, and is never persisted** — every load starts in dry run, because
+  "armed to write to AD" is not a preference worth remembering. `ui.js` owns *when* (selection, mode)
+  via `setAuditTray`; `app.js` owns *what* (the handlers). Keep that seam.
 - **Users workspace:** Directory (filterable grid, multi-select bulk heal/disable), Find, Paste list, Create.
   Deep links `?workspace=users&dn=…`; unsaved-edit guard. See [docs/design/USERS-DIRECTORY.md](docs/design/USERS-DIRECTORY.md).
 - **Paste list (was Name lookup):** read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest
