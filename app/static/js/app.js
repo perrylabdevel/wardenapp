@@ -51,6 +51,7 @@ import {
   applySuggestedOusToSettingsForm,
   bindAuditSelectionHandlers,
   collectSettingsUpdates,
+  initAuditShell,
   configureAuditPanel,
   configureIdentity,
   configureRemediation,
@@ -1658,6 +1659,17 @@ async function init() {
     },
   });
   initResizers();
+  initAuditShell();
+  // The inspector's handoff to the Users workspace. It goes through an event
+  // rather than a direct call so ui.js does not have to import user-editor.js,
+  // which already imports ui.js — that cycle is a dead page, not a warning.
+  window.addEventListener("warden:open-user", (event) => {
+    const { dn = "", cloudId = "" } = event.detail || {};
+    setWorkspace("user-editor");
+    openUserFromUrl({ dn, cloudId }).catch((err) => {
+      showToast(`Could not open the account: ${err}`, "error");
+    });
+  });
   // After the resizers: makeSplitResizer's restore() clears inline sizing on
   // the pane it owns, which would wipe a collapsed rail's width.
   // No onWorkspace override — the shortcut clicks the real tab, so it picks up

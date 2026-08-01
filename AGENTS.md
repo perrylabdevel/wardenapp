@@ -246,9 +246,21 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   editable JS/CSS with `Cache-Control: no-cache` (ETag revalidation) and reserves `immutable` for
   `static/vendor/` and fonts. Do not reintroduce version literals.
 - **Draggable pane dividers:** `resize.js` — `makeSplitResizer` drives the app sidebar (pixel width),
-  Jobs (list vs report sheet) and Users (master vs detail). One grip per split, vertical when the
-  panes are side by side and horizontal when they stack; each orientation persists separately.
-  Import keeps its own older `makeResizer` (preset snapping) for the results panel.
+  Jobs (list vs report sheet), Users (master vs detail) and both of the shell's grips. One grip per
+  split, vertical when the panes are side by side and horizontal when they stack; each orientation
+  persists separately. Pass `invert: true` when the pane being sized sits *after* the grip, as the
+  inspector does. Import keeps its own older `makeResizer` (preset snapping) for the results panel.
+- **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by **AD Audit**
+  so far and intended for the other four. `initShell({name, containerId, sourceId, …})` wires a
+  collapsible source pane, a results pane that takes the remaining width, and an inspector that is
+  shown only while a row is selected; it returns a controller the workspace's own module drives.
+  Sizes and the collapsed choice persist under `warden.shell.<name>.*`; whether the inspector is
+  open deliberately does not — it mirrors the selection. Below 1024px the panes stack and the
+  inspector becomes a right-hand drawer so the grid keeps its height. Call `initShell` *after*
+  `initResizers()`: `makeSplitResizer`'s restore clears inline sizing and would expand a pane saved
+  as collapsed. Selecting a row for the inspector is not the same as checking its box — the
+  checkboxes are what remediation acts on, and reading a finding must never stage it.
+  Covered by `tests/test_shell_browser.py` (Playwright, opt-in).
 - **Users workspace:** Directory (filterable grid, multi-select bulk heal/disable), Find, Paste list, Create.
   Deep links `?workspace=users&dn=…`; unsaved-edit guard. See [docs/design/USERS-DIRECTORY.md](docs/design/USERS-DIRECTORY.md).
 - **Paste list (was Name lookup):** read-only AD triage (`run_type: name_lookup`); found/not-found/ambiguous with honest

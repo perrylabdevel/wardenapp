@@ -11,6 +11,7 @@ import {
   renderGridCells,
   renderGridHead,
 } from "./grid.js";
+import { initShell } from "./shell.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -1890,6 +1891,10 @@ function buildAuditRow(row) {
     ? AUDIT_STALE_ROW_CLASS[staleLevel]
     : "hover:bg-slate-800/40";
   const key = auditRowKey(row);
+  if (key) {
+    tr.dataset.auditKey = key;
+    if (key === inspectedAuditKey) tr.classList.add("shell-row-selected");
+  }
   const checked = key && selectedAuditKeys.has(key) ? " checked" : "";
   const checkbox = key
     ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-audit-key="${escapeAttr(key)}"${checked} />`
@@ -1924,6 +1929,117 @@ export function bindAuditSelectionHandlers() {
   });
 }
 
+/**
+ * The audit workspace on the shell.
+ *
+ * Selection and inspection are deliberately two different things. The checkbox
+ * column stages rows for a bulk remediation — the thing that moves or disables
+ * accounts — and clicking anywhere else in a row only asks "what is this?".
+ * Merging them would mean that reading a finding arms it for a live move, which
+ * is not a mistake an operator should be able to make with one click.
+ */
+let auditShell = null;
+let inspectedAuditKey = "";
+
+export function initAuditShell() {
+  auditShell = initShell({
+    name: "audit",
+    containerId: "audit-shell",
+    sourceId: "audit-toolbar",
+    sourceDividerId: "audit-source-divider",
+    sourceToggleId: "audit-source-toggle",
+    inspectorId: "audit-inspector",
+    inspectorDividerId: "audit-inspector-divider",
+    inspectorCloseId: "audit-inspector-close",
+  });
+  auditShell?.onInspectorClose(() => clearInspectedAuditRow());
+
+  // Delegated: the tbody is rebuilt on every filter pass and in chunks, so a
+  // listener bound to the rows themselves would only ever see the first batch.
+  document.querySelector("#audit-table")?.addEventListener("click", (event) => {
+    if (event.target.closest("input, a, button, label, .grid-col-resize")) return;
+    const tr = event.target.closest("tr[data-audit-key]");
+    if (!tr) return;
+    const key = tr.dataset.auditKey;
+    if (key === inspectedAuditKey) {
+      auditShell?.closeInspector();
+      return;
+    }
+    inspectAuditRow(key);
+  });
+}
+
+function clearInspectedAuditRow() {
+  inspectedAuditKey = "";
+  document
+    .querySelectorAll("#audit-table tr.shell-row-selected")
+    .forEach((tr) => tr.classList.remove("shell-row-selected"));
+}
+
+function inspectAuditRow(key) {
+  const row = auditRows.find((candidate) => auditRowKey(candidate) === key);
+  if (!row || !auditShell) return;
+  clearInspectedAuditRow();
+  inspectedAuditKey = key;
+  document
+    .querySelector(`#audit-table tr[data-audit-key="${CSS.escape(key)}"]`)
+    ?.classList.add("shell-row-selected");
+  auditShell.openInspector(renderAuditInspector(row));
+}
+
+/** Close the inspector — a fresh scan's rows are not the row being read. */
+export function closeAuditInspector() {
+  auditShell?.closeInspector({ notify: false });
+  clearInspectedAuditRow();
+}
+
+function inspectorField(label, value, { mono = false } = {}) {
+  if (value == null || value === "") return "";
+  return `<div class="shell-field"><dt>${escapeHtml(label)}</dt>`
+    + `<dd${mono ? ' class="font-mono text-[11.5px]"' : ""}>${escapeHtml(String(value))}</dd></div>`;
+}
+
+function renderAuditInspector(row) {
+  const wrap = document.createElement("div");
+  const category = row.category || row.status || "";
+  const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
+  const dn = row.distinguished_name || "";
+  const cloudId = row.cloud_id || "";
+
+  wrap.innerHTML = `
+    <div class="shell-field">
+      <p class="text-sm font-semibold text-slate-100">${escapeHtml(row.display_name || "(no name)")}</p>
+      <p class="mt-0.5 text-xs ${color}">${escapeHtml(category.replace(/_/g, " "))}</p>
+    </div>
+    <dl class="flex flex-col gap-2.5">
+      ${inspectorField(personIdLabel(personIdType), row.extension_attribute3, { mono: true })}
+      ${inspectorField("SAM", row.sam_account_name, { mono: true })}
+      ${inspectorField("Mail / UPN", row.mail || row.user_principal_name, { mono: true })}
+      ${inspectorField("OU", row.target_ou)}
+      ${inspectorField("Created", formatAuditDateTime(row.when_created))}
+      ${inspectorField("AD last logon", formatAuditDaysAgo(row.days_since_logon, row.last_logon))}
+      ${inspectorField("M365 last sign-in", formatAuditDaysAgo(row.days_since_cloud_sign_in, row.cloud_last_sign_in))}
+      ${inspectorField("Details", row.details || row.stale_alias)}
+      ${inspectorField("DN", dn, { mono: true })}
+    </dl>`;
+
+  // The handoff the audit grid never had: a finding names an account, and the
+  // place to actually fix one account is the Users workspace.
+  if (dn || cloudId) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn btn-secondary mt-1 w-full";
+    open.textContent = "Open in Users";
+    open.addEventListener("click", () => {
+      window.dispatchEvent(
+        new CustomEvent("warden:open-user", { detail: { dn, cloudId } }),
+      );
+    });
+    wrap.appendChild(open);
+  }
+  return wrap;
+}
+
 export function renderAuditResults(data) {
   auditRows = data.rows || [];
   lastAuditJobId = data.job_id || "";
@@ -1956,6 +2072,7 @@ export function renderAuditResults(data) {
     legend.title = `Yellow = past ${auditStaleThresholdDays}d; orange = 1.5×; red = 2×+ (STALE uses same scale)`;
   }
   selectedAuditKeys = new Set();
+  closeAuditInspector();
   renderAuditSummary(data.summary || countStatuses(auditRows), { runType: data.run_type || "" });
   updateAuditCategoryFilter(auditRows);
   applyAuditFilters();

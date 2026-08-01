@@ -117,7 +117,7 @@ function makeResizer({ resizerId, panelId, workspaceId, storageKey }) {
  * layouts persist separately — a width you chose on a wide monitor should not
  * become a height on a laptop.
  */
-function makeSplitResizer({
+export function makeSplitResizer({
   resizerId,
   leadId,
   containerId,
@@ -125,6 +125,10 @@ function makeSplitResizer({
   // Panes that never stack pass a query that is always true.
   mediaQuery = "(min-width: 0px)",
   storageKey,
+  // The sized pane normally sits *before* the grip, so dragging right grows it.
+  // An inspector sits after it: the same drag has to shrink it instead, or the
+  // pane would run away from the pointer. Only the delta's sign differs.
+  invert = false,
   // "fraction" keeps the lead pane a share of the container; "pixels" keeps it
   // a fixed width, which is what a navigation rail wants on any screen size.
   sizing = "fraction",
@@ -215,7 +219,8 @@ function makeSplitResizer({
       : startSize;
 
     const onMove = (move) => {
-      const delta = (horizontal ? move.clientX : move.clientY) - startPos;
+      const raw = (horizontal ? move.clientX : move.clientY) - startPos;
+      const delta = invert ? -raw : raw;
       const next = startSize + delta;
 
       // Below the threshold the pane collapses rather than clamping to minPx.
@@ -277,7 +282,7 @@ function makeSplitResizer({
     const shrink = horizontal ? "ArrowLeft" : "ArrowUp";
     if (event.key !== grow && event.key !== shrink) return;
     event.preventDefault();
-    const sign = event.key === grow ? 1 : -1;
+    const sign = (event.key === grow ? 1 : -1) * (invert ? -1 : 1);
     if (horizontal) {
       const width = lead.getBoundingClientRect().width;
       if (sizing === "pixels") {

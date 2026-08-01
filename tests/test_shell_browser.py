@@ -1,0 +1,307 @@
+"""Drive the three-pane workspace shell in a real browser.
+
+The shell is layout, and layout is the one thing the Python suite is structurally
+blind to. `test_frontend_wiring.py` can prove `#audit-inspector` exists in the
+markup and that `initShell` is a real export; it cannot prove the pane ever
+becomes visible, that Escape closes it, or that dragging the inspector's grip to
+the left makes the inspector *wider* rather than sending it off the screen.
+
+That last one is the reason this file exists. Every divider before this one sized
+the pane in front of it, so the drag delta and the pane's width moved in the same
+direction. The inspector sits behind its grip, and the sign has to flip — a
+mistake with no symptom in any static check and an obvious one on screen.
+
+Opt-in the same way the consent-dialog checks are: without Playwright it skips.
+"""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import socket
+import threading
+from pathlib import Path
+
+import pytest
+
+playwright_api = pytest.importorskip(
+    "playwright.sync_api",
+    reason="Playwright is not installed; browser checks are opt-in.",
+)
+
+STATIC_ROOT = Path(__file__).resolve().parents[1] / "app"
+CHROMIUM_CANDIDATES = (
+    "/opt/pw-browsers/chromium-1194/chrome-linux/chrome",
+    "/opt/pw-browsers/chromium/chrome-linux/chrome",
+)
+
+# Two findings, differing in every field the inspector renders — so a pane that
+# shows the wrong row is a failure rather than a coincidence.
+FINDINGS = """[
+  {
+    audit_row_key: 'k1',
+    category: 'STALE',
+    display_name: 'Maria Elliott',
+    sam_account_name: 'melliott3',
+    user_principal_name: 'melliott3@mvsu.edu',
+    extension_attribute3: 'V00195688',
+    distinguished_name: 'CN=Maria Elliott,OU=Students,DC=mvsu,DC=edu',
+    target_ou: 'OU=Students',
+    details: 'No logon in 411 days'
+  },
+  {
+    audit_row_key: 'k2',
+    category: 'DISABLED',
+    display_name: 'Theo Ward',
+    sam_account_name: 'tward',
+    user_principal_name: 'tward@mvsu.edu',
+    extension_attribute3: 'V00243241',
+    distinguished_name: 'CN=Theo Ward,OU=Disabled,DC=mvsu,DC=edu',
+    target_ou: 'OU=Disabled',
+    details: 'Disabled 2024-08-02'
+  }
+]"""
+
+
+def _chromium_path() -> str | None:
+    for candidate in CHROMIUM_CANDIDATES:
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):  # noqa: D102 - silence the request log
+        pass
+
+    def do_GET(self):  # noqa: N802 - stdlib naming
+        if self.path == "/":
+            self.path = "/static/index.html"
+        return super().do_GET()
+
+
+@pytest.fixture(scope="module")
+def base_url():
+    """Serve app/ on a free port for the lifetime of the module."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    handler = functools.partial(_QuietHandler, directory=str(STATIC_ROOT))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}/"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def page(base_url):
+    """A fresh page per test.
+
+    The shell persists pane widths and the collapsed choice in localStorage, so
+    tests that shared a page would inherit each other's layout — and the
+    collapse test would decide whether the drag test starts from a visible pane.
+    """
+    executable = _chromium_path()
+    if not executable:
+        pytest.skip("No Chromium build found for Playwright.")
+
+    with playwright_api.sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--no-sandbox"], executable_path=executable)
+        # Wide enough to be past the shell's 1024px split breakpoint; below it the
+        # panes stack on purpose and the dividers stand down.
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+        errors: list[str] = []
+        page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
+        page.goto(base_url, wait_until="commit", timeout=20000)
+        page.wait_for_timeout(1500)
+        assert not errors, "the page raised JavaScript errors on load:\n  " + "\n  ".join(errors)
+
+        yield page
+        browser.close()
+
+
+def _show_findings(page) -> None:
+    """Put the audit workspace on screen with two findings in the grid."""
+    page.evaluate(
+        f"""
+        import('/static/js/ui.js').then((m) => {{
+            m.setWorkspace('audit');
+            m.renderAuditResults({{rows: {FINDINGS}, run_type: 'ad_audit'}});
+        }});
+        void 0;
+        """
+    )
+    # renderRowsChunked hands the rows over in batches across frames.
+    page.wait_for_selector("#audit-table tr[data-audit-key='k1']", timeout=5000)
+
+
+def _width(page, selector: str) -> float:
+    box = page.locator(selector).bounding_box()
+    return box["width"] if box else 0.0
+
+
+def test_the_three_panes_share_one_row(page):
+    """Source, results and inspector, side by side — not stacked."""
+    _show_findings(page)
+    source = page.locator("#audit-toolbar").bounding_box()
+    results = page.locator("#audit-findings-panel").bounding_box()
+
+    assert source["x"] + source["width"] <= results["x"] + 1, "the source pane is not left of the grid"
+    # The grid gets the space the source pane is not using, rather than a share.
+    assert results["width"] > source["width"] * 2
+
+
+def test_the_inspector_stays_shut_until_a_row_is_picked(page):
+    _show_findings(page)
+    assert page.locator("#audit-inspector").is_visible() is False
+    # The grip goes with the pane: a divider that resizes nothing is worse than none.
+    assert page.locator("#audit-inspector-divider").is_visible() is False
+
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(200)
+
+    assert page.locator("#audit-inspector").is_visible() is True
+    assert page.locator("#audit-inspector-divider").is_visible() is True
+    body = page.inner_text("#audit-inspector-body")
+    assert "Maria Elliott" in body
+    assert "V00195688" in body
+    assert "Theo Ward" not in body, "the inspector is showing a row that was not clicked"
+
+
+def test_picking_a_second_row_replaces_the_first(page):
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(150)
+    page.click("#audit-table tr[data-audit-key='k2'] td:nth-child(3)")
+    page.wait_for_timeout(150)
+
+    assert "Theo Ward" in page.inner_text("#audit-inspector-body")
+    selected = page.locator("#audit-table tr.shell-row-selected")
+    assert selected.count() == 1, "two rows are marked as the inspected one"
+    assert selected.first.get_attribute("data-audit-key") == "k2"
+
+
+def test_reading_a_row_never_stages_it_for_remediation(page):
+    """The safety property.
+
+    Clicking a row opens the inspector. It must not also tick the row's
+    checkbox: the checked rows are what the Live move and Live disable buttons
+    act on, and reading a finding is not consent to act on it.
+    """
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(200)
+
+    checkbox = page.locator("#audit-table tr[data-audit-key='k1'] .audit-row-select")
+    assert checkbox.is_checked() is False, "inspecting a row selected it for remediation"
+    assert "0 selected" in page.inner_text("#audit-selection-count")
+
+
+def test_escape_closes_the_inspector(page):
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(150)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+
+    assert page.locator("#audit-inspector").is_visible() is False
+    assert page.locator("#audit-table tr.shell-row-selected").count() == 0, (
+        "the pane closed but the row still reads as inspected"
+    )
+
+
+def test_the_close_button_deselects_too(page):
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(150)
+    page.click("#audit-inspector-close")
+    page.wait_for_timeout(200)
+
+    assert page.locator("#audit-inspector").is_visible() is False
+    assert page.locator("#audit-table tr.shell-row-selected").count() == 0
+
+
+def test_a_new_scan_drops_the_row_being_read(page):
+    """Rows from the last scan are not rows from this one."""
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(150)
+    assert page.locator("#audit-inspector").is_visible() is True
+
+    _show_findings(page)
+    page.wait_for_timeout(200)
+    assert page.locator("#audit-inspector").is_visible() is False
+
+
+def test_collapsing_the_source_pane_gives_the_grid_the_width(page):
+    _show_findings(page)
+    before = _width(page, "#audit-findings-panel")
+
+    page.click("#audit-source-toggle")
+    page.wait_for_timeout(400)
+
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true"
+    assert page.locator("#audit-controls-scan").is_visible() is False
+    assert _width(page, "#audit-toolbar") < 60, "the collapsed pane is still full width"
+    assert _width(page, "#audit-findings-panel") > before + 150, (
+        "collapsing the source pane did not hand the space to the grid"
+    )
+
+    page.click("#audit-source-toggle")
+    page.wait_for_timeout(400)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false"
+    assert page.locator("#audit-controls-scan").is_visible() is True
+
+
+def test_the_collapsed_choice_survives_a_reload(page, base_url):
+    _show_findings(page)
+    page.click("#audit-source-toggle")
+    page.wait_for_timeout(300)
+
+    page.reload(wait_until="commit")
+    page.wait_for_timeout(1500)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true", (
+        "the collapsed source pane came back expanded"
+    )
+    # The bug this guards: makeSplitResizer's restore() clears the inline sizing
+    # on the pane it owns, so a resizer that ran after the collapse silently
+    # expanded it. The sidebar hit exactly this.
+    assert _width(page, "#audit-toolbar") < 60
+
+
+def test_dragging_the_inspector_grip_left_widens_the_inspector(page):
+    """The sign flip. The inspector is behind its grip, not in front of it."""
+    _show_findings(page)
+    page.click("#audit-table tr[data-audit-key='k1'] td:nth-child(3)")
+    page.wait_for_timeout(200)
+
+    before = _width(page, "#audit-inspector")
+    grip = page.locator("#audit-inspector-divider").bounding_box()
+    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(grip["x"] - 120, grip["y"] + grip["height"] / 2, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+
+    after = _width(page, "#audit-inspector")
+    assert after > before + 60, f"dragging left shrank the inspector ({before} → {after})"
+
+
+def test_dragging_the_source_grip_right_widens_the_source(page):
+    """The other direction, to prove the flip is scoped to the inspector."""
+    _show_findings(page)
+    before = _width(page, "#audit-toolbar")
+    grip = page.locator("#audit-source-divider").bounding_box()
+    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(grip["x"] + 110, grip["y"] + grip["height"] / 2, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+
+    assert _width(page, "#audit-toolbar") > before + 60
