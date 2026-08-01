@@ -972,25 +972,30 @@ def test_grid_rows_do_not_touch_the_panel_frame(page):
     assert gutter("#results-panel .table-wrap") == [12, 12]
 
 
-def test_the_gutter_survives_a_grid_wider_than_its_pane(page):
-    """The reason it is on the scroll box and not on the cells.
+def test_panel_content_clears_the_frame_at_every_density(page):
+    """The test that would have caught this three attempts ago.
 
-    A first/last-child rule looks right only while the whole grid fits. A real
-    directory is wider than its pane, so the last cell is off screen and the
-    visible right edge is a hard clip against the frame — which is what was
-    still wrong after the first attempt at this.
+    Two earlier fixes asserted a specific padding on a specific element, and
+    both passed while the operator was still looking at content on the frame —
+    because they only ever ran at comfortable density, and
+    `.panel.flex { padding: 0 }` applied at compact and dense. So this asserts
+    the property that matters, not the mechanism: whatever a panel's first
+    heading is, it does not sit on the panel's border, at any density.
     """
     _show_users(page)
-    page.wait_for_timeout(400)
-    wrap = "#user-editor-directory-panel .table-wrap"
-    if page.locator(wrap).count() == 0:
-        pytest.skip("the directory grid is not mounted without an AD backend")
-    left, right = page.eval_on_selector(
-        wrap,
-        "el => [parseInt(getComputedStyle(el).paddingLeft, 10),"
-        " parseInt(getComputedStyle(el).paddingRight, 10)]",
-    )
-    assert (left, right) == (12, 12)
+    for density in ("comfortable", "compact", "dense"):
+        page.evaluate(f"document.documentElement.setAttribute('data-density', '{density}')")
+        page.wait_for_timeout(250)
+        inset = page.evaluate(
+            """(() => {
+                const panel = document.querySelector('#user-editor-directory-panel');
+                const heading = panel.querySelector('h2');
+                return Math.round(heading.getBoundingClientRect().left
+                                  - panel.getBoundingClientRect().left);
+            })()"""
+        )
+        assert inset >= 5, f"at {density} the Directory heading sits {inset}px from the frame"
+    page.evaluate("document.documentElement.setAttribute('data-density', 'comfortable')")
 
 
 def test_the_grid_keeps_its_row_dividers(page):

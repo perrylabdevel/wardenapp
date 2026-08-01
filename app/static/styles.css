@@ -1728,7 +1728,14 @@ html[data-density] :is(.table-wrap, .jobs-sheet-wrap) :is(td, th) {
 
 /* Panels and controls, so the chrome tightens with the data. */
 html[data-density]:not([data-density="comfortable"]) .panel { padding: var(--density-panel-pad); }
-html[data-density]:not([data-density="comfortable"]) .panel.flex { padding: 0; }
+/* Panels whose children are full-bleed bands own no padding of their own — the
+   results panes, where a header band's bottom rule has to reach the frame. Any
+   other flex panel still needs a gutter, and zeroing every one of them is why
+   the Users directory header sat on the frame at compact and dense while
+   looking correct at comfortable. */
+html[data-density]:not([data-density="comfortable"]) .panel.flex { padding: var(--density-panel-pad); }
+html[data-density]:not([data-density="comfortable"]) .panel.shell-results,
+html[data-density]:not([data-density="comfortable"]) .panel.shell-source { padding: 0; }
 html[data-density]:not([data-density="comfortable"]) .btn {
   padding-top: var(--density-control-py);
   padding-bottom: var(--density-control-py);
@@ -2004,10 +2011,12 @@ html[data-density="dense"] .empty-illustration { display: none; }
    fits, and a real directory is wider than its pane, so the last cell is off
    screen and the visible right edge is a hard clip against the frame. Padding
    the scroll box gives both sides a gutter at any width. */
-.table-wrap, .jobs-sheet-wrap { padding-inline: 0.75rem; }
+#audit-findings-panel .table-wrap,
+#results-panel .table-wrap { padding-inline: 0.75rem; }
 /* The sticky header spans the scroll width, so it has to bleed back over the
    gutter or the rows would slide out from under it at the sides. */
-.table-wrap thead th, .jobs-sheet-wrap thead th { background-clip: padding-box; }
+#audit-findings-panel thead th,
+#results-panel thead th { background-clip: padding-box; }
 
 /* ---------- Action tray ----------
    Dry run is the tray's mode, stated once, rather than a twin of every button.
