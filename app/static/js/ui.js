@@ -131,9 +131,9 @@ function initialRowAction(row) {
 export function updatePersonIdLabels(userType = "student") {
   const label = personIdLabel(userType);
   personIdType = userType === "staff" ? "staff" : "student";
-  const resultsHeader = $("results-id-header");
   const searchFilter = $("search-filter");
-  if (resultsHeader) resultsHeader.textContent = label;
+  const resultsHeader = document.querySelector('#results-table thead th[data-col="student_id"]');
+  if (resultsHeader) resultsHeader.childNodes[0]?.replaceWith(label);
   // Rendered from AUDIT_COLUMNS, so update the live cell and let the schema's
   // label function keep it right on every later render.
   const auditHeader = document.querySelector('#audit-table thead th[data-col="extension_attribute3"]');
@@ -803,8 +803,24 @@ export function applyBulkAction(action) {
 }
 
 export function applyFilters() {
-  const tbody = document.querySelector("#results-table tbody");
+  const table = document.querySelector("#results-table");
+  const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+
+  resultsGridCols = renderGridHead({
+    headEl: table.querySelector("thead"),
+    gridId: RESULTS_GRID_KEY,
+    schema: RESULTS_COLUMNS,
+    escape: escapeHtml,
+    tableEl: table,
+    onReorder: applyFilters,
+  });
+  renderColumnMenu({
+    container: $("results-column-menu"),
+    gridId: RESULTS_GRID_KEY,
+    schema: RESULTS_COLUMNS,
+    onChange: applyFilters,
+  });
   tbody.innerHTML = "";
 
   const filtered = filteredResultRows();
@@ -812,14 +828,14 @@ export function applyFilters() {
   if (!filtered.length) {
     const tr = document.createElement("tr");
     const icon = `<svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
-    tr.innerHTML = `<td colspan="10" class="px-3 py-12 text-center text-slate-500">${icon}${
+    tr.innerHTML = `<td colspan="${resultsGridCols.length}" class="px-3 py-12 text-center text-slate-500">${icon}${
       allRows.length ? "No rows match the current filters." : "No results yet."
     }</td>`;
     tbody.appendChild(tr);
     return;
   }
 
-  renderRowsChunked(tbody, filtered, buildResultRow, 10);
+  renderRowsChunked(tbody, filtered, buildResultRow, resultsGridCols.length);
 }
 
 const RENDER_CHUNK = 200;
@@ -850,53 +866,128 @@ function renderRowsChunked(tbody, items, buildRow, colspan, start = 0) {
   }
 }
 
+const RESULTS_GRID_KEY = "results.cols.v1";
+
+/**
+ * The import results grid, as data.
+ *
+ * This one is the awkward table: most cells are editable, so `render` returns a
+ * form control rather than text. That is fine — bindRowEditor finds the controls
+ * by data-field, not by position, so an operator can reorder or hide columns
+ * and editing still works.
+ */
+const RESULTS_COLUMNS = [
+  {
+    key: "action",
+    label: "Action",
+    sortable: false,
+    render: (row) => {
+      const action = row.action || initialRowAction(row);
+      return '<select data-field="action" class="field-input field-input-compact reconcile-input">'
+        + actionOptions(action) + "</select>";
+    },
+  },
+  {
+    key: "suggested",
+    label: "Suggested",
+    cls: "text-xs",
+    render: (row) => {
+      const action = row.action || initialRowAction(row);
+      const suggested = row.suggested_action || action;
+      const cls = suggested !== action && (suggested === "UPDATE" || suggested === "LINK")
+        ? "text-amber-400 font-medium"
+        : "text-slate-500";
+      return '<span class="' + cls + '">' + escapeHtml(suggested) + "</span>";
+    },
+  },
+  {
+    key: "status",
+    label: "Status",
+    cls: "font-medium text-xs",
+    render: (row) => {
+      const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
+      const badge = showUserTypeBadges && row.user_type
+        ? '<span class="ml-1 rounded bg-slate-700/60 px-1 py-0.5 text-[10px] uppercase tracking-wide text-slate-300">'
+          + escapeHtml(row.user_type) + "</span>"
+        : "";
+      return '<span class="' + statusClass + '">' + escapeHtml(row.status || "") + "</span>" + badge;
+    },
+  },
+  {
+    key: "student_id",
+    label: () => personIdLabel(personIdType),
+    render: (row) =>
+      '<input data-field="student_id" class="reconcile-input" value="' + escapeAttr(row.student_id || "") + '" />',
+  },
+  {
+    key: "given_name",
+    label: "First",
+    render: (row) =>
+      '<input data-field="given_name" class="reconcile-input" value="' + escapeAttr(row.given_name || "") + '" />',
+  },
+  {
+    key: "surname",
+    label: "Last",
+    render: (row) =>
+      '<input data-field="surname" class="reconcile-input" value="' + escapeAttr(row.surname || "") + '" />',
+  },
+  {
+    key: "sam_account_name",
+    label: "sAMAccountName",
+    render: (row) =>
+      '<input data-field="sam_account_name" class="reconcile-input font-mono" value="'
+      + escapeAttr(row.sam_account_name || "") + '" />',
+  },
+  {
+    key: "mail",
+    label: "Email / UPN",
+    render: (row) =>
+      '<input data-field="mail" class="reconcile-input" value="'
+      + escapeAttr(row.mail || row.user_principal_name || "") + '" />',
+  },
+  {
+    key: "ad_existing",
+    label: "AD existing",
+    cls: "text-xs text-slate-500",
+    title: (row) => escapeAttr(JSON.stringify(row.ad_existing || {})),
+    render: (row) => {
+      const ad = row.ad_existing || {};
+      const label = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "\u2014";
+      // More than one AD account carries this campus ID. The row reconciles
+      // against ad_existing; the badge says the choice was not unique.
+      const candidates = row.ad_candidates || [];
+      const badge = candidates.length > 1
+        ? '<span class="ml-1 rounded bg-amber-900/50 px-1 py-0.5 text-[10px] text-amber-300" title="'
+          + escapeAttr(candidates.map((c) => c.distinguished_name || "").join("\n"))
+          + '">' + candidates.length + "&times;</span>"
+        : "";
+      return escapeHtml(label) + badge;
+    },
+  },
+  {
+    key: "expand",
+    label: "",
+    cls: "text-center",
+    sortable: false,
+    render: (row) => {
+      const messages = (row.messages || []).join("; ");
+      const candidates = row.ad_candidates || [];
+      return messages || candidates.length > 1
+        ? '<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">\u25b8</button>'
+        : "";
+    },
+  },
+];
+
+let resultsGridCols = [];
+
 function buildResultRow(row) {
   const tr = document.createElement("tr");
   tr.className = row.status === "NEEDS_REVIEW" ? "hover:bg-slate-800/40 bg-amber-950/10" : "hover:bg-slate-800/40";
-  const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
-  const ad = row.ad_existing || {};
-  const adLabel = ad.extension_attribute3 || ad.mail || ad.sam_account_name || "—";
-  // More than one AD account carries this campus ID. The row reconciles against
-  // ad_existing; the badge is what tells an operator the choice was not unique.
   const candidates = row.ad_candidates || [];
-  const duplicateBadge =
-    candidates.length > 1
-      ? `<span class="ml-1 rounded bg-amber-900/50 px-1 py-0.5 text-[10px] text-amber-300" title="${escapeAttr(
-          candidates.map((c) => c.distinguished_name || "").join("\n"),
-        )}">${candidates.length}&times;</span>`
-      : "";
   const messages = (row.messages || []).join("; ");
-  const action = row.action || initialRowAction(row);
-  const suggested = row.suggested_action || action;
-  const suggestedClass =
-    suggested !== action && (suggested === "UPDATE" || suggested === "LINK")
-      ? "text-amber-400 font-medium"
-      : "text-slate-500";
 
-  tr.innerHTML = `
-    <td class="px-2 py-1">
-      <select data-field="action" class="field-input field-input-compact reconcile-input">${actionOptions(action)}</select>
-    </td>
-    <td class="px-2 py-2 text-xs ${suggestedClass}">${escapeHtml(suggested)}</td>
-    <td class="px-2 py-2 font-medium text-xs ${statusClass}">${escapeHtml(row.status || "")}${
-      showUserTypeBadges && row.user_type
-        ? `<span class="ml-1 rounded bg-slate-700/60 px-1 py-0.5 text-[10px] uppercase tracking-wide text-slate-300">${escapeHtml(row.user_type)}</span>`
-        : ""
-    }</td>
-    <td class="px-2 py-1"><input data-field="student_id" class="reconcile-input" value="${escapeAttr(row.student_id || "")}" /></td>
-    <td class="px-2 py-1"><input data-field="given_name" class="reconcile-input" value="${escapeAttr(row.given_name || "")}" /></td>
-    <td class="px-2 py-1"><input data-field="surname" class="reconcile-input" value="${escapeAttr(row.surname || "")}" /></td>
-    <td class="px-2 py-1"><input data-field="sam_account_name" class="reconcile-input font-mono" value="${escapeAttr(row.sam_account_name || "")}" /></td>
-    <td class="px-2 py-1"><input data-field="mail" class="reconcile-input" value="${escapeAttr(row.mail || row.user_principal_name || "")}" /></td>
-    <td class="px-2 py-2 text-xs text-slate-500" title="${escapeAttr(JSON.stringify(ad))}">${escapeHtml(adLabel)}${duplicateBadge}</td>
-    <td class="px-2 py-2 text-center">
-      ${
-        messages || candidates.length > 1
-          ? `<button type="button" class="row-expand text-slate-500 hover:text-sky-400" aria-label="Show messages">▸</button>`
-          : ""
-      }
-    </td>
-  `;
+  tr.innerHTML = renderGridCells(resultsGridCols, row, RESULTS_GRID_KEY);
 
   bindRowEditor(tr, row);
 
@@ -911,7 +1002,7 @@ function buildResultRow(row) {
       }
       const detailTr = document.createElement("tr");
       detailTr.className = "row-detail bg-slate-950/60";
-      detailTr.innerHTML = `<td colspan="10" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(
+      detailTr.innerHTML = `<td colspan="${resultsGridCols.length}" class="px-3 py-2 text-xs text-slate-400">${escapeHtml(
         messages,
       )}${candidatePicker(row, candidates)}</td>`;
       bindCandidatePicker(detailTr, row, candidates);
