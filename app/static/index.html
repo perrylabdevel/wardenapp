@@ -1529,6 +1529,58 @@
 
   <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
+  <!-- Consent layer: one dialog for every destructive action. Populated by
+       js/confirm-dialog.js; replaces the window.confirm / window.prompt pairs
+       that used to guard live directory writes. -->
+  <dialog id="consent-dialog" class="consent-dialog" aria-labelledby="consent-title">
+    <div class="consent-head">
+      <span id="consent-tier" class="consent-tier consent-tier-medium">Live change</span>
+      <h2 id="consent-title" class="consent-title">Confirm</h2>
+    </div>
+
+    <div class="consent-body">
+      <p id="consent-intent" class="consent-intent hidden"></p>
+
+      <div id="consent-diff" class="consent-diff hidden"></div>
+
+      <div id="consent-manifest" class="consent-manifest hidden">
+        <table class="consent-manifest-table">
+          <tbody id="consent-manifest-rows"></tbody>
+        </table>
+      </div>
+      <p id="consent-manifest-note" class="consent-manifest-note hidden"></p>
+
+      <ul id="consent-notes" class="consent-notes hidden"></ul>
+
+      <label id="consent-phrase-wrap" class="consent-phrase-wrap hidden" for="consent-phrase-input">
+        <span>Type <strong id="consent-phrase" class="consent-phrase">CONFIRM</strong> to proceed</span>
+        <input id="consent-phrase-input" type="text" class="field-input font-mono" autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+
+    <div class="consent-foot">
+      <button type="button" id="consent-dry-run" class="btn btn-secondary hidden">Dry-run instead</button>
+      <span class="consent-foot-spacer"></span>
+      <button type="button" id="consent-cancel" class="btn btn-secondary">Cancel</button>
+      <button type="button" id="consent-confirm" class="btn btn-primary">Confirm</button>
+    </div>
+  </dialog>
+
+  <!-- Clipboard fallback, for when navigator.clipboard is unavailable. -->
+  <dialog id="copy-dialog" class="consent-dialog" aria-labelledby="copy-dialog-title">
+    <div class="consent-head">
+      <h2 id="copy-dialog-title" class="consent-title">Copy</h2>
+    </div>
+    <div class="consent-body">
+      <p class="consent-intent">The clipboard was unavailable. Select the text below and copy it.</p>
+      <textarea id="copy-dialog-text" class="field-input font-mono consent-copy-text" rows="8" readonly></textarea>
+    </div>
+    <div class="consent-foot">
+      <span class="consent-foot-spacer"></span>
+      <button type="button" id="copy-dialog-close" class="btn btn-primary">Done</button>
+    </div>
+  </dialog>
+
   <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

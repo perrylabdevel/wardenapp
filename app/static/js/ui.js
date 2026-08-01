@@ -4,6 +4,7 @@
  */
 
 import { deleteAdAccounts, runRemediation } from "./api.js";
+import { CONFIRMED, confirmAction } from "./confirm-dialog.js";
 import { escapeHtml } from "./format.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
@@ -135,20 +136,13 @@ export function $(id) {
 }
 
 /**
- * Two-step confirmation for high-impact actions.
+ * High-impact confirmation now lives in js/confirm-dialog.js.
  *
- * The API refuses these calls without the typed phrase, so this is the UI half
- * of a control the server enforces on its own.
+ * The old helper here stacked `window.confirm` on `window.prompt` — two OS
+ * boxes, the second with no reference to what it was confirming. Call
+ * `confirmAction` directly instead; it takes the row manifest and the diff that
+ * a native dialog could never show.
  */
-export function confirmHighImpact(message, { phrase = "CONFIRM" } = {}) {
-  if (!window.confirm(message)) return false;
-  const typed = window.prompt(`Type ${phrase} to proceed:`);
-  if ((typed || "").trim().toUpperCase() !== phrase) {
-    showToast("Cancelled — confirmation did not match", "info");
-    return false;
-  }
-  return true;
-}
 
 export function showToast(message, type = "info", durationMs = 4500) {
   const container = $("toast-container");
@@ -1000,13 +994,29 @@ async function removeCandidateAccount(index, candidates, dn, mode) {
   }
 
   const deleting = mode === "delete";
-  const confirmed = confirmHighImpact(
-    deleting
-      ? `Delete ${dn} from Active Directory?\n\nThis cannot be undone from Warden. It is recoverable only if your forest has the AD Recycle Bin enabled, and it will remove the matching Entra account on the next sync.`
-      : `Disable ${dn} and move it to the DISABLED OU?`,
-    { phrase: deleting ? "DELETE" : "DISABLE" },
-  );
-  if (!confirmed) return;
+  const choice = await confirmAction({
+    title: deleting ? "Delete this duplicate from AD" : "Retire this duplicate to the DISABLED OU",
+    tier: "high",
+    intent: deleting
+      ? "The account and its addresses are removed from Active Directory."
+      : "The account is disabled and moved to the DISABLED OU. Reversible.",
+    rows: [
+      {
+        label: candidate.display_name || candidate.sam_account_name || dn,
+        detail: dn,
+        tone: deleting ? "crit" : "warn",
+      },
+    ],
+    notes: deleting
+      ? [
+        "This cannot be undone from Warden. Recovery depends on the AD Recycle Bin.",
+        "The matching Entra account goes on the next sync.",
+      ]
+      : [],
+    phrase: deleting ? "DELETE" : "DISABLE",
+    confirmLabel: deleting ? "Delete account" : "Retire account",
+  });
+  if (choice !== CONFIRMED) return;
 
   const account = {
     distinguished_name: dn,

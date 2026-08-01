@@ -12,11 +12,11 @@ import {
   fetchAdDirectory,
   runRemediation,
 } from "./api.js";
+import { CONFIRMED, accountRows, confirmAction, showCopyFallback } from "./confirm-dialog.js";
 import {
   $,
   applyAccountDeleteGate,
   applyPermissionGate,
-  confirmHighImpact,
   showToast,
   withLoading,
 } from "./ui.js";
@@ -389,11 +389,18 @@ function requireSelection() {
 
 async function runBulkHeal(dryRun, button) {
   const chosen = requireSelection();
-  if (!dryRun && !confirmHighImpact(
-    `Replace proxy addresses on ${chosen.length} account(s) with the expected set? `
-    + "Stale aliases are not kept in a bulk run.",
-    { phrase: "HEAL" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Heal proxy addresses on ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Proxy addresses are replaced with the expected set derived from each account's name.",
+      rows: accountRows(chosen, { tone: "warn" }),
+      notes: ["Stale aliases are not kept in a bulk run — use the single-user editor to preserve them."],
+      phrase: "HEAL",
+      confirmLabel: `Heal ${chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
 
   await withLoading(button, async () => {
     const data = await bulkHealAdUserProxies({
@@ -415,10 +422,17 @@ async function runBulkHeal(dryRun, button) {
 
 async function runBulkDisable(dryRun, button) {
   const chosen = requireSelection();
-  if (!dryRun && !confirmHighImpact(
-    `Disable ${chosen.length} AD account(s) and move them to the DISABLED OU?`,
-    { phrase: "DISABLE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Disable ${chosen.length} AD account${chosen.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Each account is disabled and moved to the DISABLED OU. Reversible.",
+      rows: accountRows(chosen, { tone: "warn" }),
+      phrase: "DISABLE",
+      confirmLabel: `Disable ${chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
 
   const actions = chosen.map((row) => ({
     action: "DISABLE",
@@ -458,10 +472,17 @@ async function runBulkEnable(dryRun, button) {
   const chosen = requireSelection();
   const targetOu = $("ue-dir-enable-ou")?.value || "";
   const where = targetOu ? `and move them to ${targetOu}` : "and leave them in their current OU";
-  if (!dryRun && !confirmHighImpact(
-    `Enable ${chosen.length} AD account(s) ${where}?`,
-    { phrase: "ENABLE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Enable ${chosen.length} AD account${chosen.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: `Accounts are enabled and ${where}.`,
+      rows: accountRows(chosen, { tone: "warn" }),
+      phrase: "ENABLE",
+      confirmLabel: `Enable ${chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
 
   const accounts = chosen.map((row) => ({
     distinguished_name: row.distinguished_name,
@@ -497,12 +518,22 @@ async function runBulkEnable(dryRun, button) {
  */
 async function runBulkDelete(dryRun, button) {
   const chosen = requireSelection();
-  if (!dryRun && !confirmHighImpact(
-    `Delete ${chosen.length} AD account(s)?\n\nThis cannot be undone from Warden. Recovery depends on the `
-    + "AD Recycle Bin, and the matching Entra accounts go on the next sync. Disable instead if you may want "
-    + "them back.",
-    { phrase: "DELETE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Delete ${chosen.length} AD account${chosen.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "The accounts and their addresses are removed from Active Directory.",
+      rows: accountRows(chosen, { tone: "crit" }),
+      notes: [
+        "This cannot be undone from Warden. Recovery depends on the AD Recycle Bin.",
+        "The matching Entra accounts go on the next sync.",
+        "Disable instead if you may want them back.",
+      ],
+      phrase: "DELETE",
+      confirmLabel: `Delete ${chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
 
   const accounts = chosen.map((row) => ({
     distinguished_name: row.distinguished_name,
@@ -538,7 +569,7 @@ async function copySelectionTsv() {
     await navigator.clipboard.writeText(text);
     showToast(`${chosen.length} row(s) copied`, "success");
   } catch {
-    window.prompt("Copy the selected rows:", text);
+    showCopyFallback(text, { title: `Copy ${chosen.length} row${chosen.length === 1 ? "" : "s"}` });
   }
 }
 

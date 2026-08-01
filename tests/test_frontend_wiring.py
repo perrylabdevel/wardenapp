@@ -98,3 +98,67 @@ def test_element_ids_looked_up_by_the_js_exist_in_the_markup() -> None:
         "JS looks up element ids that are not in index.html:\n  "
         + "\n  ".join(f"{name}: {sorted(ids)}" for name, ids in missing.items())
     )
+
+
+def test_no_native_browser_dialogs_in_the_ui() -> None:
+    """Destructive actions must go through the consent layer, not the browser.
+
+    `window.confirm` and `window.prompt` were how Warden guarded live directory
+    writes, across 38 call sites. They are gone, and this keeps them gone: a
+    native dialog cannot show which accounts are about to change, ignores the
+    theme, blocks job polling while it is open, and — after a few of them — the
+    browser offers to suppress the rest, which quietly removes the guard rail.
+
+    Use `confirmAction` from js/confirm-dialog.js instead. It takes a row
+    manifest, an attribute diff, and the typed phrase inline.
+
+    Comments and doc strings are allowed to name them; calls are not.
+    """
+    call_re = re.compile(r"(?<![\w.])window\.(confirm|prompt|alert)\s*\(")
+
+    offenders: list[str] = []
+    for path in sorted(JS_DIR.glob("*.js")):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.lstrip()
+            # Prose about the old design is fine — only real calls are not.
+            if stripped.startswith(("*", "//", "/*")):
+                continue
+            if call_re.search(line):
+                offenders.append(f"{path.name}:{lineno}: {stripped}")
+
+    assert not offenders, (
+        "native browser dialogs are back — route these through confirmAction():\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_confirm_dialog_shell_is_in_the_markup() -> None:
+    """The consent dialog is markup, not innerHTML, so its ids must be present.
+
+    confirm-dialog.js refuses to confirm anything when the shell is missing —
+    the safe failure — which would take every destructive action offline. Catch
+    a deleted node here rather than in front of an operator.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    required = [
+        "consent-dialog",
+        "consent-tier",
+        "consent-title",
+        "consent-intent",
+        "consent-diff",
+        "consent-manifest",
+        "consent-manifest-rows",
+        "consent-manifest-note",
+        "consent-notes",
+        "consent-phrase-wrap",
+        "consent-phrase",
+        "consent-phrase-input",
+        "consent-confirm",
+        "consent-cancel",
+        "consent-dry-run",
+        "copy-dialog",
+        "copy-dialog-text",
+        "copy-dialog-close",
+    ]
+    missing = [name for name in required if f'id="{name}"' not in html]
+    assert not missing, f"consent dialog shell is missing ids: {missing}"

@@ -22,9 +22,15 @@ import {
   setAuthPhone,
 } from "./api.js";
 import {
+  CONFIRMED,
+  DRY_RUN,
+  accountRows,
+  confirmAction,
+  showCopyFallback,
+} from "./confirm-dialog.js";
+import {
   $,
   applyAccountDeleteGate,
-  confirmHighImpact,
   showToast,
   withLoading,
 } from "./ui.js";
@@ -68,6 +74,39 @@ function isEditDirty() {
   return editBaseline !== null && editSignature() !== editBaseline;
 }
 
+/**
+ * The attributes this save would actually change, as before/after pairs.
+ *
+ * The edit form posts every field it holds, changed or not, so the request body
+ * is no guide to what an operator is about to alter. Diffing the controls
+ * against the loaded account is — and it is what the confirmation dialog shows
+ * in place of the old "Apply attribute changes to Active Directory?".
+ */
+function pendingEditDiff() {
+  if (!currentUser) return [];
+  const diff = [];
+  for (const control of document.querySelectorAll("[data-user-field]")) {
+    const key = control.dataset.userField;
+    if (!key) continue;
+    const isBool = control.dataset.userType === "bool";
+    const before = isBool ? Boolean(currentUser[key]) : (currentUser[key] ?? "");
+    const after = isBool ? control.checked : control.value.trim();
+    if (String(before) === String(after)) continue;
+
+    // Prefer the field's own label over the raw attribute name — an operator
+    // reads "Given name", not "given_name".
+    const label = control.id
+      ? document.querySelector(`label[for="${control.id}"]`)?.textContent?.trim()
+      : "";
+    diff.push({
+      label: label || key,
+      from: String(before) || "—",
+      to: String(after) || "—",
+    });
+  }
+  return diff;
+}
+
 function isCreateDirty() {
   if ($("user-editor-create-panel")?.classList.contains("hidden")) return false;
   return ["ue-create-given", "ue-create-surname", "ue-create-id", "ue-create-ucid", "ue-create-mail-override"]
@@ -97,15 +136,27 @@ function clearCreateForm() {
  * Confirming actually discards. Leaving the typed values in place would keep the
  * form dirty and re-prompt on every later navigation.
  */
-function confirmLeaveEdits() {
+async function confirmLeaveEdits() {
   if (isEditDirty()) {
     const who = currentUser?.display_name || currentUser?.sam_account_name || "this account";
-    if (!window.confirm(`Discard unsaved changes to ${who}?`)) return false;
+    const choice = await confirmAction({
+      title: "Discard unsaved changes",
+      tier: "low",
+      intent: `Edits typed against ${who} have not been applied to Active Directory.`,
+      confirmLabel: "Discard changes",
+    });
+    if (choice !== CONFIRMED) return false;
     revertEditForm();
     return true;
   }
   if (isCreateDirty()) {
-    if (!window.confirm("Discard the details typed into the create form?")) return false;
+    const choice = await confirmAction({
+      title: "Discard the create form",
+      tier: "low",
+      intent: "The details typed into the create form have not been submitted.",
+      confirmLabel: "Discard details",
+    });
+    if (choice !== CONFIRMED) return false;
     clearCreateForm();
     return true;
   }
@@ -157,8 +208,8 @@ function renderRecentUsers() {
     btn.className = "btn btn-secondary text-[11px]";
     btn.textContent = entry.label;
     btn.title = entry.dn || `Cloud-only · ${entry.cloudId}`;
-    btn.addEventListener("click", () => {
-      if (!confirmLeaveEdits()) return;
+    btn.addEventListener("click", async () => {
+      if (!(await confirmLeaveEdits())) return;
       setUserEditorMode("find");
       loadUser({ dn: entry.dn, cloudId: entry.cloudId }).catch((err) => showToast(String(err), "error"));
     });
@@ -180,7 +231,7 @@ function writeUserUrl(user) {
 
 /** Switch the Users workspace to a named mode from outside this module. */
 export function openUsersMode(mode) {
-  setUserEditorMode(mode, { guard: true });
+  switchUserEditorMode(mode).catch((err) => showToast(String(err), "error"));
 }
 
 /** Open the account named in the query string, if there is one.
@@ -367,12 +418,21 @@ async function handlePilotMigrate(button) {
   if (!pilotPreviewRow) throw new Error("Run the dry-run preview first.");
   const newUpn = pilotPreviewRow.plan?.new?.user_principal_name || "";
   const label = currentUser.display_name || currentUser.sam_account_name || "this user";
-  const confirmed = window.confirm(
-    `Migrate ${label} to ${newUpn}?\n\nSign-in becomes the new UPN; the old @${
-      currentUser.student_pilot?.legacy_domain || "mvsu.edu"
-    } address is kept as a secondary alias.`,
-  );
-  if (!confirmed) return;
+  const confirmed = await confirmAction({
+    title: `Migrate ${label} to the students domain`,
+    tier: "high",
+    intent: "Sign-in becomes the new UPN.",
+    diff: [
+      { label: "UPN (sign-in)", from: currentUser.user_principal_name || "—", to: newUpn },
+      { label: "Mail", from: currentUser.mail || "—", to: pilotPreviewRow.plan?.new?.mail || "—" },
+    ],
+    notes: [
+      `The old @${currentUser.student_pilot?.legacy_domain || "mvsu.edu"} address is kept as a secondary alias.`,
+    ],
+    phrase: "MIGRATE",
+    confirmLabel: "Migrate identity",
+  });
+  if (confirmed !== CONFIRMED) return;
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
     const job = await migrateStudentPilot({
@@ -556,8 +616,8 @@ function renderMatches(matches) {
     btn.innerHTML = `<span class="font-medium">${escapeHtml(match.display_name || match.sam_account_name)}</span>
       <span class="ml-2 text-slate-500">${escapeHtml(match.mail || match.extension_attribute3 || "")}</span>
       ${match.cloud_only ? '<span class="ml-2 text-sky-400">cloud-only</span>' : ""}`;
-    btn.addEventListener("click", () => {
-      if (!confirmLeaveEdits()) return;
+    btn.addEventListener("click", async () => {
+      if (!(await confirmLeaveEdits())) return;
       loadUser(userRef(match)).catch((err) => showToast(String(err), "error"));
     });
     list.appendChild(btn);
@@ -664,7 +724,20 @@ async function handleAuthPhone(dryRun, button) {
   if (!dryRun && needsAck && !acknowledged) {
     throw new Error("Confirm the number belongs to this user before applying the change.");
   }
-  if (!dryRun && !window.confirm(`Set this user's Entra MFA phone to ${phoneNumber}? It takes effect immediately.`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Change the Entra MFA phone",
+      tier: "high",
+      intent: "Entra applies this immediately, without asking the user to confirm.",
+      diff: [{ label: "Mobile", from: $("ue-auth-phone-current")?.textContent || "—", to: phoneNumber }],
+      notes: ["Anyone holding this number can complete MFA for the account."],
+      phrase: "PHONE",
+      confirmLabel: "Update auth phone",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleAuthPhone(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   await withLoading(button, async () => {
     const data = await setAuthPhone({
       distinguishedName: currentUser.distinguished_name || "",
@@ -700,7 +773,7 @@ async function handleAuthPhone(dryRun, button) {
 async function handleSearch(button) {
   const query = $("user-editor-query")?.value.trim();
   if (!query) throw new Error("Enter a search term.");
-  if (!confirmLeaveEdits()) return;
+  if (!(await confirmLeaveEdits())) return;
   await withLoading(button, async () => {
     const data = await searchAdUsers(query);
     const matches = data.matches || [];
@@ -724,7 +797,18 @@ async function handleSearch(button) {
 
 async function handleEdit(dryRun, button) {
   if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
-  if (!dryRun && !window.confirm("Apply attribute changes to Active Directory?")) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Apply attribute changes",
+      tier: "medium",
+      intent: `Writes the edited attributes to ${currentUser.display_name || currentUser.sam_account_name || "this account"}.`,
+      diff: pendingEditDiff(),
+      confirmLabel: "Apply changes",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleEdit(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   await withLoading(button, async () => {
     const data = await editAdUser({
       distinguishedName: currentUser.distinguished_name,
@@ -739,7 +823,20 @@ async function handleEdit(dryRun, button) {
 
 async function handleHeal(dryRun, button) {
   if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
-  if (!dryRun && !window.confirm("Replace proxy addresses with the expected set?")) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Heal proxy addresses",
+      tier: "medium",
+      intent: "Proxy addresses are replaced with the expected set derived from the account's name.",
+      notes: $("ue-keep-stale-aliases")?.checked
+        ? ["Stale aliases are kept as secondary smtp for mail continuity."]
+        : ["Stale aliases are dropped. Tick 'Keep stale aliases' first if mail continuity matters."],
+      confirmLabel: "Heal proxies",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleHeal(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
     const data = await healAdUserProxies({
@@ -759,7 +856,22 @@ async function handleRename(dryRun, button) {
   const givenName = $("ue-given-name")?.value.trim();
   const surname = $("ue-surname")?.value.trim();
   if (!givenName || !surname) throw new Error("Given name and surname are required for rename.");
-  if (!dryRun && !window.confirm("Rename this account in Active Directory?")) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Rename this account",
+      tier: "high",
+      intent: "Updates identity attributes, renames the CN, and heals proxy addresses.",
+      diff: [
+        { label: "Given name", from: currentUser.given_name || "—", to: givenName },
+        { label: "Surname", from: currentUser.surname || "—", to: surname },
+      ],
+      phrase: "RENAME",
+      confirmLabel: "Rename account",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleRename(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
     const data = await renameAdUser({
@@ -811,7 +923,17 @@ function renderCloudFixResult(job) {
 
 async function handleCloudFix(dryRun, button) {
   if (!currentUser) throw new Error("Load a user first.");
-  if (!dryRun && !window.confirm("Update this mailbox's onmicrosoft alias in Exchange Online?")) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Fix the onmicrosoft alias",
+      tier: "medium",
+      intent: "Exchange Online rewrites the stale @onmicrosoft.com alias. Canvas and other services key on it.",
+      confirmLabel: "Fix cloud alias",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleCloudFix(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   await withLoading(button, async () => {
     const job = await fixCloudAlias({
       ...currentUserRef(),
@@ -830,13 +952,16 @@ async function handleCloudFix(dryRun, button) {
 
 async function handleRemoveDeleted(item, button) {
   const label = item.display_name || item.user_principal_name || item.id;
-  const first = window.confirm(
-    `PERMANENTLY purge deleted Entra object "${label}"?\n\nThis cannot be undone — the object and its addresses are gone for good.`,
-  );
-  if (!first) return;
-  const typed = window.prompt(`Type PURGE to confirm removing "${label}":`);
-  if (typed !== "PURGE") {
-    showToast("Purge cancelled", "info");
+  const choice = await confirmAction({
+    title: "Permanently purge a deleted Entra object",
+    tier: "high",
+    intent: "The object and its addresses are removed from the Entra recycle bin for good.",
+    rows: [{ label, detail: item.user_principal_name || item.id || "", tone: "crit" }],
+    notes: ["This cannot be undone. The addresses become available for reuse immediately."],
+    phrase: "PURGE",
+    confirmLabel: "Purge permanently",
+  });
+  if (choice !== CONFIRMED) {
     return;
   }
   await withLoading(button, async () => {
@@ -979,8 +1104,22 @@ const USER_EDITOR_MODES = [
   ["duplicates", "user-editor-duplicates-panel", "user-editor-mode-duplicates", true],
 ];
 
-function setUserEditorMode(mode, { guard = false } = {}) {
-  if (guard && !confirmLeaveEdits()) return false;
+/**
+ * Switch mode, asking first if that would throw away unsaved edits.
+ *
+ * The guard is async — it opens the consent dialog — so it lives here rather
+ * than as a flag on the synchronous switch below. Callers that have nothing to
+ * lose keep calling `setUserEditorMode` directly and stay synchronous.
+ *
+ * @returns {Promise<boolean>} false when the operator kept their edits.
+ */
+async function switchUserEditorMode(mode) {
+  if (!(await confirmLeaveEdits())) return false;
+  setUserEditorMode(mode);
+  return true;
+}
+
+function setUserEditorMode(mode) {
   const active = USER_EDITOR_MODES.some(([name]) => name === mode) ? mode : "directory";
   for (const [name, panelId, buttonId, isFlex] of USER_EDITOR_MODES) {
     const isActive = name === active;
@@ -1101,8 +1240,8 @@ async function loadDuplicateIds({ refresh = false } = {}) {
       <td class="px-2 py-2 text-xs text-slate-400">${escapeText((cluster.names || []).join(" / "))}</td>
     `;
     for (const button of tr.querySelectorAll(".dup-open")) {
-      button.addEventListener("click", () => {
-        if (!confirmLeaveEdits()) return;
+      button.addEventListener("click", async () => {
+        if (!(await confirmLeaveEdits())) return;
         loadUser({ dn: button.dataset.dn }).catch((err) => showToast(String(err), "error"));
       });
     }
@@ -1258,13 +1397,30 @@ async function runDuplicateBulkAction(mode, button) {
       }: ${emptied.slice(0, 5).join(", ")}${emptied.length > 5 ? "…" : ""}.`
     : "";
 
-  const confirmed = confirmHighImpact(
-    deleting
-      ? `Delete ${accounts.length} account(s) from Active Directory?\n\nThis cannot be undone from Warden. Recovery depends on the AD Recycle Bin, and the matching Entra accounts go on the next sync.${emptiedNote}`
-      : `Disable ${accounts.length} account(s) and move them to the DISABLED OU?${emptiedNote}`,
-    { phrase: deleting ? "DELETE" : "DISABLE" },
-  );
-  if (!confirmed) return;
+  const choice = await confirmAction({
+    title: deleting
+      ? `Delete ${accounts.length} account${accounts.length === 1 ? "" : "s"} from AD`
+      : `Retire ${accounts.length} account${accounts.length === 1 ? "" : "s"} to the DISABLED OU`,
+    tier: "high",
+    intent: deleting
+      ? "The accounts and their addresses are removed from Active Directory."
+      : "Each account is disabled and moved to the DISABLED OU. Reversible.",
+    rows: accountRows(accounts, { tone: deleting ? "crit" : "warn" }),
+    notes: [
+      ...(deleting
+        ? [
+          "This cannot be undone from Warden. Recovery depends on the AD Recycle Bin.",
+          "The matching Entra accounts go on the next sync.",
+        ]
+        : []),
+      ...(emptied.length
+        ? [`This removes every account for ${emptied.length} campus ID${emptied.length === 1 ? "" : "s"}: ${emptied.slice(0, 5).join(", ")}${emptied.length > 5 ? "…" : ""}.`]
+        : []),
+    ],
+    phrase: deleting ? "DELETE" : "DISABLE",
+    confirmLabel: deleting ? `Delete ${accounts.length}` : `Retire ${accounts.length}`,
+  });
+  if (choice !== CONFIRMED) return;
 
   await withLoading(
     button,
@@ -1317,7 +1473,19 @@ async function handleCreateLive(button) {
   if (!createPlan.can_create) throw new Error("Create blocked — resolve collisions shown in preview.");
   const row = createPlan.planned_row;
   const label = row.display_name || row.mail || row.sam_account_name;
-  if (!window.confirm(`Create AD account for ${label}?`)) return;
+  const choice = await confirmAction({
+    title: "Create this account in Active Directory",
+    tier: "medium",
+    intent: `A new account is created in ${createPlan.target_ou || "the configured target OU"}.`,
+    diff: [
+      { label: "Display name", from: "—", to: row.display_name || "—" },
+      { label: "sAMAccountName", from: "—", to: row.sam_account_name || "—" },
+      { label: "Mail / UPN", from: "—", to: row.mail || row.user_principal_name || "—" },
+    ],
+    notes: ["The password is generated server-side and never shown in the UI."],
+    confirmLabel: "Create in AD",
+  });
+  if (choice !== CONFIRMED) return;
 
   await withLoading(button, async () => {
     const job = await createAdUser({
@@ -1349,27 +1517,27 @@ export function onUserEditorWorkspaceShown() {
 
 export function wireUserEditor() {
   wireDirectory({
-    onSelect: ({ dn }) => {
+    onSelect: async ({ dn }) => {
       // The grid stays put — the account opens in the detail column beside it,
       // so clicking through a filtered list never costs you the list.
-      if (!confirmLeaveEdits()) return;
+      if (!(await confirmLeaveEdits())) return;
       loadUser({ dn }).catch((err) => showToast(String(err), "error"));
     },
   });
-  $("user-editor-mode-directory")?.addEventListener("click", () => {
-    if (setUserEditorMode("directory", { guard: true })) clearCreateTemplate();
+  $("user-editor-mode-directory")?.addEventListener("click", async () => {
+    if (await switchUserEditorMode("directory")) clearCreateTemplate();
   });
-  $("user-editor-mode-find")?.addEventListener("click", () => {
-    if (setUserEditorMode("find", { guard: true })) clearCreateTemplate();
+  $("user-editor-mode-find")?.addEventListener("click", async () => {
+    if (await switchUserEditorMode("find")) clearCreateTemplate();
   });
-  $("user-editor-mode-lookup")?.addEventListener("click", () => {
-    if (setUserEditorMode("lookup", { guard: true })) clearCreateTemplate();
+  $("user-editor-mode-lookup")?.addEventListener("click", async () => {
+    if (await switchUserEditorMode("lookup")) clearCreateTemplate();
   });
-  $("user-editor-mode-create")?.addEventListener("click", () => {
-    if (setUserEditorMode("create", { guard: true })) updateCreateIdLabel();
+  $("user-editor-mode-create")?.addEventListener("click", async () => {
+    if (await switchUserEditorMode("create")) updateCreateIdLabel();
   });
-  $("user-editor-mode-duplicates")?.addEventListener("click", () => {
-    if (setUserEditorMode("duplicates", { guard: true })) clearCreateTemplate();
+  $("user-editor-mode-duplicates")?.addEventListener("click", async () => {
+    if (await switchUserEditorMode("duplicates")) clearCreateTemplate();
   });
   // Refreshing the snapshot lives in the System rail now — it replaces what
   // every screen reads, so it was never this panel's to own. Re-read the table
@@ -1401,7 +1569,7 @@ export function wireUserEditor() {
     const link = window.location.href;
     navigator.clipboard?.writeText(link).then(
       () => showToast("Link copied", "success"),
-      () => window.prompt("Copy this link:", link),
+      () => showCopyFallback(link, { title: "Copy link to this account" }),
     );
   });
   $("ue-use-template-btn")?.addEventListener("click", (e) => {

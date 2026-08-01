@@ -28,7 +28,6 @@ import {
 } from "./api.js";
 import {
   appendActivityLog,
-  confirmHighImpact,
   resetActivityPane,
   setActivityPhase,
   showToast,
@@ -210,12 +209,18 @@ export async function refreshServerStatus() {
 }
 
 export async function handleServerRestart(button) {
-  if (!confirmHighImpact(
-    "Restart the Warden server?\n\n" +
-    "In-flight imports and background jobs may be interrupted, and every signed-in " +
-    "operator (including you) will be signed out — sessions live in the process being replaced.",
-    { phrase: "RESTART" },
-  )) {
+  const choice = await confirmAction({
+    title: "Restart the Warden server",
+    tier: "high",
+    intent: "The running process is replaced so the latest code and config.yaml are loaded.",
+    notes: [
+      "In-flight imports and background jobs may be interrupted.",
+      "Every signed-in operator, including you, is signed out — sessions live in the process being replaced.",
+    ],
+    phrase: "RESTART",
+    confirmLabel: "Restart server",
+  });
+  if (choice !== CONFIRMED) {
     return;
   }
   await withLoading(

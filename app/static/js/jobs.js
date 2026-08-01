@@ -15,12 +15,12 @@ import {
   remediateCloudAlias,
   runRemediation,
 } from "./api.js";
+import { CONFIRMED, accountRows, confirmAction } from "./confirm-dialog.js";
 import {
   $,
   appendActivityLog,
   applyAccountDeleteGate,
   applyPermissionGate,
-  confirmHighImpact,
   resetActivityPane,
   setActivityPhase,
   setWorkspace,
@@ -593,13 +593,15 @@ async function deleteSelectedJob() {
     throw new Error("Job is still running — wait for it to finish before deleting.");
   }
   const label = `${runTypeLabel(selectedMeta)} · ${selectedMeta.job_id.slice(0, 8)}… · ${selectedMeta.row_count ?? 0} rows`;
-  const answer = window.prompt(
-    `Permanently delete this job report and its CSV files from data/audit?\n\n${label}\n\nType "delete" to confirm.`,
-  );
-  if ((answer || "").trim().toLowerCase() !== "delete") {
-    showToast("Delete cancelled", "info");
-    return;
-  }
+  const choice = await confirmAction({
+    title: "Delete this job report",
+    tier: "high",
+    intent: "The report and its CSV files are removed from data/audit. Directory objects are untouched.",
+    rows: [{ label, detail: selectedMeta.job_id, tone: "crit" }],
+    phrase: "DELETE",
+    confirmLabel: "Delete report",
+  });
+  if (choice !== CONFIRMED) return;
   const jobId = selectedJobId;
   await deleteJob(jobId, { confirm: "DELETE" });
   closeJobDetail();
@@ -824,10 +826,17 @@ async function runCloudEnableFromJobs(dryRun) {
     (row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED",
   );
   if (!rows.length) throw new Error(explainCloudSelection("enable", "not SOFT_DELETED"));
-  if (!dryRun && !confirmHighImpact(
-    `Enable ${rows.length} Entra account(s)? They will be able to sign in again.`,
-    { phrase: "ENABLE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Enable ${rows.length} Entra account${rows.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "These accounts will be able to sign in again.",
+      rows: accountRows(rows, { tone: "warn" }),
+      phrase: "ENABLE",
+      confirmLabel: `Enable ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   const actions = rows.map((row) => ({
     cloud_id: row.cloud_id,
     display_name: row.display_name || "",
@@ -855,7 +864,17 @@ async function runCloudEnableFromJobs(dryRun) {
 async function runCloudDeleteFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.cloud_id && (row.category || row.status) !== "SOFT_DELETED");
   if (!rows.length) throw new Error(explainCloudSelection("delete", "not SOFT_DELETED"));
-  if (!dryRun && !confirmHighImpact(`Soft-delete ${rows.length} Entra account(s)?`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Soft-delete ${rows.length} Entra account${rows.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Accounts move to Entra's Deleted users and are recoverable for about 30 days.",
+      rows: accountRows(rows, { tone: "crit" }),
+      phrase: "DELETE",
+      confirmLabel: `Soft-delete ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   const actions = rows.map((row) => ({
     action: "DELETE",
     cloud_id: row.cloud_id,
@@ -887,7 +906,16 @@ async function runCloudRestoreFromJobs(dryRun) {
     (row) => row.cloud_id && (row.category || row.status) === "SOFT_DELETED",
   );
   if (!rows.length) throw new Error(explainCloudSelection("restore", "SOFT_DELETED"));
-  if (!dryRun && !confirmHighImpact(`Restore ${rows.length} soft-deleted Entra account(s)?`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Restore ${rows.length} account${rows.length === 1 ? "" : "s"} from the Entra recycle bin`,
+      tier: "medium",
+      intent: "Soft-deleted accounts are returned to active users with their addresses.",
+      rows: accountRows(rows, { tone: "ok" }),
+      confirmLabel: `Restore ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   const actions = rows.map((row) => ({
     action: "RESTORE",
     cloud_id: row.cloud_id,
@@ -922,7 +950,16 @@ async function runCloudRestoreFromJobs(dryRun) {
 async function runAliasFixFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.cloud_id);
   if (!rows.length) throw new Error("Select cloud alias rows with a cloud_id on this page.");
-  if (!dryRun && !window.confirm(`Fix aliases for ${rows.length} mailbox(es)?`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Fix onmicrosoft aliases for ${rows.length} mailbox${rows.length === 1 ? "" : "es"}`,
+      tier: "medium",
+      intent: "Exchange Online rewrites the stale @onmicrosoft.com alias.",
+      rows: accountRows(rows, { tone: "warn" }),
+      confirmLabel: `Fix ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   resetActivityPane(dryRun ? "Jobs · alias dry-run" : "Jobs · alias fix", [
     { id: "run", label: dryRun ? "Dry-run alias fix" : "Live alias fix" },
   ]);
@@ -937,7 +974,17 @@ async function runAliasFixFromJobs(dryRun) {
 async function runAdDisableFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.distinguished_name);
   if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
-  if (!dryRun && !window.confirm(`Disable ${rows.length} AD account(s) → DISABLED OU?`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Disable ${rows.length} AD account${rows.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Each account is disabled and moved to the DISABLED OU. Reversible.",
+      rows: accountRows(rows, { tone: "warn" }),
+      phrase: "DISABLE",
+      confirmLabel: `Disable ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   const actions = rows.map((row) => ({
     action: "DISABLE",
     distinguished_name: row.distinguished_name,
@@ -971,10 +1018,17 @@ async function runAdEnableFromJobs(dryRun) {
   if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
   const targetOu = $("jobs-action-enable-ou")?.value || "";
   const where = targetOu ? `and move them to ${targetOu}` : "and leave them in their current OU";
-  if (!dryRun && !confirmHighImpact(
-    `Enable ${rows.length} AD account(s) ${where}?`,
-    { phrase: "ENABLE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Enable ${rows.length} AD account${rows.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: `Accounts are enabled and ${where}.`,
+      rows: accountRows(rows, { tone: "warn" }),
+      phrase: "ENABLE",
+      confirmLabel: `Enable ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
 
   const accounts = rows.map((row) => ({
     distinguished_name: row.distinguished_name,
@@ -1009,12 +1063,22 @@ async function runAdEnableFromJobs(dryRun) {
 async function runAdDeleteFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.distinguished_name);
   if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
-  if (!dryRun && !confirmHighImpact(
-    `Delete ${rows.length} AD account(s)?\n\nThis cannot be undone from Warden. Recovery depends on the `
-    + "AD Recycle Bin, and the matching Entra accounts go on the next sync. Disable instead if you may want "
-    + "them back.",
-    { phrase: "DELETE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Delete ${rows.length} AD account${rows.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "The accounts and their addresses are removed from Active Directory.",
+      rows: accountRows(rows, { tone: "crit" }),
+      notes: [
+        "This cannot be undone from Warden. Recovery depends on the AD Recycle Bin.",
+        "The matching Entra accounts go on the next sync.",
+        "Disable instead if you may want them back.",
+      ],
+      phrase: "DELETE",
+      confirmLabel: `Delete ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
   const accounts = rows.map((row) => ({
     distinguished_name: row.distinguished_name,
     display_name: row.display_name || "",
@@ -1040,7 +1104,14 @@ async function runAdDeleteFromJobs(dryRun) {
 
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
-  if (!window.confirm("Assign Office A1 M365 licenses for CREATED accounts in this job?")) return;
+  const licenceChoice = await confirmAction({
+    title: "Assign Office A1 licences",
+    tier: "medium",
+    intent: "Every CREATED account in this job gets an Office A1 licence in Entra ID.",
+    notes: ["Requires the accounts to have synced to Entra already."],
+    confirmLabel: "Assign licences",
+  });
+  if (licenceChoice !== CONFIRMED) return;
 
   await withLoading(button, async () => {
     const cfg = await ensureJobsConfig().catch(() => ({}));

@@ -31,6 +31,13 @@ import {
 } from "./api.js";
 import { fetchIdentity, installFetchInterceptor } from "./security.js";
 import {
+  CONFIRMED,
+  DRY_RUN,
+  accountRows,
+  confirmAction,
+  wireConfirmDialog,
+} from "./confirm-dialog.js";
+import {
   handleServerRestart,
   initSystemRail,
   refreshServerStatus,
@@ -47,7 +54,6 @@ import {
   configureAuditPanel,
   configureIdentity,
   configureRemediation,
-  confirmHighImpact,
   displayAuditJobResult,
   displayJobResult,
   formatImportResultSummary,
@@ -406,7 +412,22 @@ function buildCloudRestoreActions() {
 async function handleRemediation(action, dryRun, button) {
   const selected = getSelectedAuditRowsForAdRemediation();
   if (!selected.length) throw new Error("Select at least one audit row with a distinguished name.");
-  if (!dryRun && !window.confirm(`Apply ${action} to ${selected.length} selected account(s)?`)) return;
+  if (!dryRun) {
+    const targetOu = $("remediate-target-ou")?.value.trim() || "";
+    const choice = await confirmAction({
+      title: `${action === "DISABLE" ? "Disable" : "Move"} ${selected.length} account${selected.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: action === "DISABLE"
+        ? "Each account is disabled and moved to the DISABLED OU."
+        : `Each account is moved to ${targetOu || "the target OU"}.`,
+      rows: accountRows(selected, { tone: "warn" }),
+      phrase: action,
+      confirmLabel: `${action === "DISABLE" ? "Disable" : "Move"} ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleRemediation(action, true, button);
+    if (choice !== CONFIRMED) return;
+  }
 
   await withLoading(button, async () => {
     const targetOu = $("remediate-target-ou")?.value.trim() || "";
@@ -509,9 +530,19 @@ async function waitForCloudRemediation(jobId, total, dryRun) {
 async function handleCloudDelete(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudRemediation();
   if (!selected.length) throw new Error("Select at least one cloud audit row with an Entra object ID.");
-  if (!dryRun && !confirmHighImpact(
-    `Soft-delete ${selected.length} Entra account(s)? They move to Deleted users for ~30 days.`,
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Soft-delete ${selected.length} Entra account${selected.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Accounts move to Entra's Deleted users and are recoverable for about 30 days.",
+      rows: accountRows(selected, { tone: "crit" }),
+      phrase: "DELETE",
+      confirmLabel: `Soft-delete ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleCloudDelete(true, button);
+    if (choice !== CONFIRMED) return;
+  }
 
   const title = dryRun ? "Cloud delete dry-run" : "Live delete in Entra";
   resetActivityPane(title, [
@@ -578,10 +609,19 @@ async function handleCloudEnable(dryRun, button) {
   if (!selected.length) {
     throw new Error("Select at least one cloud audit row that is not SOFT_DELETED.");
   }
-  if (!dryRun && !confirmHighImpact(
-    `Enable ${selected.length} Entra account(s)? They will be able to sign in again.`,
-    { phrase: "ENABLE" },
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Enable ${selected.length} Entra account${selected.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "These accounts will be able to sign in again.",
+      rows: accountRows(selected, { tone: "warn" }),
+      phrase: "ENABLE",
+      confirmLabel: `Enable ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleCloudEnable(true, button);
+    if (choice !== CONFIRMED) return;
+  }
 
   resetActivityPane(dryRun ? "Cloud enable dry-run" : "Enable in Entra", [
     { id: "run", label: dryRun ? "Dry-run enable selected accounts" : "Enable selected accounts in Entra ID" },
@@ -621,9 +661,18 @@ async function handleCloudRestore(dryRun, button) {
       + "never deleted: use Enable in Entra to switch it back on.",
     );
   }
-  if (!dryRun && !confirmHighImpact(
-    `Restore ${selected.length} soft-deleted Entra account(s) from the recycle bin?`,
-  )) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Restore ${selected.length} account${selected.length === 1 ? "" : "s"} from the Entra recycle bin`,
+      tier: "medium",
+      intent: "Soft-deleted accounts are returned to active users with their addresses.",
+      rows: accountRows(selected, { tone: "ok" }),
+      confirmLabel: `Restore ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleCloudRestore(true, button);
+    if (choice !== CONFIRMED) return;
+  }
 
   const title = dryRun ? "Cloud restore dry-run" : "Restore in Entra";
   resetActivityPane(title, [
@@ -698,7 +747,18 @@ async function handleCloudAliasAudit(button) {
 async function handleCloudAliasFix(dryRun, button) {
   const selected = getSelectedAuditRowsForCloudAliasRemediation();
   if (!selected.length) throw new Error("Select at least one cloud alias finding.");
-  if (!dryRun && !window.confirm(`Fix onmicrosoft aliases for ${selected.length} mailbox(es)?`)) return;
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Fix onmicrosoft aliases for ${selected.length} mailbox${selected.length === 1 ? "" : "es"}`,
+      tier: "medium",
+      intent: "Exchange Online rewrites the stale @onmicrosoft.com alias. Canvas and other services key on it.",
+      rows: accountRows(selected, { tone: "warn" }),
+      confirmLabel: `Fix ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleCloudAliasFix(true, button);
+    if (choice !== CONFIRMED) return;
+  }
   await withLoading(button, async () => {
     const data = await remediateCloudAlias({ rows: selected, dryRun });
     activeJobId = data.job_id;
@@ -773,9 +833,16 @@ async function handleAdSyncStatus(button) {
 async function handleAdSync(policyType, button) {
   const label = policyType === "initial" ? "full" : "delta";
   const waitForCompletion = policyType === "initial";
-  if (!window.confirm(`Start Azure AD Connect ${label} sync on MVSU-AZURE?`)) {
-    return;
-  }
+  const syncChoice = await confirmAction({
+    title: `Start a ${label} sync on MVSU-AZURE`,
+    tier: policyType === "initial" ? "high" : "low",
+    intent: policyType === "initial"
+      ? "A full sync re-evaluates every object and can take a long time on a large directory."
+      : "A delta sync pushes recent on-premises changes to Entra ID.",
+    phrase: policyType === "initial" ? "FULL" : "",
+    confirmLabel: `Start ${label} sync`,
+  });
+  if (syncChoice !== CONFIRMED) return;
   await withLoading(button, async () => {
     setAdSyncStatus("running");
     setLoadingLabel(
@@ -867,8 +934,22 @@ async function handleImport(dryRun, button) {
   if (!lastPreview) {
     await handlePreview($("preview-btn"));
   }
-  if (!dryRun && !window.confirm("Run LIVE import against Active Directory?")) {
-    return;
+  if (!dryRun) {
+    const counts = summarizeImportRows();
+    const choice = await confirmAction({
+      title: "Run a live import against Active Directory",
+      tier: "high",
+      intent: formatImportResultSummary(counts) || "Applies the previewed plan to Active Directory.",
+      notes: [
+        "Accounts are created and linked as shown in the preview.",
+        "Passwords are generated server-side and never shown in the UI.",
+      ],
+      phrase: "IMPORT",
+      confirmLabel: "Run live import",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleImport(true, button);
+    if (choice !== CONFIRMED) return;
   }
 
   let wantsSync = !dryRun && Boolean($("run-adsync")?.checked);
@@ -1066,9 +1147,14 @@ async function handleImport(dryRun, button) {
 async function handleAssignLicenses(button) {
   const jobId = button?.dataset?.jobId || activeJobId;
   if (!jobId) throw new Error("No import job loaded");
-  if (!window.confirm("Assign Office A1 M365 licenses for CREATED accounts in this job?")) {
-    return;
-  }
+  const licenseChoice = await confirmAction({
+    title: "Assign Office A1 licences",
+    tier: "medium",
+    intent: "Every CREATED account in this job gets an Office A1 licence in Entra ID.",
+    notes: ["Requires the accounts to have synced to Entra already."],
+    confirmLabel: "Assign licences",
+  });
+  if (licenseChoice !== CONFIRMED) return;
 
   let licensePhase = "entra";
   await withLoading(
@@ -1517,6 +1603,7 @@ function wireEvents() {
   });
   bindAuditSelectionHandlers();
 
+  wireConfirmDialog();
   wireActivityPane();
 
   $("refresh-history").addEventListener("click", () => {
