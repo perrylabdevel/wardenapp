@@ -1602,3 +1602,52 @@ html[data-density="dense"] .empty-illustration { display: none; }
 }
 html[data-density="compact"] .results-panel { height: 62vh; }
 html[data-density="dense"] .results-panel { height: 70vh; }
+
+/* ---------- Schema-driven grid cells ----------
+   Cells rendered by grid.js carry .grid-cell rather than Tailwind's px-2 py-2,
+   so their padding comes from the density tokens directly instead of needing an
+   override to beat a utility class. */
+.grid-cell {
+  padding: var(--density-row-py) var(--density-row-px);
+  vertical-align: top;
+}
+
+/* The columns menu: the fastest real-estate win on a wide grid, and the one
+   thing none of the five tables offered. */
+.grid-col-menu { position: relative; }
+.grid-col-menu > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.grid-col-menu > summary::-webkit-details-marker { display: none; }
+.grid-col-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  z-index: 30;
+  min-width: 12rem;
+  max-height: 18rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-md);
+}
+.grid-col-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0.15rem 0.2rem;
+  border-radius: 0.25rem;
+}
+.grid-col-menu-item:hover { background: var(--surface-hover); color: var(--text); }
+.grid-col-menu-reset { margin-top: 0.35rem; width: 100%; justify-content: center; }

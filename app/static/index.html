@@ -707,6 +707,10 @@
                   <option value="">All statuses</option>
                 </select>
                 <input id="name-lookup-search-filter" type="search" placeholder="Search…" class="field-input field-input-compact w-40" aria-label="Search lookup results" />
+                <details class="grid-col-menu">
+                  <summary class="btn btn-secondary text-xs">Columns</summary>
+                  <div id="name-lookup-column-menu" class="grid-col-menu-panel"></div>
+                </details>
                 <button type="button" id="name-lookup-copy-email-btn" class="btn btn-secondary hidden text-xs" title="Copy a plain-text found / not found summary for an email reply">Copy for email</button>
                 <div id="name-lookup-report-links" class="flex flex-wrap gap-2"></div>
               </div>
@@ -714,19 +718,7 @@
 
             <div class="table-wrap min-h-0 flex-1 overflow-auto">
               <table id="name-lookup-table" class="w-full text-sm">
-                <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th class="px-2 py-2 font-semibold w-10">Line</th>
-                    <th class="px-2 py-2 font-semibold">Status</th>
-                    <th class="px-2 py-2 font-semibold">Parsed name</th>
-                    <th class="px-2 py-2 font-semibold">AD display name</th>
-                    <th class="px-2 py-2 font-semibold">ID (ext3)</th>
-                    <th class="px-2 py-2 font-semibold">SAM</th>
-                    <th class="px-2 py-2 font-semibold">Mail / UPN</th>
-                    <th class="px-2 py-2 font-semibold">OU</th>
-                    <th class="px-2 py-2 font-semibold">Match notes</th>
-                  </tr>
-                </thead>
+                <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500"></thead>
                 <tbody class="divide-y divide-slate-800/80">
                   <tr id="name-lookup-empty-state">
                     <td colspan="9" class="px-3 py-14 text-center text-slate-500">

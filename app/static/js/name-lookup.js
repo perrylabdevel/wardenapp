@@ -13,6 +13,88 @@ import {
 } from "./ui.js";
 import { openUsersMode } from "./user-editor.js";
 import { debounce, escapeHtml } from "./format.js";
+import {
+  renderColumnMenu,
+  renderGridCells,
+  renderGridHead,
+} from "./grid.js";
+
+const GRID_KEY = "nameLookup.cols.v1";
+
+/**
+ * The lookup grid, as data.
+ *
+ * These cells used to be a fixed-order template string with the header
+ * hard-coded in index.html, which is why this table never got the column
+ * resize, reorder or hiding that the Jobs sheet has had for months. Declaring
+ * them here is what buys all three.
+ */
+const COLUMNS = [
+  {
+    key: "line_number",
+    label: "Line",
+    cls: "text-xs text-slate-500",
+    render: (row) => escapeHtml(String(row.line_number ?? "")),
+  },
+  {
+    key: "status",
+    label: "Status",
+    cls: "text-xs font-medium",
+    render: (row) => {
+      const color = STATUS_COLORS[row.status] || "theme-text";
+      return `<span class="${color}">${escapeHtml((row.status || "").replace(/_/g, " "))}</span>`;
+    },
+  },
+  {
+    key: "parsed_name",
+    label: "Parsed name",
+    // The raw line is what an operator pasted; keep it reachable on hover.
+    title: (row) => escapeHtml(row.raw_line || ""),
+    render: (row) => escapeHtml(row.display_name || row.query_email || ""),
+  },
+  {
+    key: "ad_display_name",
+    label: "AD display name",
+    render: (row) => {
+      const disabled = row.enabled === false
+        ? ' <span class="text-[10px] font-medium text-rose-400/90">disabled</span>'
+        : "";
+      return `${escapeHtml(row.ad_display_name || "")}${disabled}`;
+    },
+  },
+  {
+    key: "extension_attribute3",
+    label: "ID (ext3)",
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.extension_attribute3 || ""),
+  },
+  {
+    key: "sam_account_name",
+    label: "SAM",
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.sam_account_name || ""),
+  },
+  {
+    key: "mail",
+    label: "Mail / UPN",
+    cls: "font-mono text-xs",
+    render: (row) => escapeHtml(row.mail || row.user_principal_name || ""),
+  },
+  {
+    key: "target_ou",
+    label: "OU",
+    cls: "text-xs text-slate-400",
+    render: (row) => escapeHtml(row.target_ou || ""),
+  },
+  {
+    key: "notes",
+    label: "Match notes",
+    cls: "text-xs text-slate-400",
+    // Candidate buttons live in here, so it is never a sort key.
+    sortable: false,
+    render: (row) => buildNotesCell(row),
+  },
+];
 
 let lookupRows = [];
 let onJobRecorded = null;
@@ -129,15 +211,34 @@ function buildNotesCell(row) {
 }
 
 export function applyNameLookupFilters() {
-  const tbody = document.querySelector("#name-lookup-table tbody");
+  const table = document.querySelector("#name-lookup-table");
+  const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+
+  // The header is rendered from the schema on every pass, so a reorder, a
+  // resize or a hidden column shows up without a reload.
+  const cols = renderGridHead({
+    headEl: table.querySelector("thead"),
+    gridId: GRID_KEY,
+    schema: COLUMNS,
+    escape: escapeHtml,
+    tableEl: table,
+    onReorder: applyNameLookupFilters,
+  });
+  renderColumnMenu({
+    container: $("name-lookup-column-menu"),
+    gridId: GRID_KEY,
+    schema: COLUMNS,
+    onChange: applyNameLookupFilters,
+  });
+
   const status = $("name-lookup-status-filter")?.value ?? "";
   const search = $("name-lookup-search-filter")?.value.trim().toLowerCase() ?? "";
   tbody.innerHTML = "";
 
   const filtered = lookupRows.filter((row) => rowMatchesFilter(row, { status, search }));
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="px-3 py-12 text-center text-slate-500">${
+    tbody.innerHTML = `<tr><td colspan="${cols.length}" class="px-3 py-12 text-center text-slate-500">${
       lookupRows.length ? "No rows match the current filters." : "No lookup results yet."
     }</td></tr>`;
     return;
@@ -146,22 +247,7 @@ export function applyNameLookupFilters() {
   for (const row of filtered) {
     const tr = document.createElement("tr");
     tr.className = "theme-surface-hover align-top";
-    const color = STATUS_COLORS[row.status] || "theme-text";
-    const enabledNote =
-      row.enabled === false
-        ? ' <span class="text-[10px] font-medium text-rose-400/90">disabled</span>'
-        : "";
-    tr.innerHTML = `
-      <td class="px-2 py-2 text-xs text-slate-500">${escapeHtml(String(row.line_number ?? ""))}</td>
-      <td class="px-2 py-2 text-xs font-medium ${color}">${escapeHtml((row.status || "").replace(/_/g, " "))}</td>
-      <td class="px-2 py-2" title="${escapeHtml(row.raw_line || "")}">${escapeHtml(row.display_name || row.query_email || "")}</td>
-      <td class="px-2 py-2">${escapeHtml(row.ad_display_name || "")}${enabledNote}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.extension_attribute3 || "")}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.sam_account_name || "")}</td>
-      <td class="px-2 py-2 font-mono text-xs">${escapeHtml(row.mail || row.user_principal_name || "")}</td>
-      <td class="px-2 py-2 text-xs text-slate-400">${escapeHtml(row.target_ou || "")}</td>
-      <td class="px-2 py-2 text-xs text-slate-400">${buildNotesCell(row)}</td>
-    `;
+    tr.innerHTML = renderGridCells(cols, row, GRID_KEY);
     tbody.appendChild(tr);
   }
 }
@@ -302,4 +388,8 @@ export function wireNameLookup({ onJob, onPickCandidate } = {}) {
   });
   $("name-lookup-status-filter")?.addEventListener("change", applyNameLookupFilters);
   $("name-lookup-search-filter")?.addEventListener("input", debounce(applyNameLookupFilters));
+
+  // The header is schema-driven now, so render once at wire time — otherwise the
+  // table sits headerless until the first lookup returns.
+  applyNameLookupFilters();
 }
