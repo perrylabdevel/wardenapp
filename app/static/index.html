@@ -1627,6 +1627,18 @@
     </div>
   </div>
 
+        <!-- Command palette (Ctrl K). A native <dialog>, like the consent
+             dialog — same focus trap, same Escape, nothing to reimplement. -->
+        <dialog id="palette" class="palette" aria-label="Command palette">
+          <div class="palette-head">
+            <input id="palette-input" type="search" class="palette-input" autocomplete="off"
+                   role="combobox" aria-expanded="true" aria-controls="palette-results"
+                   placeholder="Go to a workspace, run a command, or find a person…" />
+            <kbd class="palette-kbd">Esc</kbd>
+          </div>
+          <ul id="palette-results" class="palette-results" role="listbox" aria-label="Results"></ul>
+        </dialog>
+
         <section id="activity-pane" class="activity-pane activity-dock panel hidden" aria-live="polite" aria-atomic="false">
           <div id="activity-mini" class="activity-mini">
             <span id="activity-mini-icon" class="activity-mini-icon text-sky-400" aria-hidden="true">◉</span>

@@ -117,6 +117,14 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 - stdlib naming
         if self.path == "/":
             self.path = "/static/index.html"
+        if self.path.startswith("/api/ad/users/search"):
+            body = json.dumps({"matches": [ACCOUNT_DETAIL]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/api/ad/users/detail"):
             body = json.dumps(ACCOUNT_DETAIL).encode()
             self.send_response(200)
@@ -859,3 +867,85 @@ def test_the_tray_offers_only_what_the_mode_supports(page):
     page.wait_for_timeout(400)
     assert page.locator("#audit-tray-actions [data-tray-action='disable']").count() == 0
     assert page.locator("[data-tray-field-for='move']").is_visible() is False
+
+
+# --------------------------------------------------------------------------
+# Plan 07 — the command palette, on the registry plan 05 built.
+# --------------------------------------------------------------------------
+
+
+def _open_palette(page):
+    page.keyboard.press("Control+k")
+    page.wait_for_timeout(350)
+
+
+def test_ctrl_k_opens_and_closes_the_palette(page):
+    assert page.evaluate("document.getElementById('palette').open") is False
+    _open_palette(page)
+    assert page.evaluate("document.getElementById('palette').open") is True
+
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.getElementById('palette').open") is False
+
+
+def test_navigation_is_read_from_the_tabs(page):
+    """A workspace added to the markup is reachable without touching palette.js."""
+    _open_palette(page)
+    labels = page.locator("#palette-results .palette-item .palette-label").all_inner_texts()
+    for workspace in ("Import", "AD Audit", "Users", "Jobs", "Settings"):
+        assert workspace in labels
+
+
+def test_every_command_shows_its_shortcut(page):
+    """A shortcut nobody is told about is a shortcut nobody uses."""
+    _open_palette(page)
+    rows = page.locator("#palette-results .palette-item")
+    hints = [
+        rows.nth(i).locator(".palette-hint").inner_text()
+        for i in range(rows.count())
+        if rows.nth(i).locator(".palette-label").inner_text() in ("Import", "Collapse or expand the sidebar")
+    ]
+    assert "Alt+1" in hints
+    assert "Ctrl+B" in hints
+
+
+def test_typing_a_name_finds_the_person(page):
+    """Four clicks to two keystrokes — the reason this plan exists."""
+    _open_palette(page)
+    page.fill("#palette-input", "Maria")
+    page.wait_for_timeout(900)
+
+    labels = page.locator("#palette-results .palette-item .palette-label").all_inner_texts()
+    assert "Maria Elliott" in labels
+    # inner_text renders the CSS, and the kind column is uppercased there.
+    kinds = [k.lower() for k in page.locator("#palette-results .palette-item .palette-kind").all_inner_texts()]
+    assert "account" in kinds
+
+
+def test_choosing_a_person_opens_them_in_users(page):
+    _open_palette(page)
+    page.fill("#palette-input", "Maria")
+    page.wait_for_timeout(900)
+    page.click("#palette-results .palette-item >> nth=0")
+    page.wait_for_timeout(800)
+
+    assert page.evaluate("document.getElementById('palette').open") is False
+    assert page.locator("#workspace-user-editor").is_visible() is True
+    assert "Maria Elliott" in page.inner_text("#user-editor-detail-column")
+
+
+def test_the_palette_never_runs_a_destructive_action_itself(page):
+    """It reaches the control that owns the action; that control still raises
+    the consent dialog. The palette is not a second path around the guard rail."""
+    _open_palette(page)
+    page.fill("#palette-input", "Restart")
+    page.wait_for_timeout(400)
+    page.click("#palette-results .palette-item >> nth=0")
+    page.wait_for_timeout(700)
+
+    assert page.evaluate("document.getElementById('consent-dialog').open") is True
+    assert page.evaluate("document.getElementById('consent-confirm').disabled") is True, (
+        "the restart was armed without the typed phrase"
+    )
+    page.evaluate("document.getElementById('consent-cancel').click()")

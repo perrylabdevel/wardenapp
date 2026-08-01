@@ -88,8 +88,9 @@ import {
   setLoadingLabel,
 } from "./ui.js";
 import { createActionTray } from "./action-tray.js";
+import { initPalette, registerCommands } from "./palette.js";
 import { initResizers } from "./resize.js";
-import { initSidebar } from "./sidebar.js";
+import { initSidebar, toggleSidebar } from "./sidebar.js";
 import { initThemeManager } from "./theme-manager.js";
 import { initDensity } from "./density.js";
 import { initSettingsConsole } from "./settings-console.js";
@@ -1680,6 +1681,30 @@ async function init() {
       openUserFromUrl({ dn }).catch((err) => showToast(String(err), "error"));
     },
   });
+  // The command palette. Every command clicks the control that already owns the
+  // action, rather than calling the handler behind it — so a destructive command
+  // still meets the consent dialog that control raises. The palette is a way to
+  // reach a thing, never a second path around the guard rail in front of it.
+  initPalette();
+  const clicks = (id) => () => document.getElementById(id)?.click();
+  const exists = (id) => () => Boolean(document.getElementById(id));
+  registerCommands([
+    { label: "Refresh the shared snapshot", hint: "", run: clicks("rail-snapshot-refresh") },
+    { label: "Test the AD connection", run: clicks("test-connection") },
+    { label: "Discover OUs", run: clicks("discover-ous") },
+    { label: "Azure AD Connect — sync status", run: clicks("adsync-status") },
+    { label: "Azure AD Connect — force delta sync", run: clicks("adsync-delta") },
+    { label: "Restart the Warden server", run: clicks("rail-server-restart") },
+    { label: "Collapse or expand the sidebar", hint: "Ctrl+B", run: () => toggleSidebar() },
+    {
+      label: "Export the job list as CSV",
+      run: clicks("jobs-export-index-btn"),
+      available: exists("jobs-export-index-btn"),
+    },
+    { label: "Run the AD audit", run: clicks("audit-run-btn"), available: exists("audit-run-btn") },
+    { label: "Preview the loaded import", run: clicks("preview-btn"), available: exists("preview-btn") },
+  ]);
+
   initResizers();
   initImportShell();
   initAuditShell();

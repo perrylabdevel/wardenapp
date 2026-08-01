@@ -2022,3 +2022,69 @@ html[data-density="dense"] .empty-illustration { display: none; }
   color: var(--danger);
   font-weight: 600;
 }
+
+/* ---------- Command palette ---------- */
+.palette {
+  width: min(560px, 92vw);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  margin-top: 12vh;
+}
+.palette::backdrop { background: rgba(2, 6, 23, 0.6); }
+.palette-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+}
+.palette-kbd {
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.3rem;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.palette-results {
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.palette-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+  font-size: 13px;
+}
+.palette-item-active, .palette-item:hover { background: var(--accent-soft); }
+.palette-kind {
+  flex: none;
+  width: 4.6rem;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.palette-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Every command carries its shortcut. A shortcut nobody is told about is a
+   shortcut nobody uses, which was true of Ctrl+B until this listed it. */
+.palette-hint { flex: none; font-size: 11px; color: var(--text-faint); font-family: var(--mono); }
+.palette-empty { padding: 0.9rem 0.6rem; text-align: center; font-size: 12px; color: var(--text-faint); }
