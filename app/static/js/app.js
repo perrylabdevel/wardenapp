@@ -85,6 +85,7 @@ import {
   setLoadingLabel,
 } from "./ui.js";
 import { initResizers } from "./resize.js";
+import { initSidebar } from "./sidebar.js";
 import { initThemeManager } from "./theme-manager.js";
 import { configureRestoreOus } from "./restore-ou.js";
 import {
@@ -1653,6 +1654,11 @@ async function init() {
     },
   });
   initResizers();
+  // After the resizers: makeSplitResizer's restore() clears inline sizing on
+  // the pane it owns, which would wipe a collapsed rail's width.
+  // No onWorkspace override — the shortcut clicks the real tab, so it picks up
+  // the URL update and snapshot refresh that goToWorkspace does.
+  initSidebar();
   initSystemRail();
   applyStartupDeepLink();
 

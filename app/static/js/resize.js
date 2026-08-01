@@ -1,3 +1,5 @@
+import { isSidebarCollapsed, setSidebarCollapsed } from "./sidebar.js";
+
 /**
  * Draggable splitters for the workspace panels.
  * The lower panel owns an explicit height; the region above it takes the
@@ -133,6 +135,10 @@ function makeSplitResizer({
   maxFraction = 0.8,
   minPx = 160,
   maxPx = Infinity,
+  // Dragging narrower than this collapses the pane instead of fighting the
+  // minimum. Without it the only thing a short drag can do is bounce off minPx.
+  collapseBelowPx = 0,
+  onCollapse = null,
 }) {
   const resizer = document.getElementById(resizerId);
   const lead = document.getElementById(leadId);
@@ -172,6 +178,10 @@ function makeSplitResizer({
   };
 
   const restore = () => {
+    // A collapsed rail owns its own width. Restoring a saved one here would
+    // clear the inline sizing and silently expand it — which is exactly what
+    // happened when this ran after the sidebar had already applied its state.
+    if (lead.dataset.collapsed === "true") return;
     // Clear the other layout's inline sizing before applying this one's.
     lead.style.flex = "";
     lead.style.width = "";
@@ -207,6 +217,17 @@ function makeSplitResizer({
     const onMove = (move) => {
       const delta = (horizontal ? move.clientX : move.clientY) - startPos;
       const next = startSize + delta;
+
+      // Below the threshold the pane collapses rather than clamping to minPx.
+      // Dragging back out past it restores the expanded rail in the same drag.
+      if (horizontal && collapseBelowPx && onCollapse) {
+        if (next < collapseBelowPx) {
+          onCollapse(true);
+          return;
+        }
+        onCollapse(false);
+      }
+
       latest = horizontal
         ? applySplit(sizing === "pixels" ? next : next / (total || 1))
         : applyStacked(next);
@@ -312,6 +333,10 @@ export function initResizers() {
     sizing: "pixels",
     minPx: 180,
     maxPx: 460,
+    collapseBelowPx: 150,
+    onCollapse: (next) => {
+      if (next !== isSidebarCollapsed()) setSidebarCollapsed(next);
+    },
   });
   // AD Audit findings now fill remaining height (no drag resizer).
   makeResizer({
