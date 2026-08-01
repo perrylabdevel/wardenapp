@@ -653,13 +653,14 @@
       browser dialogs</strong> standing between an operator and a live change to Active Directory. Every plan
       below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
       are designed to combine — the closing section recommends an order.
-      <strong>Plans 01, 02 and 08 are now built and merged;</strong> their wireframes describe shipped behaviour,
-      and the measured numbers below come from Chromium, not estimates.
+      <strong>Plans 01, 02, 04, 06 and 08 are now built and merged</strong> — half the programme, including all of
+      Wave I. Their wireframes describe shipped behaviour, and the measured numbers below come from Chromium, not
+      estimates. Plans 03, 05, 07, 09 and 10 remain proposals.
     </p>
     <dl class="facts">
       <div class="fact"><dt>Browser popups</dt><dd>0 <small>was 24 · plan 01</small></dd></div>
       <div class="fact"><dt>Workspaces</dt><dd>5 <small>no shared shell</small></dd></div>
-      <div class="fact"><dt>Tables</dt><dd>5 <small>2 share grid.js</small></dd></div>
+      <div class="fact"><dt>Tables</dt><dd>5 <small>all share grid.js</small></dd></div>
       <div class="fact"><dt>Front-end JS</dt><dd>9,032 <small>lines, 14 modules</small></dd></div>
       <div class="fact"><dt>Markup</dt><dd>1,534 <small>lines, one file</small></dd></div>
     </dl>
@@ -961,7 +962,7 @@
     <div class="plan-head">
       <span class="plan-num">04</span>
       <h3>Finish <code>grid.js</code> — five tables, two adopters</h3>
-      <span class="plan-tag">Consolidation</span>
+      <span class="plan-shipped">Shipped</span><span class="plan-tag">Consolidation</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -1096,7 +1097,7 @@
     <div class="plan-head">
       <span class="plan-num">06</span>
       <h3>Activity Dock — progress that never pushes the grid</h3>
-      <span class="plan-tag">Real estate</span>
+      <span class="plan-shipped">Shipped</span><span class="plan-tag">Real estate</span>
     </div>
     <div class="plan-body">
       <div class="plan-meta">
@@ -1484,14 +1485,14 @@
         <li><strong>01 Consent Layer.</strong> All 38 confirmation points now go through one themed dialog. Escape resolves as cancelled, never consent.</li>
         <li><strong>02 Command Rail.</strong> Sidebar collapses 256 px → 56 px; the main region gains a measured 200 px.</li>
         <li><strong>08 Density</strong> landed early alongside these — dense shows +92% rows.</li>
-        <li class="pending"><strong>06 Activity Dock</strong> is the one Wave I item still outstanding.</li>
+        <li><strong>06 Activity Dock.</strong> The results panel now sits at the same top and height whether a job is idle, running, or expanded.</li>
       </ol>
     </div>
     <div class="wave">
-      <h3>Wave II — the structural one</h3>
-      <p class="when">~5 weeks · medium risk</p>
+      <h3>Wave II — partly built</h3>
+      <p class="when">04 and 08 merged · 03 outstanding</p>
       <ol>
-        <li><strong>04 Finish grid.js.</strong> Three remaining tables adopt the existing module, then the schema layer.</li>
+        <li><strong>04 Finish grid.js. Done</strong> — all five tables share one grid, with column hiding new to every one of them.</li>
         <li><strong>03 Three-Pane Shell.</strong> Land it one workspace at a time, Audit first.</li>
         <li><strong>Saved layouts</strong> — named pane/column/filter sets — remain, now that density itself has shipped.</li>
       </ol>
