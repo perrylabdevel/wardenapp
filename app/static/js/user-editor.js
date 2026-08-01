@@ -2,6 +2,7 @@
  * User editor workspace — lookup, edit, proxy heal, rename.
  */
 
+import { initShell } from "./shell.js";
 import {
   cloudCheckAdUser,
   createAdUser,
@@ -287,8 +288,9 @@ function populateForm(user) {
   currentUser = user;
   const detail = $("user-editor-detail");
   detail?.classList.remove("hidden");
-  // The placeholder only shows while the detail column has nothing in it.
-  $("user-editor-detail-empty")?.classList.add("hidden");
+  // The pane itself is what appears — there is no "select an account"
+  // placeholder to hide any more, because an empty pane is simply not shown.
+  usersShell?.openInspector();
 
   const cloudOnly = Boolean(user.cloud_only);
   document.querySelectorAll(".ue-onprem-only").forEach((el) => {
@@ -779,7 +781,7 @@ async function handleSearch(button) {
     const matches = data.matches || [];
     if (!matches.length) {
       $("user-editor-detail")?.classList.add("hidden");
-      $("user-editor-detail-empty")?.classList.remove("hidden");
+      usersShell?.closeInspector({ notify: false });
       currentUser = null;
       editBaseline = null;
       showToast("No users found", "warning");
@@ -1515,7 +1517,24 @@ export function onUserEditorWorkspaceShown() {
   }
 }
 
+let usersShell = null;
+
 export function wireUserEditor() {
+  usersShell = initShell({
+    name: "users",
+    containerId: "users-shell",
+    sourceId: "user-editor-source",
+    sourceDividerId: "user-editor-source-divider",
+    sourceToggleId: "user-editor-source-toggle",
+    inspectorId: "user-editor-detail-column",
+    inspectorDividerId: "user-editor-divider",
+    inspectorCloseId: "user-editor-detail-close",
+    minSourcePx: 200,
+    maxSourcePx: 420,
+    minInspectorPx: 380,
+    maxInspectorPx: 760,
+  });
+
   wireDirectory({
     onSelect: async ({ dn }) => {
       // The grid stays put — the account opens in the detail column beside it,

@@ -246,12 +246,13 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   editable JS/CSS with `Cache-Control: no-cache` (ETag revalidation) and reserves `immutable` for
   `static/vendor/` and fonts. Do not reintroduce version literals.
 - **Draggable pane dividers:** `resize.js` — one implementation, `makeSplitResizer`, driving the app
-  sidebar (pixel width), Users (master vs detail) and every one of the shell's grips. One grip per split, vertical when the panes are side by side and horizontal when
+  sidebar (pixel width) and every one of the shell's grips — the sidebar is the only wiring left in
+  `initResizers()`. One grip per split, vertical when the panes are side by side and horizontal when
   they stack; each orientation persists separately. Pass `invert: true` when the pane being sized
   sits *after* the grip, as an inspector does. There is no longer a second height-only resizer —
   Import's results panel is a shell pane now, so `makeResizer` and the `55vh` default are both gone.
 - **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by **Import**,
-  **AD Audit** and **Jobs** so far and intended for Users and Settings. The inspector is optional —
+  **AD Audit**, **Jobs** and **Users** so far, with Settings left. The inspector is optional —
   Jobs takes source + results only, because the thing a report row opens is a person and that is the
   Users workspace. `initShell({name, containerId, sourceId, …})`
   wires a collapsible source pane, a results pane that takes the remaining width, and an inspector

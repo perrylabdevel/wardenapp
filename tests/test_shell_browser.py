@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
 import socket
 import threading
 from pathlib import Path
@@ -92,6 +93,23 @@ def _chromium_path() -> str | None:
     return None
 
 
+# The one API response the Users pane cannot be driven without. Everything else
+# in this file works against the static bundle alone; opening an account is a
+# real fetch, and stubbing it here is cheaper than exporting a seam for the test.
+ACCOUNT_DETAIL = {
+    "display_name": "Maria Elliott",
+    "sam_account_name": "melliott3",
+    "user_principal_name": "melliott3@mvsu.edu",
+    "mail": "melliott3@mvsu.edu",
+    "distinguished_name": "CN=Maria Elliott,OU=Students,DC=mvsu,DC=edu",
+    "extension_attribute3": "V00195688",
+    "given_name": "Maria",
+    "surname": "Elliott",
+    "enabled": True,
+    "proxy_addresses": ["SMTP:melliott3@mvsu.edu"],
+}
+
+
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):  # noqa: D102 - silence the request log
         pass
@@ -99,6 +117,14 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 - stdlib naming
         if self.path == "/":
             self.path = "/static/index.html"
+        if self.path.startswith("/api/ad/users/detail"):
+            body = json.dumps(ACCOUNT_DETAIL).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         return super().do_GET()
 
 
@@ -529,3 +555,80 @@ def test_each_workspace_keeps_its_own_collapsed_choice(page):
     page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;")
     page.wait_for_timeout(300)
     assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false"
+
+
+# --------------------------------------------------------------------------
+# Users — the fourth workspace, and the last one holding a hand-wired divider.
+# --------------------------------------------------------------------------
+
+
+def _show_users(page) -> None:
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('user-editor')); void 0;")
+    page.wait_for_timeout(500)
+
+
+def _open_account(page) -> None:
+    page.evaluate(
+        "import('/static/js/user-editor.js').then((m) => m.openUserFromUrl({dn: 'CN=Maria Elliott,OU=Students,DC=mvsu,DC=edu'})); void 0;"
+    )
+    page.wait_for_timeout(700)
+
+
+def test_users_mode_buttons_are_the_source_pane(page):
+    """Directory, Find, Paste list, Create, Duplicate IDs all answer the same
+    question — which accounts — so they are the source step, not a toolbar."""
+    _show_users(page)
+    source = page.locator("#user-editor-source").bounding_box()
+    master = page.locator("#user-editor-master").bounding_box()
+
+    assert page.locator("#user-editor-source #user-editor-mode-directory").count() == 1
+    assert page.locator("#user-editor-source #user-editor-mode-duplicates").count() == 1
+    assert source["x"] + source["width"] <= master["x"] + 1
+
+
+def test_the_detail_pane_is_absent_until_an_account_is_chosen(page):
+    """It used to be a permanent second column with a placeholder in it.
+
+    An empty pane holding the words "select an account" is a pane spending
+    real estate to say it has nothing to show. Now it is simply not there, and
+    the grid has that width until an account is picked.
+    """
+    _show_users(page)
+    assert page.locator("#user-editor-detail-column").is_visible() is False
+    assert page.locator("#user-editor-divider").is_visible() is False
+    assert page.locator("#user-editor-detail-empty").count() == 0, (
+        "the placeholder is still in the markup"
+    )
+    wide = _width(page, "#user-editor-master")
+
+    _open_account(page)
+    assert page.locator("#user-editor-detail-column").is_visible() is True
+    assert page.locator("#user-editor-divider").is_visible() is True
+    assert "Maria Elliott" in page.inner_text("#user-editor-detail-column")
+    assert _width(page, "#user-editor-master") < wide - 200, (
+        "the detail pane opened without taking width from the grid"
+    )
+
+
+def test_closing_the_detail_pane_gives_the_grid_its_width_back(page):
+    _show_users(page)
+    wide = _width(page, "#user-editor-master")
+    _open_account(page)
+    assert _width(page, "#user-editor-master") < wide - 200
+
+    page.click("#user-editor-detail-close")
+    page.wait_for_timeout(400)
+    assert page.locator("#user-editor-detail-column").is_visible() is False
+    assert abs(_width(page, "#user-editor-master") - wide) < 4
+
+
+def test_no_hand_wired_dividers_are_left(page):
+    """Plan 03's actual promise. initResizers() is down to the app sidebar."""
+    _show_users(page)
+    assert page.locator("#user-editor-split").count() == 0
+    source = page.evaluate(
+        "fetch('/static/js/resize.js').then((r) => r.text())"
+    )
+    for gone in ("user-editor-divider", "jobs-divider", "results-resizer", "makeResizer("):
+        assert gone not in source, f"resize.js still wires {gone}"
+    assert "app-sidebar-divider" in source

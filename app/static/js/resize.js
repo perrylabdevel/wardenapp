@@ -215,15 +215,6 @@ export function makeSplitResizer({
 }
 
 export function initResizers() {
-  // Users: directory / paste list beside the detail card.
-  makeSplitResizer({
-    resizerId: "user-editor-divider",
-    leadId: "user-editor-master",
-    containerId: "user-editor-split",
-    mediaQuery: "(min-width: 1280px)",
-    storageKey: "warden.usersSplit",
-  });
-
   // App shell: the navigation rail. It never stacks, and it wants a fixed width
   // rather than a share of the window — a rail that grows with the monitor is
   // not what anyone means by "make the sidebar wider".
@@ -240,7 +231,9 @@ export function initResizers() {
       if (next !== isSidebarCollapsed()) setSidebarCollapsed(next);
     },
   });
-  // Import, AD Audit and Jobs no longer appear here: their grips are the
-  // shell's, and shell.js wires them from the same makeSplitResizer this file
-  // exports. Only the app sidebar and the Users master/detail split are left.
+  // The app sidebar is the only grip left here. Import, AD Audit, Jobs and
+  // Users each had their own wiring in this function; all four are the shell's
+  // now, from the same makeSplitResizer this file exports. That was the point
+  // of plan 03 — the dividers landing independently were the signal that every
+  // workspace had re-solved one layout problem.
 }

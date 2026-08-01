@@ -521,22 +521,46 @@
           </div>
         </div>
 
-        <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col overflow-y-auto xl:overflow-hidden">
-          <div class="mb-2 flex flex-wrap gap-2 px-1">
-            <button type="button" id="user-editor-mode-directory" class="btn btn-primary user-editor-mode-btn">Directory</button>
-            <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
-            <button type="button" id="user-editor-mode-lookup" class="btn btn-secondary user-editor-mode-btn">Paste list</button>
-            <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
-            <button type="button" id="user-editor-mode-duplicates" class="btn btn-secondary user-editor-mode-btn" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
+        <!--
+          Users on the shell. The mode buttons are literally the source step —
+          directory, search, paste list, create, duplicates all answer "which
+          accounts" — so they are the source pane. Whichever mode panel is
+          showing is the results pane, and the detail card is the inspector.
+
+          The detail card used to be a permanent second column with a "select an
+          account" placeholder sitting in it. On the shell it is simply absent
+          until an account is chosen, and the grid has that width in the
+          meantime.
+        -->
+        <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col">
+          <div id="users-shell" class="shell" data-inspector="closed">
+          <aside id="user-editor-source" class="panel shell-pane shell-source">
+            <button type="button" id="user-editor-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="user-editor-source" title="Collapse the source pane">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+              <span class="sr-only">Collapse the source pane</span>
+            </button>
+            <span class="shell-pane-rail-label" aria-hidden="true">Source</span>
+            <div class="shell-pane-body p-3">
+              <div class="flex flex-col items-stretch gap-1.5">
+                <button type="button" id="user-editor-mode-directory" class="btn btn-primary user-editor-mode-btn">Directory</button>
+                <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
+                <button type="button" id="user-editor-mode-lookup" class="btn btn-secondary user-editor-mode-btn">Paste list</button>
+                <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
+                <button type="button" id="user-editor-mode-duplicates" class="btn btn-secondary user-editor-mode-btn" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
+              </div>
+
+              <div id="user-editor-recent" class="mt-3 hidden flex-col gap-1.5">
+                <span class="text-[11px] uppercase tracking-wide text-slate-500">Recent</span>
+                <div id="user-editor-recent-list" class="flex flex-wrap gap-1.5"></div>
+              </div>
+            </div>
+          </aside>
+
+          <div id="user-editor-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the source pane" title="Drag to resize · double-click to reset">
+            <span class="pane-resizer-grip" aria-hidden="true"></span>
           </div>
 
-          <div id="user-editor-recent" class="mb-2 hidden flex-wrap items-center gap-1.5 px-1">
-            <span class="text-[11px] uppercase tracking-wide text-slate-500">Recent</span>
-            <div id="user-editor-recent-list" class="flex flex-wrap gap-1.5"></div>
-          </div>
-
-          <div id="user-editor-split" class="flex min-h-0 flex-1 flex-col gap-3 xl:flex-row xl:overflow-hidden">
-            <div id="user-editor-master" class="flex min-h-0 flex-1 flex-col gap-3 xl:min-w-0 xl:overflow-y-auto">
+            <div id="user-editor-master" class="shell-results flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
           <section id="user-editor-directory-panel" class="panel flex min-h-0 flex-1 flex-col p-3 lg:p-4" style="min-height: 320px;">
             <div class="mb-2 flex flex-wrap items-center gap-2">
               <h2 class="mr-1 text-sm font-semibold text-slate-200">Directory</h2>
@@ -836,15 +860,20 @@
           </section>
 
             </div>
-            <div id="user-editor-divider" class="pane-resizer pane-resizer-split-xl" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize the directory and detail panes" title="Drag to resize · double-click to even out">
+            <div id="user-editor-divider" class="pane-resizer pane-resizer-split-lg shell-inspector-divider hidden" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the account detail pane" title="Drag to resize · double-click to reset">
               <span class="pane-resizer-grip" aria-hidden="true"></span>
             </div>
 
-            <div id="user-editor-detail-column" class="flex min-h-0 flex-1 flex-col gap-3 xl:min-w-0 xl:overflow-y-auto">
-              <div id="user-editor-detail-empty" class="panel flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
-                Select an account from the directory, a search result, or a lookup candidate to edit it here.
+            <div id="user-editor-detail-column" class="panel shell-pane shell-inspector hidden" aria-label="Account detail">
+              <div class="shell-pane-head">
+                <h2 class="text-sm font-semibold text-slate-200">Account</h2>
+                <button type="button" id="user-editor-detail-close" class="shell-pane-close" title="Close the detail pane (Esc)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  <span class="sr-only">Close the detail pane</span>
+                </button>
               </div>
-          <section id="user-editor-detail" class="panel hidden shrink-0 p-3 lg:p-4">
+              <div class="shell-pane-body" data-shell-inspector-body>
+          <section id="user-editor-detail" class="hidden shrink-0 p-3">
             <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 id="user-editor-title" class="text-sm font-semibold text-slate-200">User detail</h2>
@@ -1043,6 +1072,7 @@
               <button type="button" id="ue-edit-btn" class="btn btn-primary">Apply changes</button>
             </div>
           </section>
+              </div>
             </div>
           </div>
         </div>

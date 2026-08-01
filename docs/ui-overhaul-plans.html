@@ -654,13 +654,13 @@
       below is scoped against the real files, sized for effort and risk, and drawn as a working wireframe. They
       are designed to combine — the closing section recommends an order.
       <strong>Plans 01, 02, 04, 06, 08 and 10 are now built and merged</strong> — six of ten, including all of
-      Wave I — and <strong>plan 03's shell is built, with Import, AD Audit and Jobs on it</strong>. Their wireframes describe
+      Wave I — and <strong>plan 03's shell is built, with four of the five workspaces on it</strong>. Their wireframes describe
       shipped behaviour, and the measured numbers below come from Chromium, not estimates. Plans 05, 07 and 09
       remain proposals.
     </p>
     <dl class="facts">
       <div class="fact"><dt>Browser popups</dt><dd>0 <small>was 24 · plan 01</small></dd></div>
-      <div class="fact"><dt>Workspaces</dt><dd>3 of 5 <small>on the shared shell</small></dd></div>
+      <div class="fact"><dt>Workspaces</dt><dd>4 of 5 <small>on the shared shell</small></dd></div>
       <div class="fact"><dt>Tables</dt><dd>5 <small>all share grid.js</small></dd></div>
       <div class="fact"><dt>Front-end JS</dt><dd>9,032 <small>lines, 14 modules</small></dd></div>
       <div class="fact"><dt>Markup</dt><dd>1,534 <small>lines, one file</small></dd></div>
@@ -895,7 +895,7 @@
           slides in when a row is selected. One divider implementation, sizes persisted per workspace.
         </p>
 
-        <h4>Shipped so far — AD Audit, Import and Jobs</h4>
+        <h4>Shipped so far — AD Audit, Import, Jobs and Users</h4>
         <p>
           <code>shell.js</code> is built and <strong>two of the five workspaces are on it</strong>, landed one
           at a time as the plan recommended. Audit went first — the busiest grid is where the frame gets
@@ -921,6 +921,18 @@
           third later.
         </p>
         <p>
+          Users came fourth and gave up the last hand-wired divider. Its mode buttons — Directory, Find, Paste
+          list, Create, Duplicate IDs — all answer the same question, <em>which accounts</em>, so they are the
+          source pane; whichever mode panel is showing is the results pane; the account detail card is the
+          inspector. The card used to be a permanent second column with a &ldquo;select an account&rdquo;
+          placeholder sitting in it — a pane spending real estate to say it had nothing to show. It is simply
+          absent now until an account is chosen, and the grid holds that width in the meantime.
+        </p>
+        <p>
+          That leaves <code>initResizers()</code> wiring exactly one grip, the app sidebar. All three of the
+          dividers this plan opened by counting are gone.
+        </p>
+        <p>
           Measured in Chromium at 1440&nbsp;px: the source pane holds 280&nbsp;px in all three and collapses to
           a 34&nbsp;px labelled strip, handing the grid <strong>+246&nbsp;px</strong>. The inspector takes
           320&nbsp;px of <em>width</em> — the row count barely moves, because nothing above the grid grew.
@@ -929,10 +941,10 @@
           Every grip is <code>makeSplitResizer</code>, the sidebar's, with one new option: an inspector sits
           <em>after</em> its grip, so the drag delta is inverted. Below 1024&nbsp;px the panes stack and the
           inspector becomes a right-hand drawer — stacking three panes on a laptop left the grid with two rows.
-          The plan promised the shell would absorb the three separately-wired dividers, and two are now gone.
+          The plan promised the shell would absorb the three separately-wired dividers, and all three are gone.
           Import's height-only resizer took the whole second implementation with it, and the <code>55vh</code>
-          it was dragging; Jobs' hand-wired split went when Jobs adopted the shell. What is left in
-          <code>resize.js</code> is one function, the app sidebar, and the Users split that plan 09 will move.
+          it was dragging; Jobs' and Users' hand-wired splits went when those workspaces adopted the shell.
+          <code>resize.js</code> is one function wiring one grip.
         </p>
         <p>
           What <em>opens</em> the inspector differs by workspace, and should. Audit's grid is read-only, so a
@@ -948,10 +960,10 @@
         </p>
 
         <h4>Still to come</h4>
-        <p>Users and Settings. Each is markup plus one <code>initShell</code> call.</p>
+        <p>Settings, which is a single scrolling form and the least like the others.</p>
 
         <h4>Files</h4>
-        <p class="files">index.html (import, audit, jobs done; two to go) · <em>js/shell.js</em> (new, built)<br>resize.js — <code>makeSplitResizer</code> exported, <code>invert</code> added, <code>makeResizer</code> and two bespoke wirings removed</p>
+        <p class="files">index.html (four done; Settings to go) · <em>js/shell.js</em> (new, built)<br>resize.js — one function left, wiring one grip</p>
 
         <dl class="scorecard">
           <div><dt>Effort</dt><dd class="lv-high">2–3 wks</dd></div>

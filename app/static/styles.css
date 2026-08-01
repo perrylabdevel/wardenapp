@@ -1922,3 +1922,10 @@ html[data-density="dense"] .empty-illustration { display: none; }
   padding: 0;
   overflow-wrap: anywhere;
 }
+
+/* The account detail is nine grouped cards, not a handful of fields, so the
+   Users inspector is wider than the default a finding or a preview row needs.
+   Plan 09 turns those cards into a tabbed record; this is the pane it lands in. */
+@media (min-width: 1024px) {
+  #user-editor-detail-column { flex: 0 0 420px; width: 420px; }
+}
