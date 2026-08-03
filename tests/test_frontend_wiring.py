@@ -251,3 +251,24 @@ def test_no_module_uses_a_name_it_forgot_to_import() -> None:
                 )
 
     assert not problems, "missing imports:\n  " + "\n  ".join(problems)
+
+
+def test_import_activity_pane_does_not_hardcode_the_ad_sync_phase() -> None:
+    """The live-import pane must list only steps the run will take.
+
+    `adsync.enabled: false` is a supported configuration — `ImportService.run_adsync`
+    raises "AD sync is disabled in config.yaml." on those installs. The pane used to
+    list "2. Azure AD Connect sync" unconditionally and then drive it anyway, because
+    enabling licensing force-ticked the sync box without asking whether sync existed.
+    Operators saw a phase sitting at pending for a step that could never run.
+    """
+    source = (JS_DIR / "app.js").read_text(encoding="utf-8")
+
+    assert '{ id: "sync", label: "2. Azure AD Connect sync" }' not in source, (
+        "the sync phase is hardcoded into the live-import pane again; it must be "
+        "included only when the run will actually sync"
+    )
+    assert "appConfig?.adsync?.enabled" in source, (
+        "the live import no longer consults adsync.enabled, so it will offer a sync "
+        "step on installs where AD Connect sync is switched off"
+    )

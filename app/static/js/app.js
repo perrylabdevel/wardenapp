@@ -220,16 +220,7 @@ async function loadConfig() {
   configureNameLookupPanel(data);
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");
-  const adsyncCheckbox = $("run-adsync");
-  if (adsyncCheckbox && data.adsync?.auto_sync_after_import !== undefined) {
-    adsyncCheckbox.checked = Boolean(data.adsync.auto_sync_after_import);
-  }
-  const syncHint = $("run-adsync-hint");
-  if (syncHint) {
-    syncHint.textContent = data.licensing?.enabled
-      ? "Required for M365 licensing — live import waits for sync to finish before assigning licenses."
-      : "Runs a delta sync on MVSU-AZURE after accounts are created in AD.";
-  }
+  applyAdSyncAvailability(data);
   const suffixSelect = $("suffix-strategy");
   const defaultSuffix = data.sam_account?.default_suffix_strategy;
   if (suffixSelect && defaultSuffix) {
@@ -248,6 +239,29 @@ async function loadSettingsForm() {
   await refreshServerStatus();
 }
 
+// The "run AD sync" toggle is only meaningful where AD Connect sync is
+// configured. When it is not, the control is cleared and disabled rather than
+// left tickable — otherwise the import promises a step it cannot take.
+function applyAdSyncAvailability(config) {
+  if (!config?.adsync) return;
+  const available = Boolean(config.adsync.enabled);
+  const checkbox = $("run-adsync");
+  if (checkbox) {
+    checkbox.disabled = !available;
+    checkbox.checked = available && Boolean(config.adsync.auto_sync_after_import);
+  }
+  const hint = $("run-adsync-hint");
+  if (!hint) return;
+  if (!available) {
+    hint.textContent =
+      "AD Connect sync is not enabled for this install — accounts sync on AD Connect's own schedule.";
+    return;
+  }
+  hint.textContent = config.licensing?.enabled
+    ? "Required for M365 licensing — live import waits for sync to finish before assigning licenses."
+    : "Runs a delta sync on MVSU-AZURE after accounts are created in AD.";
+}
+
 function applyConfigSummary(summary) {
   if (!summary) return;
   appConfig = summary;
@@ -255,10 +269,7 @@ function applyConfigSummary(summary) {
   configureAuditPanel(summary);
   configureNameLookupPanel(summary);
   updateTargetOuDisplay();
-  const adsyncCheckbox = $("run-adsync");
-  if (adsyncCheckbox && summary.adsync?.auto_sync_after_import !== undefined) {
-    adsyncCheckbox.checked = Boolean(summary.adsync.auto_sync_after_import);
-  }
+  applyAdSyncAvailability(summary);
   updateMixedBatchWarning($("csv-files")?.files);
 }
 
@@ -960,9 +971,16 @@ async function handleImport(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
 
-  let wantsSync = !dryRun && Boolean($("run-adsync")?.checked);
+  // AD Connect sync is only a step at all when this install has it configured.
+  // Without that check the pane lists a sync phase and then tries to drive it
+  // against a feature that is switched off.
+  const syncAvailable = Boolean(appConfig?.adsync?.enabled);
+  let wantsSync = !dryRun && syncAvailable && Boolean($("run-adsync")?.checked);
   const wantsLicense = !dryRun && Boolean(appConfig?.licensing?.enabled);
-  if (wantsLicense && !wantsSync) {
+  if (wantsLicense && !wantsSync && syncAvailable) {
+    // Licensing needs the account present in Entra, so it pulls a sync along
+    // with it — but only where sync is available to pull. Otherwise the licence
+    // step waits for AD Connect's own schedule instead of forcing a cycle.
     wantsSync = true;
     const syncBox = $("run-adsync");
     if (syncBox) syncBox.checked = true;
@@ -995,11 +1013,23 @@ async function handleImport(dryRun, button) {
         assignLicense: wantsLicense,
       });
     } else {
-      resetActivityPane("Live import", [
-        { id: "create", label: "1. Create accounts in AD" },
-        { id: "sync", label: "2. Azure AD Connect sync" },
-        { id: "license", label: "3. Verify Entra + assign M365 licenses" },
-      ]);
+      // Only list steps this run will actually take. A phase that is listed but
+      // never runs reads as work that stalled, which is exactly what an install
+      // without AD Connect sync used to see.
+      const stepLabels = [
+        "Create accounts in AD",
+        ...(wantsSync ? ["Azure AD Connect sync"] : []),
+        ...(wantsLicense ? ["Verify Entra + assign M365 licenses"] : []),
+      ];
+      const stepIds = [
+        "create",
+        ...(wantsSync ? ["sync"] : []),
+        ...(wantsLicense ? ["license"] : []),
+      ];
+      resetActivityPane(
+        "Live import",
+        stepIds.map((id, index) => ({ id, label: `${index + 1}. ${stepLabels[index]}` })),
+      );
 
       importActivePhase = "create";
       const actionParts = [];
@@ -1083,8 +1113,10 @@ async function handleImport(dryRun, button) {
             + (syncResult.attempts > 1 ? ` (${syncResult.attempts} attempts)` : "")
             + ` — ${syncWait.progress || syncWait.last_successful_sync || "cycle finished"}`,
         );
-      } else {
-        setActivityPhase("sync", "skipped", "Sync not requested");
+      } else if (!syncAvailable) {
+        // Not listed as a phase, so say it once in the log instead of leaving
+        // the operator to wonder whether a sync was meant to happen.
+        appendActivityLog("AD Connect sync is not enabled — skipping sync step.");
       }
 
       if (wantsLicense) {
