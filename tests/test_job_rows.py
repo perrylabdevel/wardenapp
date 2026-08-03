@@ -21,6 +21,40 @@ def test_filter_status_and_query() -> None:
     assert len(filter_job_rows(rows, q="jane")) == 1
 
 
+def test_filter_by_named_field_is_exact() -> None:
+    """`field:VALUE` matches that one key, and does not settle for a substring.
+
+    This is what the Jobs summary badge for "3 LICENSE ASSIGNED" clicks
+    through to. A bare `status=ASSIGNED` looks at the wrong key entirely, and
+    `q=ASSIGNED` would sweep in ALREADY_ASSIGNED as a substring — so the count
+    on the badge and the number of rows it opens would disagree.
+    """
+    rows = [
+        {"status": "CREATED", "license_status": "ASSIGNED", "mail": "a@mvsu.edu"},
+        {"status": "CREATED", "license_status": "ALREADY_ASSIGNED", "mail": "b@mvsu.edu"},
+        {"status": "CREATED", "license_status": "FAILED", "mail": "c@mvsu.edu"},
+        {"status": "CREATED", "mail": "d@mvsu.edu"},
+    ]
+    assert [row["mail"] for row in filter_job_rows(rows, status="license_status:ASSIGNED")] == [
+        "a@mvsu.edu"
+    ]
+    assert len(filter_job_rows(rows, status="license_status:ALREADY_ASSIGNED")) == 1
+    # The licence pass failing is not the import row failing.
+    assert len(filter_job_rows(rows, status="license_status:FAILED")) == 1
+    assert len(filter_job_rows(rows, status="FAILED")) == 0
+    # A key no row carries filters to nothing rather than to everything.
+    assert filter_job_rows(rows, status="license_status:NOPE") == []
+    assert len(filter_job_rows(rows, status="CREATED")) == 4
+
+
+def test_licence_outcome_is_searchable() -> None:
+    rows = [
+        {"status": "CREATED", "license_status": "ALREADY_ASSIGNED", "mail": "a@mvsu.edu"},
+        {"status": "CREATED", "license_status": "ASSIGNED", "mail": "b@mvsu.edu"},
+    ]
+    assert len(filter_job_rows(rows, q="already_assigned")) == 1
+
+
 def test_sort_and_page() -> None:
     rows = [
         {"mail": "c@mvsu.edu", "status": "A"},

@@ -126,12 +126,22 @@ function renderLookupSummary(summary) {
     badge.textContent = `${scanned} cached AD accounts`;
     el.appendChild(badge);
   }
+  // The two badges above count the run; these count sets of rows, so they are
+  // a way into them — "3 ambiguous" is exactly the set an operator opens next.
   for (const key of STATUS_ORDER) {
     const value = Number(summary?.[key] || 0);
     if (!value) continue;
-    const badge = document.createElement("span");
-    badge.className = `summary-badge status-${key}`;
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = `summary-badge summary-badge-filter status-${key}`;
     badge.textContent = `${value} ${key.replace(/_/g, " ").toLowerCase()}`;
+    badge.title = `Show only these ${value} row${value === 1 ? "" : "s"}`;
+    badge.addEventListener("click", () => {
+      if (!toggleSelectFilter($("name-lookup-status-filter"), key)) {
+        toggleTextFilter($("name-lookup-search-filter"), key);
+      }
+      applyNameLookupFilters();
+    });
     el.appendChild(badge);
   }
 }

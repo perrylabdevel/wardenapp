@@ -561,6 +561,9 @@ body::before {
 .summary-badge.status-NOT_FOUND,
 .summary-badge.status-CSV_DUPLICATE_ID_IN_AD { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
 
+.summary-badge.status-LICENSE_ASSIGNED { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+.summary-badge.status-LICENSE_FAILED { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
+
 .summary-badge.status-MISSING_EXT3 { color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
 .summary-badge.status-OU_SUMMARY { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
 .summary-badge.status-AD_ONLY { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }

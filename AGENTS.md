@@ -291,8 +291,19 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   copy in `name-lookup.js` and `AUDIT_CATEGORY_COLORS`, which disagreed with each other. A tag never
   holds filter state of its own: it fills in the select or search box above the grid and re-runs the
   table's existing filter pass, so what is applied stays visible and clearable where it always was.
-  Pass `filter: null` for a chip that is a label rather than a control. Summary-strip badges filter
-  the same way (`.summary-badge-filter`).
+  Pass `filter: null` for a chip that is a label rather than a control.
+- **Summary-strip badges filter too** (`.summary-badge-filter`) — a count of rows is a way into
+  those rows. **Only where there is a set to open**, though: a key that describes the run rather
+  than counting rows (`USERS_SCANNED`, `STALE_THRESHOLD_DAYS`) stays a static chip, and so does one
+  whose rows the screen cannot reach. That is why the same `LICENSE_ASSIGNED` badge is static in
+  Import and clickable in Jobs. The Import status select is built from the statuses `allRows`
+  actually carry, not from the summary keys — the summary offered `USERS_SCANNED` as a status to
+  filter by, and picking it emptied the grid.
+- **`GET /jobs/{id}/rows?status=` also takes `field:VALUE`** (`filter_job_rows`), matching that one
+  key exactly instead of status-or-category. Added for the M365 licence counts, which live on
+  `license_status` as ASSIGNED / ALREADY_ASSIGNED / FAILED: a bare `ASSIGNED` reads the wrong key
+  and a `q=ASSIGNED` search swallows ALREADY_ASSIGNED as a substring. The whole value goes in the
+  visible Status/category box, so the filter stays legible and editable. Export honours it too.
 - **Corner radii are three tokens.** `--radius-control` (buttons, inputs, icon buttons),
   `--radius-panel` (panels, popovers, menus) and `--radius-sm` / `--radius-xs` for inline chrome.
   Do not write a literal `border-radius` — the stylesheet had nine different values, several of them

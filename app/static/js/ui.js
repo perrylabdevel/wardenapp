@@ -570,19 +570,37 @@ export function setAdSyncStatus(state, detail = "") {
   if (detail) pill.title = detail;
 }
 
+/** Statuses the rows on screen actually carry. */
+function presentRowStatuses() {
+  return new Set(allRows.map((row) => row.status).filter(Boolean));
+}
+
 export function renderSummary(summary) {
   const el = $("summary");
   if (!el) return;
   el.innerHTML = "";
   if (!summary || !Object.keys(summary).length) return;
-  // The summary strip counts the same statuses the rows are tagged with, so it
-  // filters the same way. "6 NEEDS_REVIEW" was the one place in the workspace
-  // that named a set of rows and could not show you them.
+  updateStatusFilterOptions();
+
+  // A count of rows is a way into those rows — "6 NEEDS_REVIEW" was the one
+  // thing in this workspace that named a set and could not show it to you.
+  //
+  // Only where there is a set to show, though. A live import's summary also
+  // carries LICENSE_ASSIGNED and friends, which count an outcome recorded on a
+  // different key; a badge for one of those would filter to nothing. Those stay
+  // static here. The Jobs report sheet can filter them, and does.
+  const filterable = presentRowStatuses();
   for (const [key, value] of Object.entries(summary)) {
-    const badge = document.createElement("button");
-    badge.type = "button";
-    badge.className = `summary-badge summary-badge-filter status-${key.replace("DRY_", "")}`;
+    const clickable = filterable.has(key);
+    const badge = document.createElement(clickable ? "button" : "span");
+    badge.className = `summary-badge status-${key.replace("DRY_", "")}`
+      + (clickable ? " summary-badge-filter" : "");
     badge.textContent = `${key}: ${value}`;
+    if (!clickable) {
+      el.appendChild(badge);
+      continue;
+    }
+    badge.type = "button";
     badge.title = `Show only ${key} rows`;
     badge.addEventListener("click", () => {
       if (!toggleSelectFilter($("status-filter"), key)) toggleTextFilter($("search-filter"), key);
@@ -590,14 +608,21 @@ export function renderSummary(summary) {
     });
     el.appendChild(badge);
   }
-  updateStatusFilterOptions(summary);
 }
 
-function updateStatusFilterOptions(summary) {
+/**
+ * Options for the status filter, from the rows rather than from the summary.
+ *
+ * The summary was the wrong source: it carries scan metadata and the M365
+ * licence counts alongside the statuses, so the select offered USERS_SCANNED
+ * and LICENSE_ASSIGNED as things to filter by, and picking either emptied the
+ * grid. Every option here is a status some row on screen actually has.
+ */
+function updateStatusFilterOptions() {
   const select = $("status-filter");
   if (!select) return;
   const current = select.value;
-  const statuses = Object.keys(summary || {}).sort();
+  const statuses = [...presentRowStatuses()].sort();
   select.innerHTML = '<option value="">All statuses</option>';
   for (const status of statuses) {
     const opt = document.createElement("option");
@@ -605,7 +630,7 @@ function updateStatusFilterOptions(summary) {
     opt.textContent = status;
     select.appendChild(opt);
   }
-  if (statuses.includes(current)) select.value = current;
+  select.value = statuses.includes(current) ? current : "";
 }
 
 export function renderReportLinks(data) {

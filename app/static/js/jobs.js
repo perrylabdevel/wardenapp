@@ -48,7 +48,7 @@ import {
 } from "./tags.js";
 
 const COLUMN_PRESETS = {
-  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
+  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "license_status", "flags", "messages"],
   preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
   cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
@@ -67,46 +67,54 @@ const FROZEN_COLS = new Set(["display_name", "mail", "user_principal_name"]);
 
 /* ---------- Tag columns ----------
    The report sheet renders whatever keys a run type happens to emit, so it has
-   no per-column schema to hang a renderer off. These two sets are the whole
-   configuration: which keys hold a single vocabulary value, and which hold a
-   list of them.
+   no per-column schema to hang a renderer off. These sets are the whole
+   configuration: which keys hold a single vocabulary value, which hold a list
+   of them, and which of the two filters each one drives.
 
-   The split matters because they filter differently. Status and category are
-   what `GET /jobs/{id}/rows?status=` matches — exactly, against either key — so
-   those tags drive the status box. A flag or a message is only reachable
-   through the row search, so those drive `q`. */
+   Three cases, because the rows endpoint offers three things:
+
+   * `status`/`category` — what a bare `?status=` matches, against either key;
+   * a named field — `?status=license_status:ASSIGNED`, exact against that one
+     key. `license_status` needs it: a bare ASSIGNED matches the wrong key, and
+     a `q=ASSIGNED` search matches ALREADY_ASSIGNED as a substring;
+   * everything else — reachable only through the row search, so it drives `q`. */
 const TAG_COLS = new Set([
   "status",
   "category",
   "action",
   "suggested_action",
   "notification_status",
+  "license_status",
   "user_type",
   "wait_status",
   "policy_type",
 ]);
 const TAG_LIST_COLS = new Set(["flags"]);
-/** Keys the server's `status=` filter can match. Everything else goes to `q`. */
+/** Keys a bare `?status=` already matches. */
 const STATUS_FILTER_COLS = new Set(["status", "category"]);
+/** Keys that filter exactly, by name, through the `field:VALUE` form. */
+const FIELD_FILTER_COLS = new Set(["license_status"]);
 
 /** One report-sheet cell, tagged when its column holds a vocabulary. */
 function sheetCellHtml(row, col) {
-  const statusBox = $("jobs-row-status");
   if (TAG_LIST_COLS.has(col)) {
     const values = Array.isArray(row[col]) ? row[col] : String(row[col] || "").split(/[;,]\s*/);
     return tagListHtml(values, { tone: "neutral", kind: "q" });
   }
-  if (TAG_COLS.has(col)) {
-    const value = row[col];
-    if (value == null || value === "") return "";
-    const byStatus = STATUS_FILTER_COLS.has(col);
-    return tagHtml(value, {
-      tone: byStatus ? undefined : "neutral",
-      active: filterIsActive(byStatus ? statusBox : $("jobs-row-q"), value),
-      kind: byStatus ? "status" : "q",
-    });
-  }
-  return escapeHtml(cellText(row[col]));
+  if (!TAG_COLS.has(col)) return escapeHtml(cellText(row[col]));
+
+  const value = row[col];
+  if (value == null || value === "") return "";
+  const byStatus = STATUS_FILTER_COLS.has(col);
+  const byField = FIELD_FILTER_COLS.has(col);
+  const filter = byField ? `${col}:${value}` : String(value);
+  const box = byStatus || byField ? $("jobs-row-status") : $("jobs-row-q");
+  return tagHtml(value, {
+    tone: byStatus ? undefined : "neutral",
+    filter,
+    active: filterIsActive(box, filter),
+    kind: byStatus || byField ? "status" : "q",
+  });
 }
 
 const RUNNING_POLL_MS = 5000;
@@ -328,6 +336,43 @@ function renderJobList() {
   }
 }
 
+/**
+ * Summary keys that describe the run rather than count a set of rows.
+ *
+ * "1200 USERS SCANNED" is a fact about the scan; there is no set of twelve
+ * hundred rows behind it to filter to. These stay static chips, and everything
+ * else becomes a way into the rows it counts.
+ */
+const SUMMARY_META_KEYS = new Set([
+  "USERS_SCANNED",
+  "USERS_EXCLUDED",
+  "USERS_SKIPPED",
+  "USERS_SYNCED_EXCLUDED",
+  "USERS_ONPREM_METADATA_EXCLUDED",
+  "DELETED_USERS_SCANNED",
+  "NON_PERSON_EXCLUDED",
+  "M365_IDENTITIES_LOADED",
+  "STALE_THRESHOLD_DAYS",
+  "CSV_ROWS",
+  "QUERIES",
+  "PROGRESS_STATUS",
+]);
+
+/**
+ * The row filter a summary key stands for, or "" when it stands for none.
+ *
+ * Most keys are a status or a category, which the rows endpoint matches
+ * directly. The licence counts are the exception: they live on `license_status`
+ * as ASSIGNED / ALREADY_ASSIGNED / FAILED, so they need the prefixed form —
+ * and they need it to be exact, because a bare `ASSIGNED` would also match
+ * ALREADY_ASSIGNED.
+ */
+function summaryRowFilter(key) {
+  if (SUMMARY_META_KEYS.has(key)) return "";
+  if (key.startsWith("LICENSE_")) return `license_status:${key.slice("LICENSE_".length)}`;
+  return key;
+}
+
 function renderSummaryBadges(summary) {
   const el = $("jobs-detail-summary");
   if (!el) return;
@@ -335,9 +380,31 @@ function renderSummaryBadges(summary) {
   for (const [key, value] of Object.entries(summary || {})) {
     if (key.startsWith("PROGRESS_") && key !== "PROGRESS_STATUS") continue;
     if (typeof value === "number" && value <= 0) continue;
-    const badge = document.createElement("span");
-    badge.className = "summary-badge";
-    badge.textContent = `${value} ${key.replace(/_/g, " ")}`;
+
+    // A count of rows is a way into those rows. This strip is the first thing
+    // an operator reads on a finished job and was the last thing they could act
+    // on — "10 CREATED" meant retyping CREATED into the box below it.
+    const filter = summaryRowFilter(key);
+    const label = `${value} ${key.replace(/_/g, " ")}`;
+    if (!filter) {
+      const badge = document.createElement("span");
+      badge.className = "summary-badge";
+      badge.textContent = label;
+      el.appendChild(badge);
+      continue;
+    }
+
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = `summary-badge summary-badge-filter status-${key.replace("DRY_", "")}`;
+    badge.textContent = label;
+    badge.title = `Show only these ${value} row${value === 1 ? "" : "s"}`;
+    badge.addEventListener("click", () => {
+      toggleTextFilter($("jobs-row-status"), filter);
+      pageOffset = 0;
+      selectedKeys = new Set();
+      loadRows().catch((err) => showToast(String(err), "error"));
+    });
     el.appendChild(badge);
   }
 }

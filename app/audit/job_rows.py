@@ -24,6 +24,10 @@ _SEARCH_FIELDS = (
     # work list straight out of a finished import.
     "notification_status",
     "notification_address",
+    # Set by the post-import M365 license pass. Searchable so "which of these
+    # already had a licence" is answerable from the report rather than only
+    # from the summary count above it.
+    "license_status",
 )
 
 
@@ -52,10 +56,29 @@ def filter_job_rows(
     status: str = "",
     q: str = "",
 ) -> list[dict[str, Any]]:
-    status_key = status.strip().upper()
+    """Narrow job rows by an exact status and a free-text query.
+
+    A bare `status` matches either `status` or `category`, because the two are
+    the same idea under different names — audit run types emit one, write run
+    types the other, and an operator filtering a report should not have to know
+    which kind of job they are looking at.
+
+    `status` also accepts `field:VALUE`, which matches that one key exactly.
+    The M365 licence pass is why: it records its outcome on `license_status`,
+    so "3 LICENSE ASSIGNED" in the summary named a set of rows that neither
+    filter could reach — `status=` looked at the wrong key, and `q=ASSIGNED`
+    substring-matched ALREADY_ASSIGNED and every message mentioning the word.
+    The prefixed form is exact, and it stays legible in the filter box the UI
+    puts it in, so an operator can see and edit what is applied.
+    """
+    field, _, raw_status = status.strip().rpartition(":")
+    field = field.strip()
+    status_key = raw_status.strip().upper()
     query = q.strip().lower()
     filtered = rows
-    if status_key:
+    if status_key and field:
+        filtered = [row for row in filtered if str(row.get(field, "")).upper() == status_key]
+    elif status_key:
         filtered = [
             row
             for row in filtered
