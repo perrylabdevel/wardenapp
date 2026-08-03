@@ -63,6 +63,43 @@ def test_no_attachments_key_when_there_are_none():
     assert "attachments" not in build().to_graph_payload()["message"]
 
 
+def test_change_password_prompt_is_promised_only_when_the_import_forces_it():
+    """import.force_password_change is what sets pwdLastSet=0. Without it there
+    is no prompt, so the mail must not claim there will be one."""
+    forced = build(force_password_change=True)
+    assert "You will be asked to change the temporary password" in forced.body_text
+    assert "You will be asked to change the temporary password" in forced.body_html
+
+    not_forced = build(force_password_change=False)
+    assert "You will be asked to change" not in not_forced.body_text
+    assert "You will be asked to change" not in not_forced.body_html
+    assert "please change the temporary password after you sign in" in not_forced.body_text
+
+
+def test_force_password_change_defaults_to_no_promise():
+    """The config default is false, so the default message must not promise it."""
+    assert "You will be asked to change" not in build().body_text
+
+
+def test_attached_guide_is_mentioned_only_when_something_is_attached():
+    with_pdf = build(attachments=(Attachment(filename="doc.pdf", content_bytes=b"%PDF"),))
+    assert "The attached guide" in with_pdf.body_text
+    assert "The attached guide" in with_pdf.body_html
+
+    without_pdf = build()
+    assert "attached" not in without_pdf.body_text
+    assert "attached" not in without_pdf.body_html
+
+
+def test_next_steps_paragraph_is_dropped_entirely_when_nothing_applies():
+    """Neither claim holds: no prompt promised, no attachment referenced."""
+    message = build(force_password_change=False)
+    assert "The attached guide" not in message.body_text
+    assert "You will be asked" not in message.body_text
+    # The security nudge still stands on its own.
+    assert "please change the temporary password" in message.body_text
+
+
 def test_display_name_is_html_escaped():
     message = build(display_name="Mary <script>alert(1)</script> Jones")
     assert "<script>" not in message.body_html

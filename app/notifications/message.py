@@ -58,6 +58,24 @@ def _greeting(display_name: str) -> str:
     return f"Hello {display_name}," if display_name else "Hello,"
 
 
+def next_steps_sentences(*, force_password_change: bool, has_attachment: bool) -> list[str]:
+    """The two claims the notice makes about what happens next.
+
+    Both are only true under conditions set elsewhere, so neither is hardcoded.
+    The password prompt appears only when the import set `pwdLastSet=0`
+    (`import.force_password_change`), and the guide is only "attached" when a
+    PDF actually went along with the message.
+    """
+    sentences: list[str] = []
+    if force_password_change:
+        sentences.append("You will be asked to change the temporary password when you first sign in.")
+    else:
+        sentences.append("For your security, please change the temporary password after you sign in.")
+    if has_attachment:
+        sentences.append("The attached guide walks through signing in and setting up your account.")
+    return sentences
+
+
 def compose(
     *,
     display_name: str,
@@ -68,6 +86,7 @@ def compose(
     reply_to: str,
     subject: str,
     help_desk: str,
+    force_password_change: bool = False,
     attachments: tuple[Attachment, ...] = (),
 ) -> NotificationMessage:
     """Build the notice.
@@ -77,6 +96,10 @@ def compose(
     anyone who receives one in error — a parent, a school administrator — needs
     to know what it is and whom to contact without opening the attachment.
     """
+    next_steps = next_steps_sentences(
+        force_password_change=force_password_change,
+        has_attachment=bool(attachments),
+    )
     lines = [
         _greeting(display_name),
         "",
@@ -87,8 +110,7 @@ def compose(
         f"Campus email: {campus_email}",
         f"Temporary password: {password_formula_hint()}",
         "",
-        "You will be asked to change the temporary password when you first sign in.",
-        "The attached guide walks through signing in and setting up your account.",
+        *next_steps,
         "",
         f"If you were not expecting this message, please contact the Help Desk at {help_desk}.",
         "",
@@ -112,8 +134,7 @@ def compose(
         "You are receiving this at the personal address on file with the university.</p>"
         f"<table style='border-collapse:collapse;margin:16px 0'>{rows}</table>"
         f"<p><strong>Temporary password:</strong> {html.escape(password_formula_hint())}</p>"
-        "<p>You will be asked to change the temporary password when you first sign in. "
-        "The attached guide walks through signing in and setting up your account.</p>"
+        f"<p>{html.escape(' '.join(next_steps))}</p>"
         "<p>If you were not expecting this message, please contact the Help Desk at "
         f"<a href=\"mailto:{html.escape(help_desk)}\">{html.escape(help_desk)}</a>.</p>"
         "<p style='color:#616e7c;font-size:13px'>MVSU Office of Information Technology<br>"

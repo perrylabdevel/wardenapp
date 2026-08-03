@@ -258,6 +258,52 @@ def test_no_password_reaches_the_message(audit):
     assert "helpdesk@mvsu.edu" in message.body_text
 
 
+def test_password_prompt_wording_follows_the_import_setting(audit):
+    """The claim in the mail has to match what the create actually did."""
+    job = make_job(audit, [make_row()])
+    sender = RecordingSender()
+    cfg = config()
+    cfg["import"] = {"force_password_change": True}
+
+    AccountNotificationService(cfg, audit, sender=sender).notify_for_job(job)
+
+    assert "You will be asked to change the temporary password" in sender.sent[0].body_text
+
+
+def test_no_password_prompt_promised_when_the_import_does_not_force_one(audit):
+    job = make_job(audit, [make_row()])
+    sender = RecordingSender()
+    cfg = config()
+    cfg["import"] = {"force_password_change": False}
+
+    AccountNotificationService(cfg, audit, sender=sender).notify_for_job(job)
+
+    assert "You will be asked to change" not in sender.sent[0].body_text
+
+
+def test_missing_import_config_does_not_promise_a_prompt(audit):
+    """No import block at all must behave like the shipped default (false)."""
+    job = make_job(audit, [make_row()])
+    sender = RecordingSender()
+
+    AccountNotificationService(config(), audit, sender=sender).notify_for_job(job)
+
+    assert "You will be asked to change" not in sender.sent[0].body_text
+
+
+def test_body_does_not_mention_an_attachment_when_attaching_is_off(audit):
+    job = make_job(audit, [make_row()])
+    sender = RecordingSender()
+
+    AccountNotificationService(
+        config(attach_sso_pdf=False), audit, sender=sender
+    ).notify_for_job(job)
+
+    message = sender.sent[0]
+    assert message.attachments == ()
+    assert "attached" not in message.body_text
+
+
 def test_summary_is_recorded_on_the_job(audit):
     rows = [make_row(), make_row(finaid="", student_sso_artifact_id="a2")]
     job = make_job(audit, rows)

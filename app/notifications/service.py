@@ -119,6 +119,13 @@ class AccountNotificationService:
 
         allow_work1 = bool(cfg.get("allow_work1", False))
         attach_pdf = bool(cfg.get("attach_sso_pdf", True))
+        # What the message may promise about signing in. `force_password_change`
+        # is what sets pwdLastSet=0 during the create, so it is what decides
+        # whether the recipient actually gets a change-password prompt. It is
+        # read per run rather than per row, matching how the import applies it.
+        force_password_change = bool(
+            (self.config.get("import", {}) or {}).get("force_password_change", False)
+        )
         from_address = str(cfg.get("from_address") or DEFAULT_FROM).strip()
         reply_to = str(cfg.get("reply_to") or from_address).strip()
         subject = str(cfg.get("subject") or DEFAULT_SUBJECT)
@@ -169,6 +176,7 @@ class AccountNotificationService:
                 reply_to=reply_to,
                 subject=subject,
                 help_desk=from_address,
+                force_password_change=force_password_change,
                 attachments=attachments,
             )
 
