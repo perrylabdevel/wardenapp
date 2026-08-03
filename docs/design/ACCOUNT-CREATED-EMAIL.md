@@ -210,6 +210,30 @@ Because the attachment carries identity detail to an address Warden cannot verif
 opens by naming the institution and the reason for the mail, so a parent or district
 administrator who receives one in error knows immediately what it is and whom to contact.
 
+### The message may only claim what actually happened
+
+Two sentences about next steps are conditional, because each is true only under a setting
+applied elsewhere. Hardcoding them makes the notice lie to the recipient.
+
+| Sentence | Condition |
+|---|---|
+| "You will be asked to change the temporary password when you first sign in." | `import.force_password_change` is on |
+| "For your security, please change the temporary password after you sign in." | the fallback when it is off |
+| "The attached guide walks through signing in and setting up your account." | a PDF was actually attached |
+
+`import.force_password_change` is what sets `pwdLastSet=0` during the create
+(`app/ad/client.py:727`), so it decides whether a change-password prompt appears at all. It
+defaults to **`false`** — meaning unconditional wording promised a prompt that most installs
+never produce. It is read per run, matching how `execute_import` applies it.
+
+Not to be confused with `msNPAllowDialin`, set on the line immediately above it in
+`ADClient.create_user`. That one is the dial-in network permission and has no bearing on
+passwords or sign-in.
+
+The attachment sentence keys off the composed message rather than the `attach_sso_pdf`
+config, so it stays correct both when attaching is switched off and when a row's PDF is
+missing for some other reason.
+
 ---
 
 ## Configuration
