@@ -15,6 +15,13 @@ The importer auto-detects **student** vs **staff** CSV layouts from the header r
 | `SCHOOL` | no | `adriana.gates@mvsu.edu` | Assigned `@mvsu.edu` email — used as mail/UPN when creating if not already in AD |
 | `TERM` | no | `202710` | Parsed but not written to AD in v1 |
 | `EXT` | no | `lhale1` | **Not used** — app derives `sAMAccountName` as `firstname.lastname` |
+| `PHONE_AREA_CODE1`, `PHONE_NUMBER1` | no | `504`, `2757157` | Contact columns — carried through planning, reports, and the Jobs grid; not written to AD |
+| `FINAID` | no | `adelynkirkland13@example.com` | **Personal email address.** Populated on ~93% of rows. Carried, not written to AD |
+| `WORK1` | no | `Parentcontact22@example.net` | Work/alternate address, ~2% of rows. **Frequently a parent, guardian, or the person's own `@mvsu.edu` staff mailbox — not a reliable personal address.** See [design/ACCOUNT-CREATED-EMAIL.md](design/ACCOUNT-CREATED-EMAIL.md) |
+
+`FINAID` and `WORK1` are projected by `communication_fields()` in `app/transform/source_parser.py`
+and reach `PlannedRow`, the audit CSVs, and the Jobs grid. Nothing consumes them yet — they are
+staged for the account-created notification email.
 
 ### Staff export (`emails.csv` style)
 
@@ -28,6 +35,10 @@ The importer auto-detects **student** vs **staff** CSV layouts from the header r
 | `JOB_TITLE`, `DEPARTMENT`, `EXT`, `LDP`, `SALT` | no | | Parsed into `raw` but not written to AD in v1 |
 
 Personal/non-`@mvsu.edu` values in `EMAIL_ADDRESS` are ignored; the importer derives `firstname.lastname@mvsu.edu` instead.
+
+The staff layout has **no personal-address column** — no `FINAID`, no `WORK1`. `communication_fields()`
+runs on staff rows but returns empty strings, so staff cannot be notified at a personal address until
+such a column is added upstream.
 
 Other source columns are ignored in v1.
 

@@ -1,0 +1,309 @@
+# Future feature — account-created notification email
+
+**Status:** designed, not implemented
+**Related:** [`app/documents/student_sso.py`](../../app/documents/student_sso.py) (the attached PDF),
+[`app/transform/source_parser.py`](../../app/transform/source_parser.py) (`communication_fields`),
+[design/USER-CREATE.md](USER-CREATE.md), [FIELD-MAPPING.md](../FIELD-MAPPING.md)
+
+## Problem
+
+When Warden creates an account, the person it was created for is never told. The SSO
+handout that explains their username, campus email, and password formula is generated
+(`app/documents/student_sso.py`) and then sits in the job's artifact bundle waiting for an
+operator to download it and deliver it out of band. Onboarding stalls at exactly the step
+Warden already has all the data for.
+
+The source export carries personal addresses for most students. `FINAID` and `WORK1` have
+been parsed and carried end-to-end since PR #12 — `COMMUNICATION_FIELD_MAP`, `PlannedRow`,
+the audit CSVs, the Jobs grid — but nothing reads them. `communication_fields()` describes
+them in its own docstring as "future-dispatch fields." This is that dispatch.
+
+## Goals
+
+1. After a successful **live** account create, email the person at their personal address.
+2. Attach the SSO PDF already generated for that row.
+3. Send from `helpdesk@mvsu.edu`, so replies land in the Help Desk queue.
+4. Record delivery outcome per row in the job, exported alongside existing audit columns.
+5. Never turn a successful AD create into a failed one because mail failed.
+
+## Non-goals (v1)
+
+- Bulk re-send / "resend to everyone in job X" (single-row retry only).
+- Staff notification — **the staff export has no personal-address column at all**
+  (see [Staff coverage](#staff-coverage)).
+- Rich HTML templating beyond one plain-text-plus-minimal-HTML body.
+- Delivery-receipt tracking, bounce processing, or read receipts.
+- Emailing on update / link / migrate / edit / rename. The PDF is generated for those
+  operations; notification is create-only in v1.
+
+---
+
+## Source data — measured, not assumed
+
+Measured against a real Fall 2026 student export, 1,116 rows:
+
+| Column | Populated | Share |
+|--------|-----------|-------|
+| `FINAID` | 1,033 | 92.6% |
+| `WORK1` | 22 | 2.0% |
+| Both | 21 | 1.9% |
+| **Neither** | 82 | **7.3%** |
+
+Every non-empty value in both columns is a well-formed address — no malformed data to
+defend against beyond a shape check. `FINAID` is overwhelmingly consumer mail
+(gmail 802, yahoo 111, icloud 66) across 33 distinct domains.
+
+### `WORK1` is not a safe destination
+
+The original request was "FINAID or WORK1, whichever is available." The data does not
+support treating them as interchangeable. Of the 22 rows carrying `WORK1`:
+
+- **13 are `@mvsu.edu` institutional addresses** — employee-students whose `WORK1` is
+  their staff mailbox. Mailing new-account credentials to a campus address defeats the
+  purpose of the notification, which exists precisely because the recipient cannot yet
+  reach campus mail.
+- **~8 are a different person entirely** — a parent, guardian, or emergency contact.
+  Verified by name against the row's own student:
+
+  | Student (DOB) | `FINAID` | `WORK1` |
+  |---|---|---|
+  | Jalen Townsend (2003) | jtownsend.personal@… | **Parentcontact22@…** |
+  | Maya Banks (2004) | mbanks.alt1988@… | **guardian72@…** |
+  | Tiana Beard (1997) | tiannabeard21@… | **yolandaconrod89@…** |
+  | Layla Brooks (2004) | lamyajnaebrooks@… | **tlneal77@…** |
+
+Sending an SSO PDF containing a username, campus email, and password formula to a
+student's parent is a disclosure Warden should not make automatically, and `WORK1` buys
+almost nothing — it is the *only* address on just one row in 1,116.
+
+**Decision: `FINAID` is the notification address. `WORK1` is used only when
+`notifications.account_created.allow_work1` is explicitly enabled (default `false`), and
+even then `@mvsu.edu` values are skipped.** The requested fallback exists, but an operator
+has to turn it on knowing what it is.
+
+### Address ownership cannot be verified
+
+A name-match heuristic was evaluated and **rejected**. 18% of `FINAID` addresses (186 of
+1,033) do not contain the student's first or last name — `musicpage.official@example.com`,
+`nick.n4m3@example.com`, `1000001@k12district.example` — and these are legitimately the
+students' own addresses. Filtering on name alignment would suppress roughly one valid
+notification in five. Warden trusts the SIS value or does not send.
+
+Two related consequences worth recording:
+
+- **One address is shared by two student IDs** (`shared38930@example.net`, IDs 200255882 and
+  201145883) — a family address. Per-address rate limiting must not treat this as abuse.
+- **~24 addresses are K-12 district or high-school domains** (`hsdistrict.example` ×4,
+  `tunicak12.org`, `nettleton.k12.ms.us`, `masd.k12.ms.us`, …). These often stop working
+  after graduation and are frequently monitored by district staff. They are still the best
+  address on file; noted so the Help Desk understands the bounce pattern.
+
+### Staff coverage
+
+The request covers "student/staff." Warden cannot deliver it for staff in v1.
+
+`STAFF_REQUIRED_COLUMNS` is `("ID", "FIRST_NAME", "LAST_NAME", "UCID")`, and the staff
+export's only address column is `EMAIL_ADDRESS`, which `docs/FIELD-MAPPING.md` documents as
+institutional — personal values there are explicitly ignored by the importer.
+`communication_fields()` is format-agnostic and will happily run on a staff row, but it
+reads `FINAID` / `WORK1` out of `raw` and those columns do not exist in the staff layout,
+so it returns empty strings for every staff record.
+
+The SSO PDF is student-only for the same reason. Staff notification needs a personal-address
+column added to the staff export upstream in Banner/Argos before there is anything to build.
+
+---
+
+## Trigger and eligibility
+
+A row is notified when **all** of the following hold — mirroring the guard rails already
+enforced for SSO documents in `document_operation()`:
+
+1. `notifications.account_created.enabled` is true.
+2. The run is **live**, not a dry run or preview.
+3. The row is a student identity (`is_student_identity`) with status `CREATED`.
+4. An SSO PDF was successfully generated for the row.
+5. A usable destination address resolved (see below).
+
+Dry runs never send. This is the single most important invariant in the feature and gets a
+dedicated test.
+
+### Address resolution
+
+```
+FINAID, if present and well-formed and not @mvsu.edu
+  → else WORK1, only if allow_work1 and present and well-formed and not @mvsu.edu
+    → else no address: row is skipped, status NO_PERSONAL_EMAIL
+```
+
+The `@mvsu.edu` exclusion applies to both columns — two `FINAID` values in the sample are
+campus addresses, and a notification about a campus account routed to that same campus
+account is useless. A skipped row is a normal outcome, not an error: on the sample export
+82 rows (7.3%) have no address at all, and the Help Desk needs those surfaced as a
+work list, not buried as failures.
+
+---
+
+## Transport
+
+**Recommendation: Microsoft Graph `sendMail`**, reusing the app-only MSAL client in
+`app/azure/graph_client.py`. No new secrets, no relay to maintain, and it uses the tenant
+auth Warden already holds.
+
+```
+POST https://graph.microsoft.com/v1.0/users/helpdesk@mvsu.edu/sendMail
+```
+
+**Tenant prerequisites — these are asks outside this repo and block implementation:**
+
+1. **`Mail.Send` application permission** granted to the Warden app registration, with
+   admin consent.
+2. **An `ApplicationAccessPolicy` scoping that permission to the `helpdesk@mvsu.edu`
+   mailbox only.** Ungated, `Mail.Send` lets Warden send as *any* mailbox in the tenant.
+   This must not ship without the policy:
+
+   ```powershell
+   New-ApplicationAccessPolicy -AppId <warden-app-id> `
+     -PolicyScopeGroupId warden-mail-senders@mvsu.edu `
+     -AccessRight RestrictAccess `
+     -Description "Warden may send only as the Help Desk mailbox"
+   ```
+
+3. Confirmation that `helpdesk@mvsu.edu` is a mailbox or shared mailbox, not a
+   distribution list — Graph cannot send as a DL.
+
+An SMTP-relay backend is the alternative if the permission request stalls. The sender is
+defined behind a small interface (`NotificationSender.send(message) -> SendResult`) so a
+relay implementation can be dropped in without touching callers, but only the Graph backend
+is built in v1.
+
+---
+
+## Message
+
+**From:** `helpdesk@mvsu.edu` · **Reply-To:** `helpdesk@mvsu.edu` · **To:** resolved address
+**Subject:** `Your MVSU account is ready`
+
+Body contents:
+
+- Display name, `sAMAccountName` / UPN, campus email address.
+- **Password by formula only** — the same guidance the PDF carries. Actual passwords are
+  never serialized into reports or artifacts today
+  ([PR #12](https://github.com/perrylabdevel/warden/pull/12)); a message to an unverified
+  external address is the last place to break that rule.
+- Where to sign in, and the Help Desk contact for anyone who did not expect this mail.
+
+**Attachment:** the two-page SSO PDF for that row, reusing the bytes already generated for
+the job's artifact bundle rather than re-rendering. Attached as
+`MVSU-Account-{sam_account_name}.pdf` via Graph `fileAttachment` with base64 `contentBytes`.
+
+Because the attachment carries identity detail to an address Warden cannot verify, the body
+opens by naming the institution and the reason for the mail, so a parent or district
+administrator who receives one in error knows immediately what it is and whom to contact.
+
+---
+
+## Configuration
+
+Following the `student_sso_documents.*` pattern in `app/config_store.py`:
+
+```yaml
+notifications:
+  account_created:
+    enabled: false            # off until the Graph permission is granted
+    from_address: helpdesk@mvsu.edu
+    reply_to: helpdesk@mvsu.edu
+    subject: "Your MVSU account is ready"
+    attach_sso_pdf: true
+    allow_work1: false        # see "WORK1 is not a safe destination"
+    max_per_run: 250          # circuit breaker
+    stop_after_failures: 5    # mirrors ad_audit.cloud_alias.stop_after_failures
+```
+
+Ships **disabled**. Enabling it is a deliberate operator action taken after the mailbox and
+permission are confirmed, matching how `security.auth.enabled` and `licensing.enabled` ship.
+
+`max_per_run` matters more here than elsewhere: a 1,116-row import with notification on is
+1,033 outbound messages carrying PDF attachments. That is a plausible way to get the tenant
+throttled or the domain's reputation flagged. The breaker caps a single run; exceeding it
+records the remaining rows as `NOT_SENT_CAP` rather than sending.
+
+---
+
+## Audit and reporting
+
+Per-row notification status recorded on the job and exported:
+
+| Status | Meaning |
+|--------|---------|
+| `SENT` | Graph accepted the message |
+| `NO_PERSONAL_EMAIL` | No usable address — expected for ~7% of rows |
+| `SKIPPED_DRY_RUN` | Live-only guard held |
+| `SKIPPED_DISABLED` | Feature off |
+| `NOT_SENT_CAP` | `max_per_run` reached |
+| `FAILED` | Graph rejected or errored; message retained |
+
+Two new CSV columns, `notification_status` and `notification_address`, alongside the
+existing `FINAID` / `WORK1` columns in `app/audit/csv_report.py`.
+
+**The recorded address is the delivery destination, and it is PII already present in the
+export.** It belongs in the audit trail — a Help Desk ticket about a misdirected
+notification is unanswerable without it — and existing report retention
+(`reports.retention_max_jobs` / `retention_max_age_days`) ages it out.
+
+Failures are logged as job issues exactly as PDF-generation failures are: **a failed send
+never changes a successful AD create into a failure.** The account exists; the mail is a
+follow-on. Same rule, same reasoning, same isolation.
+
+---
+
+## Implementation phases
+
+### Phase 1 — Address resolution (½ day, no I/O)
+
+`app/notifications/addresses.py`: shape validation, `@mvsu.edu` exclusion, `FINAID` →
+`WORK1` precedence with the `allow_work1` gate. Pure functions, table-driven tests off the
+real column shapes. Correct the placeholder fixtures — `finaid: "Y"` and
+`work1: "Student Worker"` in `tests/test_source_parser.py`, `test_csv_report.py`, and
+`test_planner.py` — to realistic addresses.
+
+### Phase 2 — Sender (1 day)
+
+`NotificationSender` interface + `GraphMailSender` on the existing MSAL client. Message
+composition and PDF attachment. Tests stub the transport; no live send in CI.
+
+### Phase 3 — Pipeline wiring (1–2 days)
+
+Hook after successful live create where the SSO document is generated. Eligibility guard,
+per-run cap, failure isolation, job-status recording, CSV columns, Jobs grid column.
+
+### Phase 4 — Operator surface (1 day)
+
+Settings toggles mirroring the `student_sso_documents` block. Per-row **Resend** in the
+Jobs artifact view for `FAILED` rows. A filter for `NO_PERSONAL_EMAIL` so the Help Desk can
+work that list by phone — `PHONE_AREA_CODE1` / `PHONE_NUMBER1` are already carried for
+exactly those rows.
+
+## Testing strategy
+
+- Dry run and preview never send — asserted at the service boundary, not just the helper.
+- `FINAID` wins over `WORK1`; `WORK1` ignored unless `allow_work1`; `@mvsu.edu` excluded
+  from both.
+- No address → `NO_PERSONAL_EMAIL`, and the AD row still reports `CREATED`.
+- Graph failure → row `FAILED`, job issue logged, AD status unchanged.
+- Cap reached → remainder `NOT_SENT_CAP`, no further sends attempted.
+- Attachment is the same bytes as the job artifact, and no plaintext password appears
+  anywhere in the composed message — an explicit regression test, since the whole feature
+  points user-identity detail at unverified external mailboxes.
+
+## Open questions for operators
+
+1. **Is `helpdesk@mvsu.edu` a mailbox or a distribution list?** Graph cannot send as a DL.
+2. **Will the tenant grant `Mail.Send` with an ApplicationAccessPolicy?** If not, v1 falls
+   back to the SMTP-relay backend and needs relay host, port, and credentials.
+3. **Should notification extend past `create`?** The PDF is generated for update, link,
+   migrate, edit, and rename; v1 deliberately notifies only on create.
+4. **Do K-12 district addresses get a different treatment** — send anyway, or route to the
+   `NO_PERSONAL_EMAIL` work list for a phone call? v1 sends.
+5. **Staff:** can a personal-email column be added to the staff export upstream? Nothing is
+   buildable for staff until one exists.

@@ -161,6 +161,29 @@ in the same batch; scheduled/automatic scans; bulk deleted-object purging.
 
 ---
 
+## 2a. Designed but not built
+
+### Account-created notification email ([design/ACCOUNT-CREATED-EMAIL.md](design/ACCOUNT-CREATED-EMAIL.md))
+
+Email the student at their personal address after a live create, attaching the SSO PDF
+Warden already generates, sent from `helpdesk@mvsu.edu`.
+
+The pipeline groundwork is on `master`: `FINAID` / `WORK1` are parsed, planned, exported,
+and shown in the Jobs grid (PR #12), and `communication_fields()` calls them "future-dispatch
+fields." Nothing consumes them yet, and **Warden has no mail-sending capability at all** —
+no `smtplib`, no Graph `sendMail`.
+
+**Blocked on two tenant-side asks, not on engineering:** `Mail.Send` application permission
+with an `ApplicationAccessPolicy` scoping it to the Help Desk mailbox, and confirmation that
+`helpdesk@mvsu.edu` is a mailbox rather than a distribution list.
+
+Two scope findings recorded in the design doc, both from measuring a real 1,116-row export:
+`WORK1` is **not** a safe fallback — it is a parent, guardian, or campus mailbox more often
+than the person's own address — and **staff cannot be notified at all**, because the staff
+export has no personal-address column.
+
+---
+
 ## 3. Housekeeping
 
 - **Duplicate route registration** — `app/api/routes.py` declares
