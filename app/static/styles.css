@@ -43,7 +43,24 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.55);
   --shadow-glow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 8px 24px -10px rgba(56, 189, 248, 0.5);
-  --radius: 0.625rem;
+
+  /* ---- Corner radii ----
+     Three values, not eleven. The stylesheet had grown 0.25 / 0.3 / 0.375 /
+     0.4 / 0.45 / 0.5 / 0.55 / 0.625 / 0.7rem, mostly on things sitting right
+     next to each other — a 0.55rem button beside a 0.4rem toggle inside a
+     0.625rem panel — and the mismatch is what reads as "clunky" long before
+     anyone can name which corner is wrong.
+
+     Controls are the tightest of the three on purpose. A 13px button 30px tall
+     with a 9px corner is most of the way to a lozenge without committing to
+     one; at 5px it reads as a crisp control, which is what a console full of
+     them wants. Pills stay pills — a status dot chip is a different object. */
+  --radius-xs: 0.1875rem;   /* inline marks: keycaps, counters, swatches */
+  --radius-sm: 0.25rem;     /* menu items, tags, small inline chrome */
+  --radius-control: 0.3125rem; /* buttons, inputs, selects, icon buttons */
+  --radius-panel: 0.5rem;   /* panels, cards, popovers, dialogs */
+  --radius-pill: 9999px;
+  --radius: var(--radius-panel);
 }
 
 /* ---------- Base / backdrop ---------- */
@@ -72,6 +89,13 @@ body {
 .app-header {
   background: var(--header-bg);
   border-color: var(--header-border);
+  /* The header holds a menu that opens over the workspace. `backdrop-filter`
+     already makes it a stacking context, but at z-auto it loses to the main
+     column simply for coming first in the document — the Recent reports panel
+     rendered *under* a half-transparent results pane. Below the activity dock
+     and the mobile inspector drawer (both 40), which is where they belong. */
+  position: relative;
+  z-index: 30;
 }
 
 .app-sidebar {
@@ -126,7 +150,7 @@ body::before {
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.55rem;
+  border-radius: var(--radius-panel);
   background: linear-gradient(145deg, var(--accent) 0%, var(--accent-strong) 100%);
   color: var(--accent-contrast);
   box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent), inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
@@ -167,54 +191,54 @@ body::before {
   color: var(--text-faint);
 }
 
-/* ---------- Buttons ---------- */
+/* ---------- Buttons ----------
+   Warden's buttons are almost never the hero of a screen. They come in rows of
+   six in the Jobs action bar, in columns of three down the sidebar, four across
+   an audit tray. At that density a button styled like a call to action — a
+   vertical gradient, a coloured drop shadow, a white inner bevel, 600 weight —
+   stops reading as a control and starts reading as a lozenge, and a toolbar of
+   lozenges is what "clunky" means.
+
+   So: flat fills, one hairline border, no shadow, and the press feedback moved
+   from a 1px hop (which nudges every neighbour's baseline in a wrapped bar) to
+   a colour change. The tighter corner comes from --radius-control. */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  border-radius: 0.55rem;
-  padding: 0.5rem 0.9rem;
+  gap: 0.375rem;
+  border-radius: var(--radius-control);
+  padding: 0.4rem 0.7rem;
   font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0.005em;
-  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   cursor: pointer;
   border: 1px solid transparent;
   white-space: nowrap;
   -webkit-user-select: none;
   user-select: none;
 }
-.btn svg { width: 0.95rem; height: 0.95rem; flex-shrink: 0; }
-.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn svg { width: 0.9rem; height: 0.9rem; flex-shrink: 0; opacity: 0.9; }
 .btn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* The one button on a screen that commits. It earns a solid accent fill and
+   nothing else — no gradient to hint at a bevel that is not there. */
 .btn-primary {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 72%, white) 0%,
-    var(--accent-strong) 100%
-  );
+  background: var(--accent-strong);
   color: var(--accent-contrast);
-  box-shadow:
-    0 6px 16px -8px color-mix(in srgb, var(--accent) 65%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 32%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  font-weight: 600;
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 55%, white) 0%,
-    var(--accent) 100%
-  );
-  box-shadow:
-    0 8px 22px -8px color-mix(in srgb, var(--accent) 78%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 88%, white);
+  border-color: var(--accent);
 }
+.btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-strong) 88%, black); }
 
 .btn-secondary {
   background: var(--btn-secondary-bg);
@@ -225,16 +249,16 @@ body::before {
   background: var(--btn-secondary-hover);
   border-color: color-mix(in srgb, var(--accent) 28%, var(--border-strong));
 }
+.btn-secondary:active:not(:disabled) { background: var(--surface-subtle); }
 
 .btn-danger {
-  background: linear-gradient(180deg, #fb7185 0%, #ef4444 100%);
+  background: #dc2626;
   color: #fff;
-  box-shadow: 0 6px 16px -8px rgba(239, 68, 68, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  border-color: rgba(248, 113, 113, 0.6);
+  font-weight: 600;
 }
-.btn-danger:hover:not(:disabled) {
-  background: linear-gradient(180deg, #fda4af 0%, #f15a5a 100%);
-  box-shadow: 0 8px 22px -8px rgba(239, 68, 68, 0.85);
-}
+.btn-danger:hover:not(:disabled) { background: #e14a4a; border-color: rgba(252, 165, 165, 0.75); }
+.btn-danger:active:not(:disabled) { background: #b91c1c; }
 
 /* Loading spinner on buttons */
 .btn-loading { position: relative; color: transparent !important; }
@@ -392,7 +416,7 @@ body::before {
 .field-input {
   display: block;
   width: 100%;
-  border-radius: 0.55rem;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-strong);
   background: var(--input-bg);
   color: var(--text);
@@ -421,7 +445,7 @@ body::before {
   align-items: center;
   gap: 0.35rem;
   border: 1.5px dashed rgba(148, 163, 184, 0.3);
-  border-radius: 0.7rem;
+  border-radius: var(--radius-panel);
   padding: 1.5rem 1.25rem;
   text-align: center;
   cursor: pointer;
@@ -492,9 +516,19 @@ body::before {
   background: rgba(30, 41, 59, 0.55);
   border: 1px solid var(--border-strong);
   color: #cbd5e1;
-  transition: transform 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
-.summary-badge:hover { transform: translateY(-1px); }
+/* A badge that narrows the grid to its own count. Same shape as the static
+   ones beside it — the hover is what says it does something. */
+.summary-badge-filter { cursor: pointer; }
+.summary-badge-filter:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border-color: color-mix(in srgb, currentColor 55%, var(--border-strong));
+}
+.summary-badge-filter:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent);
+}
 
 .summary-badge.status-CREATED,
 .summary-badge.status-READY,
@@ -551,10 +585,10 @@ body::before {
   color: #7dd3fc;
   text-decoration: none;
   padding: 0.25rem 0.6rem;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-sm);
   border: 1px solid rgba(56, 189, 248, 0.25);
   background: rgba(56, 189, 248, 0.08);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .report-link::before {
   content: "\2193";
@@ -564,7 +598,6 @@ body::before {
 .report-link:hover {
   background: rgba(56, 189, 248, 0.16);
   border-color: rgba(56, 189, 248, 0.45);
-  transform: translateY(-1px);
   text-decoration: none;
 }
 
@@ -592,7 +625,7 @@ body::before {
   color: rgb(100 116 139);
   font-size: 11px;
   padding: 0.15rem 0.35rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .activity-chrome-btn:hover {
   color: rgb(203 213 225);
@@ -660,7 +693,7 @@ body::before {
 }
 .jobs-list-item {
   width: 100%;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   padding: 0.4rem 0.5rem;
   text-align: left;
@@ -695,7 +728,7 @@ body::before {
 .jobs-compare-badge {
   display: inline-block;
   margin-right: 0.35rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-xs);
   background: rgba(56, 189, 248, 0.18);
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: rgb(125 211 252);
@@ -800,7 +833,7 @@ tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s eas
 .reconcile-input {
   width: 100%;
   min-width: 4.5rem;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text);
@@ -826,12 +859,73 @@ tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s eas
 }
 .toast-visible { opacity: 1; transform: translateY(0) scale(1); }
 
-/* ---------- Report history (sidebar) ---------- */
+/* ---------- Recent reports (top-bar menu) ----------
+   Was a sidebar section; see js/report-menu.js for why it moved. The item
+   styles below are unchanged — the list renderer is the same one. */
 .history-list { max-height: none; }
+
+.report-menu { position: relative; }
+.report-menu-toggle { position: relative; }
+/* Something happened while the menu was shut. A dot, not a count: the number of
+   reports you have not looked at is not a number anyone acts on. */
+.report-menu-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-0);
+}
+.report-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.4rem);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: min(23rem, 90vw);
+  max-height: min(28rem, 70vh);
+  padding: 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-md);
+}
+.report-menu-panel[hidden] { display: none; }
+.report-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.report-menu-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+.report-menu-refresh:hover { color: var(--accent-strong); }
+.report-menu-refresh svg { width: 0.75rem; height: 0.75rem; }
+.report-menu-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 0.15rem;
+}
+.report-menu-all { width: 100%; justify-content: center; }
 
 .history-item {
   border: 1px solid transparent;
-  border-radius: 0.55rem;
+  border-radius: var(--radius-control);
   padding: 0.2rem;
   margin-bottom: 0.35rem;
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -843,7 +937,7 @@ tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s eas
 }
 
 .history-item-main {
-  border-radius: 0.4rem;
+  border-radius: var(--radius-sm);
   padding: 0.4rem 0.5rem;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -887,7 +981,7 @@ tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s eas
   position: relative;
   overflow: hidden;
   background: rgba(148, 163, 184, 0.08);
-  border-radius: 0.4rem;
+  border-radius: var(--radius-sm);
 }
 .shimmer::after {
   content: "";
@@ -1036,7 +1130,7 @@ body.is-resizing-cols {
   align-items: center;
   gap: 0.15rem;
   padding: 0.15rem;
-  border-radius: 0.55rem;
+  border-radius: calc(var(--radius-control) + 0.15rem);
   border: 1px solid var(--border-strong);
   background: var(--btn-secondary-bg);
 }
@@ -1049,7 +1143,7 @@ body.is-resizing-cols {
   min-height: 2rem;
   padding: 0.35rem 0.55rem;
   border: 1px solid transparent;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-dim);
   font-size: 0.75rem;
@@ -1090,7 +1184,7 @@ body.is-resizing-cols {
   align-items: flex-start;
   gap: 0.35rem;
   padding: 0.75rem;
-  border-radius: 0.55rem;
+  border-radius: var(--radius-panel);
   border: 1px solid var(--border-strong);
   background: var(--btn-secondary-bg);
   color: var(--text);
@@ -1119,7 +1213,7 @@ body.is-resizing-cols {
   display: block;
   width: 1.25rem;
   height: 1.25rem;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-xs);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
@@ -1354,7 +1448,7 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
   flex-direction: column;
   gap: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   padding: 0.5rem 0.625rem;
 }
@@ -1372,7 +1466,7 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 
 .consent-manifest {
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-sm);
   max-height: 13rem;
   overflow-y: auto;
   background: var(--surface-subtle);
@@ -1534,7 +1628,7 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
   width: 1.55rem;
   height: 1.55rem;
   flex: none;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
   background: var(--btn-secondary-bg);
   color: var(--text-dim);
@@ -1627,7 +1721,7 @@ tr.shell-row-selected > td { background: var(--accent-soft); }
   width: 1.9rem;
   height: 1.9rem;
   flex: none;
-  border-radius: 0.45rem;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
   background: var(--btn-secondary-bg);
   color: var(--text-dim);
@@ -1649,7 +1743,6 @@ tr.shell-row-selected > td { background: var(--accent-soft); }
 .app-sidebar[data-collapsed="true"] .section-label,
 .app-sidebar[data-collapsed="true"] .system-chip-meta,
 .app-sidebar[data-collapsed="true"] .system-chip-name,
-.app-sidebar[data-collapsed="true"] #job-history,
 .app-sidebar[data-collapsed="true"] .sidebar-hint {
   display: none;
 }
@@ -1676,8 +1769,6 @@ tr.shell-row-selected > td { background: var(--accent-soft); }
 .app-sidebar[data-collapsed="true"] .system-rail { padding: 0.5rem 0.375rem; }
 .app-sidebar[data-collapsed="true"] .system-chip { padding: 0.25rem; gap: 0.25rem; }
 .app-sidebar[data-collapsed="true"] .system-chip-head { justify-content: center; }
-
-.app-sidebar[data-collapsed="true"] .refresh-history-btn { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   .app-sidebar { transition: width 0.14s ease, flex-basis 0.14s ease; }
@@ -1753,7 +1844,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   display: inline-flex;
   gap: 0.25rem;
   padding: 0.15rem;
-  border-radius: 0.5rem;
+  border-radius: calc(var(--radius-control) + 0.15rem);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
@@ -1764,7 +1855,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.25rem 0.6rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -1791,6 +1882,90 @@ html[data-density="dense"] .empty-illustration { display: none; }
   vertical-align: top;
 }
 
+/* ---------- Value tags ----------
+   The controlled vocabularies inside a grid — status, category, action, flag,
+   user type — rendered as something you can act on rather than only read. See
+   js/tags.js for what a click does and why the tone map lives in one place.
+
+   Colour comes from `color` alone: the border and fill are struck from
+   `currentColor`, so a tone is one declaration and a palette change carries
+   through both without a second rule. The compatibility layer at the bottom of
+   this file rewrites `[class*="text-rose-"]` and friends with !important, which
+   is exactly why these tones are named `grid-tag-danger` and not after a
+   Tailwind hue. */
+.grid-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.05rem 0.3rem;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+button.grid-tag { cursor: pointer; }
+button.grid-tag:hover {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+button.grid-tag:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 3px currentColor;
+}
+/* The tag whose value the table is currently filtered to. Inverted rather than
+   merely brighter, so "this is why you are seeing 12 rows" is legible at a
+   glance in a column of thirty identical-looking chips. */
+.grid-tag-active {
+  background: color-mix(in srgb, currentColor 82%, var(--bg-0));
+  border-color: currentColor;
+  color: var(--bg-0);
+}
+.grid-tag-active:hover { background: currentColor; }
+
+/* A tag riding alongside another in one narrow cell — the Student/Staff mark
+   beside a status. Small enough that the pair still fits a 100px column, which
+   is what keeps every row in a mixed-batch preview one line tall. */
+.grid-tag-mini {
+  font-size: 0.5625rem;
+  padding: 0 0.25rem;
+  letter-spacing: 0.04em;
+}
+
+.grid-tag-ok { color: var(--success); }
+.grid-tag-warn { color: var(--warning); }
+.grid-tag-danger { color: var(--danger); }
+.grid-tag-info { color: var(--accent); }
+.grid-tag-alt { color: var(--accent-alt, var(--accent)); }
+.grid-tag-neutral { color: var(--text-dim); }
+
+/* Several tags in one cell — flags, parse notes. They wrap rather than push the
+   column wide, because a row with six flags must not set the column width for
+   the nine hundred rows that have none. */
+.grid-tag-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  max-width: 100%;
+  vertical-align: top;
+}
+/* A cell holding tags stops being a single ellipsised line. */
+td:has(.grid-tag-row) { white-space: normal; }
+
+/* Except in a spreadsheet. `.data-sheet` is the fixed-row-height grid — Jobs
+   and the Users directory — and there a row with two flags growing to twice the
+   height of its neighbours is worse than a clipped flag list, which the cell's
+   own `title` still spells out in full. */
+.data-sheet .grid-tag-row { flex-wrap: nowrap; }
+.data-sheet td:has(.grid-tag-row) { white-space: nowrap; }
+
 /* The columns menu: the fastest real-estate win on a wide grid, and the one
    thing none of the five tables offered. */
 .grid-col-menu { position: relative; }
@@ -1814,7 +1989,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   gap: 0.2rem;
   padding: 0.5rem;
   border: 1px solid var(--border-strong);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-panel);
   background: var(--panel-solid);
   box-shadow: var(--shadow-md);
 }
@@ -1826,7 +2001,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   color: var(--text-dim);
   cursor: pointer;
   padding: 0.15rem 0.2rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .grid-col-menu-item:hover { background: var(--surface-hover); color: var(--text); }
 .grid-col-menu-reset { margin-top: 0.35rem; width: 100%; justify-content: center; }
@@ -1897,7 +2072,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   color: var(--text-dim);
   font-size: 0.8125rem;
   padding: 0.35rem 0.55rem;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -1966,7 +2141,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
 }
 .ue-tab:hover { color: var(--text); }
 .ue-tab-active { color: var(--accent); border-bottom-color: var(--accent); }
-.ue-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 0.25rem; }
+.ue-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
 
 /* A tab holding an edit you have not saved. The dot is the only thing that can
    tell you an edit is pending on a tab you are not looking at. */
@@ -2080,7 +2255,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
 .palette-kbd {
   padding: 0.1rem 0.35rem;
   border: 1px solid var(--border-strong);
-  border-radius: 0.3rem;
+  border-radius: var(--radius-xs);
   font-size: 10px;
   color: var(--text-faint);
 }
@@ -2096,7 +2271,7 @@ html[data-density="dense"] .empty-illustration { display: none; }
   align-items: baseline;
   gap: 0.6rem;
   padding: 0.4rem 0.55rem;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: 13px;
 }

@@ -18,6 +18,13 @@ import {
   renderGridCells,
   renderGridHead,
 } from "./grid.js";
+import {
+  filterIsActive,
+  tagHtml,
+  toggleSelectFilter,
+  toggleTextFilter,
+  wireTagFilters,
+} from "./tags.js";
 
 const GRID_KEY = "nameLookup.cols.v1";
 
@@ -40,10 +47,10 @@ const COLUMNS = [
     key: "status",
     label: "Status",
     cls: "text-xs font-medium",
-    render: (row) => {
-      const color = STATUS_COLORS[row.status] || "theme-text";
-      return `<span class="${color}">${escapeHtml((row.status || "").replace(/_/g, " "))}</span>`;
-    },
+    render: (row) => tagHtml(row.status, {
+      active: filterIsActive($("name-lookup-status-filter"), row.status),
+      kind: "status",
+    }),
   },
   {
     key: "parsed_name",
@@ -98,13 +105,6 @@ const COLUMNS = [
 
 let lookupRows = [];
 let onJobRecorded = null;
-
-const STATUS_COLORS = {
-  FOUND: "feedback-success",
-  NOT_FOUND: "feedback-danger",
-  AMBIGUOUS: "feedback-warning",
-  PARSE_ERROR: "theme-text-dim",
-};
 
 const STATUS_ORDER = ["FOUND", "NOT_FOUND", "AMBIGUOUS", "PARSE_ERROR"];
 
@@ -176,11 +176,15 @@ function rowMatchesFilter(row, { status, search }) {
 }
 
 function buildNotesCell(row) {
+  // Match tier and parse flags are a vocabulary, not prose: "why did this row
+  // land here" is the question a lookup of four hundred names is answered by,
+  // and the answer is worth being able to filter on.
   const parts = [];
-  if (row.match_tier) parts.push(escapeHtml(row.match_tier));
-  if (row.parse_flags?.length) {
-    parts.push(`<span class="text-slate-500">${escapeHtml(row.parse_flags.join(", "))}</span>`);
-  }
+  const marks = [
+    row.match_tier ? tagHtml(row.match_tier, { tone: "info", kind: "search" }) : "",
+    ...(row.parse_flags || []).map((flag) => tagHtml(flag, { tone: "neutral", kind: "search" })),
+  ].filter(Boolean).join("");
+  if (marks) parts.push(`<span class="grid-tag-row">${marks}</span>`);
   if (row.details) parts.push(escapeHtml(row.details));
   let html = parts.join(" · ");
   if (row.candidates?.length) {
@@ -210,10 +214,20 @@ function buildNotesCell(row) {
   return html;
 }
 
+/** Status tags drive the status select; everything else lands in the search box. */
+function wireLookupTagFilters(table) {
+  wireTagFilters(table, (value, kind) => {
+    const placed = kind === "status" && toggleSelectFilter($("name-lookup-status-filter"), value);
+    if (!placed) toggleTextFilter($("name-lookup-search-filter"), value);
+    applyNameLookupFilters();
+  });
+}
+
 export function applyNameLookupFilters() {
   const table = document.querySelector("#name-lookup-table");
   const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+  wireLookupTagFilters(table);
 
   // The header is rendered from the schema on every pass, so a reorder, a
   // resize or a hidden column shows up without a reload.

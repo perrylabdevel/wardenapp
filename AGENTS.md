@@ -284,6 +284,26 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   so a destructive command still meets the consent dialog. Do not add a command that calls a
   remediation handler directly — that is a second path around the guard rail. Every command shows its
   shortcut; that listing is how operators learn Ctrl+B and Alt+1…5 exist.
+- **Value tags (`tags.js`):** the controlled vocabularies inside a grid — status, category, action,
+  flag, user type — rendered as buttons that drive the table's own filter control. `tagHtml(value)`
+  picks the tone; `wireTagFilters(tableEl, onPick)` binds one delegated listener per grid.
+  **The tone map lives here and nowhere else** — it replaced `STATUS_COLORS` in `ui.js`, a second
+  copy in `name-lookup.js` and `AUDIT_CATEGORY_COLORS`, which disagreed with each other. A tag never
+  holds filter state of its own: it fills in the select or search box above the grid and re-runs the
+  table's existing filter pass, so what is applied stays visible and clearable where it always was.
+  Pass `filter: null` for a chip that is a label rather than a control. Summary-strip badges filter
+  the same way (`.summary-badge-filter`).
+- **Corner radii are three tokens.** `--radius-control` (buttons, inputs, icon buttons),
+  `--radius-panel` (panels, popovers, menus) and `--radius-sm` / `--radius-xs` for inline chrome.
+  Do not write a literal `border-radius` — the stylesheet had nine different values, several of them
+  on nested elements, which is what read as clunky. Buttons are flat: one fill, one hairline border,
+  no gradient and no drop shadow. They come six to a toolbar here; a call-to-action treatment on
+  every one of them is noise.
+- **Recent reports (`report-menu.js`):** the job history list, on the top bar. It was a sidebar
+  section taking the whole remaining height in every workspace to show four entries, and duplicating
+  the Jobs source pane wholesale. It renders through the same `renderJobHistory()`; `app.js` calls
+  `markReportUnseen()` from `recordJob` so a run finishing behind a closed menu still shows. The
+  Jobs workspace is still where a report is actually worked — the menu links through to it.
 - **Action tray (`action-tray.js`):** the audit action bar. Actions are a **registry** passed from
   `app.js` (`createActionTray(...).setActions([...])`), not button ids in markup — sixteen ids became
   six entries, and a registry is readable by other features in a way markup is not. The tray mounts

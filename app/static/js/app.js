@@ -91,6 +91,12 @@ import { createActionTray } from "./action-tray.js";
 import { initPalette, registerCommands } from "./palette.js";
 import { initResizers } from "./resize.js";
 import { initSidebar, toggleSidebar } from "./sidebar.js";
+import {
+  closeReportMenu,
+  initReportMenu,
+  markReportUnseen,
+  toggleReportMenu,
+} from "./report-menu.js";
 import { initThemeManager } from "./theme-manager.js";
 import { initDensity } from "./density.js";
 import { initSettingsConsole } from "./settings-console.js";
@@ -304,7 +310,10 @@ function updateTargetOuDisplay() {
 function historyOptions() {
   return {
     activeJobId,
+    // Choosing a report is what the menu is for, so it closes on the way out —
+    // otherwise it sits over the workspace it just navigated you to.
     onSelect: (jobId) => {
+      closeReportMenu();
       loadJobById(jobId).catch((err) => showToast(String(err), "error"));
     },
   };
@@ -336,6 +345,9 @@ function recordJob(data) {
   jobHistory = [item, ...jobHistory.filter((job) => job.job_id !== item.job_id)];
   activeJobId = data.job_id;
   renderHistory();
+  // The list is behind a button now, so a report landing while it is shut has
+  // to say so on the button itself.
+  markReportUnseen();
 }
 
 async function loadJobById(jobId) {
@@ -1660,7 +1672,7 @@ function wireEvents() {
   wireConfirmDialog();
   wireActivityPane();
 
-  $("refresh-history").addEventListener("click", () => {
+  $("refresh-history")?.addEventListener("click", () => {
     refreshJobHistory().catch((err) => showToast(String(err), "error"));
   });
 }
@@ -1728,6 +1740,10 @@ async function init() {
     { label: "Azure AD Connect — force delta sync", run: clicks("adsync-delta") },
     { label: "Restart the Warden server", run: clicks("rail-server-restart") },
     { label: "Collapse or expand the sidebar", hint: "Ctrl+B", run: () => toggleSidebar() },
+    // Deferred a tick: the palette runs a command from inside the click that
+    // chose it, and that click is still on its way to the document listener
+    // that dismisses this menu. Opening it synchronously opens and shuts it.
+    { label: "Recent reports", run: () => setTimeout(toggleReportMenu, 0) },
     {
       label: "Export the job list as CSV",
       run: clicks("jobs-export-index-btn"),
@@ -1755,6 +1771,7 @@ async function init() {
   // No onWorkspace override — the shortcut clicks the real tab, so it picks up
   // the URL update and snapshot refresh that goToWorkspace does.
   initSidebar();
+  initReportMenu({ onOpenJobsWorkspace: () => setWorkspace("jobs") });
   initSystemRail();
   applyStartupDeepLink();
 

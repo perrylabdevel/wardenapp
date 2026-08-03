@@ -12,6 +12,13 @@ import {
   renderGridHead,
 } from "./grid.js";
 import { initShell } from "./shell.js";
+import {
+  filterIsActive,
+  tagHtml,
+  toggleSelectFilter,
+  toggleTextFilter,
+  wireTagFilters,
+} from "./tags.js";
 
 // Set from the server config summary. Every Delete affordance reads it to decide
 // whether deletion is offered at all; the API enforces the same gate regardless
@@ -93,23 +100,8 @@ export function applyAccountDeleteGate(button, enabledTitle) {
   button.title = reason || enabledTitle || "";
 }
 
-const STATUS_COLORS = {
-  READY: "feedback-success",
-  CREATED: "feedback-success",
-  UPDATED: "feedback-success",
-  LINKED: "feedback-success",
-  NEEDS_REVIEW: "feedback-warning",
-  DUPLICATE_ID: "feedback-warning",
-  DUPLICATE_MAIL: "feedback-warning",
-  SKIPPED: "theme-text-dim",
-  SAM_SUFFIXED: "feedback-info",
-  EMAIL_SUFFIXED: "feedback-info",
-  DELETED: "feedback-danger",
-  DRY_DELETE: "feedback-warning",
-  ENABLED: "feedback-success",
-  DRY_ENABLE: "feedback-info",
-  FAILED: "feedback-danger",
-};
+/* Status colours moved to js/tags.js, which derives a tone from the value and
+   is shared by every grid, inspector and summary strip in the app. */
 
 const ROW_ACTIONS = ["CREATE", "MIGRATE", "SKIP", "FILL", "UPDATE", "LINK"];
 
@@ -583,10 +575,19 @@ export function renderSummary(summary) {
   if (!el) return;
   el.innerHTML = "";
   if (!summary || !Object.keys(summary).length) return;
+  // The summary strip counts the same statuses the rows are tagged with, so it
+  // filters the same way. "6 NEEDS_REVIEW" was the one place in the workspace
+  // that named a set of rows and could not show you them.
   for (const [key, value] of Object.entries(summary)) {
-    const badge = document.createElement("span");
-    badge.className = `summary-badge status-${key.replace("DRY_", "")}`;
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = `summary-badge summary-badge-filter status-${key.replace("DRY_", "")}`;
     badge.textContent = `${key}: ${value}`;
+    badge.title = `Show only ${key} rows`;
+    badge.addEventListener("click", () => {
+      if (!toggleSelectFilter($("status-filter"), key)) toggleTextFilter($("search-filter"), key);
+      applyFilters();
+    });
     el.appendChild(badge);
   }
   updateStatusFilterOptions(summary);
@@ -804,10 +805,26 @@ export function applyBulkAction(action) {
   return { applied: 0, reason };
 }
 
+/**
+ * Tag clicks in the results grid drive the toolbar the operator can already see.
+ *
+ * Status has a select of its own, so it goes there. Everything else — a
+ * suggested action, a user type — has no dedicated control, so it lands in the
+ * search box, which is what an operator would have typed it into anyway.
+ */
+function wireResultsTagFilters(table) {
+  wireTagFilters(table, (value, kind) => {
+    const placed = kind === "status" && toggleSelectFilter($("status-filter"), value);
+    if (!placed) toggleTextFilter($("search-filter"), value);
+    applyFilters();
+  });
+}
+
 export function applyFilters() {
   const table = document.querySelector("#results-table");
   const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+  wireResultsTagFilters(table);
 
   resultsGridCols = renderGridHead({
     headEl: table.querySelector("thead"),
@@ -896,13 +913,18 @@ const RESULTS_COLUMNS = [
     key: "suggested",
     label: "Suggested",
     cls: "text-xs",
+    // A suggestion the operator has already overridden is dimmed rather than
+    // coloured — the tone belongs to the action they chose, not the one the
+    // planner would have taken.
     render: (row) => {
       const action = row.action || initialRowAction(row);
       const suggested = row.suggested_action || action;
-      const cls = suggested !== action && (suggested === "UPDATE" || suggested === "LINK")
-        ? "text-amber-400 font-medium"
-        : "text-slate-500";
-      return '<span class="' + cls + '">' + escapeHtml(suggested) + "</span>";
+      return tagHtml(suggested, {
+        tone: suggested === action ? "neutral" : undefined,
+        filter: suggested,
+        active: filterIsActive($("search-filter"), suggested),
+        kind: "search",
+      });
     },
   },
   {
@@ -910,12 +932,21 @@ const RESULTS_COLUMNS = [
     label: "Status",
     cls: "font-medium text-xs",
     render: (row) => {
-      const statusClass = STATUS_COLORS[row.status] || "text-slate-300";
-      const badge = showUserTypeBadges && row.user_type
-        ? '<span class="ml-1 rounded bg-slate-700/60 px-1 py-0.5 text-[10px] uppercase tracking-wide text-slate-300">'
-          + escapeHtml(row.user_type) + "</span>"
+      const status = tagHtml(row.status, {
+        active: filterIsActive($("status-filter"), row.status),
+        kind: "status",
+      });
+      const type = showUserTypeBadges && row.user_type
+        ? tagHtml(row.user_type, {
+          label: String(row.user_type).toUpperCase(),
+          tone: "neutral",
+          mini: true,
+          filter: row.user_type,
+          active: filterIsActive($("search-filter"), row.user_type),
+          kind: "search",
+        })
         : "";
-      return '<span class="' + statusClass + '">' + escapeHtml(row.status || "") + "</span>" + badge;
+      return type ? `<span class="grid-tag-row">${status}${type}</span>` : status;
     },
   },
   {
@@ -1092,7 +1123,6 @@ function renderImportInspector(row) {
   const wrap = document.createElement("div");
   const action = rowImportAction(row);
   const status = row.status || "";
-  const statusClass = STATUS_COLORS[status] || "text-slate-300";
   const existing = row.ad_existing || {};
   const candidates = row.ad_candidates || [];
   const messages = row.messages || [];
@@ -1113,7 +1143,7 @@ function renderImportInspector(row) {
       <p class="text-sm font-semibold text-slate-100">${escapeHtml(
         [row.given_name, row.surname].filter(Boolean).join(" ") || "(no name)",
       )}</p>
-      <p class="mt-0.5 text-xs"><span class="${statusClass}">${escapeHtml(status)}</span>
+      <p class="mt-1 text-xs">${tagHtml(status, { filter: null })}
         <span class="text-slate-500"> · will ${escapeHtml(action)}</span></p>
     </div>
     <dl class="flex flex-col gap-2.5">
@@ -1307,27 +1337,10 @@ export function updateFileList(files, targetId = "file-list", emptyText = "No fi
     .join(", ");
 }
 
-const AUDIT_CATEGORY_COLORS = {
-  DUPLICATE_EXT3: "text-rose-400",
-  DUPLICATE_MAIL: "text-rose-400",
-  DUPLICATE_UPN: "text-rose-400",
-  DUPLICATE_SAM: "text-rose-400",
-  STALE: "text-amber-400",
-  SOFT_DELETED: "accent-alt-text",
-  MISSING_EXT3: "text-orange-400",
-  DISABLED: "text-slate-400",
-  OU_SUMMARY: "text-sky-400",
-  CSV_MATCH: "text-emerald-400",
-  CSV_MISSING_AD: "text-rose-400",
-  CSV_MAIL_OTHER_ID: "text-amber-400",
-  CSV_ID_MAIL_MISMATCH: "text-amber-400",
-  CSV_DUPLICATE_ID_IN_AD: "text-rose-300",
-  MISSPELLING: "text-rose-400",
-  NAME_ORDER: "text-amber-400",
-  DOMAIN_GLUED: "accent-alt-text",
-  STALE_ONMICROSOFT: "text-rose-300",
-  GRAPH_LAG: "text-emerald-400",
-};
+/* Audit category colours used to live here as a second, drifting copy of the
+   status map above. Both are gone: js/tags.js derives a tone from the value
+   itself, so a category reads the same in the findings grid, the inspector and
+   the Jobs report sheet. */
 
 let auditRows = [];
 let auditStaleThresholdDays = 365;
@@ -1867,10 +1880,19 @@ export function renderAuditSummary(summary, { runType = "" } = {}) {
     return badgeAllow.has(key);
   });
 
+  // Same contract as the results strip: a count of a category is a way into it.
   for (const [key, value] of entries.sort((a, b) => b[1] - a[1])) {
-    const badge = document.createElement("span");
-    badge.className = `summary-badge status-${key}`;
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = `summary-badge summary-badge-filter status-${key}`;
     badge.textContent = `${value} ${formatAuditSummaryLabel(key)}`;
+    badge.title = `Show only ${formatAuditSummaryLabel(key)} findings`;
+    badge.addEventListener("click", () => {
+      if (!toggleSelectFilter($("audit-category-filter"), key)) {
+        toggleTextFilter($("audit-search-filter"), key);
+      }
+      applyAuditFilters();
+    });
     el.appendChild(badge);
   }
 }
@@ -1912,11 +1934,10 @@ const AUDIT_COLUMNS = [
     key: "category",
     label: "Category",
     cls: "text-xs font-medium",
-    render: (row) => {
-      const category = row.category || row.status || "";
-      const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
-      return `<span class="${color}">${escapeHtml(category.replace(/_/g, " "))}</span>`;
-    },
+    render: (row) => tagHtml(row.category || row.status || "", {
+      active: filterIsActive($("audit-category-filter"), row.category || row.status || ""),
+      kind: "category",
+    }),
   },
   {
     key: "extension_attribute3",
@@ -1982,12 +2003,30 @@ function auditLeadHeaderHtml() {
 
 let auditGridCols = [];
 
+/**
+ * Category tags drive the category select.
+ *
+ * The select is rebuilt from whatever categories the current findings carry, so
+ * the value on a tag is always one of its options — but the fallback to the
+ * search box is kept anyway, because a category select that has not been
+ * repopulated yet would otherwise swallow the click silently.
+ */
+function wireAuditTagFilters(table) {
+  wireTagFilters(table, (value) => {
+    if (!toggleSelectFilter($("audit-category-filter"), value)) {
+      toggleTextFilter($("audit-search-filter"), value);
+    }
+    applyAuditFilters();
+  });
+}
+
 export function applyAuditFilters() {
   const category = $("audit-category-filter")?.value ?? "";
   const search = $("audit-search-filter")?.value.trim().toLowerCase() ?? "";
   const table = document.querySelector("#audit-table");
   const tbody = table?.querySelector("tbody");
   if (!tbody) return;
+  wireAuditTagFilters(table);
 
   auditGridCols = renderGridHead({
     headEl: table.querySelector("thead"),
@@ -2140,14 +2179,13 @@ function inspectorField(label, value, { mono = false } = {}) {
 function renderAuditInspector(row) {
   const wrap = document.createElement("div");
   const category = row.category || row.status || "";
-  const color = AUDIT_CATEGORY_COLORS[category] || "text-slate-300";
   const dn = row.distinguished_name || "";
   const cloudId = row.cloud_id || "";
 
   wrap.innerHTML = `
     <div class="shell-field">
       <p class="text-sm font-semibold text-slate-100">${escapeHtml(row.display_name || "(no name)")}</p>
-      <p class="mt-0.5 text-xs ${color}">${escapeHtml(category.replace(/_/g, " "))}</p>
+      <p class="mt-1">${tagHtml(category, { filter: null })}</p>
     </div>
     <dl class="flex flex-col gap-2.5">
       ${inspectorField(personIdLabel(personIdType), row.extension_attribute3, { mono: true })}

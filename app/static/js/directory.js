@@ -32,6 +32,13 @@ import {
   wireColumnDrag,
   wireColumnResize,
 } from "./grid.js";
+import {
+  filterIsActive,
+  tagHtml,
+  toggleSelectFilter,
+  toggleTextFilter,
+  wireTagFilters,
+} from "./tags.js";
 
 const GRID_KEY = "directory.cols.v1";
 const FROZEN_COLS = new Set(["display_name"]);
@@ -104,6 +111,43 @@ function formatSignIn(row) {
   if (row.last_sign_in_days == null) return "Never";
   const source = row.last_sign_in_source === "m365" ? " · M365" : " · AD";
   return `${formatAge(row.last_sign_in_days)}${source}`;
+}
+
+/**
+ * The three columns holding a controlled vocabulary rather than free text.
+ *
+ * Each maps to a filter that is already on the toolbar above the grid, so a
+ * click narrows the directory the same way the select does — see js/tags.js.
+ * `filter` is the *select's* value, not the cell's text: the Enabled column
+ * prints "Yes", and the control it drives says "enabled".
+ */
+function tagCellHtml(row, col) {
+  if (col === "enabled") {
+    const value = row.enabled ? "enabled" : "disabled";
+    return tagHtml(value, {
+      label: row.enabled ? "Yes" : "No",
+      tone: row.enabled ? "ok" : "neutral",
+      filter: value,
+      active: filterIsActive($("ue-dir-status"), value),
+      kind: "status",
+    });
+  }
+  if (col === "user_type") {
+    if (!row.user_type) return "";
+    return tagHtml(row.user_type, {
+      label: displayValue(row, col),
+      tone: "neutral",
+      filter: row.user_type,
+      active: filterIsActive($("ue-dir-type"), row.user_type),
+      kind: "type",
+    });
+  }
+  if (col === "last_sign_in" && row.last_sign_in_state === "no_cloud_account") {
+    // Not a filter target — there is no control for it — but it is a finding
+    // rather than a date, and it should not read like one.
+    return tagHtml("Not in M365", { tone: "warn", filter: null });
+  }
+  return "";
 }
 
 function displayValue(row, col) {
@@ -203,10 +247,10 @@ function renderBody(cols) {
       + `</td>`
       + cols.map((col) => {
         const frozen = FROZEN_COLS.has(col) ? " grid-col-frozen" : "";
-        const text = displayValue(row, col);
         const hint = titleValue(row, col);
+        const body = tagCellHtml(row, col) || escapeHtml(displayValue(row, col));
         return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)}`
-          + ` title="${escapeHtml(hint)}">${escapeHtml(text)}</td>`;
+          + ` title="${escapeHtml(hint)}">${body}</td>`;
       }).join("");
 
     const check = tr.querySelector(".ue-dir-row-check");
@@ -219,7 +263,11 @@ function renderBody(cols) {
       syncSelectAllCheckbox();
     });
 
-    tr.addEventListener("click", () => {
+    tr.addEventListener("click", (event) => {
+      // A tag is a filter, not a row. wireTagFilters stops the click, but that
+      // listener is on the table and this one is on the row it bubbles through
+      // first, so the row has to check for itself.
+      if (event.target.closest("button.grid-tag")) return;
       if (!dn) {
         showToast("That row has no distinguished name to open.", "error");
         return;
@@ -601,6 +649,18 @@ export async function onDirectoryShown() {
 
 export function wireDirectory({ onSelect } = {}) {
   onSelectUser = onSelect;
+
+  // Tags drive the selects on the toolbar. "all" rather than "" is the cleared
+  // value here — these two selects have no empty option, so toggling a tag off
+  // has to land on the one that means "do not narrow".
+  wireTagFilters($("ue-dir-sheet"), (value, kind) => {
+    const select = kind === "type" ? $("ue-dir-type") : $("ue-dir-status");
+    if (!toggleSelectFilter(select, value, { emptyValue: "all" })) {
+      toggleTextFilter($("ue-dir-q"), value);
+    }
+    offset = 0;
+    reload();
+  });
 
   $("ue-dir-q")?.addEventListener("input", scheduleReload);
   for (const id of ["ue-dir-status", "ue-dir-type", "ue-dir-ou", "ue-dir-stale", "ue-dir-missing"]) {

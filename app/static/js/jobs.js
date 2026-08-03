@@ -39,6 +39,13 @@ import {
   wireColumnResize as wireGridColumnResize,
 } from "./grid.js";
 import { escapeHtml } from "./format.js";
+import {
+  filterIsActive,
+  tagHtml,
+  tagListHtml,
+  toggleTextFilter,
+  wireTagFilters,
+} from "./tags.js";
 
 const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
@@ -57,6 +64,50 @@ const COLUMN_PRESETS = {
 };
 
 const FROZEN_COLS = new Set(["display_name", "mail", "user_principal_name"]);
+
+/* ---------- Tag columns ----------
+   The report sheet renders whatever keys a run type happens to emit, so it has
+   no per-column schema to hang a renderer off. These two sets are the whole
+   configuration: which keys hold a single vocabulary value, and which hold a
+   list of them.
+
+   The split matters because they filter differently. Status and category are
+   what `GET /jobs/{id}/rows?status=` matches — exactly, against either key — so
+   those tags drive the status box. A flag or a message is only reachable
+   through the row search, so those drive `q`. */
+const TAG_COLS = new Set([
+  "status",
+  "category",
+  "action",
+  "suggested_action",
+  "notification_status",
+  "user_type",
+  "wait_status",
+  "policy_type",
+]);
+const TAG_LIST_COLS = new Set(["flags"]);
+/** Keys the server's `status=` filter can match. Everything else goes to `q`. */
+const STATUS_FILTER_COLS = new Set(["status", "category"]);
+
+/** One report-sheet cell, tagged when its column holds a vocabulary. */
+function sheetCellHtml(row, col) {
+  const statusBox = $("jobs-row-status");
+  if (TAG_LIST_COLS.has(col)) {
+    const values = Array.isArray(row[col]) ? row[col] : String(row[col] || "").split(/[;,]\s*/);
+    return tagListHtml(values, { tone: "neutral", kind: "q" });
+  }
+  if (TAG_COLS.has(col)) {
+    const value = row[col];
+    if (value == null || value === "") return "";
+    const byStatus = STATUS_FILTER_COLS.has(col);
+    return tagHtml(value, {
+      tone: byStatus ? undefined : "neutral",
+      active: filterIsActive(byStatus ? statusBox : $("jobs-row-q"), value),
+      kind: byStatus ? "status" : "q",
+    });
+  }
+  return escapeHtml(cellText(row[col]));
+}
 
 const RUNNING_POLL_MS = 5000;
 
@@ -527,7 +578,7 @@ function renderSheet() {
         ${cols.map((col) => {
           const frozen = FROZEN_COLS.has(col) ? " grid-col-frozen" : "";
           const text = cellText(row[col]);
-          return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)} title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
+          return `<td class="${frozen.trim()}" data-col="${escapeHtml(col)}"${widthStyle(col)} title="${escapeHtml(text)}">${sheetCellHtml(row, col)}</td>`;
         }).join("")}
       `;
       tr.querySelector(".jobs-row-check")?.addEventListener("change", (event) => {
@@ -1241,6 +1292,16 @@ export function wireJobsDashboard() {
     clearTimeout(rowFilterTimer);
     rowFilterTimer = setTimeout(() => renderJobList(), 200);
   });
+  // A tag in the report sheet fills in the row filter it corresponds to and
+  // re-queries. Both filters are server-side here, so this is a reload rather
+  // than a re-render — see sheetCellHtml for which key drives which box.
+  wireTagFilters($("jobs-sheet"), (value, kind) => {
+    toggleTextFilter(kind === "status" ? $("jobs-row-status") : $("jobs-row-q"), value);
+    pageOffset = 0;
+    selectedKeys = new Set();
+    loadRows().catch((err) => showToast(String(err), "error"));
+  });
+
   $("jobs-apply-row-filters-btn")?.addEventListener("click", () => {
     pageOffset = 0;
     selectedKeys = new Set();

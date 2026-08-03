@@ -66,6 +66,37 @@
         <span id="ad-status-pill" class="status-pill status-pill-unknown" title="Active Directory">AD: checking…</span>
         <span id="adsync-status-pill" class="status-pill status-pill-unknown" title="Azure AD Connect">Sync: —</span>
         <span id="operator-identity" class="status-pill status-pill-unknown" title="Signed-in operator"></span>
+
+        <!--
+          Recent reports. On the top bar rather than in the sidebar because it is
+          global — every workspace records jobs into it — and because as a
+          sidebar section it cost 300px of permanent height to show four entries.
+        -->
+        <div class="report-menu">
+          <button type="button" id="report-history-toggle" class="btn btn-secondary report-menu-toggle"
+                  aria-expanded="false" aria-haspopup="dialog" aria-controls="report-history-panel"
+                  title="Reports from recent runs, in every workspace">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            Reports
+            <span id="report-history-dot" class="report-menu-dot" hidden aria-hidden="true"></span>
+          </button>
+          <div id="report-history-panel" class="report-menu-panel" role="dialog" aria-label="Recent reports" hidden>
+            <div class="report-menu-head">
+              <h2 class="section-label">Recent reports</h2>
+              <button type="button" id="refresh-history" class="report-menu-refresh">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                Refresh
+              </button>
+            </div>
+            <div id="job-history" class="history-list report-menu-list">
+              <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
+            </div>
+            <button type="button" id="report-history-open-jobs" class="btn btn-secondary report-menu-all">
+              Open the Jobs workspace
+            </button>
+          </div>
+        </div>
+
         <a id="sign-out-link" class="btn btn-secondary" href="/auth/logout">Sign out</a>
       </div>
     </header>
@@ -131,19 +162,13 @@
             </button>
           </div>
         </div>
-        <div class="flex min-h-0 flex-1 flex-col">
-          <div class="mb-2 flex items-center justify-between gap-2">
-            <h2 class="section-label">Report history</h2>
-            <button type="button" id="refresh-history" class="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 transition-colors hover:text-sky-300">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-              Refresh
-            </button>
-          </div>
-          <div id="job-history" class="history-list min-h-0 flex-1 overflow-y-auto rounded-md border border-slate-800 bg-slate-950/40 p-1.5">
-            <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
-          </div>
-        </div>
-        <p class="text-[11px] leading-relaxed text-slate-600">
+        <!--
+          Report history used to sit here, taking the sidebar's whole remaining
+          height in every workspace to show four entries, and duplicating the
+          Jobs list wholesale in the one workspace that already had it. It is a
+          menu on the top bar now — see js/report-menu.js.
+        -->
+        <p class="sidebar-hint text-[11px] leading-relaxed text-slate-600">
           Long-running steps use the <span class="text-slate-500">Activity</span> bar (minimize/expand; Clear when finished).
         </p>
         </div>
