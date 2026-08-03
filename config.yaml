@@ -186,6 +186,21 @@ student_sso_documents:
     migrate: true
     edit: true
     rename: true
+notifications:
+  account_created:
+    # Off until Graph Mail.Send is granted AND scoped to the Help Desk mailbox
+    # with an ApplicationAccessPolicy. Ungated, that permission can send as any
+    # mailbox in the tenant.
+    enabled: false
+    from_address: helpdesk@mvsu.edu
+    reply_to: helpdesk@mvsu.edu
+    subject: Your MVSU account is ready
+    attach_sso_pdf: true
+    # WORK1 is a parent, guardian, or the person's own campus mailbox more often
+    # than it is their personal address. See docs/design/ACCOUNT-CREATED-EMAIL.md.
+    allow_work1: false
+    max_per_run: 250
+    stop_after_failures: 5
 licensing:
   enabled: true
   usage_location: US

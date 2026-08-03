@@ -161,26 +161,28 @@ in the same batch; scheduled/automatic scans; bulk deleted-object purging.
 
 ---
 
-## 2a. Designed but not built
+## 2a. Built, waiting on a tenant grant
 
 ### Account-created notification email ([design/ACCOUNT-CREATED-EMAIL.md](design/ACCOUNT-CREATED-EMAIL.md))
 
-Email the student at their personal address after a live create, attaching the SSO PDF
-Warden already generates, sent from `helpdesk@mvsu.edu`.
+Emails the student at their personal address after a live create, attaching the SSO PDF
+Warden already generates, from `helpdesk@mvsu.edu`. This is the consumer for the `FINAID` /
+`WORK1` columns PR #12 staged and called "future-dispatch fields."
 
-The pipeline groundwork is on `master`: `FINAID` / `WORK1` are parsed, planned, exported,
-and shown in the Jobs grid (PR #12), and `communication_fields()` calls them "future-dispatch
-fields." Nothing consumes them yet, and **Warden has no mail-sending capability at all** —
-no `smtplib`, no Graph `sendMail`.
+Implemented in `app/notifications/` (address resolution, message composition, Graph
+`sendMail` sender, job pass), wired after `StudentSsoDocumentService` in the import
+pipeline, with `notification_status` / `notification_address` on the results CSV, the Jobs
+grid, and row search, plus a Settings panel and clickable job-detail chips.
 
-**Blocked on two tenant-side asks, not on engineering:** `Mail.Send` application permission
-with an `ApplicationAccessPolicy` scoping it to the Help Desk mailbox, and confirmation that
-`helpdesk@mvsu.edu` is a mailbox rather than a distribution list.
+**Ships disabled.** Enabling it needs the `Mail.Send` application permission **with an
+`ApplicationAccessPolicy` scoping it to the Help Desk mailbox** — ungated, that permission
+sends as any mailbox in the tenant. `helpdesk@mvsu.edu` is confirmed a real mailbox.
 
-Two scope findings recorded in the design doc, both from measuring a real 1,116-row export:
+Two scope findings from measuring a real 1,116-row export, both recorded in the design doc:
 `WORK1` is **not** a safe fallback — it is a parent, guardian, or campus mailbox more often
-than the person's own address — and **staff cannot be notified at all**, because the staff
-export has no personal-address column.
+than the person's own address, and enabling it reaches **zero** additional people on that
+export — and **staff cannot be notified at all**, because the staff layout has no
+personal-address column. Staff support needs an upstream Banner/Argos change first.
 
 ---
 

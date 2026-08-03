@@ -64,7 +64,7 @@ def test_parse_student_csv_still_works() -> None:
 def test_parse_student_csv_preserves_communication_fields_as_strings() -> None:
     csv_text = (
         '"TERM","ID","FNAME","LNAME","UCID","PHONE_AREA_CODE1","PHONE_NUMBER1","FINAID","WORK1"\n'
-        '202710,202542109,Adriana,Gates,ucid,066,0123456,Y,Student Worker\n'
+        '202710,202542109,Adriana,Gates,ucid,066,0123456,adelynkirkland13@example.com,angela.martin@mvsu.edu\n'
     )
     rows, issues = parse_source_csv(io.StringIO(csv_text), "students.csv")
 
@@ -72,8 +72,8 @@ def test_parse_student_csv_preserves_communication_fields_as_strings() -> None:
     assert communication_fields(rows[0]) == {
         "phone_area_code1": "066",
         "phone_number1": "0123456",
-        "finaid": "Y",
-        "work1": "Student Worker",
+        "finaid": "adelynkirkland13@example.com",
+        "work1": "angela.martin@mvsu.edu",
     }
 
 

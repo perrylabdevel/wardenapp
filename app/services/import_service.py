@@ -13,6 +13,7 @@ from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
+from app.notifications.service import AccountNotificationService
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
@@ -941,6 +942,8 @@ class ImportService(ConfigBackedService):
 
         job.adsync = adsync_result
         StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
+        # Ordering matters: the notice attaches the PDF the pass above just wrote.
+        AccountNotificationService(self.config, self.audit).notify_for_job(job)
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job

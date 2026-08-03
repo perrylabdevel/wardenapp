@@ -41,8 +41,8 @@ import {
 import { escapeHtml } from "./format.js";
 
 const COLUMN_PRESETS = {
-  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],
-  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "flags", "messages"],
+  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
+  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
   cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
@@ -52,7 +52,7 @@ const COLUMN_PRESETS = {
   ad_enable: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "target_ou", "distinguished_name", "details"],
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
-  user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "details", "messages"],
+  user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "details", "messages"],
   adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };
 
@@ -287,6 +287,49 @@ function renderSummaryBadges(summary) {
     const badge = document.createElement("span");
     badge.className = "summary-badge";
     badge.textContent = `${value} ${key.replace(/_/g, " ")}`;
+    el.appendChild(badge);
+  }
+}
+
+const NOTIFICATION_CHIPS = [
+  { key: "sent", label: "emailed", filter: "SENT" },
+  { key: "no_address", label: "no personal email", filter: "NO_PERSONAL_EMAIL" },
+  { key: "failed", label: "email failed", filter: "FAILED" },
+  { key: "skipped", label: "email skipped", filter: "" },
+];
+
+// Clicking a chip drops its status into the row search box, so "who still needs
+// contacting" is one click rather than a CSV export and a spreadsheet filter.
+function renderNotificationBadges(summary) {
+  const el = $("jobs-detail-notifications");
+  if (!el) return;
+  el.innerHTML = "";
+  const counts = summary || {};
+  const total = Object.values(counts).reduce((sum, value) => sum + (Number(value) || 0), 0);
+  if (!total) {
+    el.classList.add("hidden");
+    el.classList.remove("flex");
+    return;
+  }
+  el.classList.remove("hidden");
+  el.classList.add("flex");
+  for (const chip of NOTIFICATION_CHIPS) {
+    const value = Number(counts[chip.key] || 0);
+    if (value <= 0) continue;
+    const badge = document.createElement(chip.filter ? "button" : "span");
+    badge.className = "summary-badge";
+    badge.textContent = `${value} ${chip.label}`;
+    if (chip.filter) {
+      badge.type = "button";
+      badge.title = `Show only rows with notification status ${chip.filter}`;
+      badge.addEventListener("click", () => {
+        const box = $("jobs-row-q");
+        if (!box) return;
+        box.value = box.value.trim() === chip.filter ? "" : chip.filter;
+        pageOffset = 0;
+        loadRows().catch((err) => showToast(String(err), "error"));
+      });
+    }
     el.appendChild(badge);
   }
 }
@@ -570,6 +613,7 @@ async function openJob(jobId) {
   const deleteBtn = $("jobs-delete-job-btn");
   if (deleteBtn) deleteBtn.disabled = isJobRunning(selectedMeta);
   renderSummaryBadges(selectedMeta.summary || {});
+  renderNotificationBadges(selectedMeta.notification_summary || {});
   renderReports(selectedMeta);
   renderIssues(selectedMeta.issues || []);
   await loadRows();

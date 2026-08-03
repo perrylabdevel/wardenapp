@@ -35,6 +35,8 @@ RESULT_COLUMNS = [
     "PHONE_NUMBER1",
     "FINAID",
     "WORK1",
+    "notification_status",
+    "notification_address",
 ]
 
 ISSUE_COLUMNS = [
@@ -149,6 +151,8 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, str]:
         "PHONE_NUMBER1": str(row.get("phone_number1", "")),
         "FINAID": str(row.get("finaid", "")),
         "WORK1": str(row.get("work1", "")),
+        "notification_status": str(row.get("notification_status", "")),
+        "notification_address": str(row.get("notification_address", "")),
     }
 
 

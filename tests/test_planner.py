@@ -117,8 +117,8 @@ def test_plan_and_import_round_trip_preserves_communication_fields() -> None:
             raw={
                 "PHONE_AREA_CODE1": "066",
                 "PHONE_NUMBER1": "0123456",
-                "FINAID": "Y",
-                "WORK1": "Student Worker",
+                "FINAID": "adelynkirkland13@example.com",
+                "WORK1": "angela.martin@mvsu.edu",
             }
         ),
         user_type="student",
@@ -139,11 +139,11 @@ def test_plan_and_import_round_trip_preserves_communication_fields() -> None:
     assert "password" not in payload
     assert payload["phone_area_code1"] == "066"
     assert payload["phone_number1"] == "0123456"
-    assert payload["finaid"] == "Y"
-    assert payload["work1"] == "Student Worker"
+    assert payload["finaid"] == "adelynkirkland13@example.com"
+    assert payload["work1"] == "angela.martin@mvsu.edu"
 
     restored = dicts_to_planned_users([payload])[0]
     assert restored.phone_area_code1 == "066"
     assert restored.phone_number1 == "0123456"
-    assert restored.finaid == "Y"
-    assert restored.work1 == "Student Worker"
+    assert restored.finaid == "adelynkirkland13@example.com"
+    assert restored.work1 == "angela.martin@mvsu.edu"

@@ -20,6 +20,10 @@ _SEARCH_FIELDS = (
     "details",
     "target_ou",
     "suggested_action",
+    # Searchable so the Help Desk can pull the "no personal address on file"
+    # work list straight out of a finished import.
+    "notification_status",
+    "notification_address",
 )
 
 

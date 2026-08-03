@@ -1,6 +1,9 @@
 # Future feature — account-created notification email
 
-**Status:** designed, not implemented
+> **Implemented** — ships **disabled**. Turn on at **Settings → Account-created email**
+> once the Graph `Mail.Send` grant is in place. See [Tenant prerequisites](#transport).
+
+**Status:** implemented; blocked on the tenant permission grant before it can be enabled
 **Related:** [`app/documents/student_sso.py`](../../app/documents/student_sso.py) (the attached PDF),
 [`app/transform/source_parser.py`](../../app/transform/source_parser.py) (`communication_fields`),
 [design/USER-CREATE.md](USER-CREATE.md), [FIELD-MAPPING.md](../FIELD-MAPPING.md)
@@ -73,8 +76,13 @@ support treating them as interchangeable. Of the 22 rows carrying `WORK1`:
   | Layla Brooks (2004) | lamyajnaebrooks@… | **tlneal77@…** |
 
 Sending an SSO PDF containing a username, campus email, and password formula to a
-student's parent is a disclosure Warden should not make automatically, and `WORK1` buys
-almost nothing — it is the *only* address on just one row in 1,116.
+student's parent is a disclosure Warden should not make automatically.
+
+And `WORK1` buys **nothing**. Running the shipped resolver over all 1,116 rows reaches
+**1,031 people either way** — enabling `allow_work1` adds zero recipients, because the one
+row where `WORK1` is the only address on file is itself a campus mailbox. The fallback is
+pure downside on this export, which is why it defaults off. (The 1,031 vs 1,033 gap is the
+two `FINAID` values that are `@mvsu.edu`; 85 rows resolve to no address.)
 
 **Decision: `FINAID` is the notification address. `WORK1` is used only when
 `notifications.account_created.allow_work1` is explicitly enabled (default `false`), and
@@ -146,7 +154,7 @@ work list, not buried as failures.
 
 ## Transport
 
-**Recommendation: Microsoft Graph `sendMail`**, reusing the app-only MSAL client in
+**Chosen: Microsoft Graph `sendMail`**, reusing the app-only MSAL client in
 `app/azure/graph_client.py`. No new secrets, no relay to maintain, and it uses the tenant
 auth Warden already holds.
 
@@ -154,7 +162,8 @@ auth Warden already holds.
 POST https://graph.microsoft.com/v1.0/users/helpdesk@mvsu.edu/sendMail
 ```
 
-**Tenant prerequisites — these are asks outside this repo and block implementation:**
+**Tenant prerequisites — asks outside this repo. The code is built and tested; these
+gate *enabling* it:**
 
 1. **`Mail.Send` application permission** granted to the Warden app registration, with
    admin consent.
@@ -169,13 +178,13 @@ POST https://graph.microsoft.com/v1.0/users/helpdesk@mvsu.edu/sendMail
      -Description "Warden may send only as the Help Desk mailbox"
    ```
 
-3. Confirmation that `helpdesk@mvsu.edu` is a mailbox or shared mailbox, not a
-   distribution list — Graph cannot send as a DL.
+3. ~~Confirmation that `helpdesk@mvsu.edu` is a mailbox, not a distribution list.~~
+   **Confirmed** — it is a real mailbox.
 
 An SMTP-relay backend is the alternative if the permission request stalls. The sender is
 defined behind a small interface (`NotificationSender.send(message) -> SendResult`) so a
-relay implementation can be dropped in without touching callers, but only the Graph backend
-is built in v1.
+relay implementation drops in without touching callers, but only the Graph backend is built
+in v1.
 
 ---
 
@@ -259,7 +268,7 @@ follow-on. Same rule, same reasoning, same isolation.
 
 ## Implementation phases
 
-### Phase 1 — Address resolution (½ day, no I/O)
+### Phase 1 — Address resolution — **shipped**
 
 `app/notifications/addresses.py`: shape validation, `@mvsu.edu` exclusion, `FINAID` →
 `WORK1` precedence with the `allow_work1` gate. Pure functions, table-driven tests off the
@@ -267,22 +276,26 @@ real column shapes. Correct the placeholder fixtures — `finaid: "Y"` and
 `work1: "Student Worker"` in `tests/test_source_parser.py`, `test_csv_report.py`, and
 `test_planner.py` — to realistic addresses.
 
-### Phase 2 — Sender (1 day)
+### Phase 2 — Sender — **shipped**
 
 `NotificationSender` interface + `GraphMailSender` on the existing MSAL client. Message
 composition and PDF attachment. Tests stub the transport; no live send in CI.
 
-### Phase 3 — Pipeline wiring (1–2 days)
+### Phase 3 — Pipeline wiring — **shipped**
 
 Hook after successful live create where the SSO document is generated. Eligibility guard,
 per-run cap, failure isolation, job-status recording, CSV columns, Jobs grid column.
 
-### Phase 4 — Operator surface (1 day)
+### Phase 4 — Operator surface — **partly shipped**
 
-Settings toggles mirroring the `student_sso_documents` block. Per-row **Resend** in the
-Jobs artifact view for `FAILED` rows. A filter for `NO_PERSONAL_EMAIL` so the Help Desk can
-work that list by phone — `PHONE_AREA_CODE1` / `PHONE_NUMBER1` are already carried for
-exactly those rows.
+Shipped: Settings panel mirroring the `student_sso_documents` block; `notification_status`
+and `notification_address` as grid columns and searchable row fields; clickable job-detail
+chips that filter the grid to `SENT` / `NO_PERSONAL_EMAIL` / `FAILED`, so the "still needs
+contacting" list is one click rather than a CSV export.
+
+Deferred: per-row **Resend** for `FAILED` rows. It needs the SSO PDF to still exist in the
+job artifact bundle, so it is bounded by artifact retention and wants its own audit job —
+worth doing once real send failures show what they look like.
 
 ## Testing strategy
 
@@ -298,7 +311,7 @@ exactly those rows.
 
 ## Open questions for operators
 
-1. **Is `helpdesk@mvsu.edu` a mailbox or a distribution list?** Graph cannot send as a DL.
+1. ~~**Is `helpdesk@mvsu.edu` a mailbox or a distribution list?**~~ Confirmed a real mailbox.
 2. **Will the tenant grant `Mail.Send` with an ApplicationAccessPolicy?** If not, v1 falls
    back to the SMTP-relay backend and needs relay host, port, and credentials.
 3. **Should notification extend past `create`?** The PDF is generated for update, link,

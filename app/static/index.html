@@ -1169,6 +1169,7 @@
                     </div>
                   </div>
                   <div id="jobs-detail-summary" class="mt-2 flex flex-wrap gap-1.5"></div>
+                  <div id="jobs-detail-notifications" class="mt-2 hidden flex-wrap gap-1.5"></div>
                   <div id="jobs-detail-reports" class="mt-2 flex flex-wrap gap-2 text-[11px]"></div>
                   <details id="jobs-detail-issues-wrap" class="mt-2 hidden">
                     <summary class="cursor-pointer text-[11px] text-amber-300/90">Issues</summary>
@@ -1581,6 +1582,56 @@
                   <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.migrate" data-setting-type="bool" />Migration</label>
                   <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.edit" data-setting-type="bool" />Manual edit</label>
                   <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="student_sso_documents.operations.rename" data-setting-type="bool" />Rename</label>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Account-created email</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Email the student at their personal address after a live create, attaching their SSO PDF.
+                  Dry runs, previews, staff, and failed rows never send. Requires the Graph
+                  <code>Mail.Send</code> permission, scoped to the Help&nbsp;Desk mailbox.
+                </p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <label class="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="notifications.account_created.enabled" data-setting-type="bool" />
+                    Send account-created email
+                  </label>
+                  <label class="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="notifications.account_created.attach_sso_pdf" data-setting-type="bool" />
+                    Attach the student SSO PDF
+                  </label>
+                  <label class="flex items-start gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800" data-setting="notifications.account_created.allow_work1" data-setting-type="bool" />
+                    <span>
+                      Fall back to <code>WORK1</code> when <code>FINAID</code> is empty
+                      <span class="mt-0.5 block text-xs text-amber-300/90">
+                        On the sampled roster <code>WORK1</code> is usually a parent, guardian, or the
+                        person's own campus mailbox — not their personal address. Leave off unless you
+                        have verified the column for this export.
+                      </span>
+                    </span>
+                  </label>
+                  <div>
+                    <label class="field-label" for="setting-notify-from">From address</label>
+                    <input id="setting-notify-from" type="text" class="field-input" data-setting="notifications.account_created.from_address" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-notify-reply">Reply-to address</label>
+                    <input id="setting-notify-reply" type="text" class="field-input" data-setting="notifications.account_created.reply_to" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="field-label" for="setting-notify-subject">Subject</label>
+                    <input id="setting-notify-subject" type="text" class="field-input" data-setting="notifications.account_created.subject" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-notify-max">Max emails per run</label>
+                    <input id="setting-notify-max" type="number" min="0" class="field-input" data-setting="notifications.account_created.max_per_run" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-notify-stop">Stop after consecutive failures</label>
+                    <input id="setting-notify-stop" type="number" min="0" class="field-input" data-setting="notifications.account_created.stop_after_failures" data-setting-type="int" />
+                  </div>
                 </div>
               </fieldset>
 

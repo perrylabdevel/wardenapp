@@ -88,6 +88,7 @@ class ImportJob:
     licensing: dict[str, Any] | None = None
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     document_summary: dict[str, int] = field(default_factory=dict)
+    notification_summary: dict[str, int] = field(default_factory=dict)
     #: Who ran this job, and the request that started it (see app.security.identity).
     operator: dict[str, Any] = field(default_factory=dict)
     correlation_id: str = ""
@@ -107,6 +108,7 @@ class ImportJob:
             "licensing": self.licensing,
             "artifacts": self.artifacts,
             "document_summary": self.document_summary,
+            "notification_summary": self.notification_summary,
             "operator": self.operator,
             "correlation_id": self.correlation_id,
             "reports": self.report_paths(),
@@ -325,6 +327,7 @@ class AuditLogger:
             licensing=payload.get("licensing"),
             artifacts=payload.get("artifacts", []),
             document_summary=payload.get("document_summary", {}),
+            notification_summary=payload.get("notification_summary", {}),
             operator=payload.get("operator", {}),
             correlation_id=payload.get("correlation_id", ""),
         )

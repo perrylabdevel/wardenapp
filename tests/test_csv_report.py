@@ -23,8 +23,8 @@ def test_write_results_csv(tmp_path: Path) -> None:
                 "messages": ["example"],
                 "phone_area_code1": "066",
                 "phone_number1": "0123456",
-                "finaid": "Y",
-                "work1": "Student Worker",
+                "finaid": "adelynkirkland13@example.com",
+                "work1": "angela.martin@mvsu.edu",
             }
         ],
     )
@@ -36,8 +36,8 @@ def test_write_results_csv(tmp_path: Path) -> None:
         row = next(csv.DictReader(handle))
     assert row["PHONE_AREA_CODE1"] == "066"
     assert row["PHONE_NUMBER1"] == "0123456"
-    assert row["FINAID"] == "Y"
-    assert row["WORK1"] == "Student Worker"
+    assert row["FINAID"] == "adelynkirkland13@example.com"
+    assert row["WORK1"] == "angela.martin@mvsu.edu"
 
 
 def test_write_summary_and_issues_csv(tmp_path: Path) -> None:

@@ -161,6 +161,7 @@ def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
         "licensing": job.licensing,
         "artifacts": getattr(job, "artifacts", []),
         "document_summary": getattr(job, "document_summary", {}),
+        "notification_summary": getattr(job, "notification_summary", {}),
         "operator": getattr(job, "operator", {}),
         "correlation_id": getattr(job, "correlation_id", ""),
         "reports": reports,
@@ -1424,6 +1425,7 @@ def get_job(job_id: str, include_rows: bool = Query(default=True)) -> JSONRespon
         meta["report_details"] = report_details(report_keys)
         meta.setdefault("artifacts", [])
         meta.setdefault("document_summary", {})
+        meta.setdefault("notification_summary", {})
         meta.setdefault("rows", [])
         meta["rows_omitted"] = bool(meta.get("rows_external"))
         return JSONResponse(meta)

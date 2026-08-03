@@ -76,6 +76,14 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "student_sso_documents.operations.migrate",
         "student_sso_documents.operations.edit",
         "student_sso_documents.operations.rename",
+        "notifications.account_created.enabled",
+        "notifications.account_created.attach_sso_pdf",
+        "notifications.account_created.allow_work1",
+        "notifications.account_created.from_address",
+        "notifications.account_created.reply_to",
+        "notifications.account_created.subject",
+        "notifications.account_created.max_per_run",
+        "notifications.account_created.stop_after_failures",
     }
 )
 
@@ -118,6 +126,16 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "student_sso_documents.operations.migrate": True,
     "student_sso_documents.operations.edit": True,
     "student_sso_documents.operations.rename": True,
+    # Ships disabled. Enabling it sends real mail to real people, and it needs a
+    # Graph Mail.Send grant scoped to the Help Desk mailbox first.
+    "notifications.account_created.enabled": False,
+    "notifications.account_created.attach_sso_pdf": True,
+    "notifications.account_created.allow_work1": False,
+    "notifications.account_created.from_address": "helpdesk@mvsu.edu",
+    "notifications.account_created.reply_to": "helpdesk@mvsu.edu",
+    "notifications.account_created.subject": "Your MVSU account is ready",
+    "notifications.account_created.max_per_run": 250,
+    "notifications.account_created.stop_after_failures": 5,
 }
 
 _BOOL_PATHS = frozenset(
@@ -146,6 +164,9 @@ _BOOL_PATHS = frozenset(
         "student_sso_documents.operations.migrate",
         "student_sso_documents.operations.edit",
         "student_sso_documents.operations.rename",
+        "notifications.account_created.enabled",
+        "notifications.account_created.attach_sso_pdf",
+        "notifications.account_created.allow_work1",
     }
 )
 
@@ -228,6 +249,8 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             "ad_audit.graph_cache_seconds",
             "ad_audit.cloud_alias.batch_max",
             "ad_audit.cloud_alias.stop_after_failures",
+            "notifications.account_created.max_per_run",
+            "notifications.account_created.stop_after_failures",
             "adsync.timeout_seconds",
             "licensing.after_sync_wait_seconds",
             "licensing.cloud_user_timeout_seconds",

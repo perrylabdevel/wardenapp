@@ -1,0 +1,74 @@
+"""Message composition and the Graph sendMail payload shape."""
+
+from __future__ import annotations
+
+import base64
+
+from app.notifications.message import Attachment, compose
+
+
+def build(**overrides):
+    kwargs = {
+        "display_name": "Adelyn Kirkland",
+        "sam_account_name": "adelyn.kirkland",
+        "campus_email": "adelyn.kirkland@mvsu.edu",
+        "to_address": "adelynkirkland13@example.com",
+        "from_address": "helpdesk@mvsu.edu",
+        "reply_to": "helpdesk@mvsu.edu",
+        "subject": "Your MVSU account is ready",
+        "help_desk": "helpdesk@mvsu.edu",
+    }
+    kwargs.update(overrides)
+    return compose(**kwargs)
+
+
+def test_body_carries_identity_but_only_a_password_formula():
+    message = build()
+    assert "adelyn.kirkland" in message.body_text
+    assert "adelyn.kirkland@mvsu.edu" in message.body_text
+    assert "your student ID" in message.body_text
+
+
+def test_body_explains_itself_to_an_unintended_recipient():
+    """Warden cannot verify the address belongs to the student, so a parent or
+    school administrator who gets one must be able to tell what it is."""
+    message = build()
+    assert "Mississippi Valley State University" in message.body_text
+    assert "were not expecting this message" in message.body_text
+    assert "helpdesk@mvsu.edu" in message.body_text
+
+
+def test_graph_payload_shape():
+    message = build()
+    payload = message.to_graph_payload()
+    graph_message = payload["message"]
+    assert graph_message["subject"] == "Your MVSU account is ready"
+    assert graph_message["toRecipients"] == [
+        {"emailAddress": {"address": "adelynkirkland13@example.com"}}
+    ]
+    assert graph_message["replyTo"] == [{"emailAddress": {"address": "helpdesk@mvsu.edu"}}]
+    assert graph_message["body"]["contentType"] == "HTML"
+
+
+def test_attachment_is_base64_encoded_for_graph():
+    message = build(attachments=(Attachment(filename="doc.pdf", content_bytes=b"%PDF-1.4 x"),))
+    attachment = message.to_graph_payload()["message"]["attachments"][0]
+    assert attachment["@odata.type"] == "#microsoft.graph.fileAttachment"
+    assert attachment["name"] == "doc.pdf"
+    assert attachment["contentType"] == "application/pdf"
+    assert base64.b64decode(attachment["contentBytes"]) == b"%PDF-1.4 x"
+
+
+def test_no_attachments_key_when_there_are_none():
+    assert "attachments" not in build().to_graph_payload()["message"]
+
+
+def test_display_name_is_html_escaped():
+    message = build(display_name="Mary <script>alert(1)</script> Jones")
+    assert "<script>" not in message.body_html
+    assert "&lt;script&gt;" in message.body_html
+
+
+def test_missing_display_name_degrades_to_a_plain_greeting():
+    message = build(display_name="")
+    assert message.body_text.startswith("Hello,")
