@@ -232,8 +232,15 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
-- **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the student
-  login-instruction PDF, emailed **whenever it is asked for** rather than only at create time. One
+- **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the
+  login-instruction PDF, emailed **whenever it is asked for** rather than only at create time, and
+  for **staff as well as students** — the document says "University ID" throughout and
+  `extensionAttribute3` holds an employee ID exactly as it holds a student one, so eligibility is
+  the four fields the document cannot be written without (campus ID, username, display name, campus
+  email) and nothing about who the person is. A row missing one is `NOT_ELIGIBLE` *naming what it
+  lacks*. The **automatic** create-time notice stays student-only for a different reason: the staff
+  export has no personal-address column to send to. The artifact kind stays `student_sso_pdf` —
+  it is the on-disk contract the download route and every existing job key on. One
   path, three screens — the account card, the Directory selection, a job report — sharing one
   confirmation, one typed `SEND`, and one `sso_dispatch` job. The service re-reads each DN from AD
   rather than trusting the calling screen's row, because a report records what an import *planned*.

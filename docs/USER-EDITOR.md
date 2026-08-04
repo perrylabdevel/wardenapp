@@ -60,7 +60,7 @@ half-ticked rather than on or off.
 | Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
-| SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected student their login-instruction PDF |
+| SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login-instruction PDF |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
@@ -223,7 +223,7 @@ either is missing the button is visible but disabled, with the gate named on hov
 ### Send SSO document
 
 Also on the **Lifecycle** tab, and on the Directory selection bar and Jobs report grid. Emails the
-student's login-instruction PDF — the same document the create-time notice attaches — whenever it is
+account's login-instruction PDF — the same document the create-time notice attaches — whenever it is
 asked for rather than only at the moment the account is made.
 
 - **Send to** — *this account's campus mailbox*, or *another address* you type. The Directory
@@ -237,8 +237,12 @@ asked for rather than only at the moment the account is made.
   PDF. It stays available while sending is switched off — seeing who would receive one is how you
   decide whether to ask for the grant.
 
-Students only: the handout needs a campus ID, a username, a display name, and a campus email, and a
-row missing any of them is reported `NOT_ELIGIBLE` rather than mailed. Each run writes an
+**Students and staff alike.** The handout needs a campus ID (`extensionAttribute3` — an employee ID
+for staff, a student ID for students), a username, a display name, and a campus email; the document
+itself says "University ID" throughout, so it reads correctly for either. A row missing any of the
+four is reported `NOT_ELIGIBLE` **naming what it lacks**, rather than mailed. Note this differs from
+the *automatic* create-time notice, which remains student-only because the staff export carries no
+personal-address column to send to. Each run writes an
 `sso_dispatch` job — one row per account, carrying the address used and where it came from — and the
 generated PDFs are attached to that job, so what was sent is downloadable afterwards.
 

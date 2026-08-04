@@ -28,7 +28,6 @@ from contextlib import ExitStack
 from typing import Any
 
 from app.audit.logger import ImportJob
-from app.audit.student_identity import is_student_identity
 from app.documents.student_sso import StudentSsoDocumentService, document_from_row
 from app.notifications.addresses import is_deliverable, resolve_address
 from app.notifications.message import Attachment, compose_sso_document
@@ -72,6 +71,44 @@ DEFAULT_FROM = "helpdesk@mvsu.edu"
 #: mis-click than an intent.
 DEFAULT_MAX_PER_RUN = 250
 DEFAULT_STOP_AFTER_FAILURES = 5
+
+
+#: What the handout cannot be written without, and what to call each one.
+#:
+#: These four are the *whole* eligibility rule. Staff accounts carry all of them
+#: — `extensionAttribute3` holds an employee ID exactly as it holds a student
+#: one — and the document's own wording says "University ID" throughout, so it
+#: reads correctly for either. There is no student-only clause here on purpose.
+_REQUIRED_FIELDS: tuple[tuple[str, str], ...] = (
+    ("extension_attribute3", "a campus ID (extensionAttribute3)"),
+    ("sam_account_name", "a username"),
+    ("display_name", "a display name"),
+    ("mail", "a campus email"),
+)
+
+
+def _missing_fields_phrase(row: dict[str, Any]) -> str:
+    """Name what this account lacks, so the row says what to fix.
+
+    "not eligible" is not an answer an operator can act on; "needs a campus ID
+    (extensionAttribute3)" is. Display name falls back the way
+    `document_from_row` does, from given name and surname.
+    """
+    display = row.get("display_name") or " ".join(
+        part for part in (row.get("given_name") or "", row.get("surname") or "") if part
+    )
+    present = {
+        "extension_attribute3": row.get("extension_attribute3") or row.get("student_id") or "",
+        "sam_account_name": row.get("sam_account_name") or "",
+        "display_name": display,
+        "mail": row.get("mail") or row.get("user_principal_name") or "",
+    }
+    missing = [label for key, label in _REQUIRED_FIELDS if not str(present.get(key) or "").strip()]
+    if not missing:
+        return "a campus ID, a username, a display name, and a campus email"
+    if len(missing) == 1:
+        return missing[0]
+    return f"{', '.join(missing[:-1])} and {missing[-1]}"
 
 
 def dispatch_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -288,16 +325,13 @@ class SsoDispatchService(ConfigBackedService):
                     continue
 
                 operation = "create" if new_account else "reissue"
-                document = (
-                    document_from_row(row, operation=operation)
-                    if is_student_identity(row)
-                    else None
-                )
+                document = document_from_row(row, operation=operation)
                 if document is None:
                     row["status"] = STATUS_NOT_ELIGIBLE
                     row["details"] = (
-                        "The SSO handout is student-only and needs a campus ID "
-                        "(extensionAttribute3), a username, a display name, and a campus email"
+                        "The SSO handout needs "
+                        + _missing_fields_phrase(row)
+                        + " on the account"
                     )
                     row["messages"] = [row["details"]]
                     counts["skipped"] += 1
@@ -339,6 +373,12 @@ class SsoDispatchService(ConfigBackedService):
                     continue
 
                 try:
+                    # The artifact is recorded as `student_sso_pdf` whoever it is
+                    # for. The kind is the on-disk contract the download route
+                    # and every job already written key on, and renaming it would
+                    # orphan the handouts in existing job bundles to say
+                    # something the document itself never said — it reads
+                    # "University ID", not "Student ID".
                     artifact = documents.render_and_store(job, document)
                     row["student_sso_artifact_id"] = artifact["artifact_id"]
                     attachment = Attachment(

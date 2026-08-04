@@ -326,29 +326,78 @@ def test_personal_mode_without_an_address_on_file_is_a_work_list_not_a_failure(t
 # ---------------------------------------------------------------- eligibility
 
 
-def test_a_staff_account_is_reported_rather_than_mailed(tmp_path) -> None:
-    staff_dn = "CN=Pat Staff,OU=MVSU Employees,DC=mvsu,DC=edu"
-    details = {
-        staff_dn: {
-            **DETAIL,
-            "distinguished_name": staff_dn,
-            "extension_attribute1": "Staff",
-            "display_name": "Pat Staff",
-        }
-    }
+STAFF_DN = "CN=Pat Staff,OU=MVSU Employees,DC=mvsu,DC=edu"
+STAFF = {
+    **DETAIL,
+    "distinguished_name": STAFF_DN,
+    "extension_attribute1": "Staff",
+    "display_name": "Pat Staff",
+    "given_name": "Pat",
+    "surname": "Staff",
+    "sam_account_name": "pat.staff",
+    "mail": "pat.staff@mvsu.edu",
+    "user_principal_name": "pat.staff@mvsu.edu",
+    # extensionAttribute3 holds an employee ID for staff exactly as it holds a
+    # student one — the import maps `ID` there for both formats.
+    "extension_attribute3": "E0044120",
+}
+
+
+def test_a_staff_account_is_mailed_like_any_other(tmp_path) -> None:
+    """The handout is not student-only. It says "University ID", and staff have one."""
     sender = RecordingSender()
-    service = _service(tmp_path, sender=sender, details=details)
-    job = service.dispatch([{"distinguished_name": staff_dn}], dry_run=True)
-    assert job.rows[0]["status"] == STATUS_NOT_ELIGIBLE
-    assert sender.sent == []
+    service = _service(tmp_path, sender=sender, details={STAFF_DN: STAFF})
+    with _patched_render():
+        job = service.dispatch([{"distinguished_name": STAFF_DN}], dry_run=False)
+    assert [row["status"] for row in job.rows] == [STATUS_SENT]
+    assert sender.sent[0].to_address == "pat.staff@mvsu.edu"
+    assert "pat.staff" in sender.sent[0].body_text
+    assert [a["kind"] for a in job.artifacts] == ["student_sso_pdf"]
 
 
-def test_a_student_without_a_campus_id_is_reported(tmp_path) -> None:
+def test_a_mixed_selection_mails_students_and_staff_in_one_run(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(
+        tmp_path,
+        sender=sender,
+        details={DETAIL["distinguished_name"]: DETAIL, STAFF_DN: STAFF},
+    )
+    with _patched_render():
+        job = service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}, {"distinguished_name": STAFF_DN}],
+            dry_run=False,
+        )
+    assert [row["status"] for row in job.rows] == [STATUS_SENT, STATUS_SENT]
+    assert [m.to_address for m in sender.sent] == ["john.smith@mvsu.edu", "pat.staff@mvsu.edu"]
+
+
+def test_an_account_without_a_campus_id_is_reported(tmp_path) -> None:
     dn = "CN=No Id,OU=process,DC=mvsu,DC=edu"
     details = {dn: {**DETAIL, "distinguished_name": dn, "extension_attribute3": ""}}
     service = _service(tmp_path, details=details)
     job = service.dispatch([{"distinguished_name": dn}], dry_run=True)
     assert job.rows[0]["status"] == STATUS_NOT_ELIGIBLE
+
+
+def test_the_ineligible_row_names_what_is_missing(tmp_path) -> None:
+    """"Not eligible" is not actionable; "needs a campus ID" is."""
+    dn = "CN=Sparse,OU=process,DC=mvsu,DC=edu"
+    details = {
+        dn: {
+            **DETAIL,
+            "distinguished_name": dn,
+            "extension_attribute3": "",
+            "sam_account_name": "",
+        }
+    }
+    service = _service(tmp_path, details=details)
+    job = service.dispatch([{"distinguished_name": dn}], dry_run=True)
+    details_text = job.rows[0]["details"]
+    assert "extensionAttribute3" in details_text
+    assert "a username" in details_text
+    # The two it does have must not be named as missing.
+    assert "display name" not in details_text
+    assert "campus email" not in details_text
 
 
 def test_a_missing_account_fails_its_row_and_not_the_run(tmp_path) -> None:

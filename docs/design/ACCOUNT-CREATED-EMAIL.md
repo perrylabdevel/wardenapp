@@ -349,6 +349,13 @@ What differs, and why:
 - **Its own permission and phrase** — `notification.send` (Operator and above) and a typed `SEND`,
   applied to the dry run too, because "rehearse" and "mail four hundred students" differ by one
   checkbox on that screen.
+- **It covers staff.** The PDF was only ever called student-only because the *trigger* is — the
+  staff export has no personal-address column, so there is nobody to send a create-time notice to
+  (see [Staff coverage](#staff-coverage)). That constraint is about the address, not the document:
+  it says "University ID" throughout, and `extensionAttribute3` holds an employee ID exactly as it
+  holds a student one. Dispatch is addressed by the operator, so the constraint does not apply, and
+  eligibility here is only the four fields the document cannot be written without — campus ID,
+  username, display name, campus email — reported by name when one is absent.
 
 A dry run resolves every address and writes nothing — no PDF, no mail — and stays available while
 the switch is off, so an operator can see who *would* be reached before asking for the grant. Each

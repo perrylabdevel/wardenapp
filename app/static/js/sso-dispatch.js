@@ -101,7 +101,7 @@ export async function runSsoDispatch({
       intent: destinationSentence(addressMode, toAddress, count),
       rows: accountRows(accounts, { tone: "warn" }),
       notes: [
-        ...(from ? [`Sent from ${from}, with the student's login-instruction PDF attached.`] : []),
+        ...(from ? [`Sent from ${from}, with each account's login-instruction PDF attached.`] : []),
         newAccount
           ? "The message states the temporary-password formula, so only send it for accounts that really are new."
           : "The message does not mention a password — it says the existing one is unchanged.",
