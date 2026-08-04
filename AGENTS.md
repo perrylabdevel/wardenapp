@@ -156,6 +156,10 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/users/enable-cloud` (set `accountEnabled: true` on Entra accounts; `entra.enable`; refuses accounts synced from on-prem, since AD Connect would revert it. Distinct from RESTORE, which is recycle-bin only)
 - `POST /api/ad/users/enable` (re-enable AD accounts and optionally move them to a chosen OU; `user.enable`; clears the ACCOUNTDISABLE bit rather than writing 512, so other userAccountControl flags survive. Writes an `ad_enable` job)
 - `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, the import duplicate picker, and the Jobs report grid on `ad_audit`/`ad_compare`/`ad_remediate` reports. Writes an `ad_delete` job, exported in the remediation CSV shape)
+- `POST /api/notifications/sso-document` (email the student SSO handout on demand — one account or a
+  selection; `notification.send` + typed `SEND` + `notifications.sso_document.enabled` for a live
+  send. `address_mode` is `campus` / `personal` / `custom`; a dry run resolves addresses and sends
+  nothing. Writes an `sso_dispatch` job with the PDFs attached)
 - `POST /api/ad/name-lookup` (paste name list → read-only found/not-found/ambiguous triage; reuses fresh AD scan cache, else targeted LDAP; `user.lookup_batch`)
 - `POST /api/ad/audit/cloud` (full **cloud-only** Entra hygiene scan; `?refresh=true` bypasses Graph cache)
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
@@ -227,7 +231,18 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Settings UI:** operator-editable `config.yaml` fields
-- **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
+- **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
+- **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the student
+  login-instruction PDF, emailed **whenever it is asked for** rather than only at create time. One
+  path, three screens — the account card, the Directory selection, a job report — sharing one
+  confirmation, one typed `SEND`, and one `sso_dispatch` job. The service re-reads each DN from AD
+  rather than trusting the calling screen's row, because a report records what an import *planned*.
+  Addressing is `campus`, `custom` (typed), or `personal`, and **`personal` is only offered from a
+  job report** — `FINAID` came off the source CSV and lives nowhere else; AD has no personal-address
+  attribute. The default wording promises no password (an existing account's is not knowable);
+  `new_account` restores the create-time formula. Gated by `notifications.sso_document.enabled`,
+  which deliberately does **not** fall back to `notifications.account_created.enabled` — the mailbox
+  settings do. Dry runs write nothing and stay available while the switch is off.
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable, AD enable (with a restore-OU picker), and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/design/JOBS-DASHBOARD.md](docs/design/JOBS-DASHBOARD.md).
 - **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes

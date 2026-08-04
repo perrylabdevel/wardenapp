@@ -22,6 +22,7 @@ import {
   appendActivityLog,
   applyAccountDeleteGate,
   applyPermissionGate,
+  applySsoSendGate,
   resetActivityPane,
   setActivityPhase,
   setWorkspace,
@@ -30,6 +31,7 @@ import {
   withLoading,
 } from "./ui.js";
 import { registerRestoreOuSelect } from "./restore-ou.js";
+import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -60,6 +62,10 @@ const COLUMN_PRESETS = {
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "details", "messages"],
+  // A dispatch report answers one question — who was mailed, at what address —
+  // so the address and its source lead, ahead of the identity columns that say
+  // which handout went out.
+  sso_dispatch: ["status", "notification_address", "notification_source", "display_name", "sam_account_name", "mail", "extension_attribute3", "distinguished_name", "details"],
   adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };
 
@@ -416,9 +422,19 @@ const NOTIFICATION_CHIPS = [
   { key: "skipped", label: "email skipped", filter: "" },
 ];
 
+// A dispatch job counts the same four outcomes but records them under its own
+// row statuses, and "no personal email" is the wrong words for a run the
+// operator addressed to campus mailboxes.
+const SSO_DISPATCH_CHIPS = [
+  { key: "sent", label: "emailed", filter: "SENT" },
+  { key: "no_address", label: "no address", filter: "NO_ADDRESS" },
+  { key: "failed", label: "email failed", filter: "FAILED" },
+  { key: "skipped", label: "not eligible or capped", filter: "" },
+];
+
 // Clicking a chip drops its status into the row search box, so "who still needs
 // contacting" is one click rather than a CSV export and a spreadsheet filter.
-function renderNotificationBadges(summary) {
+function renderNotificationBadges(summary, { runType = "" } = {}) {
   const el = $("jobs-detail-notifications");
   if (!el) return;
   el.innerHTML = "";
@@ -431,7 +447,8 @@ function renderNotificationBadges(summary) {
   }
   el.classList.remove("hidden");
   el.classList.add("flex");
-  for (const chip of NOTIFICATION_CHIPS) {
+  const chips = runType === "sso_dispatch" ? SSO_DISPATCH_CHIPS : NOTIFICATION_CHIPS;
+  for (const chip of chips) {
     const value = Number(counts[chip.key] || 0);
     if (value <= 0) continue;
     const badge = document.createElement(chip.filter ? "button" : "span");
@@ -548,6 +565,38 @@ function updateActionVisibility() {
     applyAccountDeleteGate(
       $("jobs-action-ad-delete-btn"),
       "Delete the selected accounts from Active Directory — cannot be undone",
+    );
+  }
+  // Re-sending the handout belongs to the run types whose rows are people the
+  // handout is *about* — an import, a manual create, an edit or rename that
+  // changed a name on it, a pilot migration that changed the address. An audit
+  // report is a finding about an account, not the account's issuance, so it
+  // does not offer this; the Directory selection is the path for those.
+  const ssoRows = type === "import"
+    || type === "user_create"
+    || type === "user_edit"
+    || type === "user_rename"
+    || type === "user_pilot_migration"
+    || type === "sso_dispatch";
+  show("jobs-action-sso-dry-btn", ssoRows);
+  show("jobs-action-sso-send-btn", ssoRows);
+  $("jobs-action-sso-mode-wrap")?.classList.toggle("hidden", !ssoRows);
+  $("jobs-action-sso-mode-wrap")?.classList.toggle("flex", ssoRows);
+  if (!ssoRows) {
+    // The address box hangs off the select; with the select gone it has nothing
+    // to belong to, whatever mode was left chosen.
+    $("jobs-action-sso-address-wrap")?.classList.add("hidden");
+    $("jobs-action-sso-address-wrap")?.classList.remove("flex");
+  } else {
+    // Let the mode wiring decide whether the address box comes back with it.
+    $("jobs-action-sso-mode")?.dispatchEvent(new Event("change"));
+    applyPermissionGate($("jobs-action-sso-dry-btn"), "notification.send", {
+      enabledTitle: "Show which selected rows would be emailed, and where — sends nothing",
+      roleHint: "Operator and above",
+    });
+    applySsoSendGate(
+      $("jobs-action-sso-send-btn"),
+      "Email the SSO handout for the selected rows",
     );
   }
   show(
@@ -731,7 +780,9 @@ async function openJob(jobId) {
   const deleteBtn = $("jobs-delete-job-btn");
   if (deleteBtn) deleteBtn.disabled = isJobRunning(selectedMeta);
   renderSummaryBadges(selectedMeta.summary || {});
-  renderNotificationBadges(selectedMeta.notification_summary || {});
+  renderNotificationBadges(selectedMeta.notification_summary || {}, {
+    runType: selectedMeta.run_type || "",
+  });
   renderReports(selectedMeta);
   renderIssues(selectedMeta.issues || []);
   await loadRows();
@@ -1134,6 +1185,45 @@ async function runAliasFixFromJobs(dryRun) {
   if (data.job_id) await openJob(data.job_id);
 }
 
+/**
+ * Re-send the SSO handout for the selected report rows.
+ *
+ * This is the only screen that can offer "the personal address on file":
+ * `finaid` came off the source CSV, was carried onto the row, and exists
+ * nowhere else in Warden — Active Directory has no personal-address attribute.
+ * That is why the mode select here has three options and the Directory's has
+ * two.
+ */
+async function runSsoDispatchFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter((row) => row.distinguished_name || row.finaid);
+  if (!rows.length) {
+    throw new Error("Select rows with an account or a personal address on this page.");
+  }
+  await runSsoDispatch({
+    accounts: rows.map((row) => ({
+      distinguished_name: row.distinguished_name || "",
+      display_name: row.display_name || "",
+      extension_attribute3: row.extension_attribute3 || row.student_id || "",
+      extension_attribute1: row.extension_attribute1 || "",
+      user_type: row.user_type || "",
+      sam_account_name: row.sam_account_name || "",
+      mail: row.mail || "",
+      user_principal_name: row.user_principal_name || "",
+      finaid: row.finaid || "",
+      work1: row.work1 || "",
+      category: row.category || "",
+    })),
+    options: readSsoOptions({
+      selectId: "jobs-action-sso-mode",
+      addressId: "jobs-action-sso-address",
+    }),
+    dryRun,
+    // No button: bindAction already holds this one in its loading state, and a
+    // second withLoading over the same element fights the first for its label.
+  });
+  await refreshJobsList();
+}
+
 async function runAdDisableFromJobs(dryRun) {
   const rows = selectedRowsOnPage().filter((row) => row.distinguished_name);
   if (!rows.length) throw new Error("Select rows with a distinguished_name on this page.");
@@ -1446,6 +1536,12 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-ad-enable-btn", () => runAdEnableFromJobs(false));
   bindAction("jobs-action-ad-delete-dry-btn", () => runAdDeleteFromJobs(true));
   bindAction("jobs-action-ad-delete-btn", () => runAdDeleteFromJobs(false));
+  wireSsoAddressMode({
+    selectId: "jobs-action-sso-mode",
+    addressWrapId: "jobs-action-sso-address-wrap",
+  });
+  bindAction("jobs-action-sso-dry-btn", () => runSsoDispatchFromJobs(true));
+  bindAction("jobs-action-sso-send-btn", () => runSsoDispatchFromJobs(false));
   bindAction("jobs-action-assign-licenses-btn", (btn) => assignLicensesFromJobs(btn));
 }
 

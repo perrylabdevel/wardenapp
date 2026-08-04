@@ -1,0 +1,161 @@
+/**
+ * "Send SSO document" — the one dispatch path, wired into three screens.
+ *
+ * The handout used to leave Warden exactly once: attached to the notice that
+ * fires the moment a live create finishes. Every request after that — a student
+ * who deleted it, an account made before the notice was switched on, a list a
+ * dean sends over — had no path at all.
+ *
+ * Three screens legitimately need it, and they are the three places an operator
+ * already has the people in front of them:
+ *
+ * * the **account card**, for the person on the phone;
+ * * the **directory selection**, for a filtered set;
+ * * a **job report**, for the run that created them — and only there does
+ *   Warden know a personal address, because `finaid` came off the source row.
+ *
+ * Rather than three copies of a select, an address box and a pair of buttons,
+ * this module owns the controls' behaviour and the send itself. Each screen
+ * supplies ids and the accounts; the confirmation, the phrase, the toast and
+ * the deep link into the job report are the same everywhere, because a mailing
+ * of one and a mailing of four hundred deserve the same account of themselves.
+ */
+
+import { sendSsoDocument } from "./api.js";
+import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
+import { $, showToast, ssoSendFromAddress, withLoading } from "./ui.js";
+
+export const ADDRESS_CAMPUS = "campus";
+export const ADDRESS_PERSONAL = "personal";
+export const ADDRESS_CUSTOM = "custom";
+
+/** How each mode reads in a confirmation, given what the run will do. */
+function destinationSentence(addressMode, toAddress, count) {
+  if (addressMode === ADDRESS_CUSTOM) {
+    return toAddress
+      ? `Every document goes to ${toAddress}.`
+      : "Each document goes to the address on its row.";
+  }
+  if (addressMode === ADDRESS_PERSONAL) {
+    return "Each document goes to the personal address recorded on its source row. "
+      + "Rows without one are reported, not sent.";
+  }
+  return count === 1
+    ? "The document goes to the account's own campus mailbox."
+    : "Each document goes to that account's own campus mailbox.";
+}
+
+/**
+ * Show the address box only for the mode that uses it.
+ *
+ * Called on change and once at wiring time, so a reloaded page with a
+ * remembered select value does not hide the box its mode depends on.
+ */
+export function wireSsoAddressMode({ selectId, addressWrapId }) {
+  const select = $(selectId);
+  const wrap = $(addressWrapId);
+  if (!select || !wrap) return;
+  const sync = () => {
+    const custom = select.value === ADDRESS_CUSTOM;
+    wrap.classList.toggle("hidden", !custom);
+    wrap.classList.toggle("flex", custom);
+  };
+  select.addEventListener("change", sync);
+  sync();
+}
+
+export function readSsoOptions({ selectId, addressId, newAccountId } = {}) {
+  return {
+    addressMode: $(selectId)?.value || ADDRESS_CAMPUS,
+    toAddress: ($(addressId)?.value || "").trim(),
+    newAccount: Boolean($(newAccountId)?.checked),
+  };
+}
+
+/**
+ * Run one dispatch, dry or live.
+ *
+ * The live path always asks. There is no selection size at which mailing people
+ * is routine, and unlike a disable there is no second click that undoes it —
+ * so the typed phrase applies to a single account as much as to a batch.
+ */
+export async function runSsoDispatch({
+  accounts,
+  options = {},
+  dryRun,
+  button,
+} = {}) {
+  if (!accounts?.length) throw new Error("Select at least one account.");
+  const { addressMode = ADDRESS_CAMPUS, toAddress = "", newAccount = false } = options;
+  const count = accounts.length;
+
+  if (addressMode === ADDRESS_CUSTOM && !toAddress && !accounts.every((row) => row.to_address)) {
+    throw new Error("Enter the address to send to.");
+  }
+
+  if (!dryRun) {
+    const from = ssoSendFromAddress();
+    const choice = await confirmAction({
+      title: `Email the SSO document to ${count} account${count === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: destinationSentence(addressMode, toAddress, count),
+      rows: accountRows(accounts, { tone: "warn" }),
+      notes: [
+        ...(from ? [`Sent from ${from}, with the student's login-instruction PDF attached.`] : []),
+        newAccount
+          ? "The message states the temporary-password formula, so only send it for accounts that really are new."
+          : "The message does not mention a password — it says the existing one is unchanged.",
+        "Mail cannot be recalled. Dry-run first if you are unsure who is in this selection.",
+      ],
+      phrase: "SEND",
+      confirmLabel: `Send ${count}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice !== CONFIRMED) {
+      // A dry run from inside the dialog is the safe answer to the same
+      // question, so take it rather than making the operator find the button.
+      if (choice === DRY_RUN) {
+        return runSsoDispatch({ accounts, options, dryRun: true, button });
+      }
+      return null;
+    }
+  }
+
+  return withLoading(button, async () => {
+    const data = await sendSsoDocument({
+      accounts,
+      addressMode,
+      toAddress,
+      newAccount,
+      dryRun,
+    });
+    const summary = data.notification_summary || {};
+    const sent = Number(summary.sent || 0);
+    const failed = Number(summary.failed || 0);
+    const noAddress = Number(summary.no_address || 0);
+    const skipped = Number(summary.skipped || 0);
+
+    if (dryRun) {
+      const planned = count - noAddress - skipped;
+      showToast(
+        `Dry run — ${planned} of ${count} would be emailed`
+        + (noAddress ? `, ${noAddress} with no address` : "")
+        + (skipped ? `, ${skipped} not eligible` : ""),
+        noAddress || skipped ? "warning" : "info",
+      );
+    } else {
+      showToast(
+        `Sent ${sent} of ${count}`
+        + (failed ? `, ${failed} failed` : "")
+        + (noAddress ? `, ${noAddress} with no address` : ""),
+        failed ? "error" : "success",
+      );
+    }
+    // The per-row outcome — which address, which status — is the report, and
+    // the report is the Jobs workspace. Nothing here tries to re-render it.
+    if (data.job_id) {
+      window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId: data.job_id } }));
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Checking…" : "Sending…" });
+}

@@ -667,6 +667,39 @@ export async function deleteAdAccounts({ accounts = [], dryRun = true, confirm =
   return parseJson(response);
 }
 
+/**
+ * Email the student SSO handout to a selection of accounts.
+ *
+ * `accounts` carries whatever the calling screen already holds — a DN from the
+ * directory, a job row's `finaid` — and the server re-reads AD for the rest, so
+ * a caller never has to assemble a complete record. The typed phrase goes with
+ * the dry run too: the route is confirmation-gated for both, because "rehearse"
+ * and "mail 400 students" differ by one checkbox here.
+ */
+export async function sendSsoDocument({
+  accounts = [],
+  addressMode = "campus",
+  toAddress = "",
+  newAccount = false,
+  note = "",
+  dryRun = true,
+  confirm = "SEND",
+} = {}) {
+  const response = await fetch("/api/notifications/sso-document", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({
+      accounts,
+      address_mode: addressMode,
+      to_address: toAddress,
+      new_account: newAccount,
+      note,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchSnapshotStatus() {
   const response = await fetch("/api/snapshot");
   return parseJson(response);

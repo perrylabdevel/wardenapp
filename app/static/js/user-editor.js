@@ -13,6 +13,7 @@ import {
   createAdUser,
   deleteAdAccounts,
   editAdUser,
+  enableAdAccounts,
   fetchAdUserDetail,
   fetchCreateTemplate,
   fetchDuplicateCampusIds,
@@ -37,10 +38,15 @@ import {
 import {
   $,
   applyAccountDeleteGate,
+  applyPermissionGate,
+  applySsoSendGate,
   showToast,
+  ssoSendFromAddress,
   withLoading,
 } from "./ui.js";
 import { onDirectoryShown, wireDirectory } from "./directory.js";
+import { registerRestoreOuSelect } from "./restore-ou.js";
+import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
 import { onSnapshotRefreshed, publishSnapshot } from "./system-rail.js";
 import { escapeHtml, formatRelativeAge } from "./format.js";
 
@@ -331,6 +337,7 @@ function populateForm(user) {
 
   renderProxyDiff(user.proxy_diff);
   resetPilotPanel(user);
+  renderLifecyclePanel(user);
   resetCloudCheck();
 
   // Re-baseline after every load, including the reloads that follow a live
@@ -462,6 +469,192 @@ async function handlePilotMigrate(button) {
     if (row.status === "MIGRATED") await loadUser(userRef(currentUser));
     return job;
   }, { loadingLabel: "Migrating…" });
+}
+
+// ---------- lifecycle: status and the SSO handout ----------
+
+/** The payload every account-level write takes, from the record on screen. */
+function currentAccountPayload() {
+  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  return {
+    distinguished_name: currentUser.distinguished_name,
+    display_name: currentUser.display_name || "",
+    extension_attribute3: currentUser.extension_attribute3 || "",
+    extension_attribute1: currentUser.extension_attribute1 || "",
+    sam_account_name: currentUser.sam_account_name || "",
+    mail: currentUser.mail || "",
+    user_principal_name: currentUser.user_principal_name || "",
+    category: "USER_DETAIL",
+  };
+}
+
+function openJobReport(jobId) {
+  if (jobId) window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId } }));
+}
+
+/**
+ * Reflect the loaded account in the Lifecycle panels.
+ *
+ * The gates are re-applied per record rather than once at wiring time, because
+ * `populateForm` is what puts the panels on screen and a disabled control with
+ * a stale reason is worse than none.
+ */
+function renderLifecyclePanel(user) {
+  const state = $("ue-status-state");
+  if (state) {
+    state.textContent = user?.enabled ? "Currently enabled" : "Currently disabled";
+    state.className = user?.enabled ? "feedback-success text-xs" : "feedback-warning text-xs";
+  }
+
+  const who = user?.display_name || user?.sam_account_name || "this account";
+  applyPermissionGate($("ue-disable-dry-btn"), "user.disable", {
+    enabledTitle: `Rehearse disabling ${who} — writes nothing`,
+    roleHint: "Operator and above",
+  });
+  applyPermissionGate($("ue-disable-btn"), "user.disable", {
+    enabledTitle: `Disable ${who} and move it to the DISABLED OU`,
+    roleHint: "Operator and above",
+  });
+  applyPermissionGate($("ue-enable-dry-btn"), "user.enable", {
+    enabledTitle: `Rehearse enabling ${who} — writes nothing`,
+    roleHint: "Operator and above",
+  });
+  applyPermissionGate($("ue-enable-btn"), "user.enable", {
+    enabledTitle: `Enable ${who} and move it to the chosen OU`,
+    roleHint: "Operator and above",
+  });
+  applyAccountDeleteGate($("ue-delete-dry-btn"), `Rehearse deleting ${who} — writes nothing`);
+  applyAccountDeleteGate(
+    $("ue-delete-btn"),
+    `Delete ${who} from Active Directory — cannot be undone`,
+  );
+
+  applyPermissionGate($("ue-sso-dry-btn"), "notification.send", {
+    enabledTitle: "Show the address the handout would go to — sends nothing",
+    roleHint: "Operator and above",
+  });
+  applySsoSendGate($("ue-sso-send-btn"), `Email the SSO handout for ${who}`);
+
+  const from = $("ue-sso-from");
+  if (from) {
+    const address = ssoSendFromAddress();
+    from.textContent = address ? `from ${address}` : "";
+  }
+}
+
+async function handleDisableAccount(dryRun, button) {
+  const account = currentAccountPayload();
+  const who = account.display_name || account.sam_account_name || "this account";
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Disable ${who}`,
+      tier: "high",
+      intent: "The account is disabled and moved to the DISABLED OU. Reversible.",
+      rows: accountRows([account], { tone: "warn" }),
+      phrase: "DISABLE",
+      confirmLabel: "Disable account",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleDisableAccount(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+  await withLoading(button, async () => {
+    const data = await runRemediation({
+      actions: [{ action: "DISABLE", ...account }],
+      dryRun,
+      targetOu: "",
+    });
+    showToast(dryRun ? "Dry-run disable complete" : `Disabled ${who}`, dryRun ? "info" : "success");
+    openJobReport(data.job_id);
+    // A live disable moves the object, so the DN on screen is stale. Reload
+    // from the DN the job reports rather than the one we sent.
+    const movedTo = data.rows?.[0]?.distinguished_name;
+    if (!dryRun && movedTo) await loadUser({ dn: movedTo });
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
+}
+
+async function handleEnableAccount(dryRun, button) {
+  const account = currentAccountPayload();
+  const who = account.display_name || account.sam_account_name || "this account";
+  const targetOu = $("ue-enable-ou")?.value || "";
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Enable ${who}`,
+      tier: "high",
+      intent: targetOu
+        ? `The account is enabled and moved to ${targetOu}.`
+        : "The account is enabled and left in its current OU.",
+      rows: accountRows([account], { tone: "warn" }),
+      notes: targetOu
+        ? []
+        : ["An account left in the DISABLED OU can sign in but stays hidden from the directory grid."],
+      phrase: "ENABLE",
+      confirmLabel: "Enable account",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleEnableAccount(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+  await withLoading(button, async () => {
+    const data = await enableAdAccounts({ accounts: [account], targetOu, dryRun });
+    showToast(dryRun ? "Dry-run enable complete" : `Enabled ${who}`, dryRun ? "info" : "success");
+    openJobReport(data.job_id);
+    const movedTo = data.rows?.[0]?.distinguished_name;
+    if (!dryRun && movedTo) await loadUser({ dn: movedTo });
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
+}
+
+async function handleDeleteAccount(dryRun, button) {
+  const account = currentAccountPayload();
+  const who = account.display_name || account.sam_account_name || "this account";
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Delete ${who} from Active Directory`,
+      tier: "high",
+      intent: "The account and its addresses are removed from Active Directory.",
+      rows: accountRows([account], { tone: "crit" }),
+      notes: [
+        "This cannot be undone from Warden. Recovery depends on the AD Recycle Bin.",
+        "The matching Entra account goes on the next sync.",
+        "Disable instead if you may want it back.",
+      ],
+      phrase: "DELETE",
+      confirmLabel: "Delete account",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleDeleteAccount(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+  await withLoading(button, async () => {
+    const data = await deleteAdAccounts({ accounts: [account], dryRun, confirm: "DELETE" });
+    showToast(dryRun ? "Dry-run delete complete" : `Deleted ${who}`, dryRun ? "info" : "success");
+    openJobReport(data.job_id);
+    if (!dryRun) {
+      // Nothing left to show. Close the pane rather than leave a card for an
+      // object that no longer exists.
+      currentUser = null;
+      editBaseline = null;
+      $("user-editor-detail")?.classList.add("hidden");
+      usersShell?.closeInspector({ notify: false });
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Deleting…" });
+}
+
+async function handleSendSsoDocument(dryRun, button) {
+  const account = currentAccountPayload();
+  await runSsoDispatch({
+    accounts: [account],
+    options: readSsoOptions({
+      selectId: "ue-sso-mode",
+      addressId: "ue-sso-address",
+      newAccountId: "ue-sso-new-account",
+    }),
+    dryRun,
+    button,
+  });
 }
 
 function resetCloudCheck() {
@@ -1638,6 +1831,32 @@ export function wireUserEditor() {
   });
   $("ue-heal-btn")?.addEventListener("click", (e) => {
     handleHeal(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  registerRestoreOuSelect($("ue-enable-ou"));
+  wireSsoAddressMode({ selectId: "ue-sso-mode", addressWrapId: "ue-sso-address-wrap" });
+  $("ue-disable-dry-btn")?.addEventListener("click", (e) => {
+    handleDisableAccount(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-disable-btn")?.addEventListener("click", (e) => {
+    handleDisableAccount(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-enable-dry-btn")?.addEventListener("click", (e) => {
+    handleEnableAccount(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-enable-btn")?.addEventListener("click", (e) => {
+    handleEnableAccount(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-delete-dry-btn")?.addEventListener("click", (e) => {
+    handleDeleteAccount(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-delete-btn")?.addEventListener("click", (e) => {
+    handleDeleteAccount(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-sso-dry-btn")?.addEventListener("click", (e) => {
+    handleSendSsoDocument(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-sso-send-btn")?.addEventListener("click", (e) => {
+    handleSendSsoDocument(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   $("ue-rename-dry-btn")?.addEventListener("click", (e) => {
     handleRename(true, e.currentTarget).catch((err) => showToast(String(err), "error"));

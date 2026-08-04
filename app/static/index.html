@@ -647,6 +647,19 @@
               <button type="button" id="ue-dir-delete-dry-btn" class="btn btn-secondary text-xs">Dry-run delete</button>
               <button type="button" id="ue-dir-delete-btn" class="btn btn-danger text-xs">Delete accounts</button>
               <span class="text-slate-600">|</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where the SSO handout should be emailed for each selected account">
+                SSO doc to
+                <select id="ue-dir-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
+                  <option value="campus">Each campus mailbox</option>
+                  <option value="custom">One address…</option>
+                </select>
+              </label>
+              <div id="ue-dir-sso-address-wrap" class="hidden items-center gap-1.5">
+                <input id="ue-dir-sso-address" type="email" class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org" aria-label="Address to send the SSO documents to" />
+              </div>
+              <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
+              <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
+              <span class="text-slate-600">|</span>
               <button type="button" id="ue-dir-copy-btn" class="btn btn-secondary text-xs">Copy TSV</button>
               <button type="button" id="ue-dir-clear-selection-btn" class="btn btn-secondary ml-auto text-xs">Clear</button>
             </div>
@@ -1047,7 +1060,80 @@
                   <p id="ue-auth-phone-result" class="mt-2 hidden text-xs text-slate-300"></p>
                 </div>
 
-                <div class="ue-onprem-only rounded-md border border-amber-500/30 bg-amber-500/5 p-3" data-ue-tab="lifecycle" data-ue-tab-label="Lifecycle">
+                <!--
+                  Taking this account out of service, or putting it back. The
+                  same three writes the Directory selection bar offers, on the
+                  one account already open — an operator who reached a person
+                  through Find or a deep link should not have to go back to a
+                  grid, tick the row they were just reading, and act there.
+                -->
+                <div class="ue-onprem-only rounded-md border border-slate-800 bg-slate-950/40 p-3" data-ue-tab="lifecycle" data-ue-tab-label="Lifecycle">
+                  <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <h3 class="text-xs font-semibold text-slate-300">Account status</h3>
+                    <span id="ue-status-state" class="text-xs text-slate-500">—</span>
+                  </div>
+                  <p class="mb-2 text-xs text-slate-400">
+                    Disable clears the account's sign-in and moves it to the DISABLED OU — reversible.
+                    Enable puts it back, into the OU you choose. Delete removes the object from Active
+                    Directory and cannot be undone from Warden.
+                  </p>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" id="ue-disable-dry-btn" class="btn btn-secondary">Dry-run disable</button>
+                    <button type="button" id="ue-disable-btn" class="btn btn-danger">Disable account</button>
+                  </div>
+                  <div class="mt-3 border-t border-slate-800 pt-3">
+                    <label class="field-label" for="ue-enable-ou">Restore to OU</label>
+                    <select id="ue-enable-ou" class="field-input field-input-compact" aria-label="OU to restore this account to"></select>
+                    <div class="mt-2 flex flex-wrap gap-2">
+                      <button type="button" id="ue-enable-dry-btn" class="btn btn-secondary">Dry-run enable</button>
+                      <button type="button" id="ue-enable-btn" class="btn btn-primary">Enable account</button>
+                    </div>
+                  </div>
+                  <div class="mt-3 flex flex-wrap gap-2 border-t border-slate-800 pt-3">
+                    <button type="button" id="ue-delete-dry-btn" class="btn btn-secondary">Dry-run delete</button>
+                    <button type="button" id="ue-delete-btn" class="btn btn-danger">Delete account</button>
+                  </div>
+                </div>
+
+                <!--
+                  The login-instruction handout, on demand. It used to leave
+                  Warden only as an attachment to the create-time notice, so a
+                  student who lost it had no path back to it at all.
+                -->
+                <div class="ue-onprem-only accent-alt-panel rounded-md p-3" data-ue-tab="lifecycle">
+                  <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <h3 class="accent-alt-heading text-xs font-semibold">Send SSO document</h3>
+                    <span id="ue-sso-from" class="text-xs text-slate-500"></span>
+                  </div>
+                  <p class="mb-2 text-xs text-slate-400">
+                    Emails this student's login-instruction PDF — username, campus email, Wi-Fi and Help Desk
+                    details. Students only: the handout needs a campus ID. Dry-run shows the address it would go to.
+                  </p>
+                  <label class="field-label" for="ue-sso-mode">Send to</label>
+                  <select id="ue-sso-mode" class="field-input field-input-compact" aria-label="Where to send the SSO document">
+                    <option value="campus">This account's campus mailbox</option>
+                    <option value="custom">Another address…</option>
+                  </select>
+                  <div id="ue-sso-address-wrap" class="mt-2 hidden items-center gap-2">
+                    <input id="ue-sso-address" type="email" class="field-input font-mono text-xs" placeholder="name@example.org" aria-label="Address to send the SSO document to" />
+                  </div>
+                  <label class="mt-2 flex items-start gap-2 text-xs text-slate-300">
+                    <input id="ue-sso-new-account" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800" />
+                    <span>
+                      This account is new — include the temporary-password formula
+                      <span class="mt-0.5 block text-xs text-slate-500">
+                        Leave off for an existing account: the message then says the password has not changed,
+                        which is the only thing Warden can honestly claim about one.
+                      </span>
+                    </span>
+                  </label>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <button type="button" id="ue-sso-dry-btn" class="btn btn-secondary">Dry-run send</button>
+                    <button type="button" id="ue-sso-send-btn" class="btn btn-primary">Send SSO document</button>
+                  </div>
+                </div>
+
+                <div class="ue-onprem-only rounded-md border border-amber-500/30 bg-amber-500/5 p-3" data-ue-tab="lifecycle">
                   <h3 class="mb-2 text-xs font-semibold text-amber-200">Rename account</h3>
                   <p class="mb-2 text-xs text-slate-400">Updates identity attributes, renames CN, and heals proxy addresses from the given/family name below.</p>
                   <div class="flex flex-wrap gap-2">
@@ -1229,6 +1315,25 @@
                   <button type="button" id="jobs-action-ad-enable-btn" class="btn btn-primary hidden">Enable in AD</button>
                   <button type="button" id="jobs-action-ad-delete-dry-btn" class="btn btn-secondary hidden">Dry-run AD delete</button>
                   <button type="button" id="jobs-action-ad-delete-btn" class="btn btn-danger hidden">Delete in AD</button>
+                  <!--
+                    Re-sending the handout for the run that created these
+                    accounts. This is the only screen that can offer the
+                    personal address: it came off the source row and lives on
+                    the report, nowhere else.
+                  -->
+                  <label id="jobs-action-sso-mode-wrap" class="hidden items-center gap-1.5 text-[11px] text-slate-400" title="Where the SSO handout should be emailed for each selected row">
+                    SSO doc to
+                    <select id="jobs-action-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
+                      <option value="personal">Personal address on file</option>
+                      <option value="campus">Each campus mailbox</option>
+                      <option value="custom">One address…</option>
+                    </select>
+                  </label>
+                  <div id="jobs-action-sso-address-wrap" class="hidden items-center gap-1.5">
+                    <input id="jobs-action-sso-address" type="email" class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org" aria-label="Address to send the SSO documents to" />
+                  </div>
+                  <button type="button" id="jobs-action-sso-dry-btn" class="btn btn-secondary hidden">Dry-run SSO email</button>
+                  <button type="button" id="jobs-action-sso-send-btn" class="btn btn-primary hidden">Send SSO document</button>
                   <button type="button" id="jobs-action-assign-licenses-btn" class="btn btn-primary hidden">Assign licenses</button>
                 </div>
 
@@ -1657,6 +1762,36 @@
                   <div>
                     <label class="field-label" for="setting-notify-stop">Stop after consecutive failures</label>
                     <input id="setting-notify-stop" type="number" min="0" class="field-input" data-setting="notifications.account_created.stop_after_failures" data-setting-type="int" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">SSO document email</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  On-demand dispatch of the student SSO handout from the Users workspace, the directory
+                  selection, or a job report. Same Graph <code>Mail.Send</code> dependency as the notice
+                  above, and a separate switch — arming an automatic notice for new accounts is not the
+                  same decision as arming a button that mails whatever is selected. Dry runs stay
+                  available while this is off.
+                </p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <label class="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="notifications.sso_document.enabled" data-setting-type="bool" />
+                    Allow sending SSO documents
+                  </label>
+                  <div class="sm:col-span-2">
+                    <label class="field-label" for="setting-sso-subject">Subject</label>
+                    <input id="setting-sso-subject" type="text" class="field-input" data-setting="notifications.sso_document.subject" />
+                    <p class="mt-1 text-[11px] text-slate-500">Sent from the account-created mailbox above.</p>
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-sso-max">Max emails per run</label>
+                    <input id="setting-sso-max" type="number" min="0" class="field-input" data-setting="notifications.sso_document.max_per_run" data-setting-type="int" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-sso-stop">Stop after consecutive failures</label>
+                    <input id="setting-sso-stop" type="number" min="0" class="field-input" data-setting="notifications.sso_document.stop_after_failures" data-setting-type="int" />
                   </div>
                 </div>
               </fieldset>

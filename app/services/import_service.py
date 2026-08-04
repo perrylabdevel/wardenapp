@@ -14,6 +14,7 @@ from app.azure.licensing import assign_license_for_user, license_label_for_user_
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
 from app.notifications.service import AccountNotificationService
+from app.services.sso_dispatch_service import dispatch_status as sso_dispatch_status
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
@@ -119,6 +120,12 @@ class ImportService(ConfigBackedService):
                     and self.settings.azure_client_id
                     and self.settings.azure_client_secret
                 ),
+            },
+            "notifications": {
+                # Drives whether "Send SSO document" is offered as a live send.
+                # The API enforces the same switch — the UI just says which gate
+                # is in the way instead of hiding the button.
+                "sso_document": sso_dispatch_status(self.config),
             },
             "student_identity_pilot": StudentPilotConfig.from_config(self.config).__dict__,
         }

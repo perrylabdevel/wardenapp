@@ -33,6 +33,7 @@ from app.services.directory_service import DirectoryService, build_filters as bu
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.remediation_service import RemediationService
 from app.services.snapshot_service import SnapshotService
+from app.services.sso_dispatch_service import ADDRESS_CAMPUS, SsoDispatchService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
 from app.services.user_editor_service import UserEditorService
 from app.transform.source_parser import parse_source_csv, summarize_batch_formats
@@ -80,6 +81,10 @@ def get_cloud_audit_service() -> CloudAuditService:
 
 def get_cloud_remediation_service() -> CloudRemediationService:
     return CloudRemediationService()
+
+
+def get_sso_dispatch_service() -> SsoDispatchService:
+    return SsoDispatchService()
 
 
 def _email_domain_for_user_type(user_type: str) -> str:
@@ -322,6 +327,27 @@ class NameLookupRequest(BaseModel):
     names_text: str
     search_base: str = ""
     use_scan_cache: bool = True
+
+
+class SsoDispatchRequest(BaseModel):
+    """Email the student SSO handout to a chosen set of accounts.
+
+    `accounts` carries whatever the calling screen already knows — a DN from the
+    directory, a cloud id, a job row's `finaid` — and each entry may name its own
+    `to_address`. The service re-reads AD for anything it can, so an incomplete
+    entry is not a problem; an entry with nothing identifying in it is.
+    """
+
+    accounts: list[dict[str, Any]]
+    address_mode: str = ADDRESS_CAMPUS
+    #: Fallback destination for `address_mode="custom"` — one address for the
+    #: whole run, which is how "send this batch to the advisor" is expressed.
+    to_address: str = ""
+    #: Use the create-time wording (temporary password formula). Only true when
+    #: the operator says the account really is new.
+    new_account: bool = False
+    note: str = ""
+    dry_run: bool = True
 
 
 class AdSyncWaitRequest(BaseModel):
@@ -711,6 +737,26 @@ async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[st
         job = await asyncio.to_thread(
             get_user_editor_service().remove_deleted_object,
             request.object_id,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/notifications/sso-document")
+async def send_sso_document(request: SsoDispatchRequest) -> dict[str, Any]:
+    """Email the student SSO handout on demand — one account or a selection."""
+    try:
+        job = await asyncio.to_thread(
+            get_sso_dispatch_service().dispatch,
+            request.accounts,
+            address_mode=request.address_mode,
+            to_address=request.to_address,
+            new_account=request.new_account,
+            note=request.note,
             dry_run=request.dry_run,
         )
     except ValueError as exc:

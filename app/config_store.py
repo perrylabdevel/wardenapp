@@ -84,6 +84,10 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "notifications.account_created.subject",
         "notifications.account_created.max_per_run",
         "notifications.account_created.stop_after_failures",
+        "notifications.sso_document.enabled",
+        "notifications.sso_document.subject",
+        "notifications.sso_document.max_per_run",
+        "notifications.sso_document.stop_after_failures",
     }
 )
 
@@ -136,6 +140,12 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "notifications.account_created.subject": "Your MVSU account is ready",
     "notifications.account_created.max_per_run": 250,
     "notifications.account_created.stop_after_failures": 5,
+    # Same Graph grant, separate decision: the notice above fires on new
+    # accounts, this one arms a button that mails whatever is selected.
+    "notifications.sso_document.enabled": False,
+    "notifications.sso_document.subject": "Your MVSU SSO account — login instructions",
+    "notifications.sso_document.max_per_run": 250,
+    "notifications.sso_document.stop_after_failures": 5,
 }
 
 _BOOL_PATHS = frozenset(
@@ -167,6 +177,7 @@ _BOOL_PATHS = frozenset(
         "notifications.account_created.enabled",
         "notifications.account_created.attach_sso_pdf",
         "notifications.account_created.allow_work1",
+        "notifications.sso_document.enabled",
     }
 )
 
@@ -251,6 +262,8 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             "ad_audit.cloud_alias.stop_after_failures",
             "notifications.account_created.max_per_run",
             "notifications.account_created.stop_after_failures",
+            "notifications.sso_document.max_per_run",
+            "notifications.sso_document.stop_after_failures",
             "adsync.timeout_seconds",
             "licensing.after_sync_wait_seconds",
             "licensing.cloud_user_timeout_seconds",

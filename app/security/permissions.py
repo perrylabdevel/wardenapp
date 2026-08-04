@@ -43,6 +43,11 @@ USER_DISABLE = "user.disable"
 # deciding which ones come back.
 USER_ENABLE = "user.enable"
 USER_RENAME = "user.rename"
+# Mailing the SSO handout to a chosen set of accounts. Separate from every other
+# permission because it is the only one that reaches a person rather than the
+# directory: a mis-aimed batch cannot be undone by a second click, and the
+# recipients are students, not objects.
+NOTIFICATION_SEND = "notification.send"
 CLOUD_REMEDIATE = "cloud.remediate"
 SYNC_TRIGGER = "sync.trigger"
 AUDIT_EXPORT = "audit.export"
@@ -82,6 +87,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         USER_DISABLE,
         USER_ENABLE,
         USER_RENAME,
+        NOTIFICATION_SEND,
         CLOUD_REMEDIATE,
         SYNC_TRIGGER,
         AUDIT_EXPORT,
@@ -128,6 +134,7 @@ _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
     USER_DISABLE,
     USER_ENABLE,
     USER_RENAME,
+    NOTIFICATION_SEND,
     CLOUD_REMEDIATE,
     ENTRA_ENABLE,
     # Staged live import runs create → sync → license from the browser, so an
@@ -254,6 +261,8 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
+    # --- outbound mail ---
+    ("POST", "/api/notifications/sso-document"): NOTIFICATION_SEND,
     ("GET", "/api/ad/users/create-template"): IMPORT_PREVIEW,
     ("POST", "/api/ad/users/plan-create"): IMPORT_PREVIEW,
     ("POST", "/api/ad/users/create"): IMPORT_EXECUTE,
@@ -300,6 +309,9 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/remediate/cloud"): "CONFIRM",
     ("POST", "/api/ad/users/remove-deleted-object"): "PURGE",
     ("POST", "/api/ad/users/delete"): "DELETE",
+    # Not destructive to the directory — destructive to inboxes. A batch of mail
+    # cannot be recalled, so the same typed gate applies, dry run included.
+    ("POST", "/api/notifications/sso-document"): "SEND",
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",

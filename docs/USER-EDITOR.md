@@ -59,6 +59,7 @@ half-ticked rather than on or off.
 | Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
+| SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected student their login-instruction PDF |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
@@ -109,7 +110,8 @@ Browsing therefore also warms the cache for the next audit.
 
 Browsing requires the `user.browse` permission (Reader and above by default). Each bulk action
 carries its own permission on top of that — `user.update` to heal, `user.disable` to disable,
-`user.enable` to re-enable, `ad.delete` to delete — enforced by the API whatever the grid shows.
+`user.enable` to re-enable, `ad.delete` to delete, `notification.send` to email the SSO handout —
+enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
 
@@ -196,6 +198,56 @@ Checks **on-prem** `proxyAddresses` against expected `SMTP:{mail}` (+ `smtp:{upn
 
 Audit: `run_type: user_heal`. Optional delta sync after live heal.
 
+### Account status — disable, enable, delete
+
+On the **Lifecycle** tab of the account card. These are the same three writes the Directory
+selection bar offers, on the one account already open: someone who reached a person through Find, a
+deep link, or a Jobs row should not have to go back to a grid, tick the row they were just reading,
+and act there.
+
+| Control | What it does |
+|---------|--------------|
+| Dry-run disable / Disable account | Disables the account and moves it to the DISABLED OU — reversible |
+| Restore to … + Dry-run enable / Enable account | Re-enables it and moves it to the OU you pick |
+| Dry-run delete / Delete account | Deletes the AD object outright |
+
+Same gates, same jobs, same typed phrases as the bulk path — `DISABLE`, `ENABLE`, `DELETE` — and
+each writes a one-row `ad_remediate`, `ad_enable`, or `ad_delete` job that opens in Jobs. A live
+disable or enable **moves the object**, so the card reloads from the DN the job reports rather than
+the one it sent; a live delete closes the card, because there is nothing left to show.
+
+Deleting stays behind the `ad.delete` permission and `remediation.allow_account_delete: true`. When
+either is missing the button is visible but disabled, with the gate named on hover.
+
+### Send SSO document
+
+Also on the **Lifecycle** tab, and on the Directory selection bar and Jobs report grid. Emails the
+student's login-instruction PDF — the same document the create-time notice attaches — whenever it is
+asked for rather than only at the moment the account is made.
+
+- **Send to** — *this account's campus mailbox*, or *another address* you type. The Directory
+  selection offers the same two (one typed address covers the whole batch); a **job report** adds a
+  third, *the personal address on file*, because `FINAID` came off the source CSV and lives on the
+  report and nowhere else. AD has no personal-address attribute.
+- **This account is new** — off by default. Off, the message says the existing password has not
+  changed, which is the only thing Warden can honestly say about an account it did not just create.
+  On, it carries the temporary-password *formula* (never a password, here or anywhere).
+- **Dry-run send** resolves every address and reports what it would do without sending or writing a
+  PDF. It stays available while sending is switched off — seeing who would receive one is how you
+  decide whether to ask for the grant.
+
+Students only: the handout needs a campus ID, a username, a display name, and a campus email, and a
+row missing any of them is reported `NOT_ELIGIBLE` rather than mailed. Each run writes an
+`sso_dispatch` job — one row per account, carrying the address used and where it came from — and the
+generated PDFs are attached to that job, so what was sent is downloadable afterwards.
+
+Gates: the `notification.send` permission (Operator and above), a typed `SEND`, and
+`notifications.sso_document.enabled` in `config.yaml` (Settings → SSO document email), which is
+**separate from the account-created notice** — arming an automatic notice for new accounts is not
+the same decision as arming a button that mails an arbitrary selection. Both need the Graph
+`Mail.Send` grant, scoped to the Help Desk mailbox. See
+[design/ACCOUNT-CREATED-EMAIL.md](design/ACCOUNT-CREATED-EMAIL.md).
+
 ### Rename account
 
 Updates identity attributes, heals on-prem proxies, renames CN. Derives SAM/UPN/mail from `names.py`. Audit: `run_type: user_rename`.
@@ -280,6 +332,7 @@ GET  /api/ad/users/auth-phone?dn=...|cloud_id=...
 POST /api/ad/users/auth-phone
 POST /api/ad/users/fix-cloud-alias
 POST /api/ad/users/remove-deleted-object
+POST /api/notifications/sso-document
 ```
 
 ## Config (`config.yaml`)

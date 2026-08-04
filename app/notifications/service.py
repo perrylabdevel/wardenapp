@@ -232,17 +232,10 @@ class AccountNotificationService:
         return counts
 
     def _build_sender(self, job: ImportJob) -> NotificationSender | None:
-        from app.config import get_settings
-        from app.notifications.sender import GraphMailSender
+        from app.notifications.sender import graph_sender_from_settings
 
-        settings = get_settings()
-        try:
-            return GraphMailSender(
-                settings.azure_tenant_id,
-                settings.azure_client_id,
-                settings.azure_client_secret,
-            )
-        except ValueError:
+        sender = graph_sender_from_settings()
+        if sender is None:
             self.audit.append_issue(
                 job,
                 {
@@ -255,3 +248,4 @@ class AccountNotificationService:
             )
             logger.warning("Account notification enabled without complete Graph credentials")
             return None
+        return sender

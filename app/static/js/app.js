@@ -56,6 +56,7 @@ import {
   setAuditTray,
   configureAuditPanel,
   configureIdentity,
+  configureNotifications,
   configureRemediation,
   displayAuditJobResult,
   displayJobResult,
@@ -222,6 +223,7 @@ async function loadConfig() {
   configuredOus = data.ous || configuredOus;
   configureAuditPanel(data);
   configureRemediation(data);
+  configureNotifications(data);
   configureRestoreOus(data);
   configureNameLookupPanel(data);
   updateTargetOuDisplay();
@@ -1748,6 +1750,18 @@ async function init() {
       label: "Export the job list as CSV",
       run: clicks("jobs-export-index-btn"),
       available: exists("jobs-export-index-btn"),
+    },
+    {
+      // Clicks the control, like every other command here — so the send meets
+      // the same typed confirmation an operator would get from the panel.
+      label: "Send the SSO document for this account",
+      run: clicks("ue-sso-send-btn"),
+      // Only while a record is actually open — the button is in the markup
+      // whether or not there is an account behind it.
+      available: () => Boolean(
+        document.getElementById("ue-sso-send-btn")
+        && !document.getElementById("user-editor-detail")?.classList.contains("hidden"),
+      ),
     },
     { label: "Run the AD audit", run: clicks("audit-run-btn"), available: exists("audit-run-btn") },
     { label: "Preview the loaded import", run: clicks("preview-btn"), available: exists("preview-btn") },

@@ -31,7 +31,9 @@ them in its own docstring as "future-dispatch fields." This is that dispatch.
 
 ## Non-goals (v1)
 
-- Bulk re-send / "resend to everyone in job X" (single-row retry only).
+- ~~Bulk re-send / "resend to everyone in job X" (single-row retry only).~~ **Shipped since**, as a
+  separate path rather than as part of this trigger — see
+  [On-demand dispatch](#on-demand-dispatch-shipped-later).
 - Staff notification — **the staff export has no personal-address column at all**
   (see [Staff coverage](#staff-coverage)).
 - Rich HTML templating beyond one plain-text-plus-minimal-HTML body.
@@ -310,6 +312,45 @@ composition and PDF attachment. Tests stub the transport; no live send in CI.
 Hook after successful live create where the SSO document is generated. Eligibility guard,
 per-run cap, failure isolation, job-status recording, CSV columns, Jobs grid column.
 
+## On-demand dispatch — shipped later
+
+The trigger above fires once, at the end of a live create, and never again. Everything after that —
+a student who deleted the mail, an account created before the notice was switched on, a list a dean
+sends over — had no path at all: the PDF sat in the job's artifact bundle and the only way to
+deliver it was to download and attach it by hand.
+
+`app/services/sso_dispatch_service.py` is that path, `POST /api/notifications/sso-document`, offered
+from the account card's Lifecycle tab, the Directory selection bar, and a job report's selection.
+
+What it shares with the trigger above: the same PDF, the same Graph transport and Help Desk mailbox,
+the same per-run cap and consecutive-failure breaker, the same `notification_summary` counts, and
+the same refusal to put a password on the wire.
+
+What differs, and why:
+
+- **It takes accounts, not job rows,** and re-reads each DN from Active Directory. A report row
+  records what an import planned; the handout has to name the username and campus address the
+  account carries *today*.
+- **Addressing is a choice** — `campus` (the account's own mailbox), `custom` (typed, one address
+  for the run or one per row), or `personal`, which reuses `resolve_address` over the `finaid` /
+  `work1` carried on a source row. `personal` is only offered from a job report, because that is the
+  only place those values exist: AD has no personal-address attribute.
+- **The wording is honest about time.** "The university has created your account" is true for
+  minutes and false for a semester, so the default body says the existing password has *not* changed
+  and mentions no formula. `new_account: true` restores the create wording for a genuine resend.
+- **Its own switch.** `notifications.sso_document.enabled` is separate from
+  `notifications.account_created.enabled` and does not fall back to it: arming an automatic notice
+  for new accounts is not the same decision as arming a button that mails an arbitrary selection.
+  The mailbox settings *do* fall back, since one mailbox holds the grant.
+- **Its own permission and phrase** — `notification.send` (Operator and above) and a typed `SEND`,
+  applied to the dry run too, because "rehearse" and "mail four hundred students" differ by one
+  checkbox on that screen.
+
+A dry run resolves every address and writes nothing — no PDF, no mail — and stays available while
+the switch is off, so an operator can see who *would* be reached before asking for the grant. Each
+run is an `sso_dispatch` job whose rows carry the address used and where it came from, with the
+generated PDFs attached to that job.
+
 ### Phase 4 — Operator surface — **partly shipped**
 
 Shipped: Settings panel mirroring the `student_sso_documents` block; `notification_status`
@@ -317,9 +358,9 @@ and `notification_address` as grid columns and searchable row fields; clickable 
 chips that filter the grid to `SENT` / `NO_PERSONAL_EMAIL` / `FAILED`, so the "still needs
 contacting" list is one click rather than a CSV export.
 
-Deferred: per-row **Resend** for `FAILED` rows. It needs the SSO PDF to still exist in the
-job artifact bundle, so it is bounded by artifact retention and wants its own audit job —
-worth doing once real send failures show what they look like.
+Shipped since, by the dispatch path above: **resend**, for a `FAILED` row or any other. It sidesteps
+the artifact-retention bound that deferred it — the PDF is re-rendered from the account rather than
+recovered from the old job's bundle — and it does write its own audit job.
 
 ## Testing strategy
 
@@ -338,8 +379,9 @@ worth doing once real send failures show what they look like.
 1. ~~**Is `helpdesk@mvsu.edu` a mailbox or a distribution list?**~~ Confirmed a real mailbox.
 2. **Will the tenant grant `Mail.Send` with an ApplicationAccessPolicy?** If not, v1 falls
    back to the SMTP-relay backend and needs relay host, port, and credentials.
-3. **Should notification extend past `create`?** The PDF is generated for update, link,
-   migrate, edit, and rename; v1 deliberately notifies only on create.
+3. **Should *automatic* notification extend past `create`?** The PDF is generated for update, link,
+   migrate, edit, and rename; the trigger deliberately fires only on create, and the on-demand
+   dispatch now covers the rest by operator choice rather than by rule.
 4. **Do K-12 district addresses get a different treatment** — send anyway, or route to the
    `NO_PERSONAL_EMAIL` work list for a phone call? v1 sends.
 5. **Staff:** can a personal-email column be added to the staff export upstream? Nothing is

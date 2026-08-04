@@ -30,10 +30,55 @@ let remediationConfig = { allow_account_delete: false };
 // masquerade as "you lack the permission".
 let operatorPermissions = null;
 
+// Set from the same config summary. Mailing the SSO handout has the same shape
+// of gate as deleting an account — a config switch plus a permission — because
+// it has the same shape of hazard: it cannot be taken back once it has run.
+let notificationConfig = { sso_document: { enabled: false, from_address: "" } };
+
 const AD_DELETE = "ad.delete";
+const NOTIFICATION_SEND = "notification.send";
 
 export function configureRemediation(config) {
   remediationConfig = config?.remediation || { allow_account_delete: false };
+}
+
+export function configureNotifications(config) {
+  notificationConfig = config?.notifications || { sso_document: { enabled: false } };
+}
+
+/** The Help Desk mailbox a dispatch would send from, for the UI to name. */
+export function ssoSendFromAddress() {
+  return notificationConfig?.sso_document?.from_address || "";
+}
+
+/**
+ * Why sending the SSO handout is unavailable, or "" when it is on offer.
+ *
+ * Only the live send is gated on the config switch. A dry run writes nothing
+ * and mails nobody, so it stays available while the switch is off — that is
+ * how an operator finds out what a batch *would* do before asking for the
+ * grant that lets it happen.
+ */
+export function ssoSendBlockedReason() {
+  if (!notificationConfig?.sso_document?.enabled) {
+    return "Sending SSO documents is off — turn on Settings → SSO document email "
+      + "(notifications.sso_document.enabled). It needs the Graph Mail.Send grant first.";
+  }
+  if (!hasPermission(NOTIFICATION_SEND)) {
+    return "Emailing SSO documents needs the notification.send permission (Warden.Operator).";
+  }
+  return "";
+}
+
+/** Show a live Send control in whatever state the gates leave it. */
+export function applySsoSendGate(button, enabledTitle) {
+  if (!button) return;
+  const reason = ssoSendBlockedReason();
+  button.classList.remove("hidden");
+  button.disabled = Boolean(reason);
+  button.classList.toggle("opacity-50", Boolean(reason));
+  button.classList.toggle("cursor-not-allowed", Boolean(reason));
+  button.title = reason || enabledTitle || "";
 }
 
 /**

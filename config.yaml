@@ -201,6 +201,16 @@ notifications:
     allow_work1: false
     max_per_run: 250
     stop_after_failures: 5
+  sso_document:
+    # On-demand dispatch of the student SSO handout, from the Users workspace or
+    # a Jobs report. Same Graph Mail.Send dependency as the notice above, and a
+    # separate switch: arming an automatic notice for new accounts is not the
+    # same decision as arming a button that mails an arbitrary selection.
+    enabled: false
+    subject: Your MVSU SSO account — login instructions
+    # from_address / reply_to default to the account_created mailbox above.
+    max_per_run: 250
+    stop_after_failures: 5
 licensing:
   enabled: true
   usage_location: US

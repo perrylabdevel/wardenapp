@@ -24,6 +24,33 @@ class SendResult:
     detail: str = ""
 
 
+#: Why a sender could not be built, in the words the operator needs.
+CREDENTIALS_INCOMPLETE = (
+    "Microsoft Graph credentials are incomplete, so no mail can be sent. "
+    "Set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET in .env."
+)
+
+
+def graph_sender_from_settings() -> "GraphMailSender | None":
+    """Build the shipped transport from the process settings, or None.
+
+    Both mail paths — the automatic account-created notice and the operator's
+    on-demand SSO dispatch — need the same credentials, and both have to say the
+    same thing when they are missing.
+    """
+    from app.config import get_settings
+
+    settings = get_settings()
+    try:
+        return GraphMailSender(
+            settings.azure_tenant_id,
+            settings.azure_client_id,
+            settings.azure_client_secret,
+        )
+    except ValueError:
+        return None
+
+
 class NotificationSender(Protocol):
     def send(self, message: NotificationMessage) -> SendResult: ...
 

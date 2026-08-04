@@ -17,9 +17,11 @@ import {
   $,
   applyAccountDeleteGate,
   applyPermissionGate,
+  applySsoSendGate,
   showToast,
   withLoading,
 } from "./ui.js";
+import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
 import { onSnapshotRefreshed } from "./system-rail.js";
 import { escapeHtml, formatRelativeAge } from "./format.js";
 import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js";
@@ -314,6 +316,16 @@ function renderSelectionBar() {
     $("ue-dir-delete-btn"),
     "Delete the selected accounts from Active Directory — cannot be undone",
   );
+  // Dry run stays available while the send switch is off: seeing which of a
+  // selection would even receive one is how an operator decides to ask for it.
+  applyPermissionGate($("ue-dir-sso-dry-btn"), "notification.send", {
+    enabledTitle: "Show which of the selected accounts would be emailed, and where — sends nothing",
+    roleHint: "Operator and above",
+  });
+  applySsoSendGate(
+    $("ue-dir-sso-send-btn"),
+    "Email the SSO handout to the selected accounts",
+  );
 }
 
 function selectedRows() {
@@ -607,6 +619,35 @@ async function runBulkDelete(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting…" });
 }
 
+/**
+ * Email the SSO handout to everyone in the selection.
+ *
+ * The rows go over as they are — the server re-reads each DN from AD, so a
+ * grid row that is a scan-cache minute or two old cannot send someone a handout
+ * naming a username they no longer have.
+ */
+async function runBulkSsoDispatch(dryRun, button) {
+  const chosen = requireSelection();
+  await runSsoDispatch({
+    accounts: chosen.map((row) => ({
+      distinguished_name: row.distinguished_name,
+      display_name: row.display_name || "",
+      extension_attribute3: row.extension_attribute3 || "",
+      extension_attribute1: row.extension_attribute1 || "",
+      sam_account_name: row.sam_account_name || "",
+      mail: row.mail || "",
+      user_principal_name: row.user_principal_name || "",
+      category: "DIRECTORY_SELECTION",
+    })),
+    options: readSsoOptions({
+      selectId: "ue-dir-sso-mode",
+      addressId: "ue-dir-sso-address",
+    }),
+    dryRun,
+    button,
+  });
+}
+
 async function copySelectionTsv() {
   const chosen = requireSelection();
   const cols = columns();
@@ -705,6 +746,9 @@ export function wireDirectory({ onSelect } = {}) {
   $("ue-dir-enable-btn")?.addEventListener("click", bulk((btn) => runBulkEnable(false, btn)));
   $("ue-dir-delete-dry-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(true, btn)));
   $("ue-dir-delete-btn")?.addEventListener("click", bulk((btn) => runBulkDelete(false, btn)));
+  wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
+  $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
+  $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);
 

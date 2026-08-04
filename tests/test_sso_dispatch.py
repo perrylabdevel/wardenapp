@@ -1,0 +1,420 @@
+"""On-demand dispatch of the student SSO handout.
+
+The invariants worth protecting are the automatic notice's, plus one this path
+adds: a dry run never sends and never writes a PDF, a live send is refused while
+the config switch is off, a non-student account is reported rather than mailed,
+and the handout is built from what Active Directory says the account is *now*,
+not from whatever the calling screen happened to pass in.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+
+from app.audit.logger import AuditLogger
+from app.notifications.sender import SendResult
+from app.security.permissions import (
+    DEFAULT_ROLE_PERMISSIONS,
+    DESTRUCTIVE_ROUTES,
+    NOTIFICATION_SEND,
+    ROLE_OPERATOR,
+    ROLE_READER,
+    ROUTE_PERMISSIONS,
+)
+from app.services.sso_dispatch_service import (
+    ADDRESS_CAMPUS,
+    ADDRESS_CUSTOM,
+    ADDRESS_PERSONAL,
+    STATUS_DRY_SEND,
+    STATUS_FAILED,
+    STATUS_NO_ADDRESS,
+    STATUS_NOT_ELIGIBLE,
+    STATUS_NOT_SENT_CAP,
+    STATUS_SENT,
+    SsoDispatchService,
+    dispatch_config,
+)
+
+ROUTE = ("POST", "/api/notifications/sso-document")
+
+DETAIL = {
+    "distinguished_name": "CN=John Smith,OU=process,DC=mvsu,DC=edu",
+    "display_name": "John Smith",
+    "given_name": "John",
+    "surname": "Smith",
+    "sam_account_name": "john.smith",
+    "mail": "john.smith@mvsu.edu",
+    "user_principal_name": "john.smith@mvsu.edu",
+    "extension_attribute1": "Student",
+    "extension_attribute3": "V00140346",
+    "enabled": True,
+}
+
+
+class RecordingSender:
+    def __init__(self, result: SendResult | None = None) -> None:
+        self.sent = []
+        self.result = result or SendResult(sent=True)
+
+    def send(self, message):
+        self.sent.append(message)
+        return self.result
+
+
+class FakeAdClient:
+    """Just enough of ADClient: a context manager with get_user_detail."""
+
+    def __init__(self, details: dict[str, dict] | None = None) -> None:
+        self.details = details or {DETAIL["distinguished_name"]: DETAIL}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+    def get_user_detail(self, user_dn: str) -> dict:
+        if user_dn not in self.details:
+            raise ValueError(f"User not found: {user_dn}")
+        return dict(self.details[user_dn])
+
+
+def _config(**overrides) -> dict:
+    sso_document = {
+        "enabled": True,
+        "subject": "Your MVSU SSO account — login instructions",
+        "max_per_run": 250,
+        "stop_after_failures": 5,
+    }
+    sso_document.update(overrides)
+    return {
+        "domains": {"student": "mvsu.edu", "staff": "mvsu.edu"},
+        "student_sso_documents": {"enabled": True, "operations": {}},
+        "notifications": {
+            "account_created": {
+                "from_address": "helpdesk@mvsu.edu",
+                "reply_to": "helpdesk@mvsu.edu",
+            },
+            "sso_document": sso_document,
+        },
+    }
+
+
+def _service(tmp_path, *, config: dict | None = None, sender=None, details=None) -> SsoDispatchService:
+    service = SsoDispatchService(sender=sender)
+    service.config = config or _config()
+    service.audit = AuditLogger(tmp_path / "audit")
+    # reload_config would re-read the install's real config.yaml mid-dispatch.
+    service.reload_config = lambda: None  # type: ignore[method-assign]
+    service._ad_client = lambda: FakeAdClient(details)  # type: ignore[method-assign]
+    return service
+
+
+def _patched_render():
+    """Render a stand-in PDF — ReportLab's output is not what these tests check."""
+    return patch(
+        "app.documents.student_sso.StudentSsoDocumentService._render_pdf",
+        staticmethod(lambda document: b"%PDF-1.7\nmock"),
+    )
+
+
+# ---------------------------------------------------------------- config
+
+
+def test_mailbox_falls_back_to_the_account_created_settings() -> None:
+    cfg = dispatch_config(_config())
+    assert cfg["from_address"] == "helpdesk@mvsu.edu"
+    assert cfg["reply_to"] == "helpdesk@mvsu.edu"
+
+
+def test_enabled_never_falls_back_to_the_automatic_notice() -> None:
+    """Arming create-time mail must not silently arm the manual button too."""
+    config = {
+        "notifications": {"account_created": {"enabled": True, "from_address": "helpdesk@mvsu.edu"}},
+    }
+    assert dispatch_config(config)["enabled"] is False
+
+
+# ---------------------------------------------------------------- dry run
+
+
+def test_dry_run_resolves_without_sending_or_writing(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_CAMPUS,
+        dry_run=True,
+    )
+
+    assert [row["status"] for row in job.rows] == [STATUS_DRY_SEND]
+    assert "john.smith@mvsu.edu" in job.rows[0]["details"]
+    assert sender.sent == []
+    assert job.artifacts == []
+
+
+def test_dry_run_is_allowed_while_sending_is_switched_off(tmp_path) -> None:
+    service = _service(tmp_path, config=_config(enabled=False))
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        dry_run=True,
+    )
+    assert job.rows[0]["status"] == STATUS_DRY_SEND
+
+
+def test_live_send_is_refused_while_switched_off(tmp_path) -> None:
+    service = _service(tmp_path, config=_config(enabled=False), sender=RecordingSender())
+    with pytest.raises(ValueError, match="notifications.sso_document.enabled"):
+        service.dispatch([{"distinguished_name": DETAIL["distinguished_name"]}], dry_run=False)
+
+
+def test_an_empty_selection_is_refused(tmp_path) -> None:
+    service = _service(tmp_path)
+    with pytest.raises(ValueError, match="at least one account"):
+        service.dispatch([], dry_run=True)
+
+
+def test_an_unknown_address_mode_is_refused(tmp_path) -> None:
+    service = _service(tmp_path)
+    with pytest.raises(ValueError, match="address_mode"):
+        service.dispatch([{"distinguished_name": DETAIL["distinguished_name"]}], address_mode="wat")
+
+
+# ---------------------------------------------------------------- live send
+
+
+def test_live_send_attaches_the_pdf_and_records_the_artifact(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+
+    with _patched_render():
+        job = service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_CAMPUS,
+            dry_run=False,
+        )
+
+    assert [row["status"] for row in job.rows] == [STATUS_SENT]
+    assert job.notification_summary["sent"] == 1
+    assert len(sender.sent) == 1
+    message = sender.sent[0]
+    assert message.to_address == "john.smith@mvsu.edu"
+    assert message.from_address == "helpdesk@mvsu.edu"
+    assert len(message.attachments) == 1
+    assert message.attachments[0].filename.endswith(".pdf")
+    assert [a["kind"] for a in job.artifacts] == ["student_sso_pdf"]
+    assert job.rows[0]["student_sso_artifact_id"] == job.artifacts[0]["artifact_id"]
+
+
+def test_the_reissue_wording_promises_no_temporary_password(tmp_path) -> None:
+    """An existing account's password is not knowable here, so it is not claimed."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            dry_run=False,
+        )
+    body = sender.sent[0].body_text
+    assert "Temporary password" not in body
+    assert "john.smith" in body
+
+
+def test_the_new_account_wording_carries_the_formula_not_a_password(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            new_account=True,
+            dry_run=False,
+        )
+    body = sender.sent[0].body_text
+    assert "Temporary password" in body
+    assert "your student ID" in body
+    assert "V00140346@JS" not in body
+
+
+def test_ad_is_authoritative_over_what_the_caller_passed(tmp_path) -> None:
+    """A Jobs report row records what an import planned, not what AD now holds."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [
+                {
+                    "distinguished_name": DETAIL["distinguished_name"],
+                    "sam_account_name": "stale.name",
+                    "mail": "stale.name@mvsu.edu",
+                }
+            ],
+            dry_run=False,
+        )
+    assert sender.sent[0].to_address == "john.smith@mvsu.edu"
+    assert "stale.name" not in sender.sent[0].body_text
+
+
+# ---------------------------------------------------------------- addressing
+
+
+def test_custom_mode_sends_every_row_to_the_typed_address(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_CUSTOM,
+            to_address="advisor@example.org",
+            dry_run=False,
+        )
+    assert sender.sent[0].to_address == "advisor@example.org"
+
+
+def test_custom_mode_prefers_a_per_row_address(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"], "to_address": "row@example.org"}],
+            address_mode=ADDRESS_CUSTOM,
+            to_address="fallback@example.org",
+            dry_run=False,
+        )
+    assert sender.sent[0].to_address == "row@example.org"
+
+
+def test_a_malformed_typed_address_is_reported_not_sent(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_CUSTOM,
+        to_address="not-an-address",
+        dry_run=True,
+    )
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+    assert sender.sent == []
+
+
+def test_personal_mode_uses_the_source_row_address(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"], "finaid": "jsmith@gmail.com"}],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+    assert sender.sent[0].to_address == "jsmith@gmail.com"
+
+
+def test_personal_mode_without_an_address_on_file_is_a_work_list_not_a_failure(tmp_path) -> None:
+    service = _service(tmp_path, sender=RecordingSender())
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_PERSONAL,
+        dry_run=True,
+    )
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+    assert job.notification_summary["no_address"] == 1
+    assert job.notification_summary["failed"] == 0
+
+
+# ---------------------------------------------------------------- eligibility
+
+
+def test_a_staff_account_is_reported_rather_than_mailed(tmp_path) -> None:
+    staff_dn = "CN=Pat Staff,OU=MVSU Employees,DC=mvsu,DC=edu"
+    details = {
+        staff_dn: {
+            **DETAIL,
+            "distinguished_name": staff_dn,
+            "extension_attribute1": "Staff",
+            "display_name": "Pat Staff",
+        }
+    }
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender, details=details)
+    job = service.dispatch([{"distinguished_name": staff_dn}], dry_run=True)
+    assert job.rows[0]["status"] == STATUS_NOT_ELIGIBLE
+    assert sender.sent == []
+
+
+def test_a_student_without_a_campus_id_is_reported(tmp_path) -> None:
+    dn = "CN=No Id,OU=process,DC=mvsu,DC=edu"
+    details = {dn: {**DETAIL, "distinguished_name": dn, "extension_attribute3": ""}}
+    service = _service(tmp_path, details=details)
+    job = service.dispatch([{"distinguished_name": dn}], dry_run=True)
+    assert job.rows[0]["status"] == STATUS_NOT_ELIGIBLE
+
+
+def test_a_missing_account_fails_its_row_and_not_the_run(tmp_path) -> None:
+    service = _service(tmp_path, sender=RecordingSender())
+    with _patched_render():
+        job = service.dispatch(
+            [
+                {"distinguished_name": "CN=Gone,OU=process,DC=mvsu,DC=edu"},
+                {"distinguished_name": DETAIL["distinguished_name"]},
+            ],
+            dry_run=False,
+        )
+    assert [row["status"] for row in job.rows] == [STATUS_FAILED, STATUS_SENT]
+
+
+# ---------------------------------------------------------------- limits
+
+
+def test_the_per_run_cap_stops_extra_rows_from_being_mailed(tmp_path) -> None:
+    second_dn = "CN=Jane Smith,OU=process,DC=mvsu,DC=edu"
+    details = {
+        DETAIL["distinguished_name"]: DETAIL,
+        second_dn: {**DETAIL, "distinguished_name": second_dn, "sam_account_name": "jane.smith"},
+    }
+    sender = RecordingSender()
+    service = _service(tmp_path, config=_config(max_per_run=1), sender=sender, details=details)
+    with _patched_render():
+        job = service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}, {"distinguished_name": second_dn}],
+            dry_run=False,
+        )
+    assert [row["status"] for row in job.rows] == [STATUS_SENT, STATUS_NOT_SENT_CAP]
+    assert len(sender.sent) == 1
+
+
+def test_repeated_send_failures_abort_the_run(tmp_path) -> None:
+    dns = [f"CN=User {index},OU=process,DC=mvsu,DC=edu" for index in range(4)]
+    details = {
+        dn: {**DETAIL, "distinguished_name": dn, "sam_account_name": f"user{index}"}
+        for index, dn in enumerate(dns)
+    }
+    sender = RecordingSender(SendResult(sent=False, detail="mailbox unavailable"))
+    service = _service(
+        tmp_path,
+        config=_config(stop_after_failures=2),
+        sender=sender,
+        details=details,
+    )
+    with _patched_render():
+        job = service.dispatch([{"distinguished_name": dn} for dn in dns], dry_run=False)
+
+    statuses = [row["status"] for row in job.rows]
+    assert statuses[:2] == [STATUS_FAILED, STATUS_FAILED]
+    assert set(statuses[2:]) == {"NOT_ATTEMPTED"}
+    assert len(sender.sent) == 2
+    assert any(issue["code"] == "SSO_DISPATCH_ABORTED" for issue in job.issues)
+
+
+# ---------------------------------------------------------------- authorization
+
+
+def test_the_route_is_classified_and_typed_confirmation_gated() -> None:
+    assert ROUTE_PERMISSIONS[ROUTE] == NOTIFICATION_SEND
+    assert DESTRUCTIVE_ROUTES[ROUTE] == "SEND"
+
+
+def test_operators_may_send_and_readers_may_not() -> None:
+    assert NOTIFICATION_SEND in DEFAULT_ROLE_PERMISSIONS[ROLE_OPERATOR]
+    assert NOTIFICATION_SEND not in DEFAULT_ROLE_PERMISSIONS[ROLE_READER]

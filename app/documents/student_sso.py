@@ -677,6 +677,40 @@ class StudentSsoDocumentService:
         os.replace(tmp, path)
         return path
 
+    def render_and_store(self, job: ImportJob, document: StudentSsoDocument) -> dict[str, Any]:
+        """Render one document into the job's artifact directory and record it.
+
+        The unit `generate_for_job` repeats per eligible row, exposed on its own
+        so an operator-initiated dispatch can produce the same PDF without
+        pretending to be an import status.
+        """
+        existing_ids = {
+            str(artifact.get("artifact_id") or "")
+            for artifact in job.artifacts
+        }
+        artifact_id = uuid.uuid4().hex
+        while artifact_id in existing_ids:
+            artifact_id = uuid.uuid4().hex
+
+        renderer = self.renderer or self._render_pdf
+        pdf_bytes = renderer(document)
+        path = self._write_pdf(job.job_id, artifact_id, pdf_bytes)
+        artifact = {
+            "artifact_id": artifact_id,
+            "kind": "student_sso_pdf",
+            "student_id": document.student_id,
+            "display_name": document.display_name,
+            "media_type": "application/pdf",
+            "size": path.stat().st_size,
+            "download_filename": _safe_download_filename(document.student_id),
+        }
+        job.artifacts.append(artifact)
+        return artifact
+
+    def write_zip(self, job: ImportJob) -> None:
+        """Rebuild the job's PDF bundle. Safe to call with no artifacts."""
+        self._write_zip(job)
+
     def _write_zip(self, job: ImportJob) -> None:
         pdf_artifacts = [artifact for artifact in job.artifacts if artifact.get("kind") == "student_sso_pdf"]
         zip_path = self.audit.student_sso_zip_path(job.job_id)
@@ -706,11 +740,6 @@ class StudentSsoDocumentService:
     def generate_for_job(self, job: ImportJob) -> dict[str, int]:
         created = 0
         failed = 0
-        existing_ids = {
-            str(artifact.get("artifact_id") or "")
-            for artifact in job.artifacts
-            if artifact.get("kind") == "student_sso_pdf"
-        }
 
         for row in job.rows:
             if row.get("student_sso_artifact_id"):
@@ -736,13 +765,8 @@ class StudentSsoDocumentService:
                 )
                 continue
 
-            artifact_id = uuid.uuid4().hex
-            while artifact_id in existing_ids:
-                artifact_id = uuid.uuid4().hex
             try:
-                renderer = self.renderer or self._render_pdf
-                pdf_bytes = renderer(document)
-                path = self._write_pdf(job.job_id, artifact_id, pdf_bytes)
+                artifact = self.render_and_store(job, document)
             except Exception as exc:
                 failed += 1
                 self.audit.append_issue(
@@ -755,18 +779,7 @@ class StudentSsoDocumentService:
                 )
                 continue
 
-            artifact = {
-                "artifact_id": artifact_id,
-                "kind": "student_sso_pdf",
-                "student_id": document.student_id,
-                "display_name": document.display_name,
-                "media_type": "application/pdf",
-                "size": path.stat().st_size,
-                "download_filename": _safe_download_filename(document.student_id),
-            }
-            job.artifacts.append(artifact)
-            row["student_sso_artifact_id"] = artifact_id
-            existing_ids.add(artifact_id)
+            row["student_sso_artifact_id"] = artifact["artifact_id"]
             created += 1
 
         try:
