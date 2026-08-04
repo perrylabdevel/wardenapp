@@ -1,9 +1,12 @@
 # Future feature — account-created notification email
 
-> **Implemented** — ships **disabled**. Turn on at **Settings → Account-created email**
-> once the Graph `Mail.Send` grant is in place. See [Tenant prerequisites](#transport).
+> **Implemented.** The Graph `Mail.Send` grant for `helpdesk@mvsu.edu` is in place, so the
+> transport works. **On-demand dispatch is enabled**; the *automatic* create-time notice below is
+> still off by operator choice — turn it on at **Settings → Account-created email**. See
+> [Tenant prerequisites](#transport).
 
-**Status:** implemented; blocked on the tenant permission grant before it can be enabled
+**Status:** implemented; transport granted. On-demand dispatch enabled, automatic notice off pending
+an operator decision
 **Related:** [`app/documents/student_sso.py`](../../app/documents/student_sso.py) (the attached PDF),
 [`app/transform/source_parser.py`](../../app/transform/source_parser.py) (`communication_fields`),
 [design/USER-CREATE.md](USER-CREATE.md), [FIELD-MAPPING.md](../FIELD-MAPPING.md)
@@ -164,14 +167,15 @@ auth Warden already holds.
 POST https://graph.microsoft.com/v1.0/users/helpdesk@mvsu.edu/sendMail
 ```
 
-**Tenant prerequisites — asks outside this repo. The code is built and tested; these
-gate *enabling* it:**
+**Tenant prerequisites — asks outside this repo. These gated *enabling* it, and are now
+reported met:**
 
-1. **`Mail.Send` application permission** granted to the Warden app registration, with
-   admin consent.
+1. ~~**`Mail.Send` application permission** granted to the Warden app registration, with
+   admin consent.~~ **Granted**, for `helpdesk@mvsu.edu`.
 2. **An `ApplicationAccessPolicy` scoping that permission to the `helpdesk@mvsu.edu`
-   mailbox only.** Ungated, `Mail.Send` lets Warden send as *any* mailbox in the tenant.
-   This must not ship without the policy:
+   mailbox only.** Ungated, `Mail.Send` lets Warden send as *any* mailbox in the tenant —
+   so this is worth confirming separately from the grant itself, not assumed to have come
+   with it:
 
    ```powershell
    New-ApplicationAccessPolicy -AppId <warden-app-id> `
@@ -377,8 +381,10 @@ recovered from the old job's bundle — and it does write its own audit job.
 ## Open questions for operators
 
 1. ~~**Is `helpdesk@mvsu.edu` a mailbox or a distribution list?**~~ Confirmed a real mailbox.
-2. **Will the tenant grant `Mail.Send` with an ApplicationAccessPolicy?** If not, v1 falls
-   back to the SMTP-relay backend and needs relay host, port, and credentials.
+2. ~~**Will the tenant grant `Mail.Send`?**~~ **Granted** for `helpdesk@mvsu.edu`; the SMTP-relay
+   fallback is not needed. Still worth confirming once: that the grant carries an
+   **ApplicationAccessPolicy**, since without one those credentials can send as any mailbox in the
+   tenant.
 3. **Should *automatic* notification extend past `create`?** The PDF is generated for update, link,
    migrate, edit, and rename; the trigger deliberately fires only on create, and the on-demand
    dispatch now covers the rest by operator choice rather than by rule.

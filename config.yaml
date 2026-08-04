@@ -206,7 +206,11 @@ notifications:
     # a Jobs report. Same Graph Mail.Send dependency as the notice above, and a
     # separate switch: arming an automatic notice for new accounts is not the
     # same decision as arming a button that mails an arbitrary selection.
-    enabled: false
+    #
+    # On: Mail.Send is granted for helpdesk@mvsu.edu. Every send is still an
+    # operator action behind the notification.send permission and a typed SEND,
+    # and a dry run remains the way to see who a selection would reach.
+    enabled: true
     subject: Your MVSU SSO account — login instructions
     # from_address / reply_to default to the account_created mailbox above.
     max_per_run: 250

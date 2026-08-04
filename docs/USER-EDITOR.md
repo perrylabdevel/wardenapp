@@ -13,6 +13,7 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 | Auth phone (MFA mobile) | Same Graph app + `UserAuthenticationMethod.ReadWrite.All` (application permission, admin consent) |
 | EXO alias fix (unattended) | `config.yaml` → `user_editor.exo` + certificate on MVSU-AZURE — see [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth) |
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
+| Send SSO document | Same Graph app + `Mail.Send` (granted, `helpdesk@mvsu.edu`) + `notifications.sso_document.enabled` + typed SEND in UI |
 
 ## Directory (browse)
 
@@ -244,8 +245,9 @@ generated PDFs are attached to that job, so what was sent is downloadable afterw
 Gates: the `notification.send` permission (Operator and above), a typed `SEND`, and
 `notifications.sso_document.enabled` in `config.yaml` (Settings → SSO document email), which is
 **separate from the account-created notice** — arming an automatic notice for new accounts is not
-the same decision as arming a button that mails an arbitrary selection. Both need the Graph
-`Mail.Send` grant, scoped to the Help Desk mailbox. See
+the same decision as arming a button that mails an arbitrary selection. Both ride on the Graph
+`Mail.Send` grant for `helpdesk@mvsu.edu`, which is in place; this switch is **on**, and the
+automatic create-time notice remains off. See
 [design/ACCOUNT-CREATED-EMAIL.md](design/ACCOUNT-CREATED-EMAIL.md).
 
 ### Rename account

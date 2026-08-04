@@ -242,7 +242,10 @@ See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
   attribute. The default wording promises no password (an existing account's is not knowable);
   `new_account` restores the create-time formula. Gated by `notifications.sso_document.enabled`,
   which deliberately does **not** fall back to `notifications.account_created.enabled` — the mailbox
-  settings do. Dry runs write nothing and stay available while the switch is off.
+  settings do. Dry runs write nothing and stay available while the switch is off. **The Graph
+  `Mail.Send` grant for `helpdesk@mvsu.edu` is in place and this switch is on**; the automatic
+  create-time notice (`notifications.account_created.enabled`) is still off, deliberately — it mails
+  every student an import creates, which is a separate decision.
 - **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable, AD enable (with a restore-OU picker), and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/design/JOBS-DASHBOARD.md](docs/design/JOBS-DASHBOARD.md).
 - **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes
