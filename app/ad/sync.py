@@ -68,6 +68,74 @@ $scheduler = Get-ADSyncScheduler
 """
 
 
+def _object_diagnostic_script(distinguished_name: str) -> str:
+    """Ask AD Connect what it knows about one on-prem object.
+
+    A sync cycle that "succeeds" says nothing about a single user: the object can
+    be outside the connector's OU filter, `cloudFiltered` by a sync rule, imported
+    but never joined to a metaverse object, or blocked behind a connector-wide
+    export error. Each of those looks identical from the outside — a delta that
+    changes nothing.
+    """
+    dn = _escape_ps_single_quoted(distinguished_name)
+    return f"""
+Import-Module ADSync
+$dn = '{dn}'
+$scheduler = Get-ADSyncScheduler
+$result = [ordered]@{{
+    SyncCycleEnabled = [bool]$scheduler.SyncCycleEnabled
+    StagingModeEnabled = [bool]$scheduler.StagingModeEnabled
+    SyncCycleInProgress = [bool]$scheduler.SyncCycleInProgress
+    Connectors = @()
+    Object = $null
+    ObjectError = ''
+}}
+foreach ($connector in Get-ADSyncConnector) {{
+    $entry = [ordered]@{{
+        Name = "$($connector.Name)"
+        Type = "$($connector.Type)"
+        LastRunProfile = ''
+        LastRunResult = ''
+        LastRunTime = ''
+    }}
+    try {{
+        $run = @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested 1 -ErrorAction Stop)
+        if ($run.Count -gt 0) {{
+            $entry.LastRunProfile = "$($run[0].RunProfileName)"
+            $entry.LastRunResult = "$($run[0].Result)"
+            $entry.LastRunTime = "$($run[0].StartDate)"
+        }}
+    }} catch {{ }}
+    $result.Connectors += ,$entry
+    if (-not $result.Object) {{
+        try {{
+            $cs = @(Get-ADSyncCSObject -ConnectorName $connector.Name -DistinguishedName $dn -ErrorAction Stop)
+            if ($cs.Count -gt 0) {{
+                $found = $cs[0]
+                $cloudFiltered = ''
+                foreach ($attribute in $found.Attributes) {{
+                    if ($attribute.Name -eq 'cloudFiltered') {{
+                        $cloudFiltered = "$($attribute.Values -join ',')"
+                    }}
+                }}
+                $result.Object = [ordered]@{{
+                    ConnectorName = "$($connector.Name)"
+                    DistinguishedName = "$($found.DistinguishedName)"
+                    IsConnector = [bool]$found.IsConnector
+                    IsPlaceHolder = [bool]$found.IsPlaceHolder
+                    CloudFiltered = $cloudFiltered
+                    ConnectedMVObjectId = "$($found.ConnectedMVObjectId)"
+                }}
+            }}
+        }} catch {{
+            if (-not $result.ObjectError) {{ $result.ObjectError = "$($_.Exception.Message)" }}
+        }}
+    }}
+}}
+[PSCustomObject]$result | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
 def _escape_ps_single_quoted(value: str) -> str:
     return value.replace("'", "''")
 
@@ -337,4 +405,66 @@ def get_adsync_status(
         "target_host": target_host,
         "execution": execution.value,
         "scheduler": completed.stdout.strip(),
+    }
+
+
+def diagnose_object_sync(
+    distinguished_name: str,
+    *,
+    powershell_path: str = "powershell.exe",
+    timeout_seconds: int = 120,
+    execution: SyncExecution = SyncExecution.LOCAL,
+    expected_host: str = "MVSU-AZURE",
+    winrm_host: str | None = None,
+    require_local_host: bool = True,
+    bind_user: str = "",
+    bind_password: str = "",
+    adsync_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read AD Connect's own view of one object. Read-only; runs no sync cycle."""
+    if platform.system() != "Windows":
+        raise AdSyncError("Azure AD Connect diagnostics can only be read from Windows.")
+    if not distinguished_name.strip():
+        raise AdSyncError("A distinguished name is required to query the connector space.")
+
+    adsync = adsync_config or {}
+    script = _object_diagnostic_script(distinguished_name.strip())
+
+    if execution == SyncExecution.WINRM:
+        remote = winrm_host or expected_host
+        if not remote:
+            raise AdSyncError("winrm_host is not configured for remote AD sync.")
+        completed = _winrm_invoke_script(
+            remote,
+            script,
+            powershell_path=powershell_path,
+            timeout_seconds=timeout_seconds,
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync=adsync,
+        )
+        target_host = remote
+    else:
+        host = current_host()
+        if require_local_host and not host_matches(expected_host):
+            raise AdSyncError(
+                f"AD Connect diagnostics must run on {expected_host}. This server is {host}."
+            )
+        completed = _run_powershell(
+            script,
+            powershell_path=powershell_path,
+            timeout_seconds=timeout_seconds,
+        )
+        target_host = host
+
+    if completed.returncode != 0:
+        raise AdSyncError(
+            (completed.stderr or completed.stdout or "Unable to read AD Connect state.").strip()
+        )
+
+    return {
+        "host": current_host(),
+        "target_host": target_host,
+        "execution": execution.value,
+        "raw": (completed.stdout or "").strip(),
     }

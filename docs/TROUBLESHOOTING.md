@@ -229,6 +229,24 @@ object; `ANCHOR_HELD_BY_DELETED` means a recycle-bin object still owns it.
 3. Synced `ANCHOR_MISMATCH` → another AD object owns that cloud user. Warden will not repoint an
    anchor Entra is actively syncing; resolve it in AD Connect.
 
+## User editor: anchor matches but `Sync enabled` still says No after a sync
+
+**Symptom:** The Hybrid sync link panel reads `ANCHOR_SET` — expected and actual
+`onPremisesImmutableId` are identical — a delta sync ran clean, and nothing changed.
+
+**Cause (usual):** A **delta cycle only reprocesses objects that changed on-prem.** Writing the
+anchor changed the cloud object, not the AD one, so delta has nothing to pick up and reports
+success.
+
+**Fix:** Run a full (**Initial**) cycle from the system rail, or touch the AD object (re-save a
+harmless attribute) so the next delta reprocesses it.
+
+**If a full cycle does not flip it:** use **Diagnose AD Connect** in the same panel. It queries the
+connector space on the sync host and distinguishes the causes a cycle's status hides — staging
+mode, an object never imported (OU filter), `cloudFiltered=True` from a sync rule, an object
+imported but never joined to a metaverse object, or a connector run that ended
+`completed-export-errors`. Each finding names its own next step.
+
 **Not the cause here:** OU scope, unless `adsync.sync_ou_scope` is configured *and* the check says
 the DN falls outside it. An in-scope OU with no link still will not sync — the missing anchor is
 the defect, not the OU.

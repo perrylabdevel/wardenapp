@@ -19,6 +19,7 @@ import {
   fetchDuplicateCampusIds,
   fixCloudAlias,
   linkSyncAnchor,
+  diagnoseSync,
   getAuthPhone,
   healAdUserProxies,
   migrateStudentPilot,
@@ -536,6 +537,10 @@ function renderLifecyclePanel(user) {
     `Delete ${who} from Active Directory — cannot be undone`,
   );
 
+  applyPermissionGate($("ue-cloud-diagnose-btn"), "sync.view", {
+    enabledTitle: "Ask AD Connect on the sync host why this object has not exported",
+    roleHint: "Reader and above",
+  });
   applyPermissionGate($("ue-cloud-link-dry-btn"), "entra.link", {
     enabledTitle: `Rehearse linking ${who} to its Entra object — writes nothing`,
     roleHint: "Admin only",
@@ -701,6 +706,7 @@ function resetCloudCheck() {
   $("ue-cloud-fix-result")?.classList.add("hidden");
   $("ue-cloud-link")?.classList.add("hidden");
   $("ue-cloud-link-result")?.classList.add("hidden");
+  $("ue-cloud-diagnose-list")?.classList.add("hidden");
   $("ue-cloud-recommendations") && ($("ue-cloud-recommendations").innerHTML = "");
 }
 
@@ -734,6 +740,49 @@ function renderSyncLink(link) {
   $("ue-cloud-link-expected").textContent = link.expected_immutable_id || "—";
   $("ue-cloud-link-actual").textContent = link.cloud_immutable_id || "(not set)";
   $("ue-cloud-link-actions")?.classList.toggle("hidden", !link.fixable);
+  // Diagnostics answer "the anchor is right and nothing happened", so they stay
+  // available for every unlinked state, not just the repairable ones.
+  $("ue-cloud-diagnose-btn")?.classList.toggle("hidden", Boolean(link.linked));
+}
+
+const DIAGNOSE_TONE = {
+  blocker: "feedback-warning",
+  warning: "feedback-info",
+  info: "theme-text-dim",
+};
+
+function renderSyncDiagnostics(result) {
+  const list = $("ue-cloud-diagnose-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const findings = result?.findings || [];
+  if (!findings.length) {
+    list.classList.add("hidden");
+    showToast("AD Connect reported nothing unusual for this object", "info");
+    return;
+  }
+  for (const finding of findings) {
+    const li = document.createElement("li");
+    li.className = DIAGNOSE_TONE[finding.severity] || "theme-text-dim";
+    const title = document.createElement("span");
+    title.className = "font-semibold";
+    title.textContent = finding.title;
+    const detail = document.createElement("p");
+    detail.className = "theme-text-dim";
+    detail.textContent = [finding.detail, finding.action].filter(Boolean).join(" → ");
+    li.append(title, detail);
+    list.appendChild(li);
+  }
+  list.classList.remove("hidden");
+}
+
+async function handleDiagnoseSync(button) {
+  if (!currentUser) throw new Error("Load a user first.");
+  const { distinguishedName } = currentUserRef();
+  if (!distinguishedName) throw new Error("AD Connect diagnostics need an on-prem account.");
+  await withLoading(button, async () => {
+    renderSyncDiagnostics(await diagnoseSync({ distinguishedName }));
+  }, { loadingLabel: "Asking AD Connect…" });
 }
 
 function proxyEntryStyle(status) {
@@ -2023,6 +2072,9 @@ export function wireUserEditor() {
   });
   $("ue-cloud-fix-btn")?.addEventListener("click", (e) => {
     handleCloudFix(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-cloud-diagnose-btn")?.addEventListener("click", (e) => {
+    handleDiagnoseSync(e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   $("ue-cloud-link-dry-btn")?.addEventListener("click", (e) => {
     handleLinkSyncAnchor(true, e.currentTarget).catch((err) => showToast(String(err), "error"));

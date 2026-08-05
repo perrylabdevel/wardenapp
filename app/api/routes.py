@@ -734,6 +734,19 @@ async def fix_cloud_alias(request: UserCloudFixRequest) -> dict[str, Any]:
     return _job_response(job)
 
 
+@router.post("/ad/users/diagnose-sync")
+async def diagnose_sync(request: UserCloudCheckRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            get_user_editor_service().diagnose_sync,
+            request.distinguished_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/ad/users/link-sync-anchor")
 async def link_sync_anchor(request: UserCloudFixRequest) -> dict[str, Any]:
     try:

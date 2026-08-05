@@ -855,6 +855,15 @@ export async function setAuthPhone({
   return parseJson(response);
 }
 
+export async function diagnoseSync({ distinguishedName = "" }) {
+  const response = await fetch("/api/ad/users/diagnose-sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ distinguished_name: distinguishedName }),
+  });
+  return parseJson(response);
+}
+
 export async function linkSyncAnchor({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/link-sync-anchor", {
     method: "POST",

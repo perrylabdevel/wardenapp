@@ -294,6 +294,59 @@ class UserEditorService(ConfigBackedService):
             raw = [raw]
         return [str(item).strip() for item in raw if str(item).strip()]
 
+    def diagnose_sync(self, user_dn: str) -> dict[str, Any]:
+        """Ask AD Connect why one object has not exported. Read-only, no job.
+
+        The sync cycle's own status cannot answer this: a clean cycle exports
+        nothing for an object it never imported, filtered, or failed to join.
+        """
+        from app.ad.sync import AdSyncError, SyncExecution, diagnose_object_sync
+        from app.transform.sync_diagnose import interpret_diagnostics, parse_diagnostics
+
+        self.reload_config()
+        self._editor_enabled()
+        if not user_dn.strip():
+            raise ValueError("distinguished_name is required.")
+
+        adsync = self.config.get("adsync", {}) or {}
+        if not adsync.get("enabled", False):
+            raise ValueError("AD sync is disabled in config.yaml (adsync.enabled).")
+
+        execution = SyncExecution(adsync.get("execution", "local"))
+        try:
+            raw = diagnose_object_sync(
+                user_dn.strip(),
+                powershell_path=adsync.get("powershell_path", "powershell.exe"),
+                timeout_seconds=min(int(adsync.get("timeout_seconds", 300)), 120),
+                execution=execution,
+                expected_host=adsync.get("host", "MVSU-AZURE"),
+                winrm_host=adsync.get("winrm_host"),
+                require_local_host=adsync.get(
+                    "require_local_host", execution == SyncExecution.LOCAL
+                ),
+                bind_user=self.settings.ad_bind_user,
+                bind_password=self.settings.ad_bind_password,
+                adsync_config=adsync,
+            )
+        except AdSyncError as exc:
+            raise ValueError(str(exc)) from exc
+
+        link_state = ""
+        try:
+            link_state = str(self.cloud_check(user_dn.strip()).get("sync_link", {}).get("state", ""))
+        except Exception:
+            # Diagnostics stand on their own; a Graph hiccup should not hide them.
+            pass
+
+        result = interpret_diagnostics(
+            parse_diagnostics(raw.get("raw", "")),
+            sync_link_state=link_state,
+            distinguished_name=user_dn.strip(),
+        )
+        result["target_host"] = raw.get("target_host", "")
+        result["sync_link_state"] = link_state
+        return result
+
     def link_sync_anchor(self, user_dn: str = "", *, dry_run: bool, cloud_id: str = "") -> ImportJob:
         """Hard-match an unlinked Entra user to its on-prem AD object.
 

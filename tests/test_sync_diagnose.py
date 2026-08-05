@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.services.user_editor_service import UserEditorService
+from app.transform.sync_diagnose import interpret_diagnostics, parse_diagnostics
+
+DN = "CN=Mikayla Carter,OU=DirsyncTesting OU,DC=mvsu,DC=edu"
+
+
+def payload(**overrides: object) -> dict[str, object]:
+    base = {
+        "SyncCycleEnabled": True,
+        "StagingModeEnabled": False,
+        "SyncCycleInProgress": False,
+        "Connectors": [
+            {
+                "Name": "mvsu.edu",
+                "Type": "AD",
+                "LastRunProfile": "Delta Import",
+                "LastRunResult": "success",
+                "LastRunTime": "2026-08-05 09:00:00",
+            }
+        ],
+        "Object": {
+            "ConnectorName": "mvsu.edu",
+            "DistinguishedName": DN,
+            "IsConnector": True,
+            "IsPlaceHolder": False,
+            "CloudFiltered": "",
+            "ConnectedMVObjectId": "6f2b1c4e-0000-0000-0000-000000000000",
+        },
+        "ObjectError": "",
+    }
+    base.update(overrides)
+    return base
+
+
+def titles(result: dict[str, object]) -> list[str]:
+    return [item["title"] for item in result["findings"]]
+
+
+def test_parse_diagnostics_tolerates_junk() -> None:
+    assert parse_diagnostics("") == {}
+    assert parse_diagnostics("WARNING: module loaded") == {}
+    assert parse_diagnostics(json.dumps([{"SyncCycleEnabled": True}]))["SyncCycleEnabled"] is True
+
+
+def test_staging_mode_is_the_first_blocker() -> None:
+    result = interpret_diagnostics(payload(StagingModeEnabled=True), distinguished_name=DN)
+    assert result["blocked"] is True
+    assert titles(result)[0] == "AD Connect is in staging mode"
+
+
+def test_object_missing_from_connector_space_points_at_the_ou_filter() -> None:
+    result = interpret_diagnostics(payload(Object=None), distinguished_name=DN)
+    assert result["blocked"] is True
+    assert "The AD object is not in the connector space" in titles(result)
+
+
+def test_cloud_filtered_object_is_named_as_a_sync_rule() -> None:
+    obj = {**payload()["Object"], "CloudFiltered": "True"}
+    result = interpret_diagnostics(payload(Object=obj), distinguished_name=DN)
+    assert "A sync rule filters this object out" in titles(result)
+
+
+def test_imported_but_unjoined_object_needs_a_full_sync() -> None:
+    obj = {**payload()["Object"], "IsConnector": False, "ConnectedMVObjectId": ""}
+    result = interpret_diagnostics(payload(Object=obj), distinguished_name=DN)
+    assert "Imported, but not joined to a metaverse object" in titles(result)
+    assert any("Initial" in item["action"] for item in result["findings"])
+
+
+def test_export_errors_on_the_connector_are_surfaced() -> None:
+    connectors = [
+        {
+            "Name": "mvsu.onmicrosoft.com - AAD",
+            "Type": "Extensible2",
+            "LastRunProfile": "Export",
+            "LastRunResult": "completed-export-errors",
+            "LastRunTime": "2026-08-05 09:05:00",
+        }
+    ]
+    result = interpret_diagnostics(payload(Connectors=connectors), distinguished_name=DN)
+    assert any("completed-export-errors" in title for title in titles(result))
+
+
+def test_healthy_object_with_anchor_set_names_the_delta_trap() -> None:
+    result = interpret_diagnostics(
+        payload(),
+        sync_link_state="ANCHOR_SET",
+        distinguished_name=DN,
+    )
+    assert result["blocked"] is False
+    assert "The object is imported and joined" in titles(result)
+    assert "A delta cycle will not pick this up" in titles(result)
+
+
+def test_delta_trap_is_not_added_when_a_blocker_explains_it() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None),
+        sync_link_state="ANCHOR_SET",
+        distinguished_name=DN,
+    )
+    assert "A delta cycle will not pick this up" not in titles(result)
+
+
+def test_lookup_failure_is_reported_without_claiming_scope() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None, ObjectError="Access denied"),
+        distinguished_name=DN,
+    )
+    assert "Connector-space lookup failed" in titles(result)
+    assert "The AD object is not in the connector space" not in titles(result)
+
+
+@patch("app.ad.sync.diagnose_object_sync")
+def test_diagnose_sync_service_requires_adsync_enabled(mock_diagnose) -> None:
+    service = UserEditorService()
+    service.reload_config = lambda: None
+    service.editor_cfg = {"enabled": True}
+    service.config = {"adsync": {"enabled": False}}
+    with pytest.raises(ValueError, match="disabled"):
+        service.diagnose_sync(DN)
+    mock_diagnose.assert_not_called()
+
+
+@patch.object(UserEditorService, "cloud_check")
+def test_diagnose_sync_service_interprets_the_payload(mock_cloud_check) -> None:
+    mock_cloud_check.return_value = {"sync_link": {"state": "ANCHOR_SET"}}
+    service = UserEditorService()
+    service.reload_config = lambda: None
+    service.editor_cfg = {"enabled": True}
+    service.config = {"adsync": {"enabled": True, "execution": "winrm", "winrm_host": "MVSU-AZURE"}}
+    service.settings = MagicMock(ad_bind_user="svc", ad_bind_password="pw")
+
+    with patch(
+        "app.ad.sync.diagnose_object_sync",
+        return_value={"raw": json.dumps(payload(Object=None)), "target_host": "MVSU-AZURE"},
+    ) as mock_diagnose:
+        result = service.diagnose_sync(DN)
+
+    mock_diagnose.assert_called_once()
+    assert result["blocked"] is True
+    assert result["sync_link_state"] == "ANCHOR_SET"
+    assert result["target_host"] == "MVSU-AZURE"
+
+
+@patch.object(UserEditorService, "cloud_check", side_effect=RuntimeError("graph down"))
+def test_diagnose_sync_survives_a_failing_cloud_check(mock_cloud_check) -> None:
+    service = UserEditorService()
+    service.reload_config = lambda: None
+    service.editor_cfg = {"enabled": True}
+    service.config = {"adsync": {"enabled": True, "execution": "local"}}
+    service.settings = MagicMock(ad_bind_user="svc", ad_bind_password="pw")
+
+    with patch(
+        "app.ad.sync.diagnose_object_sync",
+        return_value={"raw": json.dumps(payload()), "target_host": "MVSU-AZURE"},
+    ):
+        result = service.diagnose_sync(DN)
+
+    assert result["sync_link_state"] == ""
+    assert "The object is imported and joined" in titles(result)

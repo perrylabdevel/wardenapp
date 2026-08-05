@@ -268,6 +268,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
     ("POST", "/api/ad/users/link-sync-anchor"): ENTRA_LINK,
+    # Read-only connector-space query on the sync host — the same trust as
+    # reading sync status, not the trust to start a cycle.
+    ("POST", "/api/ad/users/diagnose-sync"): SYNC_VIEW,
     # --- outbound mail ---
     ("POST", "/api/notifications/sso-document"): NOTIFICATION_SEND,
     ("GET", "/api/ad/users/create-template"): IMPORT_PREVIEW,

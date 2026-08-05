@@ -303,6 +303,31 @@ write. Requires `entra.link` (Admin) and a typed high-impact confirmation; Warde
 Entra already syncs, since the anchor is AD Connect's to own there. Audit: `run_type:
 user_sync_link`. After a live link, run **AD sync** (delta) and re-run the cloud check.
 
+### Diagnose AD Connect
+
+**Link to AD** fixes the cloud half. When the anchor is already correct and `Sync enabled` still
+reads **No**, the export itself never happened — and a sync cycle's own status cannot tell you
+that, because a clean cycle exports nothing for an object it never imported.
+
+**Diagnose AD Connect** (in the same panel, `sync.view`, read-only) runs a connector-space query on
+the sync host and reports what it finds:
+
+| Finding | Meaning |
+|---------|---------|
+| AD Connect is in staging mode | The server imports and synchronizes but never exports |
+| The AD object is not in the connector space | Never imported — OU filter excludes it, or no import has run |
+| A sync rule filters this object out | `cloudFiltered=True` — attribute-based filtering, not OU scope |
+| Imported, but not joined to a metaverse object | No export is staged; join rules need re-evaluating |
+| Last run on '…' ended completed-export-errors | A connector-wide error is holding back the batch |
+| A delta cycle will not pick this up | Nothing is wrong on the connector — see below |
+
+That last one is the common trap. **Delta only reprocesses objects that changed on-prem.** Writing
+the anchor changed the *cloud* object, so delta after delta is a no-op. Run a full (**Initial**)
+cycle from the system rail, or touch the AD object so the next delta reprocesses it.
+
+Requires `adsync.enabled` and, from a non-sync host, `adsync.execution: winrm`. The bind account
+must be in **ADSyncAdmins** on the sync host to read the connector space.
+
 Set `adsync.sync_ou_scope` to the connector's OU filter to have the check also report an account
 whose DN sits outside the synced OUs. Left empty, Warden says nothing about OU scope rather than
 guessing at it.
@@ -381,6 +406,7 @@ GET  /api/ad/users/auth-phone?dn=...|cloud_id=...
 POST /api/ad/users/auth-phone
 POST /api/ad/users/fix-cloud-alias
 POST /api/ad/users/link-sync-anchor
+POST /api/ad/users/diagnose-sync
 POST /api/ad/users/remove-deleted-object
 POST /api/notifications/sso-document
 ```

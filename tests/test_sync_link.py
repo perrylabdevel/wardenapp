@@ -101,7 +101,9 @@ def test_anchor_already_written_waits_for_a_sync_cycle() -> None:
     )
     assert link["state"] == "ANCHOR_SET"
     assert link["fixable"] is False
-    assert any("AD sync" in action for action in link["actions"])
+    # Delta is the trap here: the anchor write changed the cloud object, not AD.
+    assert any("Initial" in action for action in link["actions"])
+    assert any("Diagnose AD Connect" in action for action in link["actions"])
 
 
 def test_deleted_object_holding_the_anchor_blocks_the_fix() -> None:

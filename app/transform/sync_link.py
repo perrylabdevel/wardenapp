@@ -189,7 +189,11 @@ def evaluate_sync_link(
             "AD Connect has not provisioned this user into Entra (or the cloud "
             "object was deleted)."
         ]
-        actions = ["Run an AD sync (delta) and re-check."]
+        actions = [
+            "Run an AD sync and re-check.",
+            "If nothing appears, run Diagnose AD Connect — the object may never have been "
+            "imported into the connector space.",
+        ]
         if holders:
             details.append(
                 f"{len(holders)} soft-deleted Entra object(s) still hold this "
@@ -262,9 +266,17 @@ def evaluate_sync_link(
             summary="Anchor is already correct — waiting on an AD Connect cycle.",
             details=[
                 f"{ANCHOR_FIELD} matches this account's {anchor_attr}, but Entra has not "
-                "flipped onPremisesSyncEnabled yet. That happens on the next export.",
+                "flipped onPremisesSyncEnabled yet — the cloud half is correct and the export "
+                "has not happened.",
+                "A delta cycle only reprocesses objects that changed on-prem, and writing the "
+                "anchor changed the cloud object, so repeated deltas will not move this.",
             ],
-            actions=["Run an AD sync (delta) and re-check."],
+            actions=[
+                "Run a full (Initial) sync, not a delta — or touch the AD object so the next "
+                "delta reprocesses it.",
+                "If a full sync does not flip it, run Diagnose AD Connect: the object may be "
+                "outside the connector's OU filter, cloudFiltered, or behind an export error.",
+            ],
         )
         if scope_note:
             result["details"].append(scope_note)
