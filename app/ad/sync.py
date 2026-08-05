@@ -142,7 +142,18 @@ foreach ($connector in Get-ADSyncConnector) {{
         LastRunResult = ''
         LastRunTime = ''
         Partitions = @()
+        PendingExports = -1
+        PendingImports = -1
     }}
+    # Unconfirmed staged changes block provisioning to this connector entirely:
+    # the sync step fails with "the target object contains an unconfirmed change"
+    # until an import confirms them, and nothing about the object itself looks
+    # wrong while that is true.
+    try {{
+        $stats = Get-ADSyncConnectorStatistics -ConnectorName $connector.Name -ErrorAction Stop
+        $entry.PendingExports = [int]$stats.PendingExportAdd + [int]$stats.PendingExportUpdate + [int]$stats.PendingExportDelete
+        $entry.PendingImports = [int]$stats.PendingImportAdd + [int]$stats.PendingImportUpdate + [int]$stats.PendingImportDelete
+    }} catch {{ }}
     # The OU filter lives on the connector object, which reads from the sync
     # database — so scope is answerable even when the management endpoint is not.
     try {{

@@ -248,6 +248,24 @@ previous tenant), AD Connect exports an anchor Entra does not hold — the expor
 finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
 candidate anchors on the sync host and reports the mismatch.
 
+## AD Connect: "The target object contains an unconfirmed change"
+
+**Symptom:** A sync-rule preview (or the sync step itself) fails with *"Unable to persist entry.
+The target object contains an unconfirmed change. Please run delta import or full import on
+'<connector>' to confirm the change first."* The object joins correctly, every attribute flow
+computes, `sourceAnchor` is right — and nothing reaches Entra.
+
+**Cause:** The target connector space holds **staged changes that have never been imported back to
+confirm them**. AD Connect refuses to persist anything new to a connector space in that state. The
+sync cycle still reports success, so from outside it looks like the object is being ignored.
+
+**Fix:** On the sync host, Synchronization Service Manager → Connectors → select the Entra
+connector → Run → **Export**, then Run → **Delta Import** (Full Import also works). Then run a
+full (**Initial**) sync. The provisioning that was blocked completes on that cycle.
+
+**Warden reports this**: Diagnose AD Connect reads each connector's pending export counts and
+flags any connector holding unconfirmed changes as a blocker.
+
 **Verify "absent" before believing it.** In Synchronization Service Manager → Connectors → the AD
 connector → **Search Connector Space** → Scope **DN or Anchor**, search the DN (or the base64
 anchor, which survives renames). If a row comes back with **Connector = False**, the object is

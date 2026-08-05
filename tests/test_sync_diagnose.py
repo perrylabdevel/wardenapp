@@ -505,3 +505,22 @@ def test_a_normal_admin_description_is_not_flagged() -> None:
 def test_a_missing_sam_account_name_is_caught() -> None:
     result = interpret_diagnostics(payload(SamAccountName=""), distinguished_name=DN)
     assert "The object has no sAMAccountName" in titles(result)
+
+
+def test_unconfirmed_changes_on_a_connector_are_a_blocker() -> None:
+    connectors = [
+        {"Name": "mvsu.edu", "Type": "AD", "PendingExports": 0},
+        {"Name": "mvsu.onmicrosoft.com - AAD", "Type": "Extensible2", "PendingExports": 3},
+    ]
+    result = interpret_diagnostics(payload(Connectors=connectors), distinguished_name=DN)
+    finding = next(item for item in result["findings"] if "unconfirmed" in item["title"])
+    assert finding["severity"] == "blocker"
+    assert "mvsu.onmicrosoft.com - AAD" in finding["title"]
+    assert "Delta Import" in finding["action"]
+
+
+def test_unavailable_pending_counts_are_not_reported_as_clean() -> None:
+    # -1 is "the statistics call did not answer", not "nothing pending".
+    connectors = [{"Name": "mvsu.edu", "Type": "AD", "PendingExports": -1}]
+    result = interpret_diagnostics(payload(Connectors=connectors), distinguished_name=DN)
+    assert not any("unconfirmed" in title for title in titles(result))

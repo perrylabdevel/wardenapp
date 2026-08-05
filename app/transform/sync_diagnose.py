@@ -282,6 +282,38 @@ def _anchor_finding(anchor: dict[str, Any], payload: dict[str, Any]) -> dict[str
     )
 
 
+def _pending_change_findings(connectors: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Staged changes a connector has not confirmed by importing them back.
+
+    This is the failure that reads as nothing at all: the sync step cannot
+    persist a provisioned object to a connector space holding unconfirmed
+    changes, so the join succeeds, the flows compute correctly, and the object
+    still never reaches Entra. The engine says so only inside a sync-rule error.
+    """
+    findings: list[dict[str, str]] = []
+    for connector in connectors:
+        try:
+            pending = int(connector.get("PendingExports", -1))
+        except (TypeError, ValueError):
+            continue
+        if pending <= 0:
+            continue
+        name = str(connector.get("Name") or "?")
+        findings.append(
+            _finding(
+                SEVERITY_BLOCKER,
+                f"'{name}' holds {pending} unconfirmed change(s)",
+                "Changes are staged on this connector but have not been imported back to confirm "
+                "them. Until they are, the sync step cannot persist anything new to it — "
+                "provisioning fails with 'the target object contains an unconfirmed change' and "
+                "the cycle still reports success.",
+                f"Run Export then Delta Import on '{name}' in Synchronization Service Manager "
+                "(Connectors → Run), then a full (Initial) sync.",
+            )
+        )
+    return findings
+
+
 def _projection_filter_findings(payload: dict[str, Any]) -> list[dict[str, str]]:
     """On-prem attributes that make AD Connect refuse to project an object.
 
@@ -453,6 +485,7 @@ def interpret_diagnostics(
     if anchor_finding is not None:
         findings.append(anchor_finding)
 
+    findings.extend(_pending_change_findings(connectors))
     findings.extend(_projection_filter_findings(payload))
 
     scope = evaluate_connector_scope(connectors, distinguished_name)
