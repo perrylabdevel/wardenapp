@@ -332,8 +332,11 @@ class UserEditorService(ConfigBackedService):
             raise ValueError(str(exc)) from exc
 
         link_state = ""
+        cloud_anchor = ""
         try:
-            link_state = str(self.cloud_check(user_dn.strip()).get("sync_link", {}).get("state", ""))
+            link = self.cloud_check(user_dn.strip()).get("sync_link", {})
+            link_state = str(link.get("state", ""))
+            cloud_anchor = str(link.get("cloud_immutable_id", ""))
         except Exception:
             # Diagnostics stand on their own; a Graph hiccup should not hide them.
             pass
@@ -342,10 +345,49 @@ class UserEditorService(ConfigBackedService):
             parse_diagnostics(raw.get("raw", "")),
             sync_link_state=link_state,
             distinguished_name=user_dn.strip(),
+            cloud_immutable_id=cloud_anchor,
         )
         result["target_host"] = raw.get("target_host", "")
         result["sync_link_state"] = link_state
         return result
+
+    def _exported_source_anchor(self, user_dn: str) -> dict[str, str]:
+        """The anchor AD Connect would actually export, read on the sync host.
+
+        Best effort: the link action is still worth taking when the sync host
+        cannot be reached, it just falls back to Warden's own LDAP read.
+        """
+        from app.transform.sync_diagnose import evaluate_source_anchor, parse_diagnostics
+
+        try:
+            from app.ad.sync import SyncExecution, diagnose_object_sync
+
+            adsync = self.config.get("adsync", {}) or {}
+            if not adsync.get("enabled", False):
+                return {"anchor": "", "from": "", "error": "AD sync is disabled in config.yaml."}
+            execution = SyncExecution(adsync.get("execution", "local"))
+            raw = diagnose_object_sync(
+                user_dn,
+                powershell_path=adsync.get("powershell_path", "powershell.exe"),
+                timeout_seconds=min(int(adsync.get("timeout_seconds", 300)), 120),
+                execution=execution,
+                expected_host=adsync.get("host", "MVSU-AZURE"),
+                winrm_host=adsync.get("winrm_host"),
+                require_local_host=adsync.get("require_local_host", execution == SyncExecution.LOCAL),
+                bind_user=self.settings.ad_bind_user,
+                bind_password=self.settings.ad_bind_password,
+                adsync_config=adsync,
+            )
+        except Exception as exc:
+            return {"anchor": "", "from": "", "error": str(exc)}
+
+        payload = parse_diagnostics(raw.get("raw", ""))
+        anchor = evaluate_source_anchor(payload)
+        return {
+            "anchor": str(anchor.get("exported_anchor") or ""),
+            "from": str(anchor.get("exported_from") or ""),
+            "error": str(payload.get("AdReadError") or ""),
+        }
 
     def link_sync_anchor(self, user_dn: str = "", *, dry_run: bool, cloud_id: str = "") -> ImportJob:
         """Hard-match an unlinked Entra user to its on-prem AD object.
@@ -392,6 +434,17 @@ class UserEditorService(ConfigBackedService):
             sync_scope_ous=self._sync_scope_ous(),
         )
 
+        # Warden computes the anchor from its own LDAP read, but AD Connect
+        # exports whichever attribute it is configured for. Writing the wrong one
+        # produces a link that looks right in both directions and never syncs, so
+        # prefer the sync host's answer when it can be had.
+        anchor = link["expected_immutable_id"]
+        anchor_source = f"{link['anchor_attribute']} (read by Warden)"
+        exported = self._exported_source_anchor(user_dn.strip())
+        if exported.get("anchor") and exported["anchor"] != anchor:
+            anchor = exported["anchor"]
+            anchor_source = f"{exported['from']} (read on the sync host)"
+
         job = self.audit.create_job(
             dry_run=dry_run,
             source_files=[],
@@ -407,9 +460,10 @@ class UserEditorService(ConfigBackedService):
             "mail": mail,
             "extension_attribute3": on_prem.get("extension_attribute3", ""),
             "sync_link_state": link["state"],
-            "expected_immutable_id": link["expected_immutable_id"],
+            "expected_immutable_id": anchor,
+            "warden_immutable_id": link["expected_immutable_id"],
             "cloud_immutable_id": link["cloud_immutable_id"],
-            "anchor_attribute": link["anchor_attribute"],
+            "anchor_attribute": anchor_source,
         }
 
         if not link["fixable"]:
@@ -418,20 +472,21 @@ class UserEditorService(ConfigBackedService):
         elif dry_run:
             row["status"] = "DRY_SYNC_LINK"
             row["messages"] = [
-                f"Would set onPremisesImmutableId to {link['expected_immutable_id']} "
-                f"(from {link['anchor_attribute']} {link['anchor_source_guid']}), then an "
+                f"Would set onPremisesImmutableId to {anchor} (from {anchor_source}), then an "
                 "AD sync would claim the existing Entra object.",
             ]
+            if exported.get("error"):
+                row["messages"].append(
+                    "The sync host could not confirm which anchor AD Connect exports: "
+                    f"{exported['error']}"
+                )
         else:
             try:
-                graph.set_on_premises_immutable_id(
-                    row["cloud_id"],
-                    link["expected_immutable_id"],
-                )
+                graph.set_on_premises_immutable_id(row["cloud_id"], anchor)
                 row["status"] = "LINKED"
                 row["messages"] = [
-                    f"Source anchor written to Entra ({link['expected_immutable_id']}). "
-                    "Run an AD sync (delta), then re-run the cloud check — "
+                    f"Source anchor written to Entra ({anchor}, from {anchor_source}). "
+                    "Run a full (Initial) AD sync, then re-run the cloud check — "
                     "onPremisesSyncEnabled flips on the next successful export.",
                 ]
             except Exception as exc:  # Graph surfaces duplicate-anchor and permission errors here

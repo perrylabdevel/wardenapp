@@ -241,7 +241,14 @@ success.
 **Fix:** Run a full (**Initial**) cycle from the system rail, or touch the AD object (re-save a
 harmless attribute) so the next delta reprocesses it.
 
-**If a full cycle does not flip it:** use **Diagnose AD Connect** in the same panel. It queries the
+**If a full cycle does not flip it:** the next suspect is the **source anchor attribute**. AD
+Connect installs since 1.1.524 export `mS-DS-ConsistencyGuid`, not `objectGUID`. When that
+attribute is populated with a value that is not derived from `objectGUID` (a rebuilt AD object, a
+previous tenant), AD Connect exports an anchor Entra does not hold — the export cannot hard-match,
+finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
+candidate anchors on the sync host and reports the mismatch.
+
+**Also use Diagnose AD Connect** in the same panel. It queries the
 connector space on the sync host and distinguishes the causes a cycle's status hides — staging
 mode, an object never imported (OU filter), `cloudFiltered=True` from a sync rule, an object
 imported but never joined to a metaverse object, or a connector run that ended

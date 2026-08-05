@@ -297,6 +297,13 @@ otherwise `objectGUID`, base64 of the GUID's little-endian bytes) against Entra'
 | `ANCHOR_HELD_BY_DELETED` | A recycle-bin object holds the anchor; a write would 409 | No — purge or restore that object first |
 | `NO_CLOUD_USER` | AD object never provisioned into Entra | No — run a sync; check connector scope |
 
+Warden reads both candidate anchors (`objectGUID` and `mS-DS-ConsistencyGuid`) **on the sync
+host** and asks AD Connect which one it is configured to export
+(`Get-ADSyncGlobalSettings` → `Microsoft.SourceAnchorAttribute`). A mismatch between that and
+Entra's value is decisive: the export can never hard-match, and it looks exactly like a sync that
+quietly does nothing. **Link to AD** writes the exported attribute's value, falling back to
+Warden's own LDAP read only when the sync host cannot be reached.
+
 **Link to AD (hard match)** writes `onPremisesImmutableId` on the cloud object so the next AD
 Connect cycle claims it instead of provisioning a duplicate. Dry-run shows the anchor it would
 write. Requires `entra.link` (Admin) and a typed high-impact confirmation; Warden refuses accounts
@@ -314,7 +321,9 @@ the sync host and reports what it finds:
 
 | Finding | Meaning |
 |---------|---------|
+| AD Connect exports a different anchor than Entra holds | The source anchor AD Connect uses does not match `onPremisesImmutableId` — the export cannot hard-match |
 | AD Connect is in staging mode | The server imports and synchronizes but never exports |
+| Run on '…' ended completed-export-errors | An export failure in recent run history, not just the last run |
 | The OU is inside / outside the connector's sync scope | Read from the connector's partition filter — most specific container wins |
 | The AD object is not in the connector space | Never imported — OU filter excludes it, or no import has run |
 | A sync rule filters this object out | `cloudFiltered=True` — attribute-based filtering, not OU scope |

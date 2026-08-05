@@ -260,6 +260,41 @@ def test_link_sync_anchor_refuses_a_synced_account(mock_graph, mock_ad_client, t
     graph.set_on_premises_immutable_id.assert_not_called()
 
 
+@patch.object(UserEditorService, "_ad_client")
+@patch.object(UserEditorService, "_graph_client")
+def test_link_sync_anchor_prefers_the_anchor_the_sync_host_exports(
+    mock_graph, mock_ad_client, tmp_path
+) -> None:
+    ad = MagicMock()
+    ad.__enter__.return_value = ad
+    ad.__exit__.return_value = False
+    ad.get_user_detail.return_value = dict(ON_PREM)
+    mock_ad_client.return_value = ad
+
+    graph = MagicMock()
+    graph.get_user_by_identity.return_value = cloud()
+    graph.find_deleted_users.return_value = []
+    mock_graph.return_value = graph
+
+    service = UserEditorService()
+    service.reload_config = lambda: None
+    service.editor_cfg = {"enabled": True}
+    service.audit = AuditLogger(tmp_path)
+    # AD Connect exports mS-DS-ConsistencyGuid, which Warden's LDAP read missed.
+    service._exported_source_anchor = lambda _dn: {
+        "anchor": OTHER_ANCHOR,
+        "from": "mS-DS-ConsistencyGuid",
+        "error": "",
+    }
+    job = service.link_sync_anchor(ON_PREM["distinguished_name"], dry_run=False)
+
+    row = job.rows[0]
+    assert row["status"] == "LINKED"
+    assert row["expected_immutable_id"] == OTHER_ANCHOR
+    assert row["warden_immutable_id"] == AD_ANCHOR
+    graph.set_on_premises_immutable_id.assert_called_once_with("cloud-id", OTHER_ANCHOR)
+
+
 def test_link_sync_anchor_requires_an_on_prem_object() -> None:
     service = UserEditorService()
     service.reload_config = lambda: None

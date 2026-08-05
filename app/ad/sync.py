@@ -99,6 +99,34 @@ $result = [ordered]@{{
     Object = $null
     ObjectError = ''
     ObjectErrors = @()
+    SourceAnchorAttribute = ''
+    AdObjectGuidAnchor = ''
+    AdConsistencyAnchor = ''
+    AdReadError = ''
+    RunErrors = @()
+}}
+# Which AD attribute AD Connect exports as the source anchor. Reads from the
+# sync database, so it survives a dead management endpoint.
+try {{
+    foreach ($parameter in (Get-ADSyncGlobalSettings).Parameters) {{
+        if ($parameter.Name -eq 'Microsoft.SourceAnchorAttribute') {{
+            $result.SourceAnchorAttribute = "$($parameter.Value)"
+        }}
+    }}
+}} catch {{ }}
+# Both candidate anchors, base64'd on the sync host exactly as AD Connect would
+# encode them. Read here rather than trusted from Warden's own LDAP lookup, so a
+# missed or unreadable attribute shows up as a disagreement instead of silence.
+try {{
+    Import-Module ActiveDirectory -ErrorAction Stop
+    $adUser = Get-ADUser -Identity $dn -Properties objectGUID,'mS-DS-ConsistencyGuid' -ErrorAction Stop
+    $result.AdObjectGuidAnchor = [Convert]::ToBase64String($adUser.ObjectGUID.ToByteArray())
+    $consistency = $adUser.'mS-DS-ConsistencyGuid'
+    if ($consistency) {{
+        $result.AdConsistencyAnchor = [Convert]::ToBase64String([byte[]]$consistency)
+    }}
+}} catch {{
+    $result.AdReadError = "$($_.Exception.Message)"
 }}
 foreach ($connector in Get-ADSyncConnector) {{
     $entry = [ordered]@{{
@@ -129,11 +157,23 @@ foreach ($connector in Get-ADSyncConnector) {{
         }}
     }} catch {{ }}
     try {{
-        $run = @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested 1 -ErrorAction Stop)
-        if ($run.Count -gt 0) {{
-            $entry.LastRunProfile = "$($run[0].RunProfileName)"
-            $entry.LastRunResult = "$($run[0].Result)"
-            $entry.LastRunTime = "$($run[0].StartDate)"
+        # More than the last run: a clean delta import after a failed export
+        # hides the export, which is the run that matters here.
+        $runs = @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested 10 -ErrorAction Stop)
+        if ($runs.Count -gt 0) {{
+            $entry.LastRunProfile = "$($runs[0].RunProfileName)"
+            $entry.LastRunResult = "$($runs[0].Result)"
+            $entry.LastRunTime = "$($runs[0].StartDate)"
+        }}
+        foreach ($run in $runs) {{
+            if ("$($run.Result)" -and "$($run.Result)" -ne 'success') {{
+                $result.RunErrors += ,[ordered]@{{
+                    Connector = "$($connector.Name)"
+                    RunProfile = "$($run.RunProfileName)"
+                    Result = "$($run.Result)"
+                    StartDate = "$($run.StartDate)"
+                }}
+            }}
         }}
     }} catch {{ }}
     $result.Connectors += ,$entry

@@ -164,6 +164,79 @@ def _scope_finding(scope: dict[str, Any]) -> dict[str, str] | None:
     )
 
 
+def evaluate_source_anchor(
+    payload: dict[str, Any],
+    *,
+    cloud_immutable_id: str = "",
+) -> dict[str, Any]:
+    """Compare the anchor AD Connect will export against the one Entra holds.
+
+    Warden computes its expected anchor from its own LDAP read; this reads both
+    candidate attributes on the sync host and asks AD Connect which one it is
+    configured to export. A disagreement here is decisive: AD Connect exports an
+    anchor Entra does not hold, so the export can never hard-match — and it looks
+    exactly like a sync that quietly does nothing.
+    """
+    configured = str(payload.get("SourceAnchorAttribute") or "").strip()
+    object_guid_anchor = str(payload.get("AdObjectGuidAnchor") or "").strip()
+    consistency_anchor = str(payload.get("AdConsistencyAnchor") or "").strip()
+    cloud = str(cloud_immutable_id or "").strip()
+
+    uses_consistency = configured.lower().replace("-", "") == "msdsconsistencyguid"
+    if uses_consistency:
+        # Empty consistency GUID: AD Connect stamps it from objectGUID on the
+        # first successful export, so objectGUID is the anchor it will use.
+        exported = consistency_anchor or object_guid_anchor
+        exported_from = "mS-DS-ConsistencyGuid" if consistency_anchor else "objectGUID"
+    elif configured:
+        exported = object_guid_anchor
+        exported_from = "objectGUID"
+    else:
+        exported = consistency_anchor or object_guid_anchor
+        exported_from = "mS-DS-ConsistencyGuid" if consistency_anchor else "objectGUID"
+
+    return {
+        "known": bool(exported and cloud),
+        "configured_attribute": configured,
+        "exported_anchor": exported,
+        "exported_from": exported_from,
+        "cloud_anchor": cloud,
+        "matches": bool(exported and cloud and exported == cloud),
+        "object_guid_anchor": object_guid_anchor,
+        "consistency_anchor": consistency_anchor,
+    }
+
+
+def _anchor_finding(anchor: dict[str, Any], payload: dict[str, Any]) -> dict[str, str] | None:
+    read_error = str(payload.get("AdReadError") or "").strip()
+    if read_error:
+        return _finding(
+            SEVERITY_INFO,
+            "The AD object could not be read on the sync host",
+            f"Source anchor comparison was skipped: {read_error}",
+            "",
+        )
+    if not anchor["known"]:
+        return None
+    if anchor["matches"]:
+        return _finding(
+            SEVERITY_INFO,
+            "The exported anchor matches Entra",
+            f"AD Connect exports {anchor['exported_from']} as the source anchor, and Entra holds "
+            "the same value — the hard match is in place.",
+            "",
+        )
+    return _finding(
+        SEVERITY_BLOCKER,
+        "AD Connect exports a different anchor than Entra holds",
+        f"The source anchor is {anchor['exported_from']} ({anchor['exported_anchor']}), but the "
+        f"Entra object carries {anchor['cloud_anchor']}. The export cannot hard-match, so AD "
+        "Connect treats this as a new user and leaves the existing cloud object untouched.",
+        "Re-run Link to AD — it now anchors on the attribute AD Connect actually exports — then "
+        "run a full (Initial) sync.",
+    )
+
+
 def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[str, str]:
     """Name the cause of a failed connector-space query instead of guessing.
 
@@ -242,6 +315,7 @@ def interpret_diagnostics(
     *,
     sync_link_state: str = "",
     distinguished_name: str = "",
+    cloud_immutable_id: str = "",
 ) -> dict[str, Any]:
     """Rank what AD Connect's state says about why this object has not exported."""
     findings: list[dict[str, str]] = []
@@ -276,6 +350,11 @@ def interpret_diagnostics(
                 "Re-enable with Set-ADSyncScheduler -SyncCycleEnabled $true once the cause is known.",
             )
         )
+
+    anchor = evaluate_source_anchor(payload, cloud_immutable_id=cloud_immutable_id)
+    anchor_finding = _anchor_finding(anchor, payload)
+    if anchor_finding is not None:
+        findings.append(anchor_finding)
 
     scope = evaluate_connector_scope(connectors, distinguished_name)
     scope_finding = _scope_finding(scope)
@@ -343,19 +422,35 @@ def interpret_diagnostics(
     if object_error:
         findings.append(_explain_object_error(object_error, payload))
 
-    for connector in connectors:
-        result = str(connector.get("LastRunResult") or "").strip()
+    # Recent history, not just the last run: a clean delta import after a failed
+    # export reports success while the export that mattered is still broken.
+    seen_runs: set[tuple[str, str]] = set()
+    for run in payload.get("RunErrors") or []:
+        if not isinstance(run, dict):
+            continue
+        result = str(run.get("Result") or "").strip()
         if not result or result.lower() in _CLEAN_RUN_RESULTS:
             continue
+        profile = str(run.get("RunProfile") or "?")
+        key = (str(run.get("Connector") or "?"), result)
+        if key in seen_runs:
+            continue
+        seen_runs.add(key)
+        is_export = "export" in profile.lower() or "export" in result.lower()
         findings.append(
             _finding(
-                SEVERITY_WARNING,
-                f"Last run on '{connector.get('Name', '?')}' ended {result}",
-                f"Run profile {connector.get('LastRunProfile') or '?'} at "
-                f"{connector.get('LastRunTime') or 'unknown time'} did not finish clean. Export "
-                "errors on the connector hold back every object in the same batch.",
-                "Open Synchronization Service Manager on the sync host and read the errors for "
-                "that run.",
+                SEVERITY_BLOCKER if is_export else SEVERITY_WARNING,
+                f"Run on '{run.get('Connector', '?')}' ended {result}",
+                f"Run profile {profile} at {run.get('StartDate') or 'unknown time'} did not "
+                "finish clean."
+                + (
+                    " An export error is exactly what a hard match that cannot be applied looks "
+                    "like — the object stays unlinked and the cycle still reports success."
+                    if is_export
+                    else ""
+                ),
+                "Open Synchronization Service Manager on the sync host, select that connector's "
+                "run, and read the per-object errors.",
             )
         )
 
@@ -389,6 +484,7 @@ def interpret_diagnostics(
         "elevated": payload.get("Elevated"),
         "adsync_service_status": str(payload.get("AdSyncServiceStatus") or ""),
         "connector_scope": scope,
+        "source_anchor": anchor,
         "staging_mode": _truthy(payload.get("StagingModeEnabled")),
         "sync_cycle_enabled": _truthy(payload.get("SyncCycleEnabled")),
         "sync_cycle_in_progress": _truthy(payload.get("SyncCycleInProgress")),

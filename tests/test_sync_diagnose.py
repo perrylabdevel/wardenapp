@@ -78,18 +78,80 @@ def test_imported_but_unjoined_object_needs_a_full_sync() -> None:
     assert any("Initial" in item["action"] for item in result["findings"])
 
 
-def test_export_errors_on_the_connector_are_surfaced() -> None:
-    connectors = [
-        {
-            "Name": "mvsu.onmicrosoft.com - AAD",
-            "Type": "Extensible2",
-            "LastRunProfile": "Export",
-            "LastRunResult": "completed-export-errors",
-            "LastRunTime": "2026-08-05 09:05:00",
-        }
-    ]
-    result = interpret_diagnostics(payload(Connectors=connectors), distinguished_name=DN)
-    assert any("completed-export-errors" in title for title in titles(result))
+def test_export_errors_are_surfaced_from_run_history_not_just_the_last_run() -> None:
+    result = interpret_diagnostics(
+        payload(
+            # The most recent run is a clean import — the export that failed
+            # earlier is the one that matters.
+            RunErrors=[
+                {
+                    "Connector": "mvsu.onmicrosoft.com - AAD",
+                    "RunProfile": "Export",
+                    "Result": "completed-export-errors",
+                    "StartDate": "2026-08-05 09:05:00",
+                }
+            ],
+        ),
+        distinguished_name=DN,
+    )
+    finding = next(item for item in result["findings"] if "completed-export-errors" in item["title"])
+    assert finding["severity"] == "blocker"
+    assert "hard match that cannot be applied" in finding["detail"]
+
+
+def test_repeated_run_errors_are_reported_once_per_connector_and_result() -> None:
+    run = {
+        "Connector": "mvsu.edu",
+        "RunProfile": "Delta Import",
+        "Result": "completed-discovery-errors",
+        "StartDate": "2026-08-05 09:05:00",
+    }
+    result = interpret_diagnostics(payload(RunErrors=[run, run, run]), distinguished_name=DN)
+    matching = [item for item in result["findings"] if "completed-discovery-errors" in item["title"]]
+    assert len(matching) == 1
+    assert matching[0]["severity"] == "warning"
+
+
+def test_an_anchor_mismatch_against_the_exported_attribute_is_a_blocker() -> None:
+    result = interpret_diagnostics(
+        payload(
+            SourceAnchorAttribute="mS-DS-ConsistencyGuid",
+            AdObjectGuidAnchor="ag+3KWk7QEGvt4OJlM3jsw==",
+            AdConsistencyAnchor="ZZZZZZZZZZZZZZZZZZZZZZ==",
+        ),
+        cloud_immutable_id="ag+3KWk7QEGvt4OJlM3jsw==",
+        distinguished_name=DN,
+    )
+    assert result["blocked"] is True
+    finding = result["findings"][0]
+    assert finding["title"] == "AD Connect exports a different anchor than Entra holds"
+    assert "mS-DS-ConsistencyGuid" in finding["detail"]
+    assert result["source_anchor"]["matches"] is False
+
+
+def test_an_empty_consistency_guid_falls_back_to_object_guid() -> None:
+    result = interpret_diagnostics(
+        payload(
+            SourceAnchorAttribute="mS-DS-ConsistencyGuid",
+            AdObjectGuidAnchor="ag+3KWk7QEGvt4OJlM3jsw==",
+            AdConsistencyAnchor="",
+        ),
+        cloud_immutable_id="ag+3KWk7QEGvt4OJlM3jsw==",
+        distinguished_name=DN,
+    )
+    assert result["source_anchor"]["matches"] is True
+    assert result["source_anchor"]["exported_from"] == "objectGUID"
+    assert "The exported anchor matches Entra" in titles(result)
+
+
+def test_anchor_comparison_is_skipped_when_the_ad_read_failed() -> None:
+    result = interpret_diagnostics(
+        payload(AdReadError="Cannot find an object with identity"),
+        cloud_immutable_id="ag+3KWk7QEGvt4OJlM3jsw==",
+        distinguished_name=DN,
+    )
+    assert "The AD object could not be read on the sync host" in titles(result)
+    assert result["source_anchor"]["known"] is False
 
 
 def test_healthy_object_with_anchor_set_names_the_delta_trap() -> None:
