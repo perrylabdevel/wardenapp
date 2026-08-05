@@ -155,6 +155,22 @@ function Get-SafeProperty {
     return $null
 }
 
+function Test-TcpEndpoint {
+    <# Plain TCP reachability with a bounded wait - Test-NetConnection can hang. #>
+    param([string]$ComputerName, [int]$Port = 443, [int]$TimeoutMs = 5000)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $async = $client.BeginConnect($ComputerName, $Port, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs)) { return $false }
+        $client.EndConnect($async)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
 function ConvertTo-AnchorBase64 {
     <# The base64 AD Connect uses as sourceAnchor for a GUID or raw byte value. #>
     param($Value)
@@ -267,6 +283,111 @@ try {
 
 $Data.Environment = $env1
 Save-Section "01-Environment.txt" ([pscustomobject]$env1)
+
+# ---------------------------------------------------------------------------
+# 1b. Cloud connectivity and the sync service account
+# ---------------------------------------------------------------------------
+
+Write-Section "1b. Cloud connectivity and sync service account"
+
+$connectivity = [ordered]@{}
+
+Write-Step "Outbound reachability (TCP 443)"
+foreach ($endpoint in @('login.microsoftonline.com', 'adminwebservice.microsoftonline.com',
+                        'provisioningapi.microsoftonline.com', 'graph.windows.net')) {
+    $reachable = Test-TcpEndpoint -ComputerName $endpoint -Port 443
+    $connectivity["Tcp_$endpoint"] = $reachable
+    if ($reachable) {
+        Add-Note "$endpoint : reachable"
+    } else {
+        Add-RedFlag "$endpoint is NOT reachable on TCP 443." "The sync engine cannot talk to the tenant from this host. Check the firewall, proxy, and name resolution."
+    }
+}
+
+Write-Step "WinHTTP proxy"
+try {
+    $proxy = (netsh winhttp show proxy) -join " "
+    $connectivity.WinHttpProxy = $proxy.Trim()
+    Add-Note "netsh winhttp: $($proxy.Trim())"
+} catch {
+    Add-Note "Could not read the WinHTTP proxy: $($_.Exception.Message)"
+}
+
+Write-Step "TLS 1.2 for .NET and SCHANNEL"
+foreach ($path in @('HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319',
+                    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319')) {
+    $key = Get-ItemProperty -Path $path -ErrorAction SilentlyContinue
+    $systemDefault = Get-SafeProperty $key 'SystemDefaultTlsVersions'
+    $strongCrypto = Get-SafeProperty $key 'SchUseStrongCrypto'
+    $connectivity["$path|SystemDefaultTlsVersions"] = "$systemDefault"
+    $connectivity["$path|SchUseStrongCrypto"] = "$strongCrypto"
+    Add-Note "$path : SystemDefaultTlsVersions=$systemDefault SchUseStrongCrypto=$strongCrypto"
+    # Explicit 0 forces the old default and breaks TLS 1.2. Absent is fine on
+    # current .NET, which negotiates from the OS setting.
+    if ("$systemDefault" -eq "0" -or "$strongCrypto" -eq "0") {
+        Add-RedFlag "TLS 1.2 is disabled for .NET at $path (value 0)." "Set SystemDefaultTlsVersions and SchUseStrongCrypto to 1 (both 32- and 64-bit keys), then restart the ADSync service."
+    }
+}
+
+$schannelClient = "HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Client"
+$schannelKey = Get-ItemProperty -Path $schannelClient -ErrorAction SilentlyContinue
+if ($schannelKey) {
+    $enabled = Get-SafeProperty $schannelKey 'Enabled'
+    $disabledByDefault = Get-SafeProperty $schannelKey 'DisabledByDefault'
+    $connectivity.SchannelTls12Enabled = "$enabled"
+    $connectivity.SchannelTls12DisabledByDefault = "$disabledByDefault"
+    Add-Note "SCHANNEL TLS 1.2 Client: Enabled=$enabled DisabledByDefault=$disabledByDefault"
+    if ("$enabled" -eq "0" -or "$disabledByDefault" -eq "1") {
+        Add-RedFlag "TLS 1.2 client is disabled in SCHANNEL." "Enable TLS 1.2 for the client on this host, then restart the ADSync service."
+    }
+} else {
+    Add-Note "SCHANNEL TLS 1.2 Client key absent (OS default applies)"
+}
+
+Write-Step "Installed Azure AD Connect / Entra Connect"
+try {
+    $installed = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -match 'Azure AD Connect|Microsoft Entra Connect' })
+    foreach ($product in $installed) {
+        $connectivity["Installed_$($product.DisplayName)"] = "$($product.DisplayVersion) (installed $($product.InstallDate))"
+        Add-Note "$($product.DisplayName) $($product.DisplayVersion) installed $($product.InstallDate)"
+    }
+    if (-not $installed) {
+        Add-Note "No Azure AD Connect entry in the uninstall registry."
+    }
+} catch {
+    Add-Note "Could not read installed products: $($_.Exception.Message)"
+}
+
+Write-Step "Sync service account (the identity AD Connect signs in with)"
+try {
+    $cloudConnector = Get-ADSyncConnector | Where-Object { $_.Type -ne 'AD' } | Select-Object -First 1
+    if ($cloudConnector) {
+        $syncAccount = ""
+        foreach ($parameter in $cloudConnector.ConnectivityParameters) {
+            if ($parameter.Name -match 'UserName|Forest login account|Account') {
+                if ("$($parameter.Value)" -match '@') { $syncAccount = "$($parameter.Value)" }
+            }
+        }
+        $connectivity.SyncServiceAccount = $syncAccount
+        if ($syncAccount) {
+            Add-Note "Sync service account: $syncAccount"
+            Add-Note "CHECK THIS ACCOUNT'S SIGN-IN LOGS in the Entra portal: Users -> $syncAccount -> Sign-in logs."
+            Add-Note "  Error 53003/50076/50079 = blocked by Conditional Access (the sync account must be EXCLUDED from MFA policies)."
+            Add-Note "  Error 50126/50053 = bad or locked credentials."
+        } else {
+            Add-Note "Sync account name is not exposed in the connector's connectivity parameters."
+            Add-Note "Find it in the Entra portal: Users -> search 'Sync_' -> the account for this server."
+        }
+        $cloudConnector.ConnectivityParameters | Select-Object Name, Value |
+            Export-Csv -NoTypeInformation -Path (Join-Path $OutputFolder "01b-CloudConnectorParameters.csv")
+    }
+} catch {
+    Add-Note "Could not read the cloud connector parameters: $($_.Exception.Message)"
+}
+
+$Data.Connectivity = $connectivity
+Save-Section "01b-Connectivity.txt" ([pscustomobject]$connectivity)
 
 # ---------------------------------------------------------------------------
 # 2. On-prem AD object

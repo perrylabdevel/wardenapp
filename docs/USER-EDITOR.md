@@ -324,6 +324,7 @@ the sync host and reports what it finds:
 | AD Connect exports a different anchor than Entra holds | The source anchor AD Connect uses does not match `onPremisesImmutableId` — the export cannot hard-match |
 | AD Connect is in staging mode | The server imports and synchronizes but never exports |
 | Run on '…' ended completed-export-errors | An export failure in recent run history, not just the last run |
+| CONNECTOR DOWN: '…' cannot run | The connector could not run at all — nothing syncs for anyone; see the [runbook](TROUBLESHOOTING.md#runbook-ad-connect-is-down-nothing-is-syncing) |
 | The OU is inside / outside the connector's sync scope | Read from the connector's partition filter — most specific container wins |
 | The AD object is not in the connector space | Never imported — OU filter excludes it, or no import has run |
 | A sync rule filters this object out | `cloudFiltered=True` — attribute-based filtering, not OU scope |

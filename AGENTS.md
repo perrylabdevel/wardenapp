@@ -41,7 +41,7 @@ deploy/                WinSW service files + Tailscale Serve / firewall / verifi
 scripts/retry_import.py   CLI retry loop for batch imports
 scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
-scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO)
+scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
 scripts/build_themes.py   Generate static/themes/boot.js from the palette JSON (--check in CI)
 ```

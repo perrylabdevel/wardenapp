@@ -248,6 +248,117 @@ previous tenant), AD Connect exports an anchor Entra does not hold — the expor
 finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
 candidate anchors on the sync host and reports the mismatch.
 
+## Runbook: AD Connect is down (nothing is syncing)
+
+Use this when run history shows the Entra connector failing to run at all
+(`stopped-server-down`, `stopped-extension-dll-exception`), or when Warden's Diagnose AD Connect
+reports **CONNECTOR DOWN**. In that state no per-account investigation is meaningful: the whole
+tenant is stale, and every account-level symptom is downstream.
+
+Everything below runs on the sync host (**MVSU-AZURE**) in an **elevated Windows PowerShell 5.1**
+session unless it says portal. `scripts/Diagnose-HybridSyncLink.ps1` collects checks 4, 5 and 6
+automatically (section 1b) alongside the rest.
+
+### 1. Read the import error itself
+
+Synchronization Service Manager (`C:\Program Files\Microsoft Azure AD Sync\UIShell\miisclient.exe`)
+-> **Operations** -> click the failed Entra-connector run. The lower-right pane holds the error.
+
+```powershell
+Import-Module ADSync
+$aad = Get-ADSyncConnector | Where-Object { $_.Type -ne 'AD' }
+Get-ADSyncRunProfileResult -ConnectorId $aad.Identifier -NumberRequested 5 |
+    Select-Object StartDate, RunProfileName, Result
+(Get-ADSyncRunProfileResult -ConnectorId $aad.Identifier -NumberRequested 1).RunStepResults |
+    Format-List *
+```
+
+`stopped-server-down` = could not reach or authenticate to the tenant.
+`stopped-extension-dll-exception` = the connector's own code threw, typically a partial upgrade.
+
+### 2. Application event log
+
+```powershell
+Get-WinEvent -LogName Application -MaxEvents 300 |
+    Where-Object { $_.ProviderName -match 'ADSync|Directory Sync|Azure AD' -and
+                   $_.LevelDisplayName -in 'Error','Warning' } |
+    Select-Object TimeCreated, ProviderName, Id, LevelDisplayName, Message | Format-List
+```
+
+Event IDs worth reading: **6803** (export errors), **6900/6941**, **904/905** (service start),
+**6100**.
+
+### 3. The sync service account (most common cause)
+
+```powershell
+(Get-ADSyncConnector | Where-Object { $_.Type -ne 'AD' }).ConnectivityParameters |
+    Select-Object Name, Value
+```
+
+The account is `Sync_<server>_<hex>@<tenant>.onmicrosoft.com`. In the Entra admin center:
+
+- **Users** -> confirm it is enabled and holds **Directory Synchronization Accounts**
+- **Sign-in logs**, filtered to that account, last 7 days. Failure codes:
+  - **53003 / 50076 / 50079** - blocked by **Conditional Access**. The sync account must be
+    *excluded* from policies requiring MFA or a compliant device. A newly deployed or tightened CA
+    policy takes sync down instantly and silently, and is the single most common cause of a sudden
+    `stopped-server-down`.
+  - **50126 / 50053** - bad or locked credentials.
+- **Protection -> Conditional Access** -> check policies modified around the date sync stopped.
+
+Correlate with `onPremisesLastSyncDateTime` (check 6) to find the date, then look for a change on
+that date.
+
+### 4. Connectivity and TLS
+
+```powershell
+Test-NetConnection login.microsoftonline.com -Port 443
+Test-NetConnection adminwebservice.microsoftonline.com -Port 443
+netsh winhttp show proxy
+
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319' |
+    Select-Object SystemDefaultTlsVersions, SchUseStrongCrypto
+Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319' |
+    Select-Object SystemDefaultTlsVersions, SchUseStrongCrypto
+```
+
+Both .NET keys should be `1`. An explicit `0` breaks TLS 1.2; absent is fine on current .NET.
+Server hardening that sets these to `0` presents as `stopped-server-down`.
+
+### 5. Version and upgrade state
+
+```powershell
+Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* |
+    Where-Object { $_.DisplayName -match 'Azure AD Connect|Microsoft Entra Connect' } |
+    Select-Object DisplayName, DisplayVersion, InstallDate
+```
+
+An `InstallDate` matching the breakage, or logs under `C:\ProgramData\AADConnect\`, point at a
+failed upgrade. Launch the Azure AD Connect wizard to complete or repair it.
+
+### 6. Blast radius
+
+Warden: **Audit -> Full cloud audit** (refresh). Or precisely:
+
+```powershell
+Connect-MgGraph -Scopes User.Read.All
+Get-MgUser -All -Property userPrincipalName,onPremisesSyncEnabled,onPremisesLastSyncDateTime |
+    Where-Object { $_.OnPremisesSyncEnabled -eq $true } |
+    Sort-Object OnPremisesLastSyncDateTime |
+    Select-Object -First 25 UserPrincipalName, OnPremisesLastSyncDateTime
+```
+
+The newest `onPremisesLastSyncDateTime` in the tenant is when sync actually stopped. Every on-prem
+change since then is unpublished.
+
+### 7. Verify the fix, in this order
+
+1. Entra connector -> **Run -> Full Import** must end `success`. Nothing else matters until it does.
+2. AD connector -> **Run -> Full Synchronization**, then **Export**. Both `success`.
+3. Re-run `Diagnose-HybridSyncLink.ps1`: no CONNECTOR DOWN flags, and the account's CS object shows
+   `IsConnector = True`.
+4. Warden -> Users -> the account -> **Check cloud** -> `Sync enabled: Yes`.
+
 ## AD Connect: the Entra connector cannot run (`stopped-server-down`, `stopped-extension-dll-exception`)
 
 **Symptom:** Run history on the Entra connector shows `stopped-server-down` or
