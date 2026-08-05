@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Read-only, end-to-end diagnosis of why one hybrid account will not sync.
 
@@ -46,6 +46,12 @@ Skip section 6. Exchange Online needs an interactive sign-in.
 .\Diagnose-HybridSyncLink.ps1 -SamAccountName mikayla.carter -SkipGraph -SkipExchange
 
 .NOTES
+Save this file as UTF-8 with BOM or plain ASCII. Windows PowerShell 5.1
+decodes a BOM-less script as ANSI, which turns any non-ASCII character into
+mojibake - and some of those bytes are smart quotes, which PowerShell treats
+as string delimiters. That produces a cascade of parse errors far from the
+actual character.
+
 Read-only by construction: no Set-*, Remove-*, Start-ADSyncSyncCycle, or
 Invoke-ADSyncRunProfile calls anywhere in this file. The only thing it creates
 is its own output folder on disk.
@@ -164,26 +170,29 @@ $elevated = (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 $adSyncService = Get-Service -Name ADSync -ErrorAction SilentlyContinue
 
+$adSyncServiceStatus = "NotInstalled"
+if ($adSyncService) { $adSyncServiceStatus = "$($adSyncService.Status)" }
+
 $env1 = [ordered]@{
     ComputerName   = $env:COMPUTERNAME
     RunAs          = $identity.Name
     Elevated       = $elevated
     PSVersion      = "$($PSVersionTable.PSVersion)"
     Is64BitProcess = [Environment]::Is64BitProcess
-    ADSyncService  = if ($adSyncService) { "$($adSyncService.Status)" } else { "NotInstalled" }
+    ADSyncService  = $adSyncServiceStatus
 }
 
 Write-Step "Host and session"
 Add-Note "Host: $($env:COMPUTERNAME); running as $($identity.Name); elevated=$elevated; PS $($PSVersionTable.PSVersion)"
 
 if (-not $elevated) {
-    Add-RedFlag "This session is not elevated." "Re-run from an elevated Windows PowerShell prompt — the connector-space cmdlets will not answer otherwise."
+    Add-RedFlag "This session is not elevated." "Re-run from an elevated Windows PowerShell prompt - the connector-space cmdlets will not answer otherwise."
 }
 if (-not [Environment]::Is64BitProcess) {
-    Add-RedFlag "This is a 32-bit PowerShell process." "Use the 64-bit Windows PowerShell — the ADSync module misbehaves under 32-bit."
+    Add-RedFlag "This is a 32-bit PowerShell process." "Use the 64-bit Windows PowerShell - the ADSync module misbehaves under 32-bit."
 }
 if ($PSVersionTable.PSVersion.Major -ge 6) {
-    Add-RedFlag "This is PowerShell $($PSVersionTable.PSVersion), not Windows PowerShell 5.1." "Run in Windows PowerShell 5.1 — the ADSync module is not supported on PS 7."
+    Add-RedFlag "This is PowerShell $($PSVersionTable.PSVersion), not Windows PowerShell 5.1." "Run in Windows PowerShell 5.1 - the ADSync module is not supported on PS 7."
 }
 if (-not $adSyncService) {
     Add-RedFlag "No ADSync service on this machine." "Run this on the Azure AD Connect server."
@@ -268,15 +277,19 @@ if ($adUser -is [array]) {
 if ($adUser) {
     $objectGuidAnchor = ConvertTo-AnchorBase64 $adUser.ObjectGUID
     $consistencyRaw = $adUser.'mS-DS-ConsistencyGuid'
-    $consistencyAnchor = if ($consistencyRaw) { [Convert]::ToBase64String([byte[]]$consistencyRaw) } else { "" }
+    $consistencyAnchor = ""
+    if ($consistencyRaw) { $consistencyAnchor = [Convert]::ToBase64String([byte[]]$consistencyRaw) }
 
     $configuredAnchorAttribute = "$($env1.SourceAnchorAttribute)"
+    $exportedAnchor = $objectGuidAnchor
+    $exportedFrom = "objectGUID"
     if ($configuredAnchorAttribute -match 'ConsistencyGuid') {
-        $exportedAnchor = if ($consistencyAnchor) { $consistencyAnchor } else { $objectGuidAnchor }
-        $exportedFrom = if ($consistencyAnchor) { "mS-DS-ConsistencyGuid" } else { "objectGUID (consistency GUID empty; AD Connect stamps it on first export)" }
-    } else {
-        $exportedAnchor = $objectGuidAnchor
-        $exportedFrom = "objectGUID"
+        if ($consistencyAnchor) {
+            $exportedAnchor = $consistencyAnchor
+            $exportedFrom = "mS-DS-ConsistencyGuid"
+        } else {
+            $exportedFrom = "objectGUID (consistency GUID empty; AD Connect stamps it on first export)"
+        }
     }
 
     $adInfo = [ordered]@{
@@ -307,7 +320,9 @@ if ($adUser) {
     Add-Note "DN:  $($adUser.DistinguishedName)"
     Add-Note "UPN: $($adUser.UserPrincipalName)   mail: $($adUser.mail)"
     Add-Note "objectGUID anchor:      $objectGuidAnchor"
-    Add-Note "consistencyGUID anchor: $(if ($consistencyAnchor) { $consistencyAnchor } else { '(empty)' })"
+    $consistencyDisplay = "(empty)"
+    if ($consistencyAnchor) { $consistencyDisplay = $consistencyAnchor }
+    Add-Note "consistencyGUID anchor: $consistencyDisplay"
     Add-Note "AD Connect will export: $exportedAnchor  [$exportedFrom]"
 
     Write-Step "Out-of-box sync filters"
@@ -429,7 +444,7 @@ foreach ($connector in $connectors) {
         $statistics | Format-List * | Out-File -Append -FilePath (Join-Path $OutputFolder "03-ConnectorStatistics.txt") -Encoding UTF8
 
         if ($pendingExports -gt 0) {
-            Add-RedFlag "'$($connector.Name)' holds $pendingExports unconfirmed staged change(s)." "Run Export then Delta Import on this connector — provisioning to it fails with 'the target object contains an unconfirmed change' until they are confirmed."
+            Add-RedFlag "'$($connector.Name)' holds $pendingExports unconfirmed staged change(s)." "Run Export then Delta Import on this connector - provisioning to it fails with 'the target object contains an unconfirmed change' until they are confirmed."
         }
     } catch {
         Add-Note "Get-ADSyncConnectorStatistics failed: $($_.Exception.Message)"
@@ -445,7 +460,7 @@ foreach ($connector in $connectors) {
                 Write-Host $line -ForegroundColor DarkGray
             } else {
                 Write-Host $line -ForegroundColor Red
-                Add-RedFlag "Run '$($run.RunProfileName)' on '$($connector.Name)' ended '$($run.Result)' at $($run.StartDate)." "Open Synchronization Service Manager → Operations and read the per-object errors for that run."
+                Add-RedFlag "Run '$($run.RunProfileName)' on '$($connector.Name)' ended '$($run.Result)' at $($run.StartDate)." "Open Synchronization Service Manager -> Operations and read the per-object errors for that run."
             }
         }
         $runs | Select-Object @{n = 'Connector'; e = { $connector.Name } }, RunProfileName, Result, StartDate, EndDate |
@@ -480,7 +495,7 @@ if ($connectorReport) {
 }
 
 # ---------------------------------------------------------------------------
-# 4. Connector space — both sides
+# 4. Connector space - both sides
 # ---------------------------------------------------------------------------
 
 Write-Section "4. Connector space objects"
@@ -560,7 +575,7 @@ if ($adConnector -and $adUser) {
     try {
         $adCsObject = @(Get-ADSyncCSObject -ConnectorName $adConnector.Name -DistinguishedName $adUser.DistinguishedName -ErrorAction Stop)[0]
     } catch {
-        Add-RedFlag "Could not query the AD connector space: $($_.Exception.Message)" "If this is a net.pipe error, restart the 'Microsoft Azure AD Sync' service — the management endpoint is not listening."
+        Add-RedFlag "Could not query the AD connector space: $($_.Exception.Message)" "If this is a net.pipe error, restart the 'Microsoft Azure AD Sync' service - the management endpoint is not listening."
     }
     $Data.AdConnectorSpace = Show-CsObject -CsObject $adCsObject -Label "AD connector space object" -FileName "04-CS-AD.txt"
 }
@@ -575,7 +590,7 @@ if ($aadConnector -and $exportedAnchor) {
         Add-Note "Entra connector space lookup failed: $($_.Exception.Message)"
     }
     if (-not $aadCsObject) {
-        Add-Note "No Entra connector space object exists for this anchor yet — expected until a successful export creates one."
+        Add-Note "No Entra connector space object exists for this anchor yet - expected until a successful export creates one."
     }
     $Data.AadConnectorSpace = Show-CsObject -CsObject $aadCsObject -Label "Entra connector space object" -FileName "04-CS-AAD.txt"
 }
@@ -725,13 +740,15 @@ $summaryLines = New-Object System.Collections.ArrayList
 [void]$summaryLines.Add("Hybrid sync-link diagnosis")
 [void]$summaryLines.Add("Account:   $SamAccountName")
 [void]$summaryLines.Add("UPN:       $UserPrincipalName")
-[void]$summaryLines.Add("DN:        $(if ($adUser) { $adUser.DistinguishedName } else { '(not found)' })")
+$dnDisplay = "(not found)"
+if ($adUser) { $dnDisplay = $adUser.DistinguishedName }
+[void]$summaryLines.Add("DN:        $dnDisplay")
 [void]$summaryLines.Add("Anchor:    $exportedAnchor")
 [void]$summaryLines.Add("Collected: $(Get-Date -Format 'u') on $($env:COMPUTERNAME)")
 [void]$summaryLines.Add("")
 
 if ($RedFlags.Count -eq 0) {
-    [void]$summaryLines.Add("No red flags found. See the per-section files — the cause is in something this")
+    [void]$summaryLines.Add("No red flags found. See the per-section files - the cause is in something this")
     [void]$summaryLines.Add("script captured but does not know how to judge (start with 04-CS-*.txt and")
     [void]$summaryLines.Add("03-RunStepResults.csv).")
     Write-Host "No red flags found." -ForegroundColor Green
@@ -763,6 +780,6 @@ Write-Host "  04-CS-AD.txt            AD connector space object, all properties"
 Write-Host "  04-CS-AAD.txt           Entra connector space object, all properties" -ForegroundColor Green
 Write-Host "  03-RunStepResults.csv   per-run step counts and errors" -ForegroundColor Green
 Write-Host ""
-Write-Host "Send 00-Summary.txt first — it is the short version." -ForegroundColor Green
+Write-Host "Send 00-Summary.txt first - it is the short version." -ForegroundColor Green
 
 Stop-Transcript | Out-Null
