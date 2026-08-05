@@ -773,6 +773,13 @@ function renderSyncDiagnostics(result) {
     li.append(title, detail);
     list.appendChild(li);
   }
+  if (result.partial) {
+    const li = document.createElement("li");
+    li.className = "theme-text-dim";
+    li.textContent =
+      "Object-level checks did not run — the findings above cover the connector only.";
+    list.appendChild(li);
+  }
   list.classList.remove("hidden");
 }
 

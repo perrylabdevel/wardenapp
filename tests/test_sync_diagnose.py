@@ -115,6 +115,80 @@ def test_lookup_failure_is_reported_without_claiming_scope() -> None:
     )
     assert "Connector-space lookup failed" in titles(result)
     assert "The AD object is not in the connector space" not in titles(result)
+    assert result["partial"] is True
+
+
+PIPE_ERROR = (
+    "There was no endpoint listening at net.pipe://localhost/ADSyncManagement that could "
+    "accept the message."
+)
+
+
+def test_pipe_failure_with_a_stopped_service_names_the_service() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            AdSyncServiceStatus="Stopped",
+            RunHost="MVSU-AZURE",
+            Elevated=True,
+        ),
+        distinguished_name=DN,
+    )
+    finding = result["findings"][0]
+    assert finding["title"] == "The ADSync service is not running"
+    assert "MVSU-AZURE" in finding["action"]
+
+
+def test_pipe_failure_on_a_machine_without_adsync_names_the_wrong_host() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            AdSyncServiceStatus="NotInstalled",
+            RunHost="AN1-IT-TECH",
+            Elevated=True,
+        ),
+        distinguished_name=DN,
+    )
+    finding = result["findings"][0]
+    assert "not the AD Connect server" in finding["detail"]
+    assert "winrm_host" in finding["action"]
+
+
+def test_pipe_failure_without_elevation_says_so() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            AdSyncServiceStatus="Running",
+            RunHost="MVSU-AZURE",
+            RunAs="MVSU\\svc-warden",
+            Elevated=False,
+        ),
+        distinguished_name=DN,
+    )
+    finding = result["findings"][0]
+    assert finding["title"] == "The session is not elevated"
+    assert "svc-warden" in finding["detail"]
+
+
+def test_pipe_failure_with_a_healthy_service_does_not_blame_adsyncadmins() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            AdSyncServiceStatus="Running",
+            RunHost="MVSU-AZURE",
+            Elevated=True,
+        ),
+        distinguished_name=DN,
+    )
+    finding = next(
+        item for item in result["findings"] if item["title"].startswith("AD Connect's management")
+    )
+    assert "not an ADSyncAdmins problem" in finding["detail"]
+    assert "restart" in finding["action"].lower()
 
 
 @patch("app.ad.sync.diagnose_object_sync")

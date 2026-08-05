@@ -82,10 +82,19 @@ def _object_diagnostic_script(distinguished_name: str) -> str:
 Import-Module ADSync
 $dn = '{dn}'
 $scheduler = Get-ADSyncScheduler
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$service = Get-Service -Name ADSync -ErrorAction SilentlyContinue
 $result = [ordered]@{{
     SyncCycleEnabled = [bool]$scheduler.SyncCycleEnabled
     StagingModeEnabled = [bool]$scheduler.StagingModeEnabled
     SyncCycleInProgress = [bool]$scheduler.SyncCycleInProgress
+    # Collected so a failed connector-space query can be explained precisely:
+    # the ADSyncManagement endpoint is a local named pipe, so who and where the
+    # session runs decides whether it answers at all.
+    RunHost = "$env:COMPUTERNAME"
+    RunAs = "$($identity.Name)"
+    Elevated = [bool]((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+    AdSyncServiceStatus = if ($service) {{ "$($service.Status)" }} else {{ 'NotInstalled' }}
     Connectors = @()
     Object = $null
     ObjectError = ''

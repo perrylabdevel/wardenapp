@@ -25,6 +25,16 @@ SEVERITY_INFO = "info"
 # else is worth naming, including the partial successes ("completed-*-errors").
 _CLEAN_RUN_RESULTS = {"success", "completed-no-objects"}
 
+# Get-ADSyncCSObject talks to a *local named pipe* the ADSync service hosts,
+# while Get-ADSyncScheduler and Get-ADSyncConnector read the sync database. So
+# the scheduler answering while the object query fails is not a permission
+# problem — it means the management endpoint itself is not listening for this
+# session. Membership in ADSyncAdmins never fixes that.
+_PIPE_ENDPOINT_MARKERS = (
+    "net.pipe://localhost/adsyncmanagement",
+    "no endpoint listening",
+)
+
 
 def parse_diagnostics(raw: str) -> dict[str, Any]:
     """Parse the PowerShell JSON payload, tolerating an empty or noisy result."""
@@ -48,6 +58,66 @@ def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"true", "1", "yes"}
     return bool(value)
+
+
+def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[str, str]:
+    """Name the cause of a failed connector-space query instead of guessing.
+
+    The named-pipe failure has three distinct causes with three different fixes,
+    and "check ADSyncAdmins" is none of them.
+    """
+    text = object_error.lower()
+    host = str(payload.get("RunHost") or "").strip()
+    where = f" on {host}" if host else ""
+    service = str(payload.get("AdSyncServiceStatus") or "").strip()
+    elevated = payload.get("Elevated")
+
+    if not any(marker in text for marker in _PIPE_ENDPOINT_MARKERS):
+        return _finding(
+            SEVERITY_INFO,
+            "Connector-space lookup failed",
+            f"AD Connect could not be queried for this object: {object_error}",
+            "Confirm the bind account is in ADSyncAdmins on the sync host.",
+        )
+
+    if service and service.lower() not in {"running", ""}:
+        detail = (
+            f"The ADSync service{where} reports '{service}', so the management endpoint "
+            "it hosts is not listening."
+        )
+        if service.lower() == "notinstalled":
+            detail = (
+                f"No ADSync service exists{where} — the query reached a machine that is not "
+                "the AD Connect server."
+            )
+            action = (
+                "Point adsync.winrm_host at the sync server and set adsync.execution: winrm."
+            )
+        else:
+            action = f"Start the 'Microsoft Azure AD Sync' service{where}, then re-run."
+        return _finding(SEVERITY_BLOCKER, "The ADSync service is not running", detail, action)
+
+    if elevated is False:
+        return _finding(
+            SEVERITY_BLOCKER,
+            "The session is not elevated",
+            f"Connector-space cmdlets need an elevated token{where}; this session "
+            f"({payload.get('RunAs') or 'unknown account'}) does not have one, so the "
+            "ADSyncManagement pipe refuses it.",
+            "Run Warden's sync account as a local administrator on the sync host (a WinRM "
+            "session is only elevated when the connecting account is one).",
+        )
+
+    return _finding(
+        SEVERITY_WARNING,
+        "AD Connect's management endpoint did not answer",
+        f"The scheduler and connector list read fine{where}, so the sync engine is reachable — "
+        "only the per-object management endpoint (a local named pipe) refused the call. That is "
+        "not an ADSyncAdmins problem: those cmdlets read the sync database, this one does not.",
+        "On the sync host, restart the 'Microsoft Azure AD Sync' service, then run "
+        "Get-ADSyncCSObject locally in an elevated PowerShell to confirm the endpoint is back. "
+        "A pending AD Connect upgrade leaves it down until the service restarts.",
+    )
 
 
 def interpret_diagnostics(
@@ -131,14 +201,7 @@ def interpret_diagnostics(
             )
 
     if object_error:
-        findings.append(
-            _finding(
-                SEVERITY_INFO,
-                "Connector-space lookup failed",
-                f"AD Connect could not be queried for this object: {object_error}",
-                "Confirm the bind account is in ADSyncAdmins on the sync host.",
-            )
-        )
+        findings.append(_explain_object_error(object_error, payload))
 
     for connector in connectors:
         result = str(connector.get("LastRunResult") or "").strip()
@@ -178,6 +241,13 @@ def interpret_diagnostics(
     return {
         "distinguished_name": distinguished_name,
         "findings": findings,
+        # The object-level checks did not run, so "no blocker" is not a clean bill
+        # of health — only the connector-wide checks got an answer.
+        "partial": obj is None and bool(object_error),
+        "run_host": str(payload.get("RunHost") or ""),
+        "run_as": str(payload.get("RunAs") or ""),
+        "elevated": payload.get("Elevated"),
+        "adsync_service_status": str(payload.get("AdSyncServiceStatus") or ""),
         "staging_mode": _truthy(payload.get("StagingModeEnabled")),
         "sync_cycle_enabled": _truthy(payload.get("SyncCycleEnabled")),
         "sync_cycle_in_progress": _truthy(payload.get("SyncCycleInProgress")),

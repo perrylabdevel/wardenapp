@@ -251,6 +251,28 @@ imported but never joined to a metaverse object, or a connector run that ended
 the DN falls outside it. An in-scope OU with no link still will not sync — the missing anchor is
 the defect, not the OU.
 
+## Diagnose AD Connect: "no endpoint listening at net.pipe://localhost/ADSyncManagement"
+
+**Symptom:** The connector-wide checks answer (scheduler, staging mode, connector list) but the
+per-object lookup fails with a WCF named-pipe error.
+
+**Cause:** `Get-ADSyncScheduler` and `Get-ADSyncConnector` read the sync **database**;
+`Get-ADSyncCSObject` calls a **local named pipe** the ADSync service hosts. Only the second one
+needs that endpoint, which is why the rest of the diagnostic works. Membership in **ADSyncAdmins
+does not affect this** — the older guidance here was wrong.
+
+Three causes, in the order Warden now checks them:
+
+| Reported state | Cause | Fix |
+|----------------|-------|-----|
+| ADSync service `Stopped` | The endpoint's host is down | Start **Microsoft Azure AD Sync** on the sync host |
+| ADSync service `NotInstalled` | The query ran on a machine that is not the AD Connect server | Set `adsync.execution: winrm` and point `adsync.winrm_host` at the sync host |
+| Service `Running`, session not elevated | The pipe refuses a non-elevated token | The WinRM account must be a local administrator on the sync host |
+| Service `Running`, session elevated | Endpoint down despite a healthy service | Restart the ADSync service (a pending AD Connect upgrade leaves it down), then confirm with `Get-ADSyncCSObject` locally in an elevated shell |
+
+The diagnostic reports `partial` in this state: the connector-wide findings still stand, but
+nothing was learned about the object itself.
+
 ## User editor: Fix cloud alias — UnAuthorized / role not supported
 
 | Error | Fix |

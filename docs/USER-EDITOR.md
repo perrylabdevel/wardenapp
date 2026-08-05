@@ -320,6 +320,7 @@ the sync host and reports what it finds:
 | Imported, but not joined to a metaverse object | No export is staged; join rules need re-evaluating |
 | Last run on '…' ended completed-export-errors | A connector-wide error is holding back the batch |
 | A delta cycle will not pick this up | Nothing is wrong on the connector — see below |
+| The ADSync service is not running / session is not elevated | The per-object query could not reach AD Connect's management endpoint; connector-wide findings still stand |
 
 That last one is the common trap. **Delta only reprocesses objects that changed on-prem.** Writing
 the anchor changed the *cloud* object, so delta after delta is a no-op. Run a full (**Initial**)
