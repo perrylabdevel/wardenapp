@@ -114,6 +114,11 @@ AZURE_CLIENT_ID=
 AZURE_CLIENT_SECRET=
 ```
 
+`config.yaml` is tracked in git (install configuration, no secrets). Clone and
+pull carry it machine to machine; copy `.env` separately on each host. Adjust
+`server.port`, `security.auth.redirect_url`, and `security.web.trusted_hosts`
+only when the Tailscale hostname or listener port differs.
+
 Edit `config.yaml` — DC list, `ous.student` / `ous.staff`, `user_editor.exo` for cloud alias fix.
 Start from [`config.example.yaml`](config.example.yaml) for a fresh install; it documents every
 section including the `security` block.

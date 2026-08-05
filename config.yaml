@@ -16,11 +16,28 @@ domains:
   student: mvsu.edu
   staff: mvsu.edu
 student_identity_pilot:
+  enabled: false
   domain: students.mvsu.edu
-  legacy_domain: mvsu.edu
+  pattern: initial_lastname_number
   number_start: 1
-  migration_enabled: true
-  allowlist_ids: []
+  sam_matches_upn_local: true
+  allowlist_ids:
+  - V00191090
+  - V00191273
+  - '202354414'
+  - V00195688
+  - V00196042
+  - V00195682
+  - '202244443'
+  - V00195343
+  - V00195543
+  - V00191278
+  - '202342278'
+  - V00195687
+  - V00196073
+  - V00195750
+  - '202356889'
+  allowlist_only: false
 ous:
   student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
   staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu
@@ -41,20 +58,8 @@ import:
   ms_np_allow_dialin: true
   allow_mixed_batch: false
   default_batch_mode: strict
-  # OUs whose accounts lose a lookup tie when several share a campus ID. They
-  # are still reported on the row — never silently skipped. Omit this key to
-  # inherit ad_audit.exclude_ous, so import matches what the Directory grid
-  # shows; set it to [] to rank nothing down.
-  # exclude_ous:
-  # - OU=DISABLED,DC=example,DC=edu
 remediation:
-  # Deleting an AD account outright. Off by default: Warden's other retire path
-  # (disable + move to the DISABLED OU) is reversible and takes the account out
-  # of import lookups just as effectively. An AD delete comes back only if the
-  # forest has the Recycle Bin enabled, and it removes the synced Entra account
-  # on the next cycle. Requires the ad.delete permission (Admin) and a typed
-  # confirmation regardless of this setting.
-  allow_account_delete: false
+  allow_account_delete: true
 adsync:
   enabled: true
   host: MVSU-AZURE
@@ -64,30 +69,25 @@ adsync:
   winrm_authentication: Negotiate
   require_local_host: false
   default_policy: delta
-  auto_sync_after_import: true
+  auto_sync_after_import: false
   powershell_path: powershell.exe
   timeout_seconds: 300
   wait_for_completion_seconds: 600
   wait_poll_seconds: 10
-  # 0 = keep retrying each wait window until sync completes (staged live import UI)
   wait_max_attempts: 0
 server:
-  # Loopback only. Remote access is published through Tailscale Serve, never by
-  # binding this listener to the network. See docs/OFFSITE-DEPLOYMENT.md.
   host: 127.0.0.1
-  port: 8080
+  port: 8081
   auto_stop_existing: true
   pid_file: data/server.pid
 paths:
   uploads: data/uploads
   audit: data/audit
-  # Dated AD + M365 snapshots. latest.json is what every screen reads;
-  # the dated copies beside it exist to compare one refresh against another.
   snapshots: data/snapshots
 ad_audit:
   search_base: DC=mvsu,DC=edu
   stale_days: 365
-  exclude_machine_accounts: true
+  exclude_machine_accounts: false
   disabled_ou: OU=DISABLED,DC=mvsu,DC=edu
   exclude_stale_for_disabled: true
   include_cloud_sign_in: true
@@ -98,7 +98,7 @@ ad_audit:
   cloud_alias:
     enabled: true
     include_disabled: false
-    exo_precheck: true
+    exo_precheck: false
     exo_precheck_scan: false
     batch_max: 200
     stop_after_failures: 5
@@ -108,14 +108,12 @@ ad_audit:
     include_soft_deleted: true
     include_stale_onmicrosoft: false
   non_person:
-    enabled: true
+    enabled: false
     mode: exclude
     strict: false
     require_ext3_for_person: false
     treat_vendor_as_person: true
-    sam_denylist:
-    - AAD
-    - ILS_ANONYMOUS_USER
+    sam_denylist: []
     upn_denylist: []
     allowlist: []
     name_denylist_substrings:
@@ -149,7 +147,6 @@ user_editor:
   onmicrosoft_domain: mvsu.onmicrosoft.com
   allow_rename: true
   allow_proxy_heal: true
-  # Cap on accounts per bulk action from the Users directory selection.
   bulk_max: 50
   allow_create: true
   cloud_check_enabled: true
@@ -181,25 +178,20 @@ student_sso_documents:
   enabled: true
   operations:
     create: true
-    update: true
-    link: true
-    migrate: true
-    edit: true
-    rename: true
+    update: false
+    link: false
+    migrate: false
+    edit: false
+    rename: false
 notifications:
   account_created:
-    # Off until Graph Mail.Send is granted AND scoped to the Help Desk mailbox
-    # with an ApplicationAccessPolicy. Ungated, that permission can send as any
-    # mailbox in the tenant.
-    enabled: false
+    enabled: true
     from_address: helpdesk@mvsu.edu
     reply_to: helpdesk@mvsu.edu
-    subject: Your MVSU account is ready
+    subject: MVSU Single Sign On instructions
     attach_sso_pdf: true
-    # WORK1 is a parent, guardian, or the person's own campus mailbox more often
-    # than it is their personal address. See docs/design/ACCOUNT-CREATED-EMAIL.md.
     allow_work1: false
-    max_per_run: 250
+    max_per_run: 1000
     stop_after_failures: 5
   sso_document:
     # On-demand dispatch of the student SSO handout, from the Users workspace or
@@ -230,55 +222,32 @@ licensing:
   staff:
     sku_name: Office A1 Faculty
     sku_id: ''
-student_identity_pilot:
-  enabled: false
-  domain: students.mvsu.edu
-  pattern: initial_lastname_number
-  number_start: 1
-  sam_matches_upn_local: true
-  allowlist_ids:
-    - V00191090
-    - V00191273
-    - "202354414"
-    - V00195688
-    - V00196042
-    - V00195682
-    - "202244443"
-    - V00195343
-    - V00195543
-    - V00191278
-    - "202342278"
-    - V00195687
-    - V00196073
-    - V00195750
-    - "202356889"
-  allowlist_only: true
 security:
-  # Startup refuses a non-loopback listener unless both flags below are set.
   binding:
     allow_non_loopback: false
     acknowledge_insecure_binding: false
   auth:
-    # Microsoft Entra ID OpenID Connect. Leave false only for local development
-    # on the console of the server itself — never for Tailscale-published access.
-    enabled: false
-    tenant_id: ''            # falls back to AZURE_TENANT_ID
-    client_id: ''            # falls back to WARDEN_OIDC_CLIENT_ID
+    enabled: true
+    tenant_id: 00000000-0000-0000-0000-000000000001
+    client_id: 00000000-0000-0000-0000-000000000002
     client_secret_env: WARDEN_OIDC_CLIENT_SECRET
-    redirect_url: ''         # https://<tailnet-host>.ts.net/auth/callback
-    allowed_tenants: []      # defaults to [tenant_id]
+    redirect_url: https://an1-it-tech.tailnet-name.ts.net:8443/auth/callback
+    allowed_tenants: []
     allow_guests: false
     role_claim: roles
-    group_role_map: {}       # Entra group object id -> Warden role
-    role_permissions: {}     # optional per-role permission overrides
-    dev_role: admin          # role assumed while auth.enabled is false
+    group_role_map: {}
+    role_permissions: {}
+    dev_role: admin
     session:
       cookie_name: warden_session
       cookie_secure: true
       idle_minutes: 30
       absolute_hours: 8
   web:
-    trusted_hosts: ['*']     # set to the Tailscale hostname in production
+    trusted_hosts:
+    - an1-it-tech.tailnet-name.ts.net
+    - 127.0.0.1
+    - localhost
     trusted_proxies:
     - 127.0.0.1
     - ::1

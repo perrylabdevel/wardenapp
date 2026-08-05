@@ -244,10 +244,16 @@ Forwarded headers must only be honored from expected local proxy paths. Spoofed 
 ## Secrets and configuration
 
 ```text
-config.example.yaml         safe documented defaults
-config.yaml                 production file, ignored by Git
-.env                        transitional secret file, ignored by Git
+config.example.yaml         documented template for a fresh install
+config.yaml                 live install settings, tracked in Git (no secrets)
+.env                        secrets only, ignored by Git
 ```
+
+`config.yaml` is **install configuration** — OUs, domains, sync, audit, auth
+tenant/client IDs, Tailscale redirect URL, and feature flags. It is not
+per-operator: everyone who signs into this Warden reads the same file. Commit it
+in a private repo so every clone gets the same application settings; copy
+`.env` separately on each host.
 
 Preferred secret storage:
 

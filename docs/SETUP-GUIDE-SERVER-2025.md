@@ -104,9 +104,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-**Never `git pull` or `git switch` in this directory once it is configured.**
-`config.yaml` is tracked, so a branch switch either fails on your edits or
-silently replaces your configuration — and the next start then uses it.
+**Treat `config.yaml` as source of truth in git.** It is tracked install
+configuration (not per-operator). Commit your pilot settings so `git pull`
+updates code without hand-copying config. Secrets stay in `.env` only. When
+cloning to a different host, adjust `server.port`, `security.auth.redirect_url`,
+and `security.web.trusted_hosts` for that machine's Tailscale name.
 
 ---
 

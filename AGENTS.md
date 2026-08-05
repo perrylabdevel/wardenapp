@@ -34,10 +34,10 @@ app/
   static/              Web UI (import, audit, user editor, settings)
   static/js/system-rail.js  System rail — the snapshot and server controls, visible in every workspace
   static/js/format.js       Shared formatters: relative age, escapeHtml, debounce
-config.yaml            Non-secret settings (DCs, OUs, domains, adsync, user_editor, security)
+config.yaml            Install settings (DCs, OUs, domains, auth, sync) — tracked, no secrets
 config.example.yaml    Documented template for a fresh install
 deploy/                WinSW service files + Tailscale Serve / firewall / verification scripts
-.env                   AD_BIND_*, AZURE_* (never commit)
+.env                   AD_BIND_*, AZURE_* (never commit — copy per host)
 scripts/retry_import.py   CLI retry loop for batch imports
 scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
@@ -206,6 +206,13 @@ checks in route handlers.
 
 See [docs/OFFSITE-DEPLOYMENT.md](docs/OFFSITE-DEPLOYMENT.md) for the design and
 [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) for the rollout checklist.
+
+## Configuration policy
+
+`config.yaml` is **install configuration**, not per-operator. Commit it (private
+repo) so application settings follow every clone; only `.env` stays local per
+host. Host-specific keys when the Tailscale name or port differs:
+`server.port`, `security.auth.redirect_url`, `security.web.trusted_hosts`.
 
 ## When editing code
 

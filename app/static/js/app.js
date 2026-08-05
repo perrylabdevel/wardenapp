@@ -1536,16 +1536,16 @@ function wireEvents() {
   $("tab-audit")?.addEventListener("click", () => goToWorkspace("audit"));
   $("tab-user-editor")?.addEventListener("click", () => goToWorkspace("user-editor"));
   $("tab-jobs")?.addEventListener("click", () => goToWorkspace("jobs"));
-  $("tab-settings")?.addEventListener("click", () => {
-    goToWorkspace("settings");
-    loadSettingsForm().catch((err) => showToast(String(err), "error"));
-  });
+  $("tab-settings")?.addEventListener("click", () => goToWorkspace("settings"));
   document.querySelectorAll(".audit-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
   });
   wireJobsDashboard();
   window.addEventListener("warden:workspace-jobs", () => onJobsWorkspaceShown());
   window.addEventListener("warden:workspace-user-editor", () => onUserEditorWorkspaceShown());
+  window.addEventListener("warden:workspace-settings", () => {
+    loadSettingsForm().catch((err) => showToast(String(err), "error"));
+  });
   window.addEventListener("warden:open-job", (event) => {
     const jobId = event.detail?.jobId;
     if (jobId) {

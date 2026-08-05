@@ -38,6 +38,16 @@ function sectionTitle(fieldset) {
   return fieldset.querySelector("legend")?.textContent?.trim() || "Section";
 }
 
+/** First section that edits config.yaml — not browser-local Appearance / Server. */
+function defaultSectionTitle(sections) {
+  for (const fieldset of sections) {
+    if (fieldset.querySelector("[data-setting]")) {
+      return sectionTitle(fieldset);
+    }
+  }
+  return sections.length ? sectionTitle(sections[0]) : "";
+}
+
 /**
  * Print each control's config key beside it.
  *
@@ -107,7 +117,7 @@ export function initSettingsConsole() {
   annotateKeys(form);
 
   const sections = sectionsOf(form);
-  let activeTitle = sections.length ? sectionTitle(sections[0]) : "";
+  let activeTitle = defaultSectionTitle(sections);
 
   /**
    * Show one section, or — while filtering — every section with a hit.
@@ -165,5 +175,6 @@ export function initSettingsConsole() {
 
   search?.addEventListener("input", debounce(render, 120));
   render();
-  markActive(nav, nav.querySelector(".settings-nav-item"));
+  const activeNav = nav.querySelector(`[data-section="${CSS.escape(activeTitle)}"]`);
+  markActive(nav, activeNav || nav.querySelector(".settings-nav-item"));
 }
