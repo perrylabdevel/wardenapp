@@ -274,8 +274,8 @@ def evaluate_sync_link(
             actions=[
                 "Run a full (Initial) sync, not a delta — or touch the AD object so the next "
                 "delta reprocesses it.",
-                "If a full sync does not flip it, run Diagnose AD Connect: the object may be "
-                "outside the connector's OU filter, cloudFiltered, or behind an export error.",
+                "If a full sync does not flip it, Diagnose AD Connect reports the connector-side "
+                "reason — read its findings rather than repeating the sync.",
             ],
         )
         if scope_note:

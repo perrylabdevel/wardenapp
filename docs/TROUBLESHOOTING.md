@@ -248,6 +248,13 @@ previous tenant), AD Connect exports an anchor Entra does not hold — the expor
 finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
 candidate anchors on the sync host and reports the mismatch.
 
+**If the object is absent from the connector space while its OU is in scope**, the remaining
+causes are: the domain **partition is not selected** on the connector (a container filter
+underneath a deselected partition never applies — Warden reports this separately), the connector
+filters the object before import (object class or an import-time rule), or the **DN is stale** —
+both the connector-space query and the anchor comparison key on the DN, so an object renamed or
+moved since Warden read it reports as missing when it is merely elsewhere.
+
 **Also use Diagnose AD Connect** in the same panel. It queries the
 connector space on the sync host and distinguishes the causes a cycle's status hides — staging
 mode, an object never imported (OU filter), `cloudFiltered=True` from a sync rule, an object

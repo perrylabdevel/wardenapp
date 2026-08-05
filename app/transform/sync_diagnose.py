@@ -104,6 +104,20 @@ def evaluate_connector_scope(
             if not partition_dn or not is_under_ou(dn, partition_dn):
                 continue
 
+            # A partition can be configured and still be deselected, in which
+            # case nothing under it is imported no matter what the container
+            # filter says. Checking containers first would report "in scope" for
+            # a domain the connector does not read at all.
+            if "Selected" in partition and not _truthy(partition.get("Selected")):
+                return {
+                    "known": True,
+                    "in_scope": False,
+                    "reason": "partition_not_selected",
+                    "connector": str(connector.get("Name") or ""),
+                    "partition": partition_dn,
+                    "container": "",
+                }
+
             included = [str(item).strip() for item in (partition.get("Included") or []) if str(item).strip()]
             excluded = [str(item).strip() for item in (partition.get("Excluded") or []) if str(item).strip()]
             matches: list[tuple[int, bool, str]] = []
@@ -119,6 +133,7 @@ def evaluate_connector_scope(
                 return {
                     "known": True,
                     "in_scope": in_scope,
+                    "reason": "container_filter",
                     "connector": str(connector.get("Name") or ""),
                     "partition": partition_dn,
                     "container": container,
@@ -128,11 +143,19 @@ def evaluate_connector_scope(
             return {
                 "known": True,
                 "in_scope": not included,
+                "reason": "container_filter",
                 "connector": str(connector.get("Name") or ""),
                 "partition": partition_dn,
                 "container": "",
             }
-    return {"known": False, "in_scope": None, "connector": "", "partition": "", "container": ""}
+    return {
+        "known": False,
+        "in_scope": None,
+        "reason": "",
+        "connector": "",
+        "partition": "",
+        "container": "",
+    }
 
 
 def _scope_finding(scope: dict[str, Any]) -> dict[str, str] | None:
@@ -147,6 +170,16 @@ def _scope_finding(scope: dict[str, Any]) -> dict[str, str] | None:
             f"'{connector}' includes {container}, so the OU filter is not what is holding this "
             "account back.",
             "",
+        )
+    if scope.get("reason") == "partition_not_selected":
+        return _finding(
+            SEVERITY_BLOCKER,
+            "The domain partition is not selected on the connector",
+            f"'{connector}' lists {scope.get('partition')} but does not have it selected, so "
+            "AD Connect imports nothing from that domain — container filters underneath it never "
+            "come into play.",
+            "Select the partition in the connector's Directory Partitions page on the sync host, "
+            "then run a full (Initial) sync.",
         )
     container = scope.get("container")
     detail = (
@@ -210,6 +243,18 @@ def evaluate_source_anchor(
 def _anchor_finding(anchor: dict[str, Any], payload: dict[str, Any]) -> dict[str, str] | None:
     read_error = str(payload.get("AdReadError") or "").strip()
     if read_error:
+        if any(marker in read_error.lower() for marker in _NOT_FOUND_MARKERS):
+            # Both the connector-space query and the anchor comparison key on the
+            # DN, so a stale one makes every object-level answer meaningless.
+            return _finding(
+                SEVERITY_BLOCKER,
+                "The distinguished name does not resolve in AD",
+                f"The sync host could not find this DN: {read_error}. The object has been renamed "
+                "or moved since Warden read it, and the connector-space lookup keys on the same "
+                "DN — so 'not in the connector space' may just mean 'not at this DN'.",
+                "Re-open the account in Users to pick up its current DN, then re-run the "
+                "diagnostic.",
+            )
         return _finding(
             SEVERITY_INFO,
             "The AD object could not be read on the sync host",
@@ -368,9 +413,13 @@ def interpret_diagnostics(
         if scope.get("in_scope"):
             detail = (
                 "AD Connect has never imported this object even though its OU is in scope, so "
-                "no import has run since the object was created or moved there."
+                "either no import has run since the object was created or moved there, or the "
+                "connector filters it out before import (object class, or an import-time rule)."
             )
-            action = "Run a full (Initial) sync cycle."
+            action = (
+                "Run a full (Initial) sync cycle; if it still does not appear, check the "
+                "connector's object-type filter and confirm the DN is current."
+            )
         else:
             detail = (
                 "AD Connect has never imported this object, so there is nothing to export. That "

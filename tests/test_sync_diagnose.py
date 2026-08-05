@@ -146,7 +146,7 @@ def test_an_empty_consistency_guid_falls_back_to_object_guid() -> None:
 
 def test_anchor_comparison_is_skipped_when_the_ad_read_failed() -> None:
     result = interpret_diagnostics(
-        payload(AdReadError="Cannot find an object with identity"),
+        payload(AdReadError="Access is denied"),
         cloud_immutable_id="ag+3KWk7QEGvt4OJlM3jsw==",
         distinguished_name=DN,
     )
@@ -260,6 +260,7 @@ def test_scope_is_read_from_the_connector_partition() -> None:
     assert scope == {
         "known": True,
         "in_scope": True,
+        "reason": "container_filter",
         "connector": "mvsu.edu",
         "partition": "DC=mvsu,DC=edu",
         "container": "OU=DirsyncTesting OU,DC=mvsu,DC=edu",
@@ -291,6 +292,27 @@ def test_the_most_specific_container_wins_over_a_broader_one() -> None:
         excluded=["DC=mvsu,DC=edu"],
     )
     assert evaluate_connector_scope([reversed_specificity], DN)["in_scope"] is True
+
+
+def test_a_deselected_partition_beats_the_container_filter() -> None:
+    connector = ad_connector(["OU=DirsyncTesting OU,DC=mvsu,DC=edu"])
+    connector["Partitions"][0]["Selected"] = False
+    scope = evaluate_connector_scope([connector], DN)
+    assert scope["in_scope"] is False
+    assert scope["reason"] == "partition_not_selected"
+
+    result = interpret_diagnostics(payload(Connectors=[connector]), distinguished_name=DN)
+    assert titles(result)[0] == "The domain partition is not selected on the connector"
+
+
+def test_a_stale_dn_invalidates_the_object_level_answers() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None, AdReadError="Cannot find an object with identity: 'CN=...'"),
+        distinguished_name=DN,
+    )
+    finding = result["findings"][0]
+    assert finding["title"] == "The distinguished name does not resolve in AD"
+    assert finding["severity"] == "blocker"
 
 
 def test_scope_is_unknown_without_partition_data() -> None:
