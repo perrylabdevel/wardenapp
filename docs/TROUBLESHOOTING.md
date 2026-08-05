@@ -248,6 +248,33 @@ previous tenant), AD Connect exports an anchor Entra does not hold — the expor
 finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
 candidate anchors on the sync host and reports the mismatch.
 
+## AD Connect: the Entra connector cannot run (`stopped-server-down`, `stopped-extension-dll-exception`)
+
+**Symptom:** Run history on the Entra connector shows `stopped-server-down` or
+`stopped-extension-dll-exception` on Import, and every `Delta Synchronization` /
+`Export` on the AD connector ends `completed-sync-errors` / `completed-export-errors`.
+
+**This is not an account problem.** While the Entra connector cannot import, its connector space
+goes stale, the sync step cannot persist provisioned objects against it ("the target object
+contains an unconfirmed change"), and exports fail. **Nothing syncs for anyone** — a single account
+investigated in this state will produce findings that are all downstream symptoms.
+
+**Where to look, in order:**
+
+1. Synchronization Service Manager -> Operations -> the failed Import run -> the error detail.
+   `stopped-server-down` on the Entra connector is a connectivity or credential failure reaching
+   the tenant; `stopped-extension-dll-exception` is the connector's own code failing, typically
+   after a partial or failed AD Connect upgrade.
+2. Application event log, source **ADSync** / **Directory Synchronization**, around the run times.
+3. The AD Connect sync service account (`Sync_<server>_*@<tenant>.onmicrosoft.com`) — an expired
+   credential or a revoked token presents as `stopped-server-down`.
+4. Outbound TLS 1.2 and proxy configuration from the sync host.
+5. AD Connect version and upgrade state — `stopped-extension-dll-exception` usually wants a repair
+   or a completed upgrade of the installation.
+
+**Warden reports this** as `CONNECTOR DOWN`, ranked above every per-account finding, because no
+account-level action is meaningful while it holds.
+
 ## AD Connect: "The target object contains an unconfirmed change"
 
 **Symptom:** A sync-rule preview (or the sync step itself) fails with *"Unable to persist entry.

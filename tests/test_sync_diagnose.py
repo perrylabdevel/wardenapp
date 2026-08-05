@@ -524,3 +524,48 @@ def test_unavailable_pending_counts_are_not_reported_as_clean() -> None:
     connectors = [{"Name": "mvsu.edu", "Type": "AD", "PendingExports": -1}]
     result = interpret_diagnostics(payload(Connectors=connectors), distinguished_name=DN)
     assert not any("unconfirmed" in title for title in titles(result))
+
+
+def test_a_connector_that_cannot_run_outranks_every_account_finding() -> None:
+    result = interpret_diagnostics(
+        payload(
+            # An account-level blocker is present too, and must not lead.
+            Object={**payload()["Object"], "IsConnector": False, "ConnectedMVObjectId": ""},
+            RunErrors=[
+                {
+                    "Connector": "mvsu.onmicrosoft.com - AAD",
+                    "RunProfile": "Delta Import",
+                    "Result": "stopped-server-down",
+                    "StartDate": "2026-08-05 21:49:15",
+                },
+                {
+                    "Connector": "mvsu.onmicrosoft.com - AAD",
+                    "RunProfile": "Full Import",
+                    "Result": "stopped-extension-dll-exception",
+                    "StartDate": "2026-08-05 21:40:22",
+                },
+            ],
+        ),
+        distinguished_name=DN,
+    )
+    assert result["connector_down"] is True
+    assert titles(result)[0].startswith("CONNECTOR DOWN")
+    assert "nothing syncs for anyone" in result["findings"][0]["detail"]
+
+
+def test_object_level_run_errors_are_still_reported_normally() -> None:
+    result = interpret_diagnostics(
+        payload(
+            RunErrors=[
+                {
+                    "Connector": "mvsu.edu",
+                    "RunProfile": "Export",
+                    "Result": "completed-export-errors",
+                    "StartDate": "2026-08-05 21:53:41",
+                }
+            ],
+        ),
+        distinguished_name=DN,
+    )
+    assert result["connector_down"] is False
+    assert any("completed-export-errors" in title for title in titles(result))

@@ -27,6 +27,19 @@ SEVERITY_INFO = "info"
 # else is worth naming, including the partial successes ("completed-*-errors").
 _CLEAN_RUN_RESULTS = {"success", "completed-no-objects"}
 
+# Run results meaning the connector could not run at all. These are a different
+# class of problem from a per-object failure: while one is true, nothing syncs
+# for anyone, and every account-level finding underneath is noise.
+_CONNECTOR_DOWN_RESULTS = {
+    "stopped-server-down",
+    "stopped-extension-dll-exception",
+    "stopped-extension-dll-load",
+    "stopped-extension-dll-timeout",
+    "stopped-connectivity",
+    "stopped-authentication",
+    "stopped-connection-failure",
+}
+
 # Get-ADSyncCSObject talks to a *local named pipe* the ADSync service hosts,
 # while Get-ADSyncScheduler and Get-ADSyncConnector read the sync database. So
 # the scheduler answering while the object query fails is not a permission
@@ -573,11 +586,26 @@ def interpret_diagnostics(
         if key in seen_runs:
             continue
         seen_runs.add(key)
+        connector_name = str(run.get("Connector") or "?")
+        if result.lower() in _CONNECTOR_DOWN_RESULTS:
+            findings.append(
+                _finding(
+                    SEVERITY_BLOCKER,
+                    f"CONNECTOR DOWN: '{connector_name}' cannot run ({result})",
+                    f"Run profile {profile} at {run.get('StartDate') or 'unknown time'} did not "
+                    "start, or could not reach the far end. While this is true nothing syncs for "
+                    "anyone, and no per-account finding below can be acted on meaningfully.",
+                    "Fix the connector before looking at any individual account: read the run's "
+                    "error in Synchronization Service Manager, check the Application event log "
+                    "for ADSync errors, and verify the sync service account and connectivity.",
+                )
+            )
+            continue
         is_export = "export" in profile.lower() or "export" in result.lower()
         findings.append(
             _finding(
                 SEVERITY_BLOCKER if is_export else SEVERITY_WARNING,
-                f"Run on '{run.get('Connector', '?')}' ended {result}",
+                f"Run on '{connector_name}' ended {result}",
                 f"Run profile {profile} at {run.get('StartDate') or 'unknown time'} did not "
                 "finish clean."
                 + (
@@ -608,7 +636,12 @@ def interpret_diagnostics(
         )
 
     order = {SEVERITY_BLOCKER: 0, SEVERITY_WARNING: 1, SEVERITY_INFO: 2}
-    findings.sort(key=lambda item: order.get(item["severity"], 3))
+    findings.sort(
+        key=lambda item: (
+            0 if item["title"].startswith("CONNECTOR DOWN") else 1,
+            order.get(item["severity"], 3),
+        )
+    )
 
     return {
         "distinguished_name": distinguished_name,
@@ -629,4 +662,5 @@ def interpret_diagnostics(
         "object": obj,
         "object_error": object_error,
         "blocked": any(item["severity"] == SEVERITY_BLOCKER for item in findings),
+        "connector_down": any(item["title"].startswith("CONNECTOR DOWN") for item in findings),
     }

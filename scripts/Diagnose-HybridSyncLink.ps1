@@ -130,6 +130,24 @@ function Save-Section {
     }
 }
 
+function Format-ErrorObject {
+    <# Sync/export errors are objects; printing one yields only its type name. #>
+    param($ErrorObject)
+    if ($null -eq $ErrorObject) { return "" }
+    if ($ErrorObject -is [string]) { return $ErrorObject }
+    $parts = @()
+    foreach ($name in @('ErrorType', 'ErrorName', 'ErrorCode', 'ErrorMessage', 'ErrorText',
+                        'Message', 'ServerErrorDetail', 'DateOccurred', 'RetryCount',
+                        'AttributeName', 'ObjectDn', 'Value')) {
+        if ($ErrorObject.PSObject.Properties.Name -contains $name) {
+            $value = $ErrorObject.$name
+            if ("$value") { $parts += "${name}=$value" }
+        }
+    }
+    if ($parts.Count -gt 0) { return ($parts -join "; ") }
+    return ($ErrorObject | Format-List * | Out-String).Trim()
+}
+
 function Get-SafeProperty {
     param($Object, [string]$Name)
     if ($null -eq $Object) { return $null }
@@ -454,13 +472,30 @@ foreach ($connector in $connectors) {
     # export hides the export, and the export is the run that matters.
     try {
         $runs = @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested 15 -ErrorAction Stop)
+        # Results meaning "the connector could not run at all" - a broken engine,
+        # not a per-object problem. Reported once, not once per run.
+        $engineDownResults = @('stopped-server-down', 'stopped-extension-dll-exception',
+                               'stopped-connectivity', 'stopped-authentication',
+                               'stopped-connection-failure', 'stopped-extension-dll-load',
+                               'stopped-extension-dll-timeout')
+        $engineDownSeen = @{}
+        $objectErrorSeen = @{}
         foreach ($run in $runs) {
-            $line = "  $($run.StartDate)  $($run.RunProfileName)  ->  $($run.Result)"
-            if ("$($run.Result)" -eq 'success') {
+            $result = "$($run.Result)"
+            $line = "  $($run.StartDate)  $($run.RunProfileName)  ->  $result"
+            if ($result -eq 'success') {
                 Write-Host $line -ForegroundColor DarkGray
-            } else {
-                Write-Host $line -ForegroundColor Red
-                Add-RedFlag "Run '$($run.RunProfileName)' on '$($connector.Name)' ended '$($run.Result)' at $($run.StartDate)." "Open Synchronization Service Manager -> Operations and read the per-object errors for that run."
+                continue
+            }
+            Write-Host $line -ForegroundColor Red
+            if ($engineDownResults -contains $result) {
+                if (-not $engineDownSeen.ContainsKey($result)) {
+                    $engineDownSeen[$result] = $true
+                    Add-RedFlag "CONNECTOR DOWN: '$($connector.Name)' cannot run - '$($run.RunProfileName)' ended '$result' (most recent $($run.StartDate))." "This is not specific to one account: while this connector cannot run, NOTHING syncs. Fix this before looking at any individual user."
+                }
+            } elseif (-not $objectErrorSeen.ContainsKey($result)) {
+                $objectErrorSeen[$result] = $true
+                Add-RedFlag "Run '$($run.RunProfileName)' on '$($connector.Name)' ended '$result' (most recent $($run.StartDate))." "Open Synchronization Service Manager -> Operations and read the per-object errors for that run."
             }
         }
         $runs | Select-Object @{n = 'Connector'; e = { $connector.Name } }, RunProfileName, Result, StartDate, EndDate |
@@ -529,10 +564,16 @@ function Show-CsObject {
         Add-RedFlag "$Label is a DISCONNECTOR (not joined to a metaverse object)." "Nothing is ever exported for it. Preview the object in Synchronization Service Manager to see which sync rule discards it."
     }
     if (Get-SafeProperty $CsObject 'HasSyncError') {
-        Add-RedFlag "$Label has a synchronization error: $(Get-SafeProperty $CsObject 'SynchronizationError')" "Read the full error in the dumped file."
+        $syncErrorText = Format-ErrorObject (Get-SafeProperty $CsObject 'SynchronizationError')
+        Add-RedFlag "$Label has a synchronization error: $syncErrorText" "Read the full error in the dumped file."
+        (Get-SafeProperty $CsObject 'SynchronizationError') | Format-List * |
+            Out-File -Append -FilePath (Join-Path $OutputFolder $FileName) -Encoding UTF8 -Width 500
     }
     if (Get-SafeProperty $CsObject 'HasExportError') {
-        Add-RedFlag "$Label has an export error: $(Get-SafeProperty $CsObject 'ExportError')" "Read the full error in the dumped file."
+        $exportErrorText = Format-ErrorObject (Get-SafeProperty $CsObject 'ExportError')
+        Add-RedFlag "$Label has an export error: $exportErrorText" "Read the full error in the dumped file."
+        (Get-SafeProperty $CsObject 'ExportError') | Format-List * |
+            Out-File -Append -FilePath (Join-Path $OutputFolder $FileName) -Encoding UTF8 -Width 500
     }
 
     # Full dump: property names vary across AD Connect versions, so capture
