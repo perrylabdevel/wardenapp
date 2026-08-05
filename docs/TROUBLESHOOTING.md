@@ -271,7 +271,8 @@ Three causes, in the order Warden now checks them:
 | Service `Running`, session elevated | Endpoint down despite a healthy service | Restart the ADSync service (a pending AD Connect upgrade leaves it down), then confirm with `Get-ADSyncCSObject` locally in an elevated shell |
 
 The diagnostic reports `partial` in this state: the connector-wide findings still stand, but
-nothing was learned about the object itself.
+nothing was learned about the object itself. **OU scope is a connector-level check** — it comes
+from the connector's partition filter, so it is still answered while the pipe is down.
 
 ## User editor: Fix cloud alias — UnAuthorized / role not supported
 

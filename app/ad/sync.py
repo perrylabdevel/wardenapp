@@ -106,7 +106,27 @@ foreach ($connector in Get-ADSyncConnector) {{
         LastRunProfile = ''
         LastRunResult = ''
         LastRunTime = ''
+        Partitions = @()
     }}
+    # The OU filter lives on the connector object, which reads from the sync
+    # database — so scope is answerable even when the management endpoint is not.
+    try {{
+        foreach ($partition in $connector.Partitions) {{
+            $scope = $partition.ConnectorPartitionScope
+            $include = @()
+            $exclude = @()
+            if ($scope) {{
+                foreach ($container in $scope.ContainerInclusionList) {{ $include += ,"$container" }}
+                foreach ($container in $scope.ContainerExclusionList) {{ $exclude += ,"$container" }}
+            }}
+            $entry.Partitions += ,[ordered]@{{
+                DN = "$($partition.DN)"
+                Selected = [bool]$partition.Selected
+                Included = $include
+                Excluded = $exclude
+            }}
+        }}
+    }} catch {{ }}
     try {{
         $run = @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested 1 -ErrorAction Stop)
         if ($run.Count -gt 0) {{

@@ -315,6 +315,7 @@ the sync host and reports what it finds:
 | Finding | Meaning |
 |---------|---------|
 | AD Connect is in staging mode | The server imports and synchronizes but never exports |
+| The OU is inside / outside the connector's sync scope | Read from the connector's partition filter — most specific container wins |
 | The AD object is not in the connector space | Never imported — OU filter excludes it, or no import has run |
 | A sync rule filters this object out | `cloudFiltered=True` — attribute-based filtering, not OU scope |
 | Imported, but not joined to a metaverse object | No export is staged; join rules need re-evaluating |
@@ -326,8 +327,16 @@ That last one is the common trap. **Delta only reprocesses objects that changed 
 the anchor changed the *cloud* object, so delta after delta is a no-op. Run a full (**Initial**)
 cycle from the system rail, or touch the AD object so the next delta reprocesses it.
 
-Requires `adsync.enabled` and, from a non-sync host, `adsync.execution: winrm`. The bind account
-must be in **ADSyncAdmins** on the sync host to read the connector space.
+Requires `adsync.enabled` and, from a non-sync host, `adsync.execution: winrm`.
+
+Two tiers of check, with different dependencies: **connector-level** findings (staging mode, OU
+scope, run results) read the sync database and keep working even when the per-object endpoint
+does not; **object-level** findings (connector space, `cloudFiltered`, metaverse join) go through
+the ADSyncManagement named pipe, which needs the ADSync service running and an elevated session on
+the sync host. When only the second tier fails, the result is marked `partial`.
+
+This makes `adsync.sync_ou_scope` a fallback rather than the source of truth: when the connector
+answers, Warden reports the filter AD Connect actually has.
 
 Set `adsync.sync_ou_scope` to the connector's OU filter to have the check also report an account
 whose DN sits outside the synced OUs. Left empty, Warden says nothing about OU scope rather than

@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.ad.user_record import is_under_ou
+
 SEVERITY_BLOCKER = "blocker"
 SEVERITY_WARNING = "warning"
 SEVERITY_INFO = "info"
@@ -58,6 +60,88 @@ def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"true", "1", "yes"}
     return bool(value)
+
+
+def evaluate_connector_scope(
+    connectors: list[dict[str, Any]],
+    distinguished_name: str,
+) -> dict[str, Any]:
+    """Decide whether the connector's OU filter covers this DN.
+
+    Reads the connector's partition scope, which comes from the sync database —
+    available even when the per-object management endpoint is not, and a direct
+    answer to the question the OU filter is usually blamed for.
+
+    AD Connect resolves overlapping entries by **most specific container wins**,
+    so the longest matching inclusion or exclusion decides, not the first.
+    """
+    dn = (distinguished_name or "").strip()
+    for connector in connectors:
+        for partition in connector.get("Partitions") or []:
+            if not isinstance(partition, dict):
+                continue
+            partition_dn = str(partition.get("DN") or "").strip()
+            if not partition_dn or not is_under_ou(dn, partition_dn):
+                continue
+
+            included = [str(item).strip() for item in (partition.get("Included") or []) if str(item).strip()]
+            excluded = [str(item).strip() for item in (partition.get("Excluded") or []) if str(item).strip()]
+            matches: list[tuple[int, bool, str]] = []
+            for container in included:
+                if is_under_ou(dn, container):
+                    matches.append((len(container), True, container))
+            for container in excluded:
+                if is_under_ou(dn, container):
+                    matches.append((len(container), False, container))
+
+            if matches:
+                _length, in_scope, container = max(matches, key=lambda item: item[0])
+                return {
+                    "known": True,
+                    "in_scope": in_scope,
+                    "connector": str(connector.get("Name") or ""),
+                    "partition": partition_dn,
+                    "container": container,
+                }
+            # No container matched: an empty inclusion list means the whole
+            # partition syncs; a populated one means everything else is out.
+            return {
+                "known": True,
+                "in_scope": not included,
+                "connector": str(connector.get("Name") or ""),
+                "partition": partition_dn,
+                "container": "",
+            }
+    return {"known": False, "in_scope": None, "connector": "", "partition": "", "container": ""}
+
+
+def _scope_finding(scope: dict[str, Any]) -> dict[str, str] | None:
+    if not scope.get("known"):
+        return None
+    connector = scope.get("connector") or "the AD connector"
+    if scope.get("in_scope"):
+        container = scope.get("container") or scope.get("partition")
+        return _finding(
+            SEVERITY_INFO,
+            "The OU is inside the connector's sync scope",
+            f"'{connector}' includes {container}, so the OU filter is not what is holding this "
+            "account back.",
+            "",
+        )
+    container = scope.get("container")
+    detail = (
+        f"'{connector}' excludes {container}, so AD Connect never imports objects there."
+        if container
+        else f"'{connector}' has an inclusion list that does not cover this DN, so AD Connect "
+        "never imports it."
+    )
+    return _finding(
+        SEVERITY_BLOCKER,
+        "The OU is outside the connector's sync scope",
+        detail,
+        "Add the OU to the connector's directory partition filter on the sync host, then run a "
+        "full (Initial) sync.",
+    )
 
 
 def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[str, str]:
@@ -108,12 +192,23 @@ def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[st
             "session is only elevated when the connecting account is one).",
         )
 
+    observed = ", ".join(
+        part
+        for part in (
+            f"service '{service}'" if service else "",
+            "elevated session" if elevated is True else "",
+        )
+        if part
+    )
     return _finding(
         SEVERITY_WARNING,
         "AD Connect's management endpoint did not answer",
-        f"The scheduler and connector list read fine{where}, so the sync engine is reachable — "
-        "only the per-object management endpoint (a local named pipe) refused the call. That is "
-        "not an ADSyncAdmins problem: those cmdlets read the sync database, this one does not.",
+        f"The scheduler and connector list read fine{where}"
+        + (f" ({observed})" if observed else "")
+        + ", so the sync engine is reachable — only the per-object management endpoint (a local "
+        "named pipe) refused the call. That is not an ADSyncAdmins problem: those cmdlets read "
+        "the sync database, this one does not. Connector-level checks above, including OU scope, "
+        "do not depend on it.",
         "On the sync host, restart the 'Microsoft Azure AD Sync' service, then run "
         "Get-ADSyncCSObject locally in an elevated PowerShell to confirm the endpoint is back. "
         "A pending AD Connect upgrade leaves it down until the service restarts.",
@@ -153,17 +248,33 @@ def interpret_diagnostics(
             )
         )
 
+    scope = evaluate_connector_scope(connectors, distinguished_name)
+    scope_finding = _scope_finding(scope)
+    if scope_finding is not None:
+        findings.append(scope_finding)
+
     if obj is None and not object_error:
-        findings.append(
-            _finding(
-                SEVERITY_BLOCKER,
-                "The AD object is not in the connector space",
+        # With scope confirmed good, "never imported" means no import has run for
+        # it — saying "check the OU filter" here would send the operator at a
+        # filter we just read and cleared.
+        if scope.get("in_scope"):
+            detail = (
+                "AD Connect has never imported this object even though its OU is in scope, so "
+                "no import has run since the object was created or moved there."
+            )
+            action = "Run a full (Initial) sync cycle."
+        else:
+            detail = (
                 "AD Connect has never imported this object, so there is nothing to export. That "
                 "means the connector's OU filter excludes its OU, or no import has run since it "
-                "was created or moved.",
-                "Check the AD connector's OU filter on the sync host, then run a full (Initial) "
-                "sync cycle.",
+                "was created or moved."
             )
+            action = (
+                "Check the AD connector's OU filter on the sync host, then run a full (Initial) "
+                "sync cycle."
+            )
+        findings.append(
+            _finding(SEVERITY_BLOCKER, "The AD object is not in the connector space", detail, action)
         )
     elif obj is not None:
         if _truthy(obj.get("CloudFiltered")):
@@ -248,6 +359,7 @@ def interpret_diagnostics(
         "run_as": str(payload.get("RunAs") or ""),
         "elevated": payload.get("Elevated"),
         "adsync_service_status": str(payload.get("AdSyncServiceStatus") or ""),
+        "connector_scope": scope,
         "staging_mode": _truthy(payload.get("StagingModeEnabled")),
         "sync_cycle_enabled": _truthy(payload.get("SyncCycleEnabled")),
         "sync_cycle_in_progress": _truthy(payload.get("SyncCycleInProgress")),

@@ -6,7 +6,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.services.user_editor_service import UserEditorService
-from app.transform.sync_diagnose import interpret_diagnostics, parse_diagnostics
+from app.transform.sync_diagnose import (
+    evaluate_connector_scope,
+    interpret_diagnostics,
+    parse_diagnostics,
+)
 
 DN = "CN=Mikayla Carter,OU=DirsyncTesting OU,DC=mvsu,DC=edu"
 
@@ -171,6 +175,103 @@ def test_pipe_failure_without_elevation_says_so() -> None:
     finding = result["findings"][0]
     assert finding["title"] == "The session is not elevated"
     assert "svc-warden" in finding["detail"]
+
+
+def ad_connector(included: list[str], excluded: list[str] | None = None) -> dict[str, object]:
+    return {
+        "Name": "mvsu.edu",
+        "Type": "AD",
+        "LastRunResult": "success",
+        "Partitions": [
+            {
+                "DN": "DC=mvsu,DC=edu",
+                "Selected": True,
+                "Included": included,
+                "Excluded": excluded or [],
+            }
+        ],
+    }
+
+
+def test_scope_is_read_from_the_connector_partition() -> None:
+    scope = evaluate_connector_scope([ad_connector(["OU=DirsyncTesting OU,DC=mvsu,DC=edu"])], DN)
+    assert scope == {
+        "known": True,
+        "in_scope": True,
+        "connector": "mvsu.edu",
+        "partition": "DC=mvsu,DC=edu",
+        "container": "OU=DirsyncTesting OU,DC=mvsu,DC=edu",
+    }
+
+
+def test_an_inclusion_list_that_misses_the_dn_puts_it_out_of_scope() -> None:
+    scope = evaluate_connector_scope(
+        [ad_connector(["OU=process,OU=MVSU Students,DC=mvsu,DC=edu"])], DN
+    )
+    assert scope["in_scope"] is False
+    assert scope["container"] == ""
+
+
+def test_an_empty_inclusion_list_means_the_whole_partition_syncs() -> None:
+    scope = evaluate_connector_scope([ad_connector([])], DN)
+    assert scope["in_scope"] is True
+
+
+def test_the_most_specific_container_wins_over_a_broader_one() -> None:
+    connector = ad_connector(
+        ["DC=mvsu,DC=edu"],
+        excluded=["OU=DirsyncTesting OU,DC=mvsu,DC=edu"],
+    )
+    assert evaluate_connector_scope([connector], DN)["in_scope"] is False
+
+    reversed_specificity = ad_connector(
+        ["OU=DirsyncTesting OU,DC=mvsu,DC=edu"],
+        excluded=["DC=mvsu,DC=edu"],
+    )
+    assert evaluate_connector_scope([reversed_specificity], DN)["in_scope"] is True
+
+
+def test_scope_is_unknown_without_partition_data() -> None:
+    scope = evaluate_connector_scope([{"Name": "mvsu.onmicrosoft.com - AAD", "Type": "Extensible2"}], DN)
+    assert scope["known"] is False
+
+
+def test_out_of_scope_ou_is_a_blocker_even_when_the_object_query_failed() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            AdSyncServiceStatus="Running",
+            Elevated=True,
+            Connectors=[ad_connector(["OU=process,OU=MVSU Students,DC=mvsu,DC=edu"])],
+        ),
+        distinguished_name=DN,
+    )
+    assert result["blocked"] is True
+    assert titles(result)[0] == "The OU is outside the connector's sync scope"
+    assert result["connector_scope"]["in_scope"] is False
+
+
+def test_in_scope_ou_is_confirmed_rather_than_assumed() -> None:
+    result = interpret_diagnostics(
+        payload(Connectors=[ad_connector(["OU=DirsyncTesting OU,DC=mvsu,DC=edu"])]),
+        sync_link_state="ANCHOR_SET",
+        distinguished_name=DN,
+    )
+    assert "The OU is inside the connector's sync scope" in titles(result)
+    assert result["blocked"] is False
+
+
+def test_missing_object_with_good_scope_does_not_blame_the_ou_filter() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None, Connectors=[ad_connector([])]),
+        distinguished_name=DN,
+    )
+    finding = next(
+        item for item in result["findings"] if item["title"].endswith("not in the connector space")
+    )
+    assert "even though its OU is in scope" in finding["detail"]
+    assert "OU filter" not in finding["action"]
 
 
 def test_pipe_failure_with_a_healthy_service_does_not_blame_adsyncadmins() -> None:
