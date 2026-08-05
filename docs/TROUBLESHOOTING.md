@@ -204,6 +204,35 @@ user object, so it needs the same `User.ReadWrite.All`.
 
 Use **Check cloud** in the User editor. If cloud is healthy, on-prem heal is **optional** (aligns AD with Entra for sync hygiene, not urgent for routing).
 
+## User editor: account exists in both directories but `Sync enabled: No`
+
+**Symptom:** Cloud check finds the Entra user, mail routes correctly, EXO aliases verify — and
+**Sync enabled** still reads **No**. On-prem edits never appear in Entra.
+
+**Cause:** The two objects are not linked. Entra holds the cloud user under its own authority
+because it carries no `onPremisesImmutableId` matching the AD source anchor. The usual way in is a
+recycle-bin **Restore**: it returns the object without its anchor, so AD Connect no longer
+recognises it as this AD user's cloud half.
+
+**Diagnosis:** The **Hybrid sync link** panel in the Cloud tab names the state and shows both
+anchors — the one AD would export (`mS-DS-ConsistencyGuid`, else `objectGUID`) and the one Entra
+holds. `UNLINKED` means no anchor at all; `ANCHOR_MISMATCH` means it points at a different AD
+object; `ANCHOR_HELD_BY_DELETED` means a recycle-bin object still owns it.
+
+**Fix:**
+
+1. `UNLINKED` or unsynced `ANCHOR_MISMATCH` → **Link to AD (hard match)** (dry-run first;
+   `entra.link`, Admin). Then run **AD sync** (delta) and re-check — `Sync enabled` flips on the
+   next successful export.
+2. `ANCHOR_HELD_BY_DELETED` → purge (or restore) the deleted object holding the anchor first; the
+   write is rejected as a duplicate while it exists.
+3. Synced `ANCHOR_MISMATCH` → another AD object owns that cloud user. Warden will not repoint an
+   anchor Entra is actively syncing; resolve it in AD Connect.
+
+**Not the cause here:** OU scope, unless `adsync.sync_ou_scope` is configured *and* the check says
+the DN falls outside it. An in-scope OU with no link still will not sync — the missing anchor is
+the defect, not the OU.
+
 ## User editor: Fix cloud alias — UnAuthorized / role not supported
 
 | Error | Fix |

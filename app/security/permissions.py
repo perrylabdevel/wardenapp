@@ -59,6 +59,11 @@ ENTRA_RESTORE = "entra.restore"
 # than flipping accountEnabled on an account that is still there.
 ENTRA_ENABLE = "entra.enable"
 ENTRA_DELETE = "entra.delete"
+# Writing an Entra user's on-prem source anchor (hard match). Admin-tier and
+# separate from ENTRA_ENABLE: enabling flips a switch on one object, while
+# linking decides which AD object owns a cloud identity — aimed at the wrong
+# pair it merges two people's accounts, and AD Connect then keeps it that way.
+ENTRA_LINK = "entra.link"
 # Deleting an on-prem account outright. Admin-tier, and deliberately not
 # USER_DISABLE: disable-and-move is reversible and this is not.
 AD_DELETE = "ad.delete"
@@ -94,6 +99,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         ENTRA_RESTORE,
         ENTRA_ENABLE,
         ENTRA_DELETE,
+        ENTRA_LINK,
         AD_DELETE,
         LICENSE_MANAGE,
         SETTINGS_MANAGE,
@@ -261,6 +267,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
+    ("POST", "/api/ad/users/link-sync-anchor"): ENTRA_LINK,
     # --- outbound mail ---
     ("POST", "/api/notifications/sso-document"): NOTIFICATION_SEND,
     ("GET", "/api/ad/users/create-template"): IMPORT_PREVIEW,

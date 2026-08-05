@@ -158,6 +158,9 @@ USER_DETAIL_ATTRS = [
     "whenChanged",
     "userAccountControl",
     "objectGUID",
+    # AD Connect's source anchor once an object has synced; the cloud check
+    # compares it against Entra's onPremisesImmutableId.
+    "mS-DS-ConsistencyGuid",
     "c",
     "msNPAllowDialin",
     "lastLogonTimestamp",
@@ -451,8 +454,16 @@ class ADClient:
             return str(value)
         if isinstance(value, bytes) and len(value) == 16:
             return str(uuid.UUID(bytes_le=value))
+        if isinstance(value, bytes):
+            # An octet string the server did not hand back as 16 bytes is not a
+            # GUID we can anchor on — better empty than a plausible-looking lie.
+            return ""
         if isinstance(value, str):
-            return value.strip("{}").lower()
+            text = value.strip("{}").lower()
+            try:
+                return str(uuid.UUID(text))
+            except ValueError:
+                return ""
         return str(value)
 
     def _entry_to_detail_dict(self, entry: Any) -> dict[str, Any]:
@@ -481,6 +492,9 @@ class ADClient:
         return {
             "distinguished_name": dn,
             "object_guid": self.format_object_guid(raw_attrs.get("objectGUID")),
+            "ms_ds_consistency_guid": self.format_object_guid(
+                raw_attrs.get("mS-DS-ConsistencyGuid")
+            ),
             "ou": ou_from_dn(dn),
             "sam_account_name": self._scalar(raw_attrs.get("sAMAccountName")),
             "user_principal_name": self._scalar(raw_attrs.get("userPrincipalName")),

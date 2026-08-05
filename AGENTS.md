@@ -166,7 +166,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
 - `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
-- `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
+- `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/link-sync-anchor` (hard-match an unlinked Entra user to its AD object by writing `onPremisesImmutableId`; `entra.link`, admin-only, refuses accounts Entra already syncs),  `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params incl. `batch_mode=strict|mixed`; mixed uploads rejected with `400 MIXED_BATCH` unless `import.allow_mixed_batch`)
 - `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)

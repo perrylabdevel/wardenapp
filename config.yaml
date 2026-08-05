@@ -75,6 +75,11 @@ adsync:
   wait_for_completion_seconds: 600
   wait_poll_seconds: 10
   wait_max_attempts: 0
+  # OUs the AD Connect connector actually exports, mirrored from the sync host's
+  # OU filter. Optional: leave empty and the cloud check stays silent about OU
+  # scope rather than guessing. When set, an unlinked account whose DN falls
+  # outside these OUs is reported as out of scope.
+  sync_ou_scope: []
 server:
   host: 127.0.0.1
   port: 8081

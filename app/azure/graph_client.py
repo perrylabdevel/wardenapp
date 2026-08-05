@@ -103,7 +103,8 @@ CLOUD_AUDIT_USER_SELECT = (
     "createdDateTime,signInActivity,lastPasswordChangeDateTime"
 )
 DELETED_USER_SELECT = (
-    "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime"
+    "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime,"
+    "onPremisesImmutableId"
 )
 DELETED_AUDIT_USER_SELECT = DELETED_USER_SELECT
 
@@ -379,6 +380,19 @@ class GraphDirectoryClient:
         return self._paginate_graph_collection(
             f"{GRAPH_ROOT}/directory/deletedItems/microsoft.graph.user",
             initial_params={"$select": DELETED_AUDIT_USER_SELECT, "$top": str(page_size)},
+        )
+
+    def set_on_premises_immutable_id(self, user_id: str, immutable_id: str) -> dict[str, Any]:
+        """Hard-match a cloud user to an on-prem object by writing its source anchor.
+
+        Graph rejects this for accounts Entra already syncs from on-prem
+        (`onPremisesSyncEnabled: true`) — the anchor is AD Connect's to own there.
+        Callers must confirm the account is under cloud authority first.
+        """
+        return self._request(
+            "PATCH",
+            f"/users/{user_id.strip()}",
+            json_body={"onPremisesImmutableId": immutable_id.strip()},
         )
 
     def restore_deleted_user(self, object_id: str) -> dict[str, Any]:

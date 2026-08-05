@@ -274,6 +274,39 @@ Read-only Graph comparison plus optional **Exchange Online mailbox verification*
 
 **Check cloud** button in the detail card. No audit job (read-only).
 
+The check also diagnoses the **hybrid sync link** — see below.
+
+### Hybrid sync link (source anchor)
+
+`Sync enabled: No` on an account that plainly exists in both directories means the two objects are
+not linked: Entra holds the cloud user under its own authority, so on-prem edits never reach it
+even though mail routing keeps working. A recycle-bin **Restore** leaves exactly this state —
+restore returns the object, not its source anchor.
+
+Cloud check compares the anchor AD Connect would export (`mS-DS-ConsistencyGuid` when populated,
+otherwise `objectGUID`, base64 of the GUID's little-endian bytes) against Entra's
+`onPremisesImmutableId`:
+
+| State | Meaning | Repairable in Warden |
+|-------|---------|----------------------|
+| `LINKED` | Entra syncs this account from AD | — |
+| `ANCHOR_SET` | Anchor already correct; `onPremisesSyncEnabled` flips on the next export | No — run an AD sync |
+| `UNLINKED` | Cloud object carries no anchor (the restore case) | **Yes** — hard match |
+| `ANCHOR_MISMATCH` (not synced) | Anchor points at a different AD object | **Yes** — repoint, after confirming ownership |
+| `ANCHOR_MISMATCH` (synced) | Another AD object owns this cloud user | No — AD Connect's to resolve |
+| `ANCHOR_HELD_BY_DELETED` | A recycle-bin object holds the anchor; a write would 409 | No — purge or restore that object first |
+| `NO_CLOUD_USER` | AD object never provisioned into Entra | No — run a sync; check connector scope |
+
+**Link to AD (hard match)** writes `onPremisesImmutableId` on the cloud object so the next AD
+Connect cycle claims it instead of provisioning a duplicate. Dry-run shows the anchor it would
+write. Requires `entra.link` (Admin) and a typed high-impact confirmation; Warden refuses accounts
+Entra already syncs, since the anchor is AD Connect's to own there. Audit: `run_type:
+user_sync_link`. After a live link, run **AD sync** (delta) and re-run the cloud check.
+
+Set `adsync.sync_ou_scope` to the connector's OU filter to have the check also report an account
+whose DN sits outside the synced OUs. Left empty, Warden says nothing about OU scope rather than
+guessing at it.
+
 ### Authentication phone (Entra MFA)
 
 Updates the user's **MFA mobile number** in Entra via Microsoft Graph `authentication/phoneMethods`. This is separate from on-prem LDAP attributes and from the source CSV `PHONE_NUMBER1` contact field.
@@ -347,6 +380,7 @@ POST /api/ad/users/cloud-check
 GET  /api/ad/users/auth-phone?dn=...|cloud_id=...
 POST /api/ad/users/auth-phone
 POST /api/ad/users/fix-cloud-alias
+POST /api/ad/users/link-sync-anchor
 POST /api/ad/users/remove-deleted-object
 POST /api/notifications/sso-document
 ```

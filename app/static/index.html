@@ -1010,6 +1010,22 @@
                     </dl>
                     <ul id="ue-cloud-proxy-list" class="mt-2 space-y-1 font-mono"></ul>
                   </div>
+                  <div id="ue-cloud-link" class="mt-3 hidden border-t border-slate-800 pt-3">
+                    <div class="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <h4 class="text-xs font-semibold text-slate-300">Hybrid sync link</h4>
+                      <span id="ue-cloud-link-state" class="text-xs text-slate-500">—</span>
+                    </div>
+                    <p id="ue-cloud-link-summary" class="mb-2 text-xs text-slate-400"></p>
+                    <dl class="mb-2 grid gap-1.5 text-xs">
+                      <div><dt class="text-slate-500">Expected anchor (AD)</dt><dd id="ue-cloud-link-expected" class="break-all font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Entra onPremisesImmutableId</dt><dd id="ue-cloud-link-actual" class="break-all font-mono text-slate-300">—</dd></div>
+                    </dl>
+                    <div id="ue-cloud-link-actions" class="flex flex-wrap gap-2">
+                      <button type="button" id="ue-cloud-link-dry-btn" class="btn btn-secondary">Dry-run link</button>
+                      <button type="button" id="ue-cloud-link-btn" class="btn btn-danger">Link to AD (hard match)</button>
+                    </div>
+                    <p id="ue-cloud-link-result" class="mt-2 hidden text-xs text-slate-300"></p>
+                  </div>
                   <div id="ue-cloud-fix" class="mt-3 hidden border-t border-slate-800 pt-3">
                     <h4 class="mb-1 text-xs font-semibold text-slate-300">Fix cloud alias (Exchange Online)</h4>
                     <p class="mb-2 text-xs text-slate-400">Repairs a stale <code>@onmicrosoft.com</code> alias — Canvas and other services key on it. Dry-run shows the plan and script.</p>

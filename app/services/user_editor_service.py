@@ -279,7 +279,116 @@ class UserEditorService(ConfigBackedService):
             onmicrosoft_domain=self.onmicrosoft_domain,
             exo_proxy_addresses=exo_proxy_addresses,
             exo_error=exo_error,
+            sync_scope_ous=self._sync_scope_ous(),
         )
+
+    def _sync_scope_ous(self) -> list[str]:
+        """OUs AD Connect exports, from `adsync.sync_ou_scope`.
+
+        Optional and empty by default: Warden only reports OU scope when the
+        install has told it what the connector filter is, rather than inferring
+        it from the import target OUs (which are not the same list).
+        """
+        raw = (self.config.get("adsync", {}) or {}).get("sync_ou_scope") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        return [str(item).strip() for item in raw if str(item).strip()]
+
+    def link_sync_anchor(self, user_dn: str = "", *, dry_run: bool, cloud_id: str = "") -> ImportJob:
+        """Hard-match an unlinked Entra user to its on-prem AD object.
+
+        Writes `onPremisesImmutableId` from the AD source anchor so the next AD
+        Connect cycle claims the existing cloud object instead of provisioning a
+        duplicate. Only ever applied to accounts Entra holds under cloud
+        authority — see `evaluate_sync_link` for the states this refuses.
+        """
+        from app.transform.cloud_check import normalize_deleted_users
+        from app.transform.sync_link import evaluate_sync_link
+
+        self.reload_config()
+        self._editor_enabled()
+
+        if not user_dn.strip():
+            raise ValueError(
+                "A distinguished_name is required — linking needs the on-prem object "
+                "whose source anchor should be written."
+            )
+
+        graph = self._graph_client(required=False)
+        if graph is None:
+            raise ValueError(
+                "Microsoft Graph is not configured. Set AZURE_TENANT_ID, "
+                "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET in .env."
+            )
+
+        with self._ad_client() as client:
+            on_prem = client.get_user_detail(user_dn.strip())
+
+        mail = str(on_prem.get("mail") or "")
+        upn = str(on_prem.get("user_principal_name") or "")
+        cloud_user = (
+            graph.get_user_by_id(cloud_id.strip())
+            if cloud_id.strip()
+            else graph.get_user_by_identity(upn=upn, mail=mail)
+        )
+        deleted = normalize_deleted_users(graph.find_deleted_users(mail=mail, upn=upn))
+        link = evaluate_sync_link(
+            on_prem=on_prem,
+            cloud_user=cloud_user,
+            deleted_conflicts=deleted,
+            sync_scope_ous=self._sync_scope_ous(),
+        )
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="user_sync_link",
+            target_ou=on_prem.get("ou", ""),
+        )
+        row: dict[str, Any] = {
+            "action": "LINK_SYNC_ANCHOR",
+            "distinguished_name": on_prem.get("distinguished_name", user_dn),
+            "cloud_id": str((cloud_user or {}).get("id") or ""),
+            "display_name": on_prem.get("display_name", ""),
+            "user_principal_name": upn,
+            "mail": mail,
+            "extension_attribute3": on_prem.get("extension_attribute3", ""),
+            "sync_link_state": link["state"],
+            "expected_immutable_id": link["expected_immutable_id"],
+            "cloud_immutable_id": link["cloud_immutable_id"],
+            "anchor_attribute": link["anchor_attribute"],
+        }
+
+        if not link["fixable"]:
+            row["status"] = "SKIPPED"
+            row["messages"] = [link["summary"], *link["actions"]]
+        elif dry_run:
+            row["status"] = "DRY_SYNC_LINK"
+            row["messages"] = [
+                f"Would set onPremisesImmutableId to {link['expected_immutable_id']} "
+                f"(from {link['anchor_attribute']} {link['anchor_source_guid']}), then an "
+                "AD sync would claim the existing Entra object.",
+            ]
+        else:
+            try:
+                graph.set_on_premises_immutable_id(
+                    row["cloud_id"],
+                    link["expected_immutable_id"],
+                )
+                row["status"] = "LINKED"
+                row["messages"] = [
+                    f"Source anchor written to Entra ({link['expected_immutable_id']}). "
+                    "Run an AD sync (delta), then re-run the cloud check — "
+                    "onPremisesSyncEnabled flips on the next successful export.",
+                ]
+            except Exception as exc:  # Graph surfaces duplicate-anchor and permission errors here
+                row["status"] = "FAILED"
+                row["messages"] = [str(exc)]
+
+        self.audit.append_event(job, row)
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
 
     def _resolve_entra_user(
         self,

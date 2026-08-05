@@ -734,6 +734,22 @@ async def fix_cloud_alias(request: UserCloudFixRequest) -> dict[str, Any]:
     return _job_response(job)
 
 
+@router.post("/ad/users/link-sync-anchor")
+async def link_sync_anchor(request: UserCloudFixRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().link_sync_anchor,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+            cloud_id=request.cloud_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/ad/users/remove-deleted-object")
 async def remove_deleted_object(request: DeletedObjectRemovalRequest) -> dict[str, Any]:
     try:

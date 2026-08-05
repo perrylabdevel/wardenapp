@@ -855,6 +855,19 @@ export async function setAuthPhone({
   return parseJson(response);
 }
 
+export async function linkSyncAnchor({ distinguishedName = "", cloudId = "", dryRun }) {
+  const response = await fetch("/api/ad/users/link-sync-anchor", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      cloud_id: cloudId,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",

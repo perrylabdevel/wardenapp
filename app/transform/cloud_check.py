@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.transform.proxy import diff_proxy_addresses, expected_proxy_addresses
+from app.transform.sync_link import evaluate_sync_link
 
 
 def build_cloud_proxy_diff(
@@ -89,6 +90,7 @@ def build_cloud_check_result(
     onmicrosoft_domain: str,
     exo_proxy_addresses: list[str] | None = None,
     exo_error: str | None = None,
+    sync_scope_ous: list[str] | None = None,
 ) -> dict[str, Any]:
     mail = on_prem.get("mail", "")
     upn = on_prem.get("user_principal_name", "")
@@ -127,6 +129,12 @@ def build_cloud_check_result(
             exo_verified = True
 
     cloud_user_found = cloud_user is not None
+    sync_link = evaluate_sync_link(
+        on_prem=on_prem,
+        cloud_user=cloud_user,
+        deleted_conflicts=deleted_conflicts,
+        sync_scope_ous=sync_scope_ous or [],
+    )
     healthy, messages = summarize_cloud_drift(
         on_prem_diff=on_prem_diff,
         cloud_diff=cloud_diff,
@@ -136,10 +144,23 @@ def build_cloud_check_result(
         exo_verified=exo_verified,
     )
 
+    # A broken hybrid link is an account-health problem in its own right: aliases
+    # can be perfect while on-prem edits silently never reach Entra.
+    link_broken = bool(sync_link["applicable"]) and not sync_link["linked"]
+    if link_broken:
+        healthy = False
+        link_lines = [
+            line
+            for line in (sync_link["summary"], *sync_link["details"])
+            if line and line not in messages
+        ]
+        messages = [*link_lines, *messages]
+
     return {
         "configured": graph_configured,
         "healthy": healthy,
         "messages": messages,
+        "sync_link": sync_link,
         "error": graph_error,
         "exo_error": exo_error,
         "on_prem_proxy_diff": on_prem_diff,
@@ -149,14 +170,17 @@ def build_cloud_check_result(
         "graph_proxy_diff": graph_diff,
         "exo_proxy_addresses": exo_proxy_addresses or [],
         "deleted_conflicts": deleted_conflicts,
-        "recommendations": _recommendations(
-            on_prem_healthy=bool((on_prem_diff or {}).get("healthy")),
-            cloud_healthy=bool((cloud_diff or {}).get("healthy")) if cloud_diff else False,
-            cloud_user_found=cloud_user_found,
-            deleted_conflicts=deleted_conflicts,
-            exo_verified=exo_verified,
-            graph_healthy=bool((graph_diff or {}).get("healthy")) if graph_diff else False,
-        ),
+        "recommendations": [
+            *(sync_link["actions"] if link_broken else []),
+            *_recommendations(
+                on_prem_healthy=bool((on_prem_diff or {}).get("healthy")),
+                cloud_healthy=bool((cloud_diff or {}).get("healthy")) if cloud_diff else False,
+                cloud_user_found=cloud_user_found,
+                deleted_conflicts=deleted_conflicts,
+                exo_verified=exo_verified,
+                graph_healthy=bool((graph_diff or {}).get("healthy")) if graph_diff else False,
+            ),
+        ],
     }
 
 
@@ -217,6 +241,11 @@ def _normalize_deleted_user(user: dict[str, Any]) -> dict[str, Any]:
         "mail": user.get("mail", ""),
         "proxy_addresses": [str(item) for item in proxies if item],
         "deleted_date_time": user.get("deletedDateTime", ""),
+        # Carried so the sync-link check can tell "this recycle-bin object owns
+        # the anchor" from "it merely shares an address".
+        "on_premises_immutable_id": str(
+            user.get("onPremisesImmutableId") or user.get("on_premises_immutable_id") or ""
+        ),
     }
 
 

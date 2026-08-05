@@ -18,6 +18,7 @@ import {
   fetchCreateTemplate,
   fetchDuplicateCampusIds,
   fixCloudAlias,
+  linkSyncAnchor,
   getAuthPhone,
   healAdUserProxies,
   migrateStudentPilot,
@@ -535,6 +536,15 @@ function renderLifecyclePanel(user) {
     `Delete ${who} from Active Directory — cannot be undone`,
   );
 
+  applyPermissionGate($("ue-cloud-link-dry-btn"), "entra.link", {
+    enabledTitle: `Rehearse linking ${who} to its Entra object — writes nothing`,
+    roleHint: "Admin only",
+  });
+  applyPermissionGate($("ue-cloud-link-btn"), "entra.link", {
+    enabledTitle: `Write ${who}'s AD source anchor onto the Entra object`,
+    roleHint: "Admin only",
+  });
+
   applyPermissionGate($("ue-sso-dry-btn"), "notification.send", {
     enabledTitle: "Show the address the handout would go to — sends nothing",
     roleHint: "Operator and above",
@@ -689,7 +699,41 @@ function resetCloudCheck() {
   $("ue-cloud-deleted")?.classList.add("hidden");
   $("ue-cloud-fix")?.classList.add("hidden");
   $("ue-cloud-fix-result")?.classList.add("hidden");
+  $("ue-cloud-link")?.classList.add("hidden");
+  $("ue-cloud-link-result")?.classList.add("hidden");
   $("ue-cloud-recommendations") && ($("ue-cloud-recommendations").innerHTML = "");
+}
+
+// State -> how loudly the Cloud tab says it. Only the two repairable states
+// offer the hard-match buttons; everything else is diagnosis plus next step.
+const SYNC_LINK_TONE = {
+  LINKED: { label: "Linked", className: "text-xs text-emerald-400" },
+  ANCHOR_SET: { label: "Anchor set — awaiting sync", className: "text-xs text-sky-400" },
+  UNLINKED: { label: "Not linked", className: "text-xs text-amber-400" },
+  ANCHOR_MISMATCH: { label: "Anchor mismatch", className: "text-xs text-red-400" },
+  ANCHOR_HELD_BY_DELETED: { label: "Anchor held by deleted object", className: "text-xs text-red-400" },
+  NO_CLOUD_USER: { label: "No Entra object", className: "text-xs text-amber-400" },
+};
+
+function renderSyncLink(link) {
+  const wrap = $("ue-cloud-link");
+  if (!wrap) return;
+  if (!link || !link.applicable) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  const tone = SYNC_LINK_TONE[link.state] || { label: link.state, className: "text-xs text-slate-400" };
+  const state = $("ue-cloud-link-state");
+  if (state) {
+    state.textContent = tone.label;
+    state.className = tone.className;
+  }
+  const summary = $("ue-cloud-link-summary");
+  if (summary) summary.textContent = [link.summary, ...(link.details || [])].join(" ");
+  $("ue-cloud-link-expected").textContent = link.expected_immutable_id || "—";
+  $("ue-cloud-link-actual").textContent = link.cloud_immutable_id || "(not set)";
+  $("ue-cloud-link-actions")?.classList.toggle("hidden", !link.fixable);
 }
 
 function proxyEntryStyle(status) {
@@ -760,6 +804,8 @@ function renderCloudCheck(result) {
     li.textContent = line;
     messages.appendChild(li);
   }
+
+  renderSyncLink(result.sync_link);
 
   const cloudUser = result.cloud_user;
   if (cloudUser) {
@@ -1197,6 +1243,43 @@ async function handleCloudFix(dryRun, button) {
     });
     return job;
   }, { loadingLabel: dryRun ? "Planning…" : "Fixing…" });
+}
+
+async function handleLinkSyncAnchor(dryRun, button) {
+  if (!currentUser) throw new Error("Load a user first.");
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: "Link this Entra user to AD",
+      tier: "high",
+      intent:
+        "Writes the on-prem source anchor onto the cloud object, so AD Connect claims it as this " +
+        "AD user. Aimed at the wrong pair, it hands one person's mailbox to another account.",
+      confirmLabel: "Link to AD",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleLinkSyncAnchor(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+  await withLoading(button, async () => {
+    const job = await runJobActivity({
+      title: "Link sync anchor",
+      dryRun,
+      activeLabel: dryRun ? "Planning…" : "Linking…",
+      work: () => linkSyncAnchor({ ...currentUserRef(), dryRun }),
+      after: (result) => {
+        const row = result.rows?.[0] || {};
+        const note = $("ue-cloud-link-result");
+        if (note) {
+          note.textContent = (row.messages || []).join(" ");
+          note.classList.toggle("hidden", !(row.messages || []).length);
+        }
+        if (row.status === "LINKED") {
+          showToast("Anchor written — run an AD sync, then re-check", "success");
+        }
+      },
+    });
+    return job;
+  }, { loadingLabel: dryRun ? "Planning…" : "Linking…" });
 }
 
 async function handleRemoveDeleted(item, button) {
@@ -1940,6 +2023,12 @@ export function wireUserEditor() {
   });
   $("ue-cloud-fix-btn")?.addEventListener("click", (e) => {
     handleCloudFix(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-cloud-link-dry-btn")?.addEventListener("click", (e) => {
+    handleLinkSyncAnchor(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-cloud-link-btn")?.addEventListener("click", (e) => {
+    handleLinkSyncAnchor(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   $("ue-auth-phone-dry-btn")?.addEventListener("click", (e) => {
     handleAuthPhone(true, e.currentTarget).catch((err) => showToast(String(err), "error"));

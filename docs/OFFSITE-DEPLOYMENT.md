@@ -191,7 +191,7 @@ Operator   import.preview  import.execute  user.unlock  user.password_reset
            user.update  user.disable  user.rename  cloud.remediate
            sync.trigger  audit.export
 
-Admin      entra.restore  entra.delete  license.manage  settings.manage
+Admin      entra.restore  entra.delete  entra.link  license.manage  settings.manage
            role.manage  server.restart  job.delete
 ```
 
