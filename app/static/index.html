@@ -213,9 +213,9 @@
         <span class="pane-resizer-grip" aria-hidden="true"></span>
       </div>
 
-      <main class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 lg:p-4">
+      <main class="app-main flex min-h-0 min-w-0 flex-1 flex-col p-3 lg:p-4">
 
-
+        <div id="app-main-workspaces" class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
         <!--
           Import on the three-pane shell (see js/shell.js): the source form on
           the left, the planned changes in the middle, and a row's messages and
@@ -398,13 +398,13 @@
         -->
         <div id="workspace-audit" class="hidden min-h-0 flex-1 flex-col">
           <div id="audit-shell" class="shell" data-inspector="closed">
-          <section id="audit-toolbar" class="panel shell-pane shell-source p-2.5 lg:p-3">
+          <section id="audit-toolbar" class="panel shell-pane shell-source">
             <button type="button" id="audit-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="audit-toolbar" title="Collapse the source pane">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
               <span class="sr-only">Collapse the source pane</span>
             </button>
             <span class="shell-pane-rail-label" aria-hidden="true">Source</span>
-            <div class="shell-pane-body">
+            <div class="shell-pane-body shell-pane-body-pad">
             <div class="mb-2 flex flex-wrap items-center gap-1.5">
               <button type="button" class="btn btn-primary audit-mode-btn" data-audit-mode="ad">AD audit</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud">Cloud</button>
@@ -1263,7 +1263,8 @@
             <span class="pane-resizer-grip" aria-hidden="true"></span>
           </div>
 
-            <section id="jobs-report-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3">
+            <section id="jobs-report-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div class="shell-pane-body shell-pane-body-pad flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <div id="jobs-detail-empty" class="flex flex-1 items-center justify-center text-sm text-slate-500">
                 Select a job to open its report sheet.
               </div>
@@ -1383,6 +1384,7 @@
                     <button type="button" id="jobs-next-page-btn" class="btn btn-secondary" disabled>Next</button>
                   </div>
                 </div>
+              </div>
               </div>
             </section>
           </div>
@@ -1846,6 +1848,32 @@
           </div>
         </div>
 
+        </div>
+
+        <section id="activity-pane" class="activity-pane activity-dock panel activity-pane-collapsed shrink-0" aria-live="polite" aria-atomic="false">
+          <div id="activity-mini" class="activity-mini">
+            <span id="activity-mini-icon" class="activity-mini-icon text-slate-500" aria-hidden="true">○</span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <h2 id="activity-pane-title" class="truncate text-sm font-semibold text-slate-200">Activity</h2>
+                <p id="activity-mini-status" class="truncate text-[11px] text-slate-400">No active task</p>
+              </div>
+            </div>
+            <button type="button" id="activity-pane-expand" class="activity-chrome-btn">Expand</button>
+            <button type="button" id="activity-pane-minimize" class="activity-chrome-btn hidden">Minimize</button>
+            <button type="button" id="activity-pane-clear" class="activity-chrome-btn hidden" title="Clear finished activity">Clear</button>
+          </div>
+          <div id="activity-pane-body" class="activity-pane-body hidden">
+            <ol id="activity-pane-phases" class="flex flex-col gap-2 px-3 pb-2"></ol>
+            <details id="activity-log-details" class="activity-log-details border-t border-slate-800 px-3 pb-2">
+              <summary class="cursor-pointer py-1.5 text-[11px] text-slate-500 hover:text-slate-300">
+                Log (<span id="activity-log-count">0</span>)
+              </summary>
+              <ul id="activity-pane-log" class="max-h-28 space-y-1 overflow-y-auto pb-1 text-[11px] text-slate-400"></ul>
+            </details>
+          </div>
+        </section>
+
       </main>
     </div>
   </div>
@@ -1862,31 +1890,7 @@
           <ul id="palette-results" class="palette-results" role="listbox" aria-label="Results"></ul>
         </dialog>
 
-        <section id="activity-pane" class="activity-pane activity-dock panel hidden" aria-live="polite" aria-atomic="false">
-          <div id="activity-mini" class="activity-mini">
-            <span id="activity-mini-icon" class="activity-mini-icon text-sky-400" aria-hidden="true">◉</span>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <h2 id="activity-pane-title" class="truncate text-sm font-semibold text-slate-200">Activity</h2>
-                <p id="activity-mini-status" class="truncate text-[11px] text-slate-400">—</p>
-              </div>
-            </div>
-            <button type="button" id="activity-pane-expand" class="activity-chrome-btn hidden">Expand</button>
-            <button type="button" id="activity-pane-minimize" class="activity-chrome-btn">Minimize</button>
-            <button type="button" id="activity-pane-clear" class="activity-chrome-btn hidden" title="Clear finished activity">Clear</button>
-          </div>
-          <div id="activity-pane-body" class="activity-pane-body">
-            <ol id="activity-pane-phases" class="flex flex-col gap-2 px-3 pb-2"></ol>
-            <details id="activity-log-details" class="activity-log-details border-t border-slate-800 px-3 pb-2">
-              <summary class="cursor-pointer py-1.5 text-[11px] text-slate-500 hover:text-slate-300">
-                Log (<span id="activity-log-count">0</span>)
-              </summary>
-              <ul id="activity-pane-log" class="max-h-28 space-y-1 overflow-y-auto pb-1 text-[11px] text-slate-400"></ul>
-            </details>
-          </div>
-        </section>
-
-  <div id="toast-container" class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
+  <div id="toast-container" class="toast-container pointer-events-none fixed right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
   <!-- Consent layer: one dialog for every destructive action. Populated by
        js/confirm-dialog.js; replaces the window.confirm / window.prompt pairs

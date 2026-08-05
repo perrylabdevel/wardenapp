@@ -228,9 +228,62 @@ const ACTIVITY_PHASE_META = {
 };
 
 const ACTIVITY_COLLAPSE_KEY = "warden.activityCollapsed";
+const ACTIVITY_IDLE_KEY = "warden.activityIdleSummary";
 
 let activityPhaseTimer = null;
 let activityAutoMinimizeTimer = null;
+let activityDockObserver = null;
+let activityIdleSummary = "No active task";
+
+function readStorage(key, fallback = null) {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    /* ignore */
+  }
+}
+
+function readActivityCollapsedPref() {
+  const stored = readStorage(ACTIVITY_COLLAPSE_KEY);
+  if (stored === null) return true;
+  return stored === "1";
+}
+
+function writeActivityCollapsedPref(collapsed) {
+  writeStorage(ACTIVITY_COLLAPSE_KEY, collapsed ? "1" : "0");
+}
+
+export function setActivityIdleSummary(message) {
+  activityIdleSummary = (message || "").trim() || "No active task";
+  writeStorage(ACTIVITY_IDLE_KEY, activityIdleSummary);
+  syncActivityChrome();
+}
+
+function readActivityIdleSummary() {
+  return readStorage(ACTIVITY_IDLE_KEY, "No active task") || "No active task";
+}
+
+export function updateActivityDockHeight() {
+  const panel = $("activity-pane");
+  if (!panel) return;
+  const height = Math.ceil(panel.getBoundingClientRect().height);
+  document.documentElement.style.setProperty("--activity-dock-height", `${height}px`);
+}
+
+function ensureActivityDockObserver() {
+  const panel = $("activity-pane");
+  if (!panel || activityDockObserver) return;
+  activityDockObserver = new ResizeObserver(() => updateActivityDockHeight());
+  activityDockObserver.observe(panel);
+}
 
 function formatActivityTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -243,22 +296,6 @@ function activityRunState() {
   if (phases.some((row) => row.dataset.state === "pending")) return "running";
   if (phases.some((row) => row.dataset.state === "error")) return "error";
   return "complete";
-}
-
-function readActivityCollapsedPref() {
-  try {
-    return sessionStorage.getItem(ACTIVITY_COLLAPSE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeActivityCollapsedPref(collapsed) {
-  try {
-    sessionStorage.setItem(ACTIVITY_COLLAPSE_KEY, collapsed ? "1" : "0");
-  } catch {
-    /* ignore */
-  }
 }
 
 function applyActivityCollapsed(collapsed) {
@@ -281,12 +318,12 @@ function scheduleActivityAutoMinimize(delayMs = 1200) {
 
 function syncActivityChrome() {
   const panel = $("activity-pane");
-  if (!panel || panel.classList.contains("hidden")) return;
+  if (!panel) return;
 
   const state = activityRunState();
   const collapsed = panel.classList.contains("activity-pane-collapsed");
-  $("activity-pane-expand")?.classList.toggle("hidden", !collapsed);
-  $("activity-pane-minimize")?.classList.toggle("hidden", collapsed);
+  $("activity-pane-expand")?.classList.toggle("hidden", !collapsed || state === "idle");
+  $("activity-pane-minimize")?.classList.toggle("hidden", collapsed || state === "idle");
   $("activity-pane-body")?.classList.toggle("hidden", collapsed);
 
   const clearBtn = $("activity-pane-clear");
@@ -298,7 +335,9 @@ function syncActivityChrome() {
   const focus = active || errored || [...document.querySelectorAll("#activity-pane-phases li")].at(-1);
   const label = focus?.querySelector(".activity-phase-label")?.textContent?.trim() || "";
   const detail = focus?.querySelector(".activity-phase-detail")?.textContent?.trim() || "";
-  const iconMeta = ACTIVITY_PHASE_META[focus?.dataset?.state || "pending"] || ACTIVITY_PHASE_META.pending;
+  const iconMeta = state === "idle"
+    ? { icon: "○", className: "text-slate-500" }
+    : (ACTIVITY_PHASE_META[focus?.dataset?.state || "pending"] || ACTIVITY_PHASE_META.pending);
 
   const miniIcon = $("activity-mini-icon");
   if (miniIcon) {
@@ -307,7 +346,8 @@ function syncActivityChrome() {
   }
   const miniStatus = $("activity-mini-status");
   if (miniStatus) {
-    if (state === "complete") miniStatus.textContent = detail || "Complete";
+    if (state === "idle") miniStatus.textContent = activityIdleSummary;
+    else if (state === "complete") miniStatus.textContent = detail || label || "Complete";
     else if (state === "error") miniStatus.textContent = detail || label || "Error";
     else miniStatus.textContent = [label, detail].filter(Boolean).join(" — ") || "Running…";
   }
@@ -315,6 +355,7 @@ function syncActivityChrome() {
   const logCount = $("activity-pane-log")?.children.length || 0;
   const countEl = $("activity-log-count");
   if (countEl) countEl.textContent = String(logCount);
+  updateActivityDockHeight();
 }
 
 function formatAuditDateTime(value) {
@@ -409,7 +450,6 @@ export function resetActivityPane(title, phases) {
   if (log) log.innerHTML = "";
   if (logDetails) logDetails.open = false;
   panel.classList.remove("hidden");
-  // New runs start expanded so the operator sees phases; minimize is always available.
   applyActivityCollapsed(false);
   list.innerHTML = "";
   for (const phase of phases) {
@@ -455,7 +495,9 @@ export function setActivityPhase(id, state, detail = "") {
   syncActivityChrome();
 
   if (activityRunState() === "complete") {
-    scheduleActivityAutoMinimize(1200);
+    const detail = document.querySelector("#activity-mini-status")?.textContent?.trim();
+    if (detail) setActivityIdleSummary(detail);
+    scheduleActivityAutoMinimize(2000);
   }
 }
 
@@ -499,14 +541,14 @@ export function stopActivityPhaseTimer() {
 
 export function minimizeActivityPane() {
   const panel = $("activity-pane");
-  if (!panel || panel.classList.contains("hidden")) return;
+  if (!panel) return;
   applyActivityCollapsed(true);
   syncActivityChrome();
 }
 
 export function expandActivityPane() {
   const panel = $("activity-pane");
-  if (!panel || panel.classList.contains("hidden")) return;
+  if (!panel) return;
   if (activityAutoMinimizeTimer) {
     clearTimeout(activityAutoMinimizeTimer);
     activityAutoMinimizeTimer = null;
@@ -522,32 +564,67 @@ export function clearActivityPane() {
     clearTimeout(activityAutoMinimizeTimer);
     activityAutoMinimizeTimer = null;
   }
-  const panel = $("activity-pane");
   const list = $("activity-pane-phases");
   const log = $("activity-pane-log");
-  panel?.classList.add("hidden");
-  applyActivityCollapsed(false);
   if (list) list.innerHTML = "";
   if (log) log.innerHTML = "";
   const logDetails = $("activity-log-details");
   if (logDetails) logDetails.open = false;
+  applyActivityCollapsed(true);
+  syncActivityChrome();
 }
 
-/** Hide without clearing — used when a run never opened the pane (e.g. dry-run). */
+/** Reset phases without changing the idle summary (dry runs that never opened the pane). */
 export function hideActivityPane() {
-  clearActivityPane();
+  stopActivityPhaseTimer();
+  if (activityAutoMinimizeTimer) {
+    clearTimeout(activityAutoMinimizeTimer);
+    activityAutoMinimizeTimer = null;
+  }
+  const list = $("activity-pane-phases");
+  const log = $("activity-pane-log");
+  if (list) list.innerHTML = "";
+  if (log) log.innerHTML = "";
+  applyActivityCollapsed(true);
+  syncActivityChrome();
+}
+
+export async function runWithActivity(title, phases, runner) {
+  resetActivityPane(title, phases);
+  try {
+    return await runner({
+      setPhase: setActivityPhase,
+      log: appendActivityLog,
+      startTimer: startActivityPhaseTimer,
+      stopTimer: stopActivityPhaseTimer,
+    });
+  } catch (err) {
+    const active = document.querySelector('#activity-pane-phases li[data-state="active"]')
+      || document.querySelector('#activity-pane-phases li[data-state="pending"]');
+    const phaseId = active?.id?.replace("activity-phase-", "") || phases[0]?.id;
+    if (phaseId) setActivityPhase(phaseId, "error", String(err));
+    throw err;
+  }
 }
 
 export function wireActivityPane() {
   $("activity-pane-minimize")?.addEventListener("click", () => minimizeActivityPane());
   $("activity-pane-expand")?.addEventListener("click", () => expandActivityPane());
-  $("activity-pane-clear")?.addEventListener("click", () => clearActivityPane());
-  // Restore collapse preference if a previous session left the pane visible mid-reload (rare).
+  $("activity-pane-clear")?.addEventListener("click", () => {
+    const summary = $("activity-mini-status")?.textContent?.trim();
+    if (summary) setActivityIdleSummary(summary);
+    clearActivityPane();
+  });
+  activityIdleSummary = readActivityIdleSummary();
   const panel = $("activity-pane");
-  if (panel && !panel.classList.contains("hidden") && readActivityCollapsedPref()) {
-    panel.classList.add("activity-pane-collapsed");
-    syncActivityChrome();
+  if (panel) {
+    panel.classList.remove("hidden");
+    if (activityRunState() === "idle") {
+      applyActivityCollapsed(readActivityCollapsedPref());
+    }
   }
+  ensureActivityDockObserver();
+  syncActivityChrome();
 }
 
 export async function withLoading(button, asyncFn, { loadingLabel } = {}) {

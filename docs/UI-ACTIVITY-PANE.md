@@ -1,6 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** implemented (phases 1–2 + minimize/expand mini-bar + collapsed log + Clear when done, 2026-07-17). Used across Import, AD Audit, Users, Jobs, Settings, and Name lookup for long-running work (live import, AD sync, cloud remediation, license assign, batch EXO fix).
+**Status:** implemented (phases 1–2 + dock in main column + always-visible mini-bar, 2026-08). See [SHELL-ACTIVITY-LAYOUT.md](design/SHELL-ACTIVITY-LAYOUT.md).
 
 ## Problem
 

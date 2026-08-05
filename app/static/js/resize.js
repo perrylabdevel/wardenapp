@@ -214,6 +214,13 @@ export function makeSplitResizer({
   restore();
 }
 
+export const SHELL_STORAGE_KEYS = {
+  sidebarWidth: "warden.sidebarWidth",
+  shellSource: (name) => `warden.shell.${name}.source`,
+  shellInspector: (name) => `warden.shell.${name}.inspector`,
+  shellSourceCollapsed: (name) => `warden.shell.${name}.sourceCollapsed`,
+};
+
 export function initResizers() {
   // App shell: the navigation rail. It never stacks, and it wants a fixed width
   // rather than a share of the window — a rail that grows with the monitor is

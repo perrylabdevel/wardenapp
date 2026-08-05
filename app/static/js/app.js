@@ -73,11 +73,13 @@ import {
   populateSettingsForm,
   renderJobHistory,
   resetActivityPane,
+  runWithActivity,
   setAdStatus,
   setAdSyncStatus,
   setDebugOutput,
   setActivityPhase,
   startActivityPhaseTimer,
+  stopActivityPhaseTimer,
   minimizeActivityPane,
   setAuditUiMode,
   setWorkspace,
@@ -390,17 +392,34 @@ async function handleAdCompare(button) {
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const userType = $("user-type")?.value || "student";
     const refresh = Boolean($("audit-refresh-cache")?.checked);
-    const data = await compareCsvToAd({
-      files: input.files,
-      searchBase,
-      userType,
-      refresh,
-    });
+    const data = await runWithActivity(
+      "CSV compare",
+      [
+        { id: "parse", label: "Parse source CSV" },
+        { id: "compare", label: "Compare to Active Directory" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("parse", "active", "Reading uploaded file…");
+        setPhase("parse", "done");
+        setPhase("compare", "active", refresh ? "Fresh LDAP compare…" : "Comparing IDs and mail…");
+        const result = await compareCsvToAd({
+          files: input.files,
+          searchBase,
+          userType,
+          refresh,
+        });
+        const rows = result.summary?.CSV_ROWS ?? 0;
+        setPhase("compare", "done", `${rows} CSV row${rows === 1 ? "" : "s"}`);
+        if (result.job_id) log(`Job ${result.job_id}`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     updatePersonIdLabels(userType);
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    showToast(`CSV compare complete — ${data.summary?.CSV_ROWS ?? 0} rows`, "success");
   });
 }
 
@@ -468,18 +487,31 @@ async function handleRemediation(action, dryRun, button) {
     if (actions.length !== selected.length) {
       throw new Error("Selection deduplication mismatch — refresh and try again.");
     }
-    const data = await runRemediation({
-      actions,
-      dryRun,
-      targetOu,
-    });
+    const title = dryRun ? `Dry-run ${action}` : action;
+    const data = await runWithActivity(
+      title,
+      [
+        { id: "validate", label: "Validate selection" },
+        { id: "run", label: dryRun ? "Simulate batch" : "Apply changes" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("validate", "done", `${selected.length} account${selected.length === 1 ? "" : "s"}`);
+        setPhase("run", "active", dryRun ? "Dry-run…" : `Applying ${action}…`);
+        const result = await runRemediation({ actions, dryRun, targetOu });
+        const failed = result.summary?.FAILED || 0;
+        const ok = (result.summary?.SUCCESS || result.summary?.MOVED || result.summary?.DISABLED || 0);
+        setPhase("run", failed && !dryRun ? "warn" : "done", dryRun
+          ? `${selected.length} row(s) simulated`
+          : `${ok} ok, ${failed} failed`);
+        if (result.job_id) log(`Job ${result.job_id}`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    showToast(
-      dryRun ? `Dry-run ${action} complete for ${selected.length} row(s)` : `${action} applied to ${selected.length} row(s)`,
-      dryRun ? "info" : "success",
-    );
   });
 }
 
@@ -487,13 +519,30 @@ async function handleCloudAudit(button) {
   const staleDays = Number($("audit-stale-days")?.value || 365);
   const refresh = Boolean($("audit-refresh-cache")?.checked);
   await withLoading(button, async () => {
-    const data = await runCloudAudit({ staleDays, refresh });
+    const data = await runWithActivity(
+      "Full cloud audit",
+      [
+        { id: "graph", label: "Scan Entra ID" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        setPhase("graph", "active", refresh ? "Fresh Graph scan (~1 min)…" : "Loading cached Entra list…");
+        startTimer("graph", refresh ? "Entra scan" : "Entra load");
+        const result = await runCloudAudit({ staleDays, refresh });
+        stopTimer();
+        const scanned = result.summary?.USERS_SCANNED ?? 0;
+        const stale = result.summary?.STALE ?? 0;
+        setPhase("graph", "done", `${scanned} cloud-only, ${stale} stale`);
+        if (result.summary?.USERS_SYNCED_EXCLUDED) {
+          log(`${result.summary.USERS_SYNCED_EXCLUDED} hybrid-synced skipped`);
+        }
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    const scanned = data.summary?.USERS_SCANNED ?? 0;
-    const stale = data.summary?.STALE ?? 0;
-    showToast(`Full cloud audit — ${scanned} cloud-only users, ${stale} stale`, "success");
   }, {
     loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud audit…",
   });
@@ -620,13 +669,6 @@ async function handleCloudDelete(dryRun, button) {
       displayAuditJobResult(full);
     }
     recordJob(full);
-    showToast(
-      dryRun
-        ? `Dry-run delete — ${dryCount} would delete, ${failed} failed`
-        : `Soft-deleted ${deleted} in Entra, ${failed} failed`
-          + (actions.length > 50 ? " — refresh cloud audit to update the list" : ""),
-      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
-    );
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting in Entra…" });
 }
 
@@ -677,10 +719,6 @@ async function handleCloudEnable(dryRun, button) {
     const failed = Number(data.summary?.FAILED || 0);
     const done = actions.length - failed;
     setActivityPhase("run", failed ? "warn" : "done", failed ? `${done} enabled, ${failed} failed` : "Complete");
-    showToast(
-      dryRun ? "Cloud enable dry-run complete" : `Enabled ${done} account(s) in Entra, ${failed} failed`,
-      failed ? "warning" : dryRun ? "info" : "success",
-    );
     recordJob(data);
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
@@ -750,28 +788,33 @@ async function handleCloudRestore(dryRun, button) {
       displayAuditJobResult(full);
     }
     recordJob(full);
-    showToast(
-      dryRun
-        ? `Dry-run restore — ${dryCount} would restore, ${failed} failed`
-        : `Restored ${restored} in Entra, ${failed} failed`
-          + (actions.length > 50 ? " — refresh cloud audit to update the list" : ""),
-      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
-    );
   }, { loadingLabel: dryRun ? "Dry running…" : "Restoring in Entra…" });
 }
 
 async function handleCloudAliasAudit(button) {
   const refresh = Boolean($("audit-refresh-cache")?.checked);
   await withLoading(button, async () => {
-    const data = await runCloudAliasAudit({ refresh });
+    const data = await runWithActivity(
+      "Cloud alias audit",
+      [
+        { id: "graph", label: "Scan Entra aliases" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        setPhase("graph", "active", refresh ? "Fresh Graph scan…" : "Loading alias list…");
+        startTimer("graph", refresh ? "Entra scan" : "Entra load");
+        const result = await runCloudAliasAudit({ refresh });
+        stopTimer();
+        const actionable = result.summary?.ACTIONABLE ?? result.summary?.STALE_ONMICROSOFT ?? 0;
+        setPhase("graph", "done", `${actionable} actionable`);
+        if (result.summary?.GRAPH_LAG) log(`${result.summary.GRAPH_LAG} Graph lag`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    showToast(
-      `Cloud alias audit — ${data.summary?.ACTIONABLE ?? data.summary?.STALE_ONMICROSOFT ?? 0} actionable`
-        + (data.summary?.GRAPH_LAG ? ` (${data.summary.GRAPH_LAG} Graph lag)` : ""),
-      "success",
-    );
   }, {
     loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud aliases…",
   });
@@ -793,16 +836,28 @@ async function handleCloudAliasFix(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const data = await remediateCloudAlias({ rows: selected, dryRun });
+    const data = await runWithActivity(
+      dryRun ? "Cloud alias fix dry-run" : "Fix cloud aliases",
+      [
+        { id: "exo", label: dryRun ? "Plan EXO changes" : "Run EXO batch fix" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("exo", "active", dryRun ? "Planning…" : "Fixing…");
+        const result = await remediateCloudAlias({ rows: selected, dryRun });
+        const fixed = result.summary?.FIXED || 0;
+        const failed = result.summary?.FAILED || 0;
+        setPhase("exo", failed && !dryRun ? "warn" : "done", dryRun
+          ? `${selected.length} mailbox(es) simulated`
+          : `Fixed ${fixed}, failed ${failed}`);
+        if (result.job_id) log(`Job ${result.job_id}`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    const fixed = data.summary?.FIXED || 0;
-    const failed = data.summary?.FAILED || 0;
-    showToast(
-      dryRun ? `Dry-run cloud fix for ${selected.length} mailbox(es)` : `Fixed ${fixed}, failed ${failed}`,
-      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
-    );
   }, { loadingLabel: dryRun ? "Planning…" : "Fixing…" });
 }
 
@@ -811,11 +866,29 @@ async function handleAdAudit(button) {
     const searchBase = $("audit-search-base")?.value.trim() || undefined;
     const staleDays = Number($("audit-stale-days")?.value || 365);
     const refresh = Boolean($("audit-refresh-cache")?.checked);
-    const data = await runAdAudit({ searchBase, staleDays, refresh });
+    const data = await runWithActivity(
+      "AD hygiene scan",
+      [
+        { id: "scan", label: "Scan Active Directory" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        setPhase("scan", "active", refresh ? "Fresh LDAP scan…" : "Reading directory…");
+        startTimer("scan", refresh ? "Fresh LDAP scan" : "LDAP scan");
+        const result = await runAdAudit({ searchBase, staleDays, refresh });
+        stopTimer();
+        const scanned = result.summary?.USERS_SCANNED ?? 0;
+        setPhase("scan", "done", `${scanned} user${scanned === 1 ? "" : "s"} scanned`);
+        if (result.summary?.M365_IDENTITIES_LOADED > 0) {
+          log(`${result.summary.M365_IDENTITIES_LOADED} M365 sign-in records loaded`);
+        }
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
     activeJobId = data.job_id;
     displayAuditJobResult(data);
     recordJob(data);
-    showToast(`AD audit complete — ${data.summary?.USERS_SCANNED ?? 0} users scanned`, "success");
   });
 }
 
@@ -1190,8 +1263,6 @@ async function handleImport(dryRun, button) {
       if (licenseFailed) parts.push(`${licenseFailed} license failed`);
       showToast(`Import finished — ${parts.filter(Boolean).join(", ")}`, "warning");
     } else {
-      const licenseNote = licenseOk ? `, ${licenseOk} licensed` : "";
-      showToast(`Import complete — ${formatImportResultSummary(data.summary)}${licenseNote}`, "success");
       minimizeActivityPane();
     }
     importActivePhase = null;

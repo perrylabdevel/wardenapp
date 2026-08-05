@@ -1793,6 +1793,7 @@ tr.shell-row-selected > td { background: var(--accent-soft); }
   --density-panel-pad: 0.75rem;
   --density-control-py: 0.5rem;
   --density-gap: 0.75rem;
+  --activity-dock-height: 2.25rem;
 }
 
 html[data-density="compact"] {
@@ -1821,15 +1822,17 @@ html[data-density] :is(.table-wrap, .jobs-sheet-wrap) :is(td, th) {
 }
 
 /* Panels and controls, so the chrome tightens with the data. */
-html[data-density]:not([data-density="comfortable"]) .panel { padding: var(--density-panel-pad); }
-/* Panels whose children are full-bleed bands own no padding of their own — the
-   results panes, where a header band's bottom rule has to reach the frame. Any
-   other flex panel still needs a gutter, and zeroing every one of them is why
-   the Users directory header sat on the frame at compact and dense while
-   looking correct at comfortable. */
-html[data-density]:not([data-density="comfortable"]) .panel.flex { padding: var(--density-panel-pad); }
+html[data-density]:not([data-density="comfortable"]) .panel:not(.shell-results):not(.shell-source) {
+  padding: var(--density-panel-pad);
+}
+/* Shell panes are full-bleed frames; padding lives on .shell-pane-body. */
 html[data-density]:not([data-density="comfortable"]) .panel.shell-results,
-html[data-density]:not([data-density="comfortable"]) .panel.shell-source { padding: 0; }
+html[data-density]:not([data-density="comfortable"]) .panel.shell-source {
+  padding: 0;
+}
+html[data-density]:not([data-density="comfortable"]) .shell-pane-body-pad {
+  padding: var(--density-panel-pad);
+}
 html[data-density]:not([data-density="comfortable"]) .btn {
   padding-top: var(--density-control-py);
   padding-bottom: var(--density-control-py);
@@ -2009,43 +2012,40 @@ td:has(.grid-tag-row) { white-space: normal; }
 .grid-col-menu-item:hover { background: var(--surface-hover); color: var(--text); }
 .grid-col-menu-reset { margin-top: 0.35rem; width: 100%; justify-content: center; }
 
-/* ---------- Activity dock ----------
-   The activity pane used to be a block in <main>'s normal flow. Starting a job
-   pushed the results panel down; clearing a finished one let everything jump
-   back. On a long audit that costs an operator their scroll position and their
-   place in the table, at exactly the moment they are watching something happen.
+.shell-pane-body-pad {
+  padding: var(--density-panel-pad);
+}
 
-   It is docked to the bottom of the viewport now. Collapsed it is a status
-   strip; expanded it overlays the grid rather than displacing it, so the
-   geometry behind it never changes. */
+.app-main {
+  min-height: 0;
+}
+
+/* ---------- Activity dock ----------
+   Docked to the bottom of the main column (in-flow, not viewport-fixed) so
+   workspace grids never scroll underneath it. Collapsed it is a permanent
+   status strip; expanded it grows upward within max-height. */
 
 .activity-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 40;
+  position: relative;
+  z-index: 10;
   margin: 0;
-  border-radius: 0;
-  border-left: 0;
-  border-right: 0;
-  border-bottom: 0;
-  border-top: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  border-radius: var(--radius-panel);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong));
   background: var(--panel-solid);
-  box-shadow: 0 -8px 24px -12px rgba(0, 0, 0, 0.5);
-  max-height: 60vh;
+  box-shadow: 0 -4px 16px -8px rgba(0, 0, 0, 0.45);
+  max-height: min(60vh, 28rem);
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 .activity-dock .activity-pane-body {
   overflow-y: auto;
   min-height: 0;
 }
 
-/* No padding is reserved on <main> for the dock, deliberately. Adding it moved
-   the results panel 32px the moment a job started — which is the exact reflow
-   this change exists to remove. The dock overlays the bottom of the content
-   instead, and the grids it covers scroll inside their own containers. */
+.toast-container {
+  bottom: calc(var(--activity-dock-height, 2.25rem) + 1rem);
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .activity-dock { transition: max-height 0.15s ease; }

@@ -272,3 +272,16 @@ def test_import_activity_pane_does_not_hardcode_the_ad_sync_phase() -> None:
         "the live import no longer consults adsync.enabled, so it will offer a sync "
         "step on installs where AD Connect sync is switched off"
     )
+
+
+def test_activity_pane_is_docked_in_main_column() -> None:
+    """The activity strip is always in the layout — not hidden until a job starts."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="app-main-workspaces"' in html
+    assert 'id="activity-pane"' in html
+    assert 'activity-pane activity-dock panel activity-pane-collapsed' in html
+    assert 'activity-pane activity-dock panel hidden' not in html
+    workspaces_pos = html.index('id="app-main-workspaces"')
+    activity_pos = html.index('id="activity-pane"')
+    main_close = html.index("</main>", activity_pos)
+    assert workspaces_pos < activity_pos < main_close
