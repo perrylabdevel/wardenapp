@@ -18,6 +18,7 @@ import {
   applyAccountDeleteGate,
   applyPermissionGate,
   applySsoSendGate,
+  runJobActivity,
   showToast,
   withLoading,
 } from "./ui.js";
@@ -463,19 +464,22 @@ async function runBulkHeal(dryRun, button) {
   }
 
   await withLoading(button, async () => {
-    const data = await bulkHealAdUserProxies({
-      distinguishedNames: chosen.map((row) => row.distinguished_name),
+    const data = await runJobActivity({
+      title: `Heal ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
       dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Healing…",
+      work: () => bulkHealAdUserProxies({
+        distinguishedNames: chosen.map((row) => row.distinguished_name),
+        dryRun,
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          clearSelection();
+          await load();
+        }
+      },
     });
-    showToast(
-      dryRun ? `Dry-run heal planned for ${chosen.length} account(s)` : `Healed ${chosen.length} account(s)`,
-      dryRun ? "info" : "success",
-    );
-    openJobReport(data.job_id);
-    if (!dryRun) {
-      clearSelection();
-      await load();
-    }
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
 }
@@ -505,16 +509,19 @@ async function runBulkDisable(dryRun, button) {
   }));
 
   await withLoading(button, async () => {
-    const data = await runRemediation({ actions, dryRun, targetOu: "" });
-    showToast(
-      dryRun ? `Dry-run disable planned for ${chosen.length} account(s)` : `Disabled ${chosen.length} account(s)`,
-      dryRun ? "info" : "success",
-    );
-    openJobReport(data.job_id);
-    if (!dryRun) {
-      clearSelection();
-      await load();
-    }
+    const data = await runJobActivity({
+      title: `Disable ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Disabling…",
+      work: () => runRemediation({ actions, dryRun, targetOu: "" }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          clearSelection();
+          await load();
+        }
+      },
+    });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
 }
@@ -554,16 +561,19 @@ async function runBulkEnable(dryRun, button) {
   }));
 
   await withLoading(button, async () => {
-    const data = await enableAdAccounts({ accounts, targetOu, dryRun });
-    showToast(
-      dryRun ? `Dry-run enable planned for ${chosen.length} account(s)` : `Enabled ${chosen.length} account(s)`,
-      dryRun ? "info" : "success",
-    );
-    openJobReport(data.job_id);
-    if (!dryRun) {
-      clearSelection();
-      await load();
-    }
+    const data = await runJobActivity({
+      title: `Enable ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Enabling…",
+      work: () => enableAdAccounts({ accounts, targetOu, dryRun }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          clearSelection();
+          await load();
+        }
+      },
+    });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
 }
@@ -605,16 +615,19 @@ async function runBulkDelete(dryRun, button) {
   }));
 
   await withLoading(button, async () => {
-    const data = await deleteAdAccounts({ accounts, dryRun, confirm: "DELETE" });
-    showToast(
-      dryRun ? `Dry-run delete planned for ${chosen.length} account(s)` : `Deleted ${chosen.length} account(s)`,
-      dryRun ? "info" : "success",
-    );
-    openJobReport(data.job_id);
-    if (!dryRun) {
-      clearSelection();
-      await load();
-    }
+    const data = await runJobActivity({
+      title: `Delete ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Deleting…",
+      work: () => deleteAdAccounts({ accounts, dryRun, confirm: "DELETE" }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          clearSelection();
+          await load();
+        }
+      },
+    });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting…" });
 }

@@ -726,6 +726,15 @@ def test_every_workspace_is_on_the_shell(page):
         )
 
 
+def test_activity_dock_is_always_visible(page):
+    """The activity strip is in-flow at the bottom of main — idle, not hidden."""
+    _show_settings(page)
+    dock = page.locator("#activity-pane")
+    assert dock.count() == 1
+    assert dock.is_visible()
+    assert "activity-pane-collapsed" in (dock.get_attribute("class") or "")
+
+
 # --------------------------------------------------------------------------
 # Plan 09 — the account record as tabs, in the pane plan 03 built for it.
 # --------------------------------------------------------------------------
@@ -785,6 +794,20 @@ def test_reloading_a_record_clears_the_count(page):
     _open_account(page)
     page.wait_for_timeout(300)
     assert page.inner_text("#ue-dirty-count") == "No changes"
+
+
+def test_the_tab_strip_survives_a_reload_while_another_tab_was_active(page):
+    """Rebuilding tabs after Cloud check must not drop on-prem tabs from the strip."""
+    _show_users(page)
+    _open_account(page)
+    page.click("#ue-tabs .ue-tab >> nth=2")
+    page.wait_for_timeout(200)
+    assert page.locator("#ue-cloud-check-btn").is_visible() is True
+
+    _open_account(page)
+    page.wait_for_timeout(300)
+    labels = page.locator("#ue-tabs .ue-tab").all_inner_texts()
+    assert labels == ["Identity", "Mail & proxies", "Cloud", "Authentication", "Lifecycle"]
 
 
 def test_the_tab_strip_stays_one_row(page):

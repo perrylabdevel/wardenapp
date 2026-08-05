@@ -221,6 +221,20 @@ export const SHELL_STORAGE_KEYS = {
   shellSourceCollapsed: (name) => `warden.shell.${name}.sourceCollapsed`,
 };
 
+/** Clear saved sidebar and workspace pane sizes. Reload to apply. */
+export function resetShellLayout() {
+  const remove = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    if (key.startsWith("warden.shell.") || key.startsWith("warden.sidebarWidth.")) {
+      remove.push(key);
+    }
+  }
+  remove.forEach((k) => localStorage.removeItem(k));
+  return remove.length;
+}
+
 export function initResizers() {
   // App shell: the navigation rail. It never stacks, and it wants a fixed width
   // rather than a share of the window — a rail that grows with the monitor is

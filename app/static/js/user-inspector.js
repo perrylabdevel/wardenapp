@@ -37,11 +37,16 @@ function panels() {
   return Array.from(document.querySelectorAll("#user-editor-form [data-ue-tab]"));
 }
 
-/** A panel hidden for this account — cloud-only, or a pilot that does not apply. */
+/** A panel hidden for this account — cloud-only, or a pilot that does not apply.
+
+`populateForm` adds Tailwind's `hidden` to `.ue-onprem-only` for cloud-only
+records. Tab switching uses `ue-panel-hidden` instead; treating any
+`display:none` on-prem panel as unavailable made Mail & proxies and Lifecycle
+vanish from the strip whenever the operator had been on another tab and the
+record was reloaded.
+*/
 function isUnavailable(panel) {
-  return panel.classList.contains("hidden")
-    || (panel.classList.contains("ue-onprem-only")
-        && getComputedStyle(panel).display === "none");
+  return panel.classList.contains("hidden");
 }
 
 function tabsPresent() {

@@ -22,11 +22,22 @@
 |-------------------|------------|
 | AD / cloud / alias audits | Quick saves, copy, validation errors |
 | CSV compare, on-prem remediation | AD connection test, OU discover |
-| Live import, cloud remediation, license assign | Settings reload |
+| Live import, dry-run import, cloud remediation, license assign | Settings reload |
 | EXO alias batch fix | Preview row counts |
+| Users: disable/enable/delete, edit, heal, rename, create, migrate, cloud fix | Search hits, cloud check readout, manual EXO script hint |
+| Directory bulk heal/disable/enable/delete | Copy TSV, filter acks |
+| SSO document dispatch (all three screens) | — |
+
+## Shell persistence
+
+- Inspector width is restored from `warden.shell.<name>.inspector.cols` when `openInspector()` runs.
+- First visit without a saved source width gets `minSourcePx` as the default.
+- **Reset pane layout** (command palette) clears `warden.shell.*` and `warden.sidebarWidth.*`; reload to apply.
 
 ## API (`ui.js`)
 
 - `runWithActivity(title, phases, runner)` — standard wrapper for phased HTTP work.
+- `runJobActivity({ title, dryRun, work, after })` — two-phase job writes (apply/simulate → report).
+- `logJobSummary(data, log)` — job id + summary counts in the activity log.
 - `setActivityIdleSummary(text)` — mini-bar text when idle.
 - `updateActivityDockHeight()` — sync `--activity-dock-height` (ResizeObserver).

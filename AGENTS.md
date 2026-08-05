@@ -275,7 +275,7 @@ host. Host-specific keys when the Tailscale name or port differs:
   `Mail.Send` grant for `helpdesk@mvsu.edu` is in place and this switch is on**; the automatic
   create-time notice (`notifications.account_created.enabled`) is still off, deliberately — it mails
   every student an import creates, which is a separate decision.
-- **Activity pane:** phased progress for import, license assign, cloud delete remediation (large batches poll job meta)
+- **Activity pane:** docked in-flow at the bottom of `<main>` (always visible, collapsed when idle). Phased progress for audits, import (live + dry-run), Users/Directory writes, SSO dispatch, Jobs report actions, license assign. Use `runWithActivity` / `runJobActivity` in `ui.js`; reserve toasts for quick acks and errors. See [docs/design/SHELL-ACTIVITY-LAYOUT.md](docs/design/SHELL-ACTIVITY-LAYOUT.md).
 - **Jobs workspace:** full history list + spreadsheet report grid (filter/sort/page, TSV copy, filtered CSV export, actions from selection); sidebar deep-links large jobs into Jobs; running-job badge with auto-poll; stats snapshot strip; job-index CSV export; two-job side-by-side compare; confirm-gated job delete; AD disable, AD enable (with a restore-OU picker), and AD delete straight from an audit report's selection; per-run-type column resize/reorder persistence (localStorage). See [docs/design/JOBS-DASHBOARD.md](docs/design/JOBS-DASHBOARD.md).
 - **FILL action:** reconcile suggests `FILL` when an ID-matched account has empty mapped attributes
   (`FILLABLE_GAPS`) and `UPDATE` when values differ (`ATTRIBUTE_CONFLICT`). `ADClient.update_user(fill_only=True)`
@@ -298,6 +298,8 @@ host. Host-specific keys when the Tailscale name or port differs:
   they stack; each orientation persists separately. Pass `invert: true` when the pane being sized
   sits *after* the grip, as an inspector does. There is no longer a second height-only resizer —
   Import's results panel is a shell pane now, so `makeResizer` and the `55vh` default are both gone.
+  **Reset pane layout** (command palette) clears `warden.shell.*` and sidebar width keys via
+  `resetShellLayout()` in `resize.js`. Inspector width is re-applied on `openInspector()`.
 - **Workspace shell (`shell.js`):** the source → results → inspector frame, adopted by
   **all five workspaces**. The inspector is optional —
   Jobs takes source + results only, because the thing a report row opens is a person and that is the

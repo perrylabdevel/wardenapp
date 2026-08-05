@@ -1,6 +1,6 @@
 # UI plan — unified Activity pane
 
-**Status:** implemented (phases 1–2 + dock in main column + always-visible mini-bar, 2026-08). See [SHELL-ACTIVITY-LAYOUT.md](design/SHELL-ACTIVITY-LAYOUT.md).
+**Status:** implemented (dock in main column, Users/Directory/SSO/Jobs activity migration, 2026-08). See [SHELL-ACTIVITY-LAYOUT.md](design/SHELL-ACTIVITY-LAYOUT.md).
 
 ## Problem
 

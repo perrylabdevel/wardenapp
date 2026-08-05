@@ -607,6 +607,54 @@ export async function runWithActivity(title, phases, runner) {
   }
 }
 
+/** Log summary counts from a job payload when present. */
+export function logJobSummary(data, log) {
+  if (data?.job_id) log(`Job ${data.job_id}`);
+  if (data?.summary) {
+    const parts = Object.entries(data.summary)
+      .filter(([, n]) => Number(n) > 0)
+      .map(([k, n]) => `${k}: ${n}`);
+    if (parts.length) log(parts.join(", "));
+  }
+}
+
+/**
+ * Phased activity wrapper for a single API call that returns a job payload.
+ */
+export async function runJobActivity({
+  title,
+  dryRun = false,
+  activeLabel = "Working…",
+  work,
+  after,
+}) {
+  const phases = dryRun
+    ? [
+        { id: "simulate", label: "Simulate" },
+        { id: "report", label: "Report" },
+      ]
+    : [
+        { id: "apply", label: "Apply" },
+        { id: "report", label: "Report" },
+      ];
+  return runWithActivity(dryRun ? `${title} (dry run)` : title, phases, async ({ setPhase, log }) => {
+    setPhase(phases[0].id, "active", activeLabel);
+    const data = await work();
+    const failed = Number(data.summary?.FAILED || 0);
+    const rowStatus = data.rows?.[0]?.status;
+    const ok = failed === 0 && rowStatus !== "FAILED" && rowStatus !== "ERROR";
+    setPhase(
+      phases[0].id,
+      !ok && !dryRun ? "warn" : "done",
+      rowStatus || (dryRun ? "Simulated" : ok ? "Complete" : "See report"),
+    );
+    logJobSummary(data, log);
+    setPhase("report", "done", "Report ready");
+    if (after) await after(data);
+    return data;
+  });
+}
+
 export function wireActivityPane() {
   $("activity-pane-minimize")?.addEventListener("click", () => minimizeActivityPane());
   $("activity-pane-expand")?.addEventListener("click", () => expandActivityPane());

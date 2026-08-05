@@ -40,6 +40,8 @@ import {
   applyAccountDeleteGate,
   applyPermissionGate,
   applySsoSendGate,
+  runJobActivity,
+  runWithActivity,
   showToast,
   ssoSendFromAddress,
   withLoading,
@@ -454,19 +456,23 @@ async function handlePilotMigrate(button) {
   if (confirmed !== CONFIRMED) return;
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
-    const job = await migrateStudentPilot({
-      distinguishedName: currentUser.distinguished_name,
-      dryRun: false,
-      runAdsync,
+    const job = await runJobActivity({
+      title: `Migrate to ${newUpn}`,
+      activeLabel: runAdsync ? "Migrating + syncing…" : "Migrating…",
+      work: () => migrateStudentPilot({
+        distinguishedName: currentUser.distinguished_name,
+        dryRun: false,
+        runAdsync,
+      }),
+      after: async (result) => {
+        const row = result.rows?.[0] || {};
+        if (row.status === "MIGRATED") await loadUser(userRef(currentUser));
+      },
     });
     const row = job.rows?.[0] || {};
-    showToast(
-      row.status === "MIGRATED"
-        ? `Migrated to ${newUpn}`
-        : `${row.status || "?"} — ${(row.messages || []).join(" ")}`,
-      row.status === "MIGRATED" ? "success" : "error",
-    );
-    if (row.status === "MIGRATED") await loadUser(userRef(currentUser));
+    if (row.status && row.status !== "MIGRATED") {
+      showToast(`${row.status} — ${(row.messages || []).join(" ")}`, "error");
+    }
     return job;
   }, { loadingLabel: "Migrating…" });
 }
@@ -559,17 +565,21 @@ async function handleDisableAccount(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const data = await runRemediation({
-      actions: [{ action: "DISABLE", ...account }],
+    const data = await runJobActivity({
+      title: `Disable ${who}`,
       dryRun,
-      targetOu: "",
+      activeLabel: dryRun ? "Simulating…" : "Disabling…",
+      work: () => runRemediation({
+        actions: [{ action: "DISABLE", ...account }],
+        dryRun,
+        targetOu: "",
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        const movedTo = result.rows?.[0]?.distinguished_name;
+        if (!dryRun && movedTo) await loadUser({ dn: movedTo });
+      },
     });
-    showToast(dryRun ? "Dry-run disable complete" : `Disabled ${who}`, dryRun ? "info" : "success");
-    openJobReport(data.job_id);
-    // A live disable moves the object, so the DN on screen is stale. Reload
-    // from the DN the job reports rather than the one we sent.
-    const movedTo = data.rows?.[0]?.distinguished_name;
-    if (!dryRun && movedTo) await loadUser({ dn: movedTo });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Disabling…" });
 }
@@ -597,11 +607,17 @@ async function handleEnableAccount(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const data = await enableAdAccounts({ accounts: [account], targetOu, dryRun });
-    showToast(dryRun ? "Dry-run enable complete" : `Enabled ${who}`, dryRun ? "info" : "success");
-    openJobReport(data.job_id);
-    const movedTo = data.rows?.[0]?.distinguished_name;
-    if (!dryRun && movedTo) await loadUser({ dn: movedTo });
+    const data = await runJobActivity({
+      title: `Enable ${who}`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Enabling…",
+      work: () => enableAdAccounts({ accounts: [account], targetOu, dryRun }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        const movedTo = result.rows?.[0]?.distinguished_name;
+        if (!dryRun && movedTo) await loadUser({ dn: movedTo });
+      },
+    });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Enabling…" });
 }
@@ -628,17 +644,21 @@ async function handleDeleteAccount(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const data = await deleteAdAccounts({ accounts: [account], dryRun, confirm: "DELETE" });
-    showToast(dryRun ? "Dry-run delete complete" : `Deleted ${who}`, dryRun ? "info" : "success");
-    openJobReport(data.job_id);
-    if (!dryRun) {
-      // Nothing left to show. Close the pane rather than leave a card for an
-      // object that no longer exists.
-      currentUser = null;
-      editBaseline = null;
-      $("user-editor-detail")?.classList.add("hidden");
-      usersShell?.closeInspector({ notify: false });
-    }
+    const data = await runJobActivity({
+      title: `Delete ${who}`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Deleting…",
+      work: () => deleteAdAccounts({ accounts: [account], dryRun, confirm: "DELETE" }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          currentUser = null;
+          editBaseline = null;
+          $("user-editor-detail")?.classList.add("hidden");
+          usersShell?.closeInspector({ notify: false });
+        }
+      },
+    });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Deleting…" });
 }
@@ -1016,13 +1036,19 @@ async function handleEdit(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const data = await editAdUser({
-      distinguishedName: currentUser.distinguished_name,
-      updates: collectUpdates(),
+    const data = await runJobActivity({
+      title: "Save attribute changes",
       dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Saving…",
+      work: () => editAdUser({
+        distinguishedName: currentUser.distinguished_name,
+        updates: collectUpdates(),
+        dryRun,
+      }),
+      after: async () => {
+        if (!dryRun) await loadUser(userRef(currentUser));
+      },
     });
-    showToast(dryRun ? "Dry-run save complete" : "Changes applied", dryRun ? "info" : "success");
-    if (!dryRun) await loadUser(userRef(currentUser));
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Saving…" });
 }
@@ -1045,14 +1071,20 @@ async function handleHeal(dryRun, button) {
   }
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
-    const data = await healAdUserProxies({
-      distinguishedName: currentUser.distinguished_name,
+    const data = await runJobActivity({
+      title: "Heal proxy addresses",
       dryRun,
-      keepAliases: collectKeepAliases(),
-      runAdsync: !dryRun && runAdsync,
+      activeLabel: dryRun ? "Simulating…" : runAdsync ? "Healing + syncing…" : "Healing…",
+      work: () => healAdUserProxies({
+        distinguishedName: currentUser.distinguished_name,
+        dryRun,
+        keepAliases: collectKeepAliases(),
+        runAdsync: !dryRun && runAdsync,
+      }),
+      after: async () => {
+        if (!dryRun) await loadUser(userRef(currentUser));
+      },
     });
-    showToast(dryRun ? "Dry-run heal complete" : "Proxy addresses healed", dryRun ? "info" : "success");
-    if (!dryRun) await loadUser(userRef(currentUser));
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
 }
@@ -1080,19 +1112,25 @@ async function handleRename(dryRun, button) {
   }
   const runAdsync = Boolean($("ue-sync-after-heal")?.checked);
   await withLoading(button, async () => {
-    const data = await renameAdUser({
-      distinguishedName: currentUser.distinguished_name,
-      givenName,
-      surname,
+    const data = await runJobActivity({
+      title: "Rename account",
       dryRun,
-      healProxies: true,
-      keepAliases: collectKeepAliases(),
-      runAdsync: !dryRun && runAdsync,
+      activeLabel: dryRun ? "Simulating…" : runAdsync ? "Renaming + syncing…" : "Renaming…",
+      work: () => renameAdUser({
+        distinguishedName: currentUser.distinguished_name,
+        givenName,
+        surname,
+        dryRun,
+        healProxies: true,
+        keepAliases: collectKeepAliases(),
+        runAdsync: !dryRun && runAdsync,
+      }),
+      after: async (result) => {
+        if (!dryRun && result.rows?.[0]?.distinguished_name) {
+          await loadUser(userRef(result.rows[0]));
+        }
+      },
     });
-    showToast(dryRun ? "Dry-run rename complete" : "Account renamed", dryRun ? "info" : "success");
-    if (!dryRun && data.rows?.[0]?.distinguished_name) {
-      await loadUser(userRef(data.rows[0]));
-    }
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Renaming…" });
 }
@@ -1141,17 +1179,22 @@ async function handleCloudFix(dryRun, button) {
     if (choice !== CONFIRMED) return;
   }
   await withLoading(button, async () => {
-    const job = await fixCloudAlias({
-      ...currentUserRef(),
+    const job = await runJobActivity({
+      title: "Fix cloud alias",
       dryRun,
+      activeLabel: dryRun ? "Planning…" : "Fixing…",
+      work: () => fixCloudAlias({
+        ...currentUserRef(),
+        dryRun,
+      }),
+      after: (result) => {
+        renderCloudFixResult(result);
+        const status = result.rows?.[0]?.status;
+        if (status === "MANUAL") {
+          showToast("Manual mode — copy the generated script into an EXO session", "warning");
+        }
+      },
     });
-    renderCloudFixResult(job);
-    const status = job.rows?.[0]?.status;
-    if (status === "MANUAL") {
-      showToast("Manual mode — copy the generated script into an EXO session", "warning");
-    } else {
-      showToast(dryRun ? "Dry-run cloud fix complete" : "Cloud alias fix submitted", dryRun ? "info" : "success");
-    }
     return job;
   }, { loadingLabel: dryRun ? "Planning…" : "Fixing…" });
 }
@@ -1631,21 +1674,24 @@ async function runDuplicateBulkAction(mode, button) {
   await withLoading(
     button,
     async () => {
-      const job = deleting
-        ? await deleteAdAccounts({ accounts, dryRun: false, confirm: "DELETE" })
-        : await runRemediation({
-            actions: accounts.map((account) => ({ action: "DISABLE", ...account })),
-            dryRun: false,
-            targetOu: "",
-          });
-      duplicateSelection.clear();
-      showToast(
-        `${deleting ? "Deleted" : "Retired"} ${accounts.length} account(s) — job ${job.job_id}`,
-        "success",
-      );
-      // The service corrects the snapshot for what it just changed, so this
-      // re-reads it rather than paying for a fresh sweep of both directories.
-      await loadDuplicateIds();
+      const job = await runJobActivity({
+        title: deleting
+          ? `Delete ${accounts.length} account${accounts.length === 1 ? "" : "s"}`
+          : `Retire ${accounts.length} account${accounts.length === 1 ? "" : "s"}`,
+        activeLabel: deleting ? "Deleting…" : "Retiring…",
+        work: () => (deleting
+          ? deleteAdAccounts({ accounts, dryRun: false, confirm: "DELETE" })
+          : runRemediation({
+              actions: accounts.map((account) => ({ action: "DISABLE", ...account })),
+              dryRun: false,
+              targetOu: "",
+            })),
+        after: async () => {
+          duplicateSelection.clear();
+          await loadDuplicateIds();
+        },
+      });
+      openJobReport(job.job_id);
       return job;
     },
     { loadingLabel: deleting ? "Deleting…" : "Retiring…" },
@@ -1678,7 +1724,6 @@ async function handleCreateLive(button) {
   if (!createPlan?.planned_row) throw new Error("Run Preview create first.");
   if (!createPlan.can_create) throw new Error("Create blocked — resolve collisions shown in preview.");
   const row = createPlan.planned_row;
-  const label = row.display_name || row.mail || row.sam_account_name;
   const choice = await confirmAction({
     title: "Create this account in Active Directory",
     tier: "medium",
@@ -1694,22 +1739,38 @@ async function handleCreateLive(button) {
   if (choice !== CONFIRMED) return;
 
   await withLoading(button, async () => {
-    const job = await createAdUser({
-      plannedRow: row,
-      dryRun: false,
-      runAdsync: Boolean($("ue-create-run-adsync")?.checked),
-      assignLicense: Boolean($("ue-create-assign-license")?.checked),
+    const runAdsync = Boolean($("ue-create-run-adsync")?.checked);
+    const assignLicense = Boolean($("ue-create-assign-license")?.checked);
+    const phases = [
+      { id: "create", label: "Create in AD" },
+      ...(runAdsync ? [{ id: "sync", label: "AD Connect sync" }] : []),
+      ...(assignLicense ? [{ id: "license", label: "Assign license" }] : []),
+      { id: "report", label: "Report" },
+    ];
+    const job = await runWithActivity("Create account", phases, async ({ setPhase, log }) => {
+      setPhase("create", "active", "Creating in Active Directory…");
+      const result = await createAdUser({
+        plannedRow: row,
+        dryRun: false,
+        runAdsync,
+        assignLicense,
+      });
+      const created = result.rows?.[0];
+      const status = created?.status || (result.summary?.CREATED ? "CREATED" : created?.status);
+      setPhase("create", status === "CREATED" ? "done" : "warn", status || "Complete");
+      if (runAdsync) setPhase("sync", "done", "Included in create");
+      if (assignLicense) setPhase("license", "done", "Included in create");
+      if (result.job_id) log(`Job ${result.job_id}`);
+      setPhase("report", "done", "Report ready");
+      if (status && status !== "CREATED") {
+        showToast(`${status} — ${(created?.messages || []).join(" ")}`, "warning");
+      }
+      if (created?.distinguished_name) {
+        setUserEditorMode("find");
+        await loadUser({ dn: created.distinguished_name });
+      }
+      return result;
     });
-    const created = job.rows?.[0];
-    const status = created?.status || job.summary?.CREATED ? "CREATED" : created?.status;
-    showToast(
-      status === "CREATED" ? `Created ${label}` : `${status || "?"} — ${(created?.messages || []).join(" ")}`,
-      status === "CREATED" ? "success" : "warning",
-    );
-    if (created?.distinguished_name) {
-      setUserEditorMode("find");
-      await loadUser({ dn: created.distinguished_name });
-    }
     return job;
   }, { loadingLabel: "Creating…" });
 }

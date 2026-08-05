@@ -115,6 +115,22 @@ export function initShell({
     return Boolean(inspector) && !inspector.classList.contains("hidden");
   }
 
+  function applySavedInspectorWidth() {
+    if (!inspector || !window.matchMedia(SPLIT_QUERY).matches) return;
+    const saved = Number(read(`warden.shell.${name}.inspector.cols`));
+    if (!saved) return;
+    const px = Math.round(saved);
+    inspector.style.flex = `0 0 ${px}px`;
+    inspector.style.width = `${px}px`;
+  }
+
+  function applyDefaultSourceWidth() {
+    if (!source || sourceCollapsed || !window.matchMedia(SPLIT_QUERY).matches) return;
+    if (read(`warden.shell.${name}.source.cols`)) return;
+    source.style.flex = `0 0 ${minSourcePx}px`;
+    source.style.width = `${minSourcePx}px`;
+  }
+
   /**
    * Show the inspector with `content` in it.
    *
@@ -123,6 +139,7 @@ export function initShell({
    */
   function openInspector(content) {
     if (!inspector) return;
+    applySavedInspectorWidth();
     if (content instanceof Node) {
       inspector.querySelector("[data-shell-inspector-body]")?.replaceChildren(content);
     } else if (typeof content === "string") {
@@ -179,6 +196,7 @@ export function initShell({
   // owns, which would silently expand a source pane saved as collapsed. The
   // sidebar hit exactly this and the ordering is the fix in both places.
   renderSource();
+  applyDefaultSourceWidth();
 
   if (sourceToggleId) {
     document.getElementById(sourceToggleId)?.addEventListener("click", () => {

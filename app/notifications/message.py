@@ -10,6 +10,9 @@ from __future__ import annotations
 import base64
 import html
 from dataclasses import dataclass, field
+from typing import Any
+
+from app.documents.theme import LOGO_PATH, logo_available
 
 
 @dataclass(frozen=True)
@@ -17,14 +20,21 @@ class Attachment:
     filename: str
     content_bytes: bytes
     media_type: str = "application/pdf"
+    content_id: str | None = None
+    is_inline: bool = False
 
-    def to_graph(self) -> dict[str, str]:
-        return {
+    def to_graph(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "@odata.type": "#microsoft.graph.fileAttachment",
             "name": self.filename,
             "contentType": self.media_type,
             "contentBytes": base64.b64encode(self.content_bytes).decode("ascii"),
         }
+        if self.content_id:
+            payload["contentId"] = self.content_id
+        if self.is_inline:
+            payload["isInline"] = True
+        return payload
 
 
 @dataclass(frozen=True)
@@ -135,24 +145,36 @@ def compose(
         subject=subject,
         body_text=sso_document_text(**shared),
         body_html=sso_document_html(**shared),
-        attachments=attachments,
+        attachments=_attachments_with_logo(attachments),
+    )
+
+#: CID for the institutional lockup inline attachment. Matches `src="cid:…"` in
+#: the masthead and the same asset the SSO PDF draws on its green band.
+LOGO_CONTENT_ID = "mvsu-logo"
+
+
+def logo_inline_attachment() -> Attachment | None:
+    """The MVSU lockup as a Graph inline image, or nothing when the asset is missing."""
+    if not logo_available():
+        return None
+    try:
+        content = LOGO_PATH.read_bytes()
+    except OSError:
+        return None
+    return Attachment(
+        filename="mvsu-logo.png",
+        content_bytes=content,
+        media_type="image/png",
+        content_id=LOGO_CONTENT_ID,
+        is_inline=True,
     )
 
 
-# ---------------------------------------------------------------------------
-# On-demand SSO handout
-# ---------------------------------------------------------------------------
-
-#: The Help Desk's voice line, as printed on the PDF. A `tel:` link dials it
-#: from the message, which is the one thing the attachment cannot do and half
-#: the reason this body is worth treating as the handout rather than a wrapper
-#: around it.
-HELP_DESK_PHONE = "662-254-8404"
-HELP_DESK_PHONE_TEL = "+16622548404"
-
-#: Non-breaking hyphen. "Wi-Fi" and the phone number wrapping mid-token on a
-#: narrow screen is the sort of thing that reads as broken rather than tight.
-NBHY = "&#8209;"
+def _attachments_with_logo(attachments: tuple[Attachment, ...]) -> tuple[Attachment, ...]:
+    logo = logo_inline_attachment()
+    if logo is None:
+        return attachments
+    return (logo,) + attachments
 
 #: Dark-mode overrides, in a `<style>` block because inline styles cannot carry
 #: a media query. `!important` is required: an inline style beats a stylesheet
@@ -209,6 +231,42 @@ def _cell(inner: str, *, padding: str) -> str:
     return f'<tr><td style="padding:{padding};">{inner}</td></tr>'
 
 
+def _masthead_inner() -> str:
+    """Green-band header: institutional lockup when the asset exists, else text."""
+    if logo_available():
+        oit = (
+            '<p style="margin:0; font-size:10.5px; font-weight:600; line-height:1.4; '
+            'letter-spacing:.13em; color:#C8E3D3; text-transform:uppercase;">'
+            "Office of Information Technology</p>"
+        )
+        return (
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+            "<tr>"
+            '<td style="vertical-align:middle;">'
+            f'<img src="cid:{LOGO_CONTENT_ID}" alt="Mississippi Valley State University" '
+            'width="181" height="40" style="display:block;border:0;" />'
+            "</td>"
+            '<td style="width:16px; font-size:0; line-height:0;">&nbsp;</td>'
+            '<td width="1" style="width:1px; background:#FFFFFF; font-size:0; line-height:0;">'
+            "&nbsp;</td>"
+            '<td style="width:16px; font-size:0; line-height:0;">&nbsp;</td>'
+            f'<td style="vertical-align:middle;">{oit}</td>'
+            "</tr></table>"
+        )
+    return (
+        '<p style="margin:0 0 5px; font-family:Georgia,\'Times New Roman\',serif; font-size:24px; '
+        'line-height:1.1; color:#FFFFFF; letter-spacing:.01em;">MVSU</p>'
+        '<p style="margin:0; font-size:10.5px; font-weight:600; line-height:1.4; '
+        'letter-spacing:.13em; color:#C8E3D3; text-transform:uppercase;">'
+        "Office of Information Technology</p>"
+    )
+
+
+#: Non-breaking hyphen. "Wi-Fi" wrapping mid-token on a narrow screen is the
+#: sort of thing that reads as broken rather than tight.
+NBHY = "&#8209;"
+
+
 def sso_document_html(
     *,
     sam_account_name: str,
@@ -246,11 +304,7 @@ def sso_document_html(
     desk = html.escape(help_desk)
 
     masthead = _cell(
-        '<p style="margin:0 0 5px; font-family:Georgia,\'Times New Roman\',serif; font-size:24px; '
-        'line-height:1.1; color:#FFFFFF; letter-spacing:.01em;">MVSU</p>'
-        '<p style="margin:0; font-size:10.5px; font-weight:600; line-height:1.4; '
-        'letter-spacing:.13em; color:#C8E3D3; text-transform:uppercase;">'
-        "Office of Information Technology</p>",
+        _masthead_inner(),
         padding="20px 22px 18px",
     ).replace('<td style="', '<td style="background:#006F3C; ')
 
@@ -323,7 +377,7 @@ def sso_document_html(
             _label("Password")
             + '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.5; '
             'color:#3A3C36;">Unchanged &mdash; keep using the password you already have. '
-            "If you cannot remember it, call the Help Desk below and we will reset it."
+            "If you cannot remember it, email the Help Desk below and we will reset it."
             f"{attached}</p>",
             padding="18px 22px 0",
         )
@@ -363,10 +417,8 @@ def sso_document_html(
         '<h2 class="m-ink" style="margin:0 0 10px; font-size:17px; line-height:1.4; '
         'font-weight:600; color:#132F1F;">If you cannot sign in</h2>'
         '<p class="m-soft" style="margin:0 0 12px; font-size:16px; line-height:1.55; '
-        f'color:#3A3C36;">Call <a class="m-link" href="tel:{HELP_DESK_PHONE_TEL}" '
-        'style="color:#006F3C; font-weight:600; white-space:nowrap;">'
-        f'{HELP_DESK_PHONE.replace("-", NBHY)}</a> or email '
-        f'<a class="m-link" href="mailto:{desk}" style="color:#006F3C; font-weight:600;">{desk}</a>'
+        f'color:#3A3C36;">Email <a class="m-link" href="mailto:{desk}" '
+        f'style="color:#006F3C; font-weight:600;">{desk}</a>'
         ", Monday to Friday, 8:00&nbsp;a.m. to 5:00&nbsp;p.m. Most requests get a reply within "
         "two to four hours.</p>"
         '<p class="m-soft" style="margin:0 0 6px; font-size:15px; line-height:1.5; '
@@ -478,7 +530,7 @@ def sso_document_text(
     else:
         lines += [
             "Password: unchanged — keep using the one you already have. If you",
-            "  cannot remember it, call the Help Desk and we will reset it.",
+            "  cannot remember it, email the Help Desk and we will reset it.",
             *(["  A printable copy of these instructions is attached."] if has_attachment else []),
             "",
         ]
@@ -495,7 +547,7 @@ def sso_document_text(
         "not your full email address.",
         "",
         "IF YOU CANNOT SIGN IN",
-        f"Call {HELP_DESK_PHONE} or email {help_desk}, Monday to Friday,",
+        f"Email {help_desk}, Monday to Friday,",
         "8:00 a.m. to 5:00 p.m. Please include your full name, your University",
         "ID, a phone number, and what happens when you try to sign in.",
         "",
@@ -555,5 +607,5 @@ def compose_sso_document(
         subject=subject,
         body_text=sso_document_text(**shared),
         body_html=sso_document_html(**shared),
-        attachments=attachments,
+        attachments=_attachments_with_logo(attachments),
     )

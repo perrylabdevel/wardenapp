@@ -574,7 +574,7 @@ class StudentSsoDocumentService:
 
         y -= 14.0
         contact_top = y
-        contact_height = 76.0
+        contact_height = 52.0
         panel(margin, contact_top, content_width, contact_height, strip=False)
 
         value_y = field("EMAIL", left_x, contact_top - 24.0)
@@ -586,11 +586,6 @@ class StudentSsoDocumentService:
             (left_x, value_y - 4, left_x + 150, value_y + 12),
             relative=0,
         )
-
-        field("PHONE", right_x, contact_top - 24.0)
-        pdf.setFillColor(heading)
-        pdf.setFont(MONO_MED, Type.FIELD_VALUE)
-        pdf.drawString(right_x, value_y, "662-254-8404")
 
         y = contact_top - contact_height - 32.0
 

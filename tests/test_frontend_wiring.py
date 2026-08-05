@@ -285,3 +285,9 @@ def test_activity_pane_is_docked_in_main_column() -> None:
     activity_pos = html.index('id="activity-pane"')
     main_close = html.index("</main>", activity_pos)
     assert workspaces_pos < activity_pos < main_close
+
+
+def test_resize_exports_reset_shell_layout() -> None:
+    exports = _module_exports()
+    assert "resetShellLayout" in exports["resize.js"]
+    assert "runJobActivity" in exports["ui.js"]

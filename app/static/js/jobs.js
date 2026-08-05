@@ -1067,10 +1067,6 @@ async function runCloudEnableFromJobs(dryRun) {
   const data = await enableCloudAccounts({ actions, dryRun });
   const failed = Number(data.summary?.FAILED || 0);
   setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
-  showToast(
-    dryRun ? "Entra enable dry-run complete" : `Enabled ${actions.length - failed} account(s) in Entra`,
-    failed ? "warning" : dryRun ? "info" : "success",
-  );
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1106,10 +1102,8 @@ async function runCloudDeleteFromJobs(dryRun) {
   const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
   if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
     appendActivityLog(`Queued job ${data.job_id.slice(0, 8)}… — watch Activity / reopen when complete`);
-    showToast(`Delete started — job ${data.job_id.slice(0, 8)}…`, "info");
   } else {
     setActivityPhase("run", "done", dryRun ? "Dry-run complete" : "Delete complete");
-    showToast(dryRun ? "Dry-run delete complete" : "Soft-delete complete", "success");
   }
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
@@ -1147,15 +1141,10 @@ async function runCloudRestoreFromJobs(dryRun) {
   const data = await remediateCloud({ actions, dryRun, confirm: "CONFIRM" });
   if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
     appendActivityLog(`Queued job ${data.job_id.slice(0, 8)}… — watch Activity / reopen when complete`);
-    showToast(`Restore started — job ${data.job_id.slice(0, 8)}…`, "info");
   } else {
     const restored = data.summary?.RESTORED || data.summary?.DRY_RESTORE || 0;
     const failed = data.summary?.FAILED || 0;
     setActivityPhase("run", failed ? "warn" : "done", dryRun ? "Dry-run complete" : `Restored ${restored}, ${failed} failed`);
-    showToast(
-      dryRun ? "Dry-run restore complete" : `Restored ${restored} in Entra, ${failed} failed`,
-      failed && !dryRun ? "warning" : dryRun ? "info" : "success",
-    );
   }
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
@@ -1179,8 +1168,11 @@ async function runAliasFixFromJobs(dryRun) {
   ]);
   setActivityPhase("run", "active", `${rows.length} mailbox(es)…`);
   const data = await remediateCloudAlias({ rows, dryRun });
-  setActivityPhase("run", "done", "Complete");
-  showToast(dryRun ? "Alias dry-run complete" : "Alias fix complete", "success");
+  const fixed = data.summary?.FIXED || 0;
+  const failed = data.summary?.FAILED || 0;
+  setActivityPhase("run", failed && !dryRun ? "warn" : "done", dryRun
+    ? `${rows.length} mailbox(es) simulated`
+    : `Fixed ${fixed}, failed ${failed}`);
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1253,7 +1245,6 @@ async function runAdDisableFromJobs(dryRun) {
   setActivityPhase("run", "active", `${actions.length} account(s)…`);
   const data = await runRemediation({ actions, dryRun, targetOu: "" });
   setActivityPhase("run", "done", "Complete");
-  showToast(dryRun ? "AD disable dry-run complete" : "AD disable complete", "success");
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1298,10 +1289,6 @@ async function runAdEnableFromJobs(dryRun) {
   const data = await enableAdAccounts({ accounts, targetOu, dryRun });
   const failed = Number(data.summary?.FAILED || 0);
   setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
-  showToast(
-    dryRun ? "AD enable dry-run complete" : `Enabled ${accounts.length - failed} account(s)`,
-    failed ? "warning" : dryRun ? "info" : "success",
-  );
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1347,10 +1334,6 @@ async function runAdDeleteFromJobs(dryRun) {
   const data = await deleteAdAccounts({ accounts, dryRun, confirm: "DELETE" });
   const failed = Number(data.summary?.FAILED || 0);
   setActivityPhase("run", failed ? "warn" : "done", failed ? `${failed} failed` : "Complete");
-  showToast(
-    dryRun ? "AD delete dry-run complete" : `Deleted ${accounts.length - failed} account(s)`,
-    failed ? "warning" : dryRun ? "info" : "success",
-  );
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1393,10 +1376,6 @@ async function assignLicensesFromJobs(button) {
       if (failed) parts.push(`${failed} failed`);
       if (attempts > 1) parts.push(`${attempts} attempts`);
       setActivityPhase("license", failed ? "warn" : "done", parts.join(" · ") || "Complete");
-      showToast(
-        failed ? `Licenses: ${assigned} ok, ${failed} failed` : `M365 licenses applied — ${assigned} account(s)`,
-        failed ? "warning" : "success",
-      );
       await refreshJobsList();
       await openJob(data.job_id || selectedJobId);
     } catch (err) {

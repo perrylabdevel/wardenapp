@@ -23,7 +23,7 @@
 
 import { sendSsoDocument } from "./api.js";
 import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
-import { $, showToast, ssoSendFromAddress, withLoading } from "./ui.js";
+import { $, logJobSummary, runWithActivity, ssoSendFromAddress, withLoading } from "./ui.js";
 
 export const ADDRESS_CAMPUS = "campus";
 export const ADDRESS_PERSONAL = "personal";
@@ -134,42 +134,52 @@ export async function runSsoDispatch({
     }
   }
 
-  return withLoading(button, async () => {
-    const data = await sendSsoDocument({
-      accounts,
-      addressMode,
-      toAddress,
-      newAccount,
-      attachPdf,
-      dryRun,
-    });
-    const summary = data.notification_summary || {};
-    const sent = Number(summary.sent || 0);
-    const failed = Number(summary.failed || 0);
-    const noAddress = Number(summary.no_address || 0);
-    const skipped = Number(summary.skipped || 0);
-
-    if (dryRun) {
-      const planned = count - noAddress - skipped;
-      showToast(
-        `Dry run — ${planned} of ${count} would be emailed`
-        + (noAddress ? `, ${noAddress} with no address` : "")
-        + (skipped ? `, ${skipped} not eligible` : ""),
-        noAddress || skipped ? "warning" : "info",
-      );
-    } else {
-      showToast(
-        `Sent ${sent} of ${count}`
-        + (failed ? `, ${failed} failed` : "")
-        + (noAddress ? `, ${noAddress} with no address` : ""),
-        failed ? "error" : "success",
-      );
-    }
-    // The per-row outcome — which address, which status — is the report, and
-    // the report is the Jobs workspace. Nothing here tries to re-render it.
-    if (data.job_id) {
-      window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId: data.job_id } }));
-    }
-    return data;
-  }, { loadingLabel: dryRun ? "Checking…" : "Sending…" });
+  return withLoading(button, async () => runWithActivity(
+    dryRun ? "SSO document (dry run)" : "Send SSO document",
+    dryRun
+      ? [
+          { id: "check", label: "Check addresses" },
+          { id: "report", label: "Report" },
+        ]
+      : [
+          { id: "send", label: "Send mail" },
+          { id: "report", label: "Report" },
+        ],
+    async ({ setPhase, log }) => {
+      const phaseId = dryRun ? "check" : "send";
+      setPhase(phaseId, "active", dryRun ? "Checking eligibility…" : "Sending…");
+      const data = await sendSsoDocument({
+        accounts,
+        addressMode,
+        toAddress,
+        newAccount,
+        attachPdf,
+        dryRun,
+      });
+      const summary = data.notification_summary || {};
+      const sent = Number(summary.sent || 0);
+      const failed = Number(summary.failed || 0);
+      const noAddress = Number(summary.no_address || 0);
+      const skipped = Number(summary.skipped || 0);
+      if (dryRun) {
+        const planned = count - noAddress - skipped;
+        setPhase(
+          "check",
+          noAddress || skipped ? "warn" : "done",
+          `${planned} of ${count} would be emailed`,
+        );
+      } else {
+        setPhase("send", failed ? "warn" : "done", `Sent ${sent} of ${count}`);
+      }
+      if (noAddress) log(`${noAddress} with no address`);
+      if (skipped) log(`${skipped} not eligible`);
+      if (failed) log(`${failed} failed`);
+      logJobSummary(data, log);
+      setPhase("report", "done", "Report ready");
+      if (data.job_id) {
+        window.dispatchEvent(new CustomEvent("warden:open-job", { detail: { jobId: data.job_id } }));
+      }
+      return data;
+    },
+  ), { loadingLabel: dryRun ? "Checking…" : "Sending…" });
 }

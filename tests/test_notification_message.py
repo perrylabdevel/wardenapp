@@ -54,15 +54,34 @@ def test_graph_payload_shape():
 
 def test_attachment_is_base64_encoded_for_graph():
     message = build(attachments=(Attachment(filename="doc.pdf", content_bytes=b"%PDF-1.4 x"),))
-    attachment = message.to_graph_payload()["message"]["attachments"][0]
-    assert attachment["@odata.type"] == "#microsoft.graph.fileAttachment"
-    assert attachment["name"] == "doc.pdf"
-    assert attachment["contentType"] == "application/pdf"
-    assert base64.b64decode(attachment["contentBytes"]) == b"%PDF-1.4 x"
+    attachments = message.to_graph_payload()["message"]["attachments"]
+    pdf = next(item for item in attachments if item["name"] == "doc.pdf")
+    assert pdf["@odata.type"] == "#microsoft.graph.fileAttachment"
+    assert pdf["contentType"] == "application/pdf"
+    assert base64.b64decode(pdf["contentBytes"]) == b"%PDF-1.4 x"
 
 
-def test_no_attachments_key_when_there_are_none():
-    assert "attachments" not in build().to_graph_payload()["message"]
+def test_inline_logo_is_base64_encoded_for_graph():
+    message = build()
+    attachments = message.to_graph_payload()["message"]["attachments"]
+    logo = next(item for item in attachments if item.get("contentId") == "mvsu-logo")
+    assert logo["name"] == "mvsu-logo.png"
+    assert logo["contentType"] == "image/png"
+    assert logo["isInline"] is True
+    assert logo["contentBytes"]
+
+
+def test_masthead_embeds_the_institutional_lockup():
+    html_body = build().body_html
+    assert 'src="cid:mvsu-logo"' in html_body
+    assert "Mississippi Valley State University" in html_body
+
+
+def test_no_file_attachments_key_when_only_the_inline_logo_is_present():
+    graph_message = build().to_graph_payload()["message"]
+    attachments = graph_message["attachments"]
+    assert len(attachments) == 1
+    assert attachments[0]["isInline"] is True
 
 
 def test_change_password_prompt_is_promised_only_when_the_import_forces_it():
@@ -181,10 +200,13 @@ def test_dark_mode_is_declared_rather_than_left_to_the_client():
     assert "@media (prefers-color-scheme: dark)" in html_body
 
 
-def test_the_help_desk_number_dials_from_the_message():
+def test_the_help_desk_email_is_linked_in_the_message():
     html_body = handout().body_html
-    assert 'href="tel:+16622548404"' in html_body
-    assert "662-254-8404" in handout().body_text
+    assert 'href="mailto:helpdesk@mvsu.edu"' in html_body
+    assert ">helpdesk@mvsu.edu</a>" in html_body
+    assert "{desk}" not in html_body
+    assert "helpdesk@mvsu.edu" in handout().body_text
+    assert "tel:" not in html_body
 
 
 def test_the_handout_explains_itself_to_an_unintended_recipient():
@@ -217,7 +239,8 @@ def test_the_create_notice_uses_the_phone_layout_too():
     assert "max-width:600px" in html_body
     assert "font-size:17px" in html_body
     assert "@media (prefers-color-scheme: dark)" in html_body
-    assert 'href="tel:+16622548404"' in html_body
+    assert 'href="mailto:helpdesk@mvsu.edu"' in html_body
+    assert "tel:" not in html_body
 
 
 def test_both_messages_share_a_body_but_for_their_two_particulars():

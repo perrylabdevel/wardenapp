@@ -69,7 +69,6 @@ import {
   getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
   appendActivityLog,
-  hideActivityPane,
   populateSettingsForm,
   renderJobHistory,
   resetActivityPane,
@@ -92,7 +91,7 @@ import {
 } from "./ui.js";
 import { createActionTray } from "./action-tray.js";
 import { initPalette, registerCommands } from "./palette.js";
-import { initResizers } from "./resize.js";
+import { initResizers, resetShellLayout } from "./resize.js";
 import { initSidebar, toggleSidebar } from "./sidebar.js";
 import {
   closeReportMenu,
@@ -1090,15 +1089,29 @@ async function handleImport(dryRun, button) {
     let data;
 
     if (dryRun || !useStaged) {
-      hideActivityPane();
-      setLoadingLabel(button, dryRun ? "Dry running…" : "Importing…");
-      data = await runImport({
-        plannedRows: importRows,
-        sourceFiles: lastPreview.source_files,
-        dryRun,
-        runAdsync: wantsSync,
-        assignLicense: wantsLicense,
-      });
+      const title = dryRun ? "Import dry run" : "Import";
+      data = await runWithActivity(
+        title,
+        [
+          { id: "import", label: dryRun ? "Simulate import" : "Import to AD" },
+          { id: "report", label: "Report" },
+        ],
+        async ({ setPhase, log }) => {
+          setPhase("import", "active", dryRun ? "Simulating…" : "Importing…");
+          setLoadingLabel(button, dryRun ? "Dry running…" : "Importing…");
+          const result = await runImport({
+            plannedRows: importRows,
+            sourceFiles: lastPreview.source_files,
+            dryRun,
+            runAdsync: wantsSync,
+            assignLicense: wantsLicense,
+          });
+          setPhase("import", "done", formatImportResultSummary(result.summary));
+          if (result.job_id) log(`Job ${result.job_id}`);
+          setPhase("report", "done", "Report ready");
+          return result;
+        },
+      );
     } else {
       // Only list steps this run will actually take. A phase that is listed but
       // never runs reads as work that stalled, which is exactly what an install
@@ -1254,10 +1267,7 @@ async function handleImport(dryRun, button) {
     const licenseFailed = Number(data.licensing?.summary?.FAILED || 0);
     const licenseOk = Number(data.licensing?.summary?.ASSIGNED || 0)
       + Number(data.licensing?.summary?.ALREADY_ASSIGNED || 0);
-    if (dryRun) {
-      hideActivityPane();
-      showToast(`Dry run complete — ${formatImportResultSummary(data.summary)}`, "info");
-    } else if (failed || licenseFailed) {
+    if (failed || licenseFailed) {
       const parts = [formatImportResultSummary(data.summary)];
       if (licenseOk) parts.push(`${licenseOk} licensed`);
       if (licenseFailed) parts.push(`${licenseFailed} license failed`);
@@ -1813,6 +1823,17 @@ async function init() {
     { label: "Azure AD Connect — force delta sync", run: clicks("adsync-delta") },
     { label: "Restart the Warden server", run: clicks("rail-server-restart") },
     { label: "Collapse or expand the sidebar", hint: "Ctrl+B", run: () => toggleSidebar() },
+    {
+      label: "Reset pane layout",
+      hint: "Reload to apply",
+      run: () => {
+        const n = resetShellLayout();
+        showToast(
+          n ? `Cleared ${n} saved layout value(s) — reload the page` : "No saved layout to reset",
+          "info",
+        );
+      },
+    },
     // Deferred a tick: the palette runs a command from inside the click that
     // chose it, and that click is still on its way to the document listener
     // that dismisses this menu. Opening it synchronously opens and shuts it.
