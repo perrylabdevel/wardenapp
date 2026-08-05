@@ -270,7 +270,26 @@ try {
     $parameters = @{}
     foreach ($parameter in $globalSettings.Parameters) { $parameters[$parameter.Name] = "$($parameter.Value)" }
     $env1.SourceAnchorAttribute = $parameters['Microsoft.SourceAnchorAttribute']
+    if (-not $env1.SourceAnchorAttribute) {
+        foreach ($key in $parameters.Keys) {
+            if ($key -match 'SourceAnchor' -and "$($parameters[$key])") {
+                $env1.SourceAnchorAttribute = "$($parameters[$key]) (from $key)"
+                break
+            }
+        }
+    }
     $env1.ConsistencyGuidFeature = $parameters['Microsoft.OptionalFeature.ConsistencyGuid']
+    if (-not $env1.ConsistencyGuidFeature) {
+        foreach ($key in $parameters.Keys) {
+            if ($key -match 'ConsistencyGuid' -and "$($parameters[$key])") {
+                $env1.ConsistencyGuidFeature = "$($parameters[$key]) (from $key)"
+                break
+            }
+        }
+    }
+    if (-not $env1.SourceAnchorAttribute) {
+        Add-Note "No source anchor parameter found by name - see 01-GlobalSettings.csv for the full list."
+    }
     $env1.DirSyncFeatures = $parameters['Microsoft.DirSyncFeatures']
     Add-Note "SourceAnchorAttribute = $($env1.SourceAnchorAttribute)"
     Add-Note "ConsistencyGuid feature = $($env1.ConsistencyGuidFeature)"
@@ -293,14 +312,41 @@ Write-Section "1b. Cloud connectivity and sync service account"
 $connectivity = [ordered]@{}
 
 Write-Step "Outbound reachability (TCP 443)"
-foreach ($endpoint in @('login.microsoftonline.com', 'adminwebservice.microsoftonline.com',
-                        'provisioningapi.microsoftonline.com', 'graph.windows.net')) {
-    $reachable = Test-TcpEndpoint -ComputerName $endpoint -Port 443
-    $connectivity["Tcp_$endpoint"] = $reachable
+# Required = Entra Connect v2 sync cannot work without it. Legacy = used by older
+# tooling (MSOnline, Azure AD Graph); unreachable there is a note, not a fault.
+$endpoints = @(
+    @{ Name = 'login.microsoftonline.com';            Required = $true },
+    @{ Name = 'adminwebservice.microsoftonline.com';  Required = $true },
+    @{ Name = 'provisioningapi.microsoftonline.com';  Required = $false },
+    @{ Name = 'graph.windows.net';                    Required = $false }
+)
+foreach ($endpoint in $endpoints) {
+    $name = $endpoint.Name
+    $resolves = $true
+    try {
+        Resolve-DnsName -Name $name -ErrorAction Stop | Out-Null
+    } catch {
+        $resolves = $false
+    }
+    $reachable = $false
+    if ($resolves) { $reachable = Test-TcpEndpoint -ComputerName $name -Port 443 }
+    $connectivity["Tcp_$name"] = $reachable
+    $connectivity["Dns_$name"] = $resolves
+
     if ($reachable) {
-        Add-Note "$endpoint : reachable"
+        Add-Note "$name : reachable"
+    } elseif (-not $resolves) {
+        if ($endpoint.Required) {
+            Add-RedFlag "$name does not resolve in DNS." "The sync engine cannot find the tenant endpoint. Check DNS and any split-horizon or filtering."
+        } else {
+            Add-Note "$name : does not resolve (legacy endpoint, not used by Entra Connect v2 sync)"
+        }
     } else {
-        Add-RedFlag "$endpoint is NOT reachable on TCP 443." "The sync engine cannot talk to the tenant from this host. Check the firewall, proxy, and name resolution."
+        if ($endpoint.Required) {
+            Add-RedFlag "$name is NOT reachable on TCP 443." "The sync engine cannot talk to the tenant from this host. Check the firewall and proxy."
+        } else {
+            Add-Note "$name : not reachable on 443 (legacy endpoint, not used by Entra Connect v2 sync - not a fault on its own)"
+        }
     }
 }
 
@@ -363,11 +409,22 @@ Write-Step "Sync service account (the identity AD Connect signs in with)"
 try {
     $cloudConnector = Get-ADSyncConnector | Where-Object { $_.Type -ne 'AD' } | Select-Object -First 1
     if ($cloudConnector) {
+        # The cloud sign-in account looks like Sync_<server>_<hex>@<tenant>.onmicrosoft.com.
+        # Anything else - a GUID, an on-prem UPN - is a different parameter that
+        # happens to contain an "@", so it is reported as a candidate, not as fact.
         $syncAccount = ""
+        $candidates = @()
         foreach ($parameter in $cloudConnector.ConnectivityParameters) {
-            if ($parameter.Name -match 'UserName|Forest login account|Account') {
-                if ("$($parameter.Value)" -match '@') { $syncAccount = "$($parameter.Value)" }
+            $value = "$($parameter.Value)"
+            if ($value -match '@') {
+                $candidates += "$($parameter.Name)=$value"
+                if ($value -match '^Sync_.+@.+\.onmicrosoft\.com$') { $syncAccount = $value }
             }
+        }
+        if (-not $syncAccount -and $candidates.Count -gt 0) {
+            Add-Note "No Sync_*@*.onmicrosoft.com account in the connector parameters. Candidates seen:"
+            foreach ($candidate in $candidates) { Add-Note "  $candidate" }
+            Add-Note "Confirm the real account: Synchronization Service Manager -> Connectors -> the Entra connector -> Properties -> Connectivity."
         }
         $connectivity.SyncServiceAccount = $syncAccount
         if ($syncAccount) {
