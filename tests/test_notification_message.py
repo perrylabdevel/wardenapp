@@ -26,7 +26,9 @@ def test_body_carries_identity_but_only_a_password_formula():
     message = build()
     assert "adelyn.kirkland" in message.body_text
     assert "adelyn.kirkland@mvsu.edu" in message.body_text
-    assert "your student ID" in message.body_text
+    # "University ID" is what the PDF calls it, and the same body now goes to
+    # staff, whose extensionAttribute3 holds an employee ID.
+    assert "your University ID" in message.body_text
 
 
 def test_body_explains_itself_to_an_unintended_recipient():
@@ -81,10 +83,12 @@ def test_force_password_change_defaults_to_no_promise():
     assert "You will be asked to change" not in build().body_text
 
 
-def test_attached_guide_is_mentioned_only_when_something_is_attached():
+def test_an_attachment_is_mentioned_only_when_something_is_attached():
+    """The body carries the instructions now, so the PDF is a copy to keep —
+    not, as the wording used to have it, the guide that explains anything."""
     with_pdf = build(attachments=(Attachment(filename="doc.pdf", content_bytes=b"%PDF"),))
-    assert "The attached guide" in with_pdf.body_text
-    assert "The attached guide" in with_pdf.body_html
+    assert "A printable copy is attached" in with_pdf.body_text
+    assert "A printable copy is attached" in with_pdf.body_html
 
     without_pdf = build()
     assert "attached" not in without_pdf.body_text
@@ -94,7 +98,7 @@ def test_attached_guide_is_mentioned_only_when_something_is_attached():
 def test_next_steps_paragraph_is_dropped_entirely_when_nothing_applies():
     """Neither claim holds: no prompt promised, no attachment referenced."""
     message = build(force_password_change=False)
-    assert "The attached guide" not in message.body_text
+    assert "printable copy" not in message.body_text
     assert "You will be asked" not in message.body_text
     # The security nudge still stands on its own.
     assert "please change the temporary password" in message.body_text
@@ -108,7 +112,8 @@ def test_display_name_is_html_escaped():
 
 def test_missing_display_name_degrades_to_a_plain_greeting():
     message = build(display_name="")
-    assert message.body_text.startswith("Hello,")
+    assert "Hello," in message.body_text
+    assert "Hello ," not in message.body_text
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +138,9 @@ def handout(**overrides):
 def test_both_parts_carry_the_credentials():
     """The plain-text part is what a client that strips HTML shows."""
     message = handout()
-    for body in (message.body_text, message.body_html):
+    # <wbr> marks where a long address may wrap; it is markup, not content, so
+    # the assertion is about what the reader sees rather than the source.
+    for body in (message.body_text, message.body_html.replace("<wbr>", "")):
         assert "maya.robinson" in body
         assert "maya.robinson@mvsu.edu" in body
 
@@ -184,7 +191,7 @@ def test_the_handout_explains_itself_to_an_unintended_recipient():
     message = handout()
     for body in (message.body_text, message.body_html):
         assert "Mississippi Valley State University" in body
-        assert "were not expecting it" in body
+        assert "were not expecting this message" in body
 
 
 def test_a_note_reaches_both_parts():
@@ -197,3 +204,74 @@ def test_values_are_escaped_into_the_html():
     message = handout(sam_account_name="a&b", campus_email="a&b@mvsu.edu")
     assert "a&amp;b" in message.body_html
     assert "a&b@mvsu.edu" not in message.body_html
+
+
+# ---------------------------------------------------------------------------
+# One layout for every message Warden sends about an account
+# ---------------------------------------------------------------------------
+
+
+def test_the_create_notice_uses_the_phone_layout_too():
+    """It used to be a 15px cover note pointing at the attachment."""
+    html_body = build().body_html
+    assert "max-width:600px" in html_body
+    assert "font-size:17px" in html_body
+    assert "@media (prefers-color-scheme: dark)" in html_body
+    assert 'href="tel:+16622548404"' in html_body
+
+
+def test_both_messages_share_a_body_but_for_their_two_particulars():
+    notice = build()
+    handout = compose_sso_document(
+        sam_account_name="adelyn.kirkland",
+        campus_email="adelyn.kirkland@mvsu.edu",
+        to_address="adelyn.kirkland@mvsu.edu",
+        from_address="helpdesk@mvsu.edu",
+        reply_to="helpdesk@mvsu.edu",
+        subject="Your MVSU SSO account",
+        help_desk="helpdesk@mvsu.edu",
+    )
+    # Everything that is reference material is identical.
+    for shared in (
+        "Reading your email",
+        "Campus Wi",
+        "If you cannot sign in",
+        "Never share your password",
+    ):
+        assert shared in notice.body_html
+        assert shared in handout.body_html
+
+    # The notice says where it was sent and why; the handout was addressed by
+    # an operator and has nothing to explain.
+    assert "personal address the university has on file" in notice.body_html
+    assert "personal address" not in handout.body_html
+
+
+def test_only_the_create_notice_claims_a_password_prompt():
+    """The handout has no way to know whether pwdLastSet was zeroed."""
+    forced = build(force_password_change=True)
+    assert "You will be asked to change" in forced.body_text
+
+    resend = compose_sso_document(
+        sam_account_name="adelyn.kirkland",
+        campus_email="adelyn.kirkland@mvsu.edu",
+        to_address="adelyn.kirkland@mvsu.edu",
+        from_address="helpdesk@mvsu.edu",
+        reply_to="helpdesk@mvsu.edu",
+        subject="Your MVSU SSO account",
+        help_desk="helpdesk@mvsu.edu",
+        new_account=True,
+    )
+    assert "You will be asked to change" not in resend.body_text
+
+
+def test_a_long_address_wraps_at_the_at_sign():
+    """Left to break-all it split mid-TLD — "…@mvsu.ed / u"."""
+    message = build(campus_email="adelyn.kirkland@mvsu.edu")
+    assert "adelyn.kirkland@<wbr>mvsu.edu" in message.body_html
+    assert "word-break:break-all" not in message.body_html
+
+
+def test_the_formula_keeps_its_capitals():
+    """str.capitalize() would render it "your university id"."""
+    assert "Your University ID" in build().body_html

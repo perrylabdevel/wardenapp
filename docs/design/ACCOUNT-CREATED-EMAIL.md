@@ -349,6 +349,13 @@ What differs, and why:
 - **Its own permission and phrase** — `notification.send` (Operator and above) and a typed `SEND`,
   applied to the dry run too, because "rehearse" and "mail four hundred students" differ by one
   checkbox on that screen.
+- **The notice adopted this layout too.** Shipped later than the rest of this section: for a while
+  the on-demand handout was legible on a phone and the create-time notice — the one that goes to
+  *every* new account — was not. `compose()` and `compose_sso_document()` are now wrappers over one
+  builder, differing in exactly two paragraphs. The notice keeps the personal-address disclosure
+  (this section's whole argument for why an unintended recipient must be able to identify the mail)
+  and the `force_password_change` accuracy below; the handout carries neither, because an operator
+  chose its address and it cannot know whether `pwdLastSet` was zeroed.
 - **The body is the document, not a cover note.** The trigger's message points at an attachment;
   this one carries the handout itself. A US Letter page is 612pt wide and Quick Look fits page width
   to screen, so on ~2.6in of iPhone glass the whole document renders at about 31% — 11pt body copy
@@ -374,7 +381,8 @@ generated PDFs attached to that job.
 
 ### Phase 4 — Operator surface — **partly shipped**
 
-Shipped: Settings panel mirroring the `student_sso_documents` block; `notification_status`
+Shipped: the phone layout, shared with the on-demand handout — one body for every account message;
+Settings panel mirroring the `student_sso_documents` block; `notification_status`
 and `notification_address` as grid columns and searchable row fields; clickable job-detail
 chips that filter the grid to `SENT` / `NO_PERSONAL_EMAIL` / `FAILED`, so the "still needs
 contacting" list is one click rather than a CSV export.

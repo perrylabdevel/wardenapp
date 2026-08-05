@@ -50,8 +50,22 @@ class NotificationMessage:
         return {"message": message, "saveToSentItems": True}
 
 
+#: What the temporary password is *made of*. Never the password itself.
+#:
+#: "University ID" rather than "student ID": it is what the PDF has always
+#: called it, and the handout goes to staff, whose extensionAttribute3 holds an
+#: employee ID. The two messages disagreeing about the name of the same number
+#: was a small thing that cost a Help Desk call to explain.
 def password_formula_hint() -> str:
-    return "your student ID, then @, then your initials in capitals"
+    return "your University ID, then @, then your initials in capitals"
+
+
+#: What the message may say about the password, as one fact rather than two
+#: booleans. `NEW_FORCED` is only true when the import wrote pwdLastSet=0
+#: (`import.force_password_change`), which is what actually produces the prompt.
+PASSWORD_NEW_FORCED = "new_forced"
+PASSWORD_NEW = "new"
+PASSWORD_UNCHANGED = "unchanged"
 
 
 def _greeting(display_name: str) -> str:
@@ -72,7 +86,9 @@ def next_steps_sentences(*, force_password_change: bool, has_attachment: bool) -
     else:
         sentences.append("For your security, please change the temporary password after you sign in.")
     if has_attachment:
-        sentences.append("The attached guide walks through signing in and setting up your account.")
+        # The body carries the instructions now, so the attachment is a copy to
+        # keep rather than the thing that explains anything.
+        sentences.append("A printable copy is attached.")
     return sentences
 
 
@@ -89,69 +105,38 @@ def compose(
     force_password_change: bool = False,
     attachments: tuple[Attachment, ...] = (),
 ) -> NotificationMessage:
-    """Build the notice.
+    """The notice sent after a live create, to the personal address on file.
 
-    It opens by naming the institution and why the mail arrived. Warden cannot
-    verify that the source address belongs to the person the account is for, so
-    anyone who receives one in error — a parent, a school administrator — needs
-    to know what it is and whom to contact without opening the attachment.
+    Shares its layout with the on-demand handout — see `sso_document_html`.
+    Two things stay particular to this one, and both are load-bearing:
+
+    * it says **where it was sent and why**, because the SIS address is not one
+      Warden can verify belongs to the student. A parent or a school
+      administrator who opens one needs to know what it is without reading the
+      attachment;
+    * it promises a change-password prompt only when `import.force_password_change`
+      actually wrote `pwdLastSet=0`. Claiming a prompt that never appears sends
+      the reader looking for a screen that does not exist.
     """
-    next_steps = next_steps_sentences(
-        force_password_change=force_password_change,
-        has_attachment=bool(attachments),
-    )
-    lines = [
-        _greeting(display_name),
-        "",
-        "Mississippi Valley State University has created your account. "
-        "You are receiving this at the personal address on file with the university.",
-        "",
-        f"Username: {sam_account_name}",
-        f"Campus email: {campus_email}",
-        f"Temporary password: {password_formula_hint()}",
-        "",
-        *next_steps,
-        "",
-        f"If you were not expecting this message, please contact the Help Desk at {help_desk}.",
-        "",
-        "MVSU Office of Information Technology",
-        f"{help_desk}",
-    ]
-    body_text = "\n".join(lines)
-
-    rows = "".join(
-        f"<tr><th align='left' style='padding:4px 16px 4px 0'>{html.escape(label)}</th>"
-        f"<td style='padding:4px 0'><code>{html.escape(value)}</code></td></tr>"
-        for label, value in (
-            ("Username", sam_account_name),
-            ("Campus email", campus_email),
-        )
-    )
-    body_html = (
-        "<div style=\"font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933\">"
-        f"<p>{html.escape(_greeting(display_name))}</p>"
-        "<p>Mississippi Valley State University has created your account. "
-        "You are receiving this at the personal address on file with the university.</p>"
-        f"<table style='border-collapse:collapse;margin:16px 0'>{rows}</table>"
-        f"<p><strong>Temporary password:</strong> {html.escape(password_formula_hint())}</p>"
-        f"<p>{html.escape(' '.join(next_steps))}</p>"
-        "<p>If you were not expecting this message, please contact the Help Desk at "
-        f"<a href=\"mailto:{html.escape(help_desk)}\">{html.escape(help_desk)}</a>.</p>"
-        "<p style='color:#616e7c;font-size:13px'>MVSU Office of Information Technology<br>"
-        f"<a href=\"mailto:{html.escape(help_desk)}\">{html.escape(help_desk)}</a></p>"
-        "</div>"
-    )
-
+    state = PASSWORD_NEW_FORCED if force_password_change else PASSWORD_NEW
+    shared = {
+        "sam_account_name": sam_account_name,
+        "campus_email": campus_email,
+        "help_desk": help_desk,
+        "password_state": state,
+        "personal_address": True,
+        "display_name": display_name,
+        "has_attachment": bool(attachments),
+    }
     return NotificationMessage(
         to_address=to_address,
         from_address=from_address,
         reply_to=reply_to,
         subject=subject,
-        body_text=body_text,
-        body_html=body_html,
+        body_text=sso_document_text(**shared),
+        body_html=sso_document_html(**shared),
         attachments=attachments,
     )
-
 
 
 # ---------------------------------------------------------------------------
@@ -203,9 +188,20 @@ def _label(text: str) -> str:
 
 
 def _value(text: str, *, bottom: int = 16) -> str:
+    """A credential, at a size worth reading, that wraps somewhere sensible.
+
+    `word-break: break-all` splits at whatever character the edge lands on —
+    "…@mvsu.ed / u" — and it wins over any seam you offer, because it breaks
+    greedily rather than looking for a better opportunity first. `overflow-wrap:
+    anywhere` takes the `<wbr>` after the @ when there is one and only breaks
+    mid-token when nothing else fits. `word-wrap` is the legacy alias, for
+    clients that predate the modern property.
+    """
+    escaped = html.escape(text).replace("@", "@<wbr>")
     return (
         f'<p class="m-mono" style="margin:0 0 {bottom}px; font-size:20px; line-height:1.35; '
-        f'font-family:{_MONO_STACK}; color:#132F1F; word-break:break-all;">{html.escape(text)}</p>'
+        f'font-family:{_MONO_STACK}; color:#132F1F; overflow-wrap:anywhere; '
+        f'word-wrap:break-word;">{escaped}</p>'
     )
 
 
@@ -218,10 +214,18 @@ def sso_document_html(
     sam_account_name: str,
     campus_email: str,
     help_desk: str,
-    new_account: bool = False,
+    password_state: str = PASSWORD_UNCHANGED,
+    personal_address: bool = False,
+    display_name: str = "",
+    has_attachment: bool = False,
     note: str = "",
 ) -> str:
     """The handout as an email body, laid out for a phone.
+
+    **Every message Warden sends about an account uses this.** The create-time
+    notice and the on-demand handout differ in two paragraphs — the opener and
+    the password block — and nothing else; when they were two layouts, only one
+    of them was legible on a phone.
 
     Single column, 600px maximum, 17px base, tables and inline styles only —
     no flexbox, no grid, no external stylesheet, because Outlook renders with
@@ -231,6 +235,12 @@ def sso_document_html(
     explaining what an SSO account is; this opens with the two strings the
     reader has to type, because on a phone the top of the message is most of
     the message. Everything else is reference material they will read once.
+
+    `personal_address` marks the one case where the recipient may not be the
+    account holder: the create-time notice goes to whatever address the SIS had,
+    and Warden cannot verify it belongs to the student. A parent or a school
+    administrator who opens one has to be able to tell what it is, so that
+    message says where it was sent and why.
     """
     sam = html.escape(sam_account_name)
     desk = html.escape(help_desk)
@@ -244,12 +254,23 @@ def sso_document_html(
         padding="20px 22px 18px",
     ).replace('<td style="', '<td style="background:#006F3C; ')
 
+    if personal_address:
+        greeting = f"Hello {html.escape(display_name)} &mdash; " if display_name else ""
+        lead = (
+            f"{greeting}Mississippi Valley State University has created your account. "
+            "You are receiving this at the personal address the university has on file."
+        )
+    else:
+        lead = (
+            f"One account for email, campus Wi{NBHY}Fi, university computers, and MVSU "
+            "online services. Here is what to sign in with."
+        )
+
     intro = _cell(
         '<h1 class="m-ink" style="margin:0 0 10px; font-size:25px; line-height:1.25; '
         'font-weight:600; color:#132F1F;">Your MVSU SSO account</h1>'
         '<p class="m-soft" style="margin:0; font-size:17px; line-height:1.55; color:#3A3C36;">'
-        f"One account for email, campus Wi{NBHY}Fi, university computers, and MVSU online "
-        "services. Here is what to sign in with.</p>",
+        f"{lead}</p>",
         padding="28px 22px 0",
     )
 
@@ -267,30 +288,43 @@ def sso_document_html(
         padding="22px 22px 0",
     )
 
-    if new_account:
+    if password_state in (PASSWORD_NEW, PASSWORD_NEW_FORCED):
         # The formula, never solved for this recipient. Working it out here
         # would put their actual password in an inbox — the one thing every
         # path in Warden refuses to do — so the example stays John Smith's,
         # exactly as the PDF prints it.
+        hint = password_formula_hint()
+        # Not str.capitalize(): it lowercases everything after the first letter,
+        # which turns "your University ID" into "your university id".
+        formula = html.escape(hint[:1].upper() + hint[1:])
+        next_steps = " ".join(
+            next_steps_sentences(
+                force_password_change=password_state == PASSWORD_NEW_FORCED,
+                has_attachment=has_attachment,
+            )
+        )
         password = _cell(
             _label("Temporary password")
             + '<p class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.5; '
-            'font-weight:600; color:#132F1F;">'
-            "Your University ID, then @, then your initials in capitals.</p>"
+            f'font-weight:600; color:#132F1F;">{formula}.</p>'
             '<p class="m-soft" style="margin:0 0 12px; font-size:15px; line-height:1.5; '
             'color:#3A3C36;">For example, John Smith with University ID '
             f'<span style="font-family:{_MONO_STACK};">V00140346</span> would type '
             f'<span style="font-family:{_MONO_STACK};">V00140346@JS</span>.</p>'
             '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.5; color:#3A3C36;">'
-            "Change it after you sign in.</p>",
+            f"{html.escape(next_steps)}</p>",
             padding="18px 22px 0",
         )
     else:
+        attached = (
+            " A printable copy of these instructions is attached." if has_attachment else ""
+        )
         password = _cell(
             _label("Password")
             + '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.5; '
             'color:#3A3C36;">Unchanged &mdash; keep using the password you already have. '
-            "If you cannot remember it, call the Help Desk below and we will reset it.</p>",
+            "If you cannot remember it, call the Help Desk below and we will reset it."
+            f"{attached}</p>",
             padding="18px 22px 0",
         )
 
@@ -360,7 +394,7 @@ def sso_document_html(
         '<p class="m-soft" style="margin:0; font-size:13px; line-height:1.55; color:#6A796F;">'
         "Mississippi Valley State University &middot; Office of Information Technology<br>"
         "You are receiving this because an MVSU account was issued to you. If you were not "
-        "expecting it, contact the Help Desk.</p>",
+        "expecting this message, please contact the Help Desk.</p>",
         padding="24px 22px 28px",
     )
 
@@ -397,7 +431,10 @@ def sso_document_text(
     sam_account_name: str,
     campus_email: str,
     help_desk: str,
-    new_account: bool = False,
+    password_state: str = PASSWORD_UNCHANGED,
+    personal_address: bool = False,
+    display_name: str = "",
+    has_attachment: bool = False,
     note: str = "",
 ) -> str:
     """The same handout as plain text.
@@ -407,33 +444,48 @@ def sso_document_text(
     as the HTML — credentials first — and short lines, since a phone wraps
     plain text at whatever width it likes.
     """
-    lines = [
-        "YOUR MVSU SSO ACCOUNT",
-        "",
-        "One account for email, campus Wi-Fi, university computers, and",
-        "MVSU online services.",
-        "",
-        f"Email address: {campus_email}",
-        f"Username: {sam_account_name}",
-        "  (just the part before the @ sign — use it for Wi-Fi and lab computers)",
-        "",
-    ]
-    if new_account:
+    if personal_address:
+        opening = [
+            f"Hello {display_name}," if display_name else "Hello,",
+            "",
+            "Mississippi Valley State University has created your account. You",
+            "are receiving this at the personal address the university has on file.",
+        ]
+    else:
+        opening = [
+            "One account for email, campus Wi-Fi, university computers, and",
+            "MVSU online services.",
+        ]
+
+    lines = ["YOUR MVSU SSO ACCOUNT", "", *opening, "",
+             f"Email address: {campus_email}",
+             f"Username: {sam_account_name}",
+             "  (just the part before the @ sign — use it for Wi-Fi and lab computers)",
+             ""]
+
+    if password_state in (PASSWORD_NEW, PASSWORD_NEW_FORCED):
+        next_steps = next_steps_sentences(
+            force_password_change=password_state == PASSWORD_NEW_FORCED,
+            has_attachment=has_attachment,
+        )
         lines += [
-            "Temporary password: your University ID, then @, then your initials",
-            "  in capitals.",
+            f"Temporary password: {password_formula_hint()}.",
             "  For example, John Smith with University ID V00140346 would type",
-            "  V00140346@JS. Change it after you sign in.",
+            "  V00140346@JS.",
+            *[f"  {sentence}" for sentence in next_steps],
             "",
         ]
     else:
         lines += [
             "Password: unchanged — keep using the one you already have. If you",
             "  cannot remember it, call the Help Desk and we will reset it.",
+            *(["  A printable copy of these instructions is attached."] if has_attachment else []),
             "",
         ]
+
     if note:
         lines += [note, ""]
+
     lines += [
         "READING YOUR EMAIL",
         "Go to outlook.office.com and sign in with your full MVSU email address.",
@@ -453,7 +505,7 @@ def sso_document_text(
         "",
         "Mississippi Valley State University · Office of Information Technology",
         "You are receiving this because an MVSU account was issued to you. If",
-        "you were not expecting it, contact the Help Desk.",
+        "you were not expecting this message, please contact the Help Desk.",
     ]
     return "\n".join(lines)
 
@@ -474,42 +526,34 @@ def compose_sso_document(
 ) -> NotificationMessage:
     """Build the on-demand SSO handout mail.
 
-    Deliberately not `compose()`. That message is a *notice* — it announces that
-    an account was created, which is true for minutes and false a semester later
-    when the Help Desk is re-sending the handout to someone who cannot sign in.
-    This one is the handout itself: the message body carries the whole document,
-    so it reflows to the reader's screen instead of arriving as a US Letter page
-    scaled to about a third of its designed size on a phone.
+    Same layout as the create-time notice, minus its two particulars: this one
+    is addressed by an operator rather than sent to whatever the SIS had, so it
+    does not explain where it was sent, and it makes no claim about a
+    change-password prompt it has no way to know about.
 
-    The PDF still goes along when the caller attaches one, as the printable copy
-    rather than the main event.
+    `new_account` restores the create wording for a genuine resend — an account
+    made minutes ago. Left off, the message says the existing password is
+    unchanged, which is the only thing Warden can honestly say about one.
 
-    `display_name` is accepted and unused. The body does not greet by name: it
-    opens with the two strings the reader has to type, and "You are receiving
-    this because an MVSU account was issued to you" in the footer does the work
-    a greeting would have done for someone who got it unexpectedly.
-
-    Like `compose()`, this carries a password *formula* at most, never a
-    password, and only when the account is genuinely new.
+    `display_name` is accepted and unused: the body opens with the two strings
+    the reader has to type, and the footer's "an MVSU account was issued to you"
+    does the work a greeting would have done for an unexpected recipient.
     """
+    shared = {
+        "sam_account_name": sam_account_name,
+        "campus_email": campus_email,
+        "help_desk": help_desk,
+        "password_state": PASSWORD_NEW if new_account else PASSWORD_UNCHANGED,
+        "personal_address": False,
+        "has_attachment": bool(attachments),
+        "note": note,
+    }
     return NotificationMessage(
         to_address=to_address,
         from_address=from_address,
         reply_to=reply_to,
         subject=subject,
-        body_text=sso_document_text(
-            sam_account_name=sam_account_name,
-            campus_email=campus_email,
-            help_desk=help_desk,
-            new_account=new_account,
-            note=note,
-        ),
-        body_html=sso_document_html(
-            sam_account_name=sam_account_name,
-            campus_email=campus_email,
-            help_desk=help_desk,
-            new_account=new_account,
-            note=note,
-        ),
+        body_text=sso_document_text(**shared),
+        body_html=sso_document_html(**shared),
         attachments=attachments,
     )

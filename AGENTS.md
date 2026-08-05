@@ -254,7 +254,15 @@ host. Host-specific keys when the Tailscale name or port differs:
   Addressing is `campus`, `custom` (typed), or `personal`, and **`personal` is only offered from a
   job report** — `FINAID` came off the source CSV and lives nowhere else; AD has no personal-address
   attribute. **The message body is the handout** (`sso_document_html` / `sso_document_text` in
-  `notifications/message.py`): single column, 600px cap, 17px base, tables and inline styles only,
+  `notifications/message.py`), and **every account message Warden sends uses it** — the create-time
+  notice included, since it was a 15px cover note pointing at an attachment nobody could read on a
+  phone. `compose()` and `compose_sso_document()` are thin wrappers over one builder and differ in
+  exactly two paragraphs: the notice says where it was sent and why (the SIS address is not one
+  Warden can verify belongs to the student), and it promises a change-password prompt only when
+  `import.force_password_change` actually wrote `pwdLastSet=0`. Password state is one value
+  (`PASSWORD_NEW_FORCED` / `PASSWORD_NEW` / `PASSWORD_UNCHANGED`) rather than two booleans whose
+  fourth combination is nonsense. Layout: single column, 600px cap, 17px base, tables and inline
+  styles only,
   because a US Letter PDF fitted to a phone renders body copy at about 3.4pt. Dark mode is declared
   with `color-scheme` plus explicit `@media (prefers-color-scheme: dark)` rules — undeclared, iOS
   Mail invents an inversion that leaves the brand green muddy. The PDF rides along as the printable
