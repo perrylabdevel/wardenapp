@@ -327,7 +327,8 @@ the sync host and reports what it finds:
 | The OU is inside / outside the connector's sync scope | Read from the connector's partition filter — most specific container wins |
 | The AD object is not in the connector space | Never imported — OU filter excludes it, or no import has run |
 | A sync rule filters this object out | `cloudFiltered=True` — attribute-based filtering, not OU scope |
-| Imported, but not joined to a metaverse object | No export is staged; join rules need re-evaluating |
+| Imported, but not joined to a metaverse object | A disconnector (`Connector = False`) — a sync rule is discarding it |
+| adminDescription filters this object out of sync | The out-of-box `User_`/`Group_` filter, read over LDAP |
 | Last run on '…' ended completed-export-errors | A connector-wide error is holding back the batch |
 | A delta cycle will not pick this up | Nothing is wrong on the connector — see below |
 | The ADSync service is not running / session is not elevated | The per-object query could not reach AD Connect's management endpoint; connector-wide findings still stand |

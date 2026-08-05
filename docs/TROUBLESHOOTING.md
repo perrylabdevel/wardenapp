@@ -248,7 +248,17 @@ previous tenant), AD Connect exports an anchor Entra does not hold — the expor
 finds no object to claim, and the cycle still reports success. Diagnose AD Connect reads both
 candidate anchors on the sync host and reports the mismatch.
 
-**If the object is absent from the connector space while its OU is in scope**, the remaining
+**Verify "absent" before believing it.** In Synchronization Service Manager → Connectors → the AD
+connector → **Search Connector Space** → Scope **DN or Anchor**, search the DN (or the base64
+anchor, which survives renames). If a row comes back with **Connector = False**, the object is
+present as a **disconnector**: imported, never joined or projected to a metaverse object. Nothing
+downstream — scope, anchors, export — can matter until it joins. With a full sync already run, a
+sync rule is discarding it: select the row, click **Preview**, generate a full sync preview, and
+read which rule filters it. Warden also reports the out-of-box filters it can read over LDAP
+(`adminDescription` starting `User_`/`Group_`, `isCriticalSystemObject`, a missing
+`sAMAccountName`).
+
+**If the object is genuinely absent while its OU is in scope**, the remaining
 causes are: the domain **partition is not selected** on the connector (a container filter
 underneath a deselected partition never applies — Warden reports this separately), the connector
 filters the object before import (object class or an import-time rule), or the **DN is stale** —

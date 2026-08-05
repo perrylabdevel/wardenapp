@@ -453,3 +453,55 @@ def test_diagnose_sync_survives_a_failing_cloud_check(mock_cloud_check) -> None:
 
     assert result["sync_link_state"] == ""
     assert "The object is imported and joined" in titles(result)
+
+
+def test_an_endpoint_failure_is_never_reported_as_a_missing_object() -> None:
+    # The WCF pipe error carries an inner "the system cannot find the file
+    # specified", which must not read as "no such object" — it did, and the
+    # object was in the connector space the whole time.
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=(
+                "There was no endpoint listening at net.pipe://localhost/ADSyncManagement that "
+                "could accept the message. See InnerException: The system cannot find the file "
+                "specified."
+            ),
+            AdSyncServiceStatus="Running",
+            Elevated=True,
+        ),
+        distinguished_name=DN,
+    )
+    assert "The AD object is not in the connector space" not in titles(result)
+    assert result["partial"] is True
+
+
+def test_a_disconnector_points_at_the_sync_rule_preview() -> None:
+    obj = {**payload()["Object"], "IsConnector": False, "ConnectedMVObjectId": ""}
+    result = interpret_diagnostics(payload(Object=obj), distinguished_name=DN)
+    finding = next(item for item in result["findings"] if item["title"].startswith("Imported, but"))
+    assert "disconnector" in finding["detail"]
+    assert "Preview" in finding["action"]
+
+
+def test_admin_description_filter_is_caught_from_ldap() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None, AdminDescription="User_abc123"),
+        distinguished_name=DN,
+    )
+    finding = result["findings"][0]
+    assert finding["title"] == "adminDescription filters this object out of sync"
+    assert "User_abc123" in finding["detail"]
+
+
+def test_a_normal_admin_description_is_not_flagged() -> None:
+    result = interpret_diagnostics(
+        payload(AdminDescription="Test account for dirsync"),
+        distinguished_name=DN,
+    )
+    assert not any("adminDescription" in title for title in titles(result))
+
+
+def test_a_missing_sam_account_name_is_caught() -> None:
+    result = interpret_diagnostics(payload(SamAccountName=""), distinguished_name=DN)
+    assert "The object has no sAMAccountName" in titles(result)

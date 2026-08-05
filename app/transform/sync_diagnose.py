@@ -282,6 +282,48 @@ def _anchor_finding(anchor: dict[str, Any], payload: dict[str, Any]) -> dict[str
     )
 
 
+def _projection_filter_findings(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """On-prem attributes that make AD Connect refuse to project an object.
+
+    These are the out-of-box filters, and they read over ordinary LDAP — so they
+    are answerable even when the connector-space endpoint is not, which is when
+    an operator most needs to know why an imported object stays a disconnector.
+    """
+    findings: list[dict[str, str]] = []
+    admin_description = str(payload.get("AdminDescription") or "").strip()
+    if admin_description.lower().startswith(("user_", "group_")):
+        findings.append(
+            _finding(
+                SEVERITY_BLOCKER,
+                "adminDescription filters this object out of sync",
+                f"AD Connect's out-of-box filter discards objects whose adminDescription starts "
+                f"with 'User_' or 'Group_'. This object has '{admin_description}', so it is "
+                "imported and then left as a disconnector.",
+                "Clear adminDescription on the AD object, then run a full (Initial) sync.",
+            )
+        )
+    if _truthy(payload.get("IsCriticalSystemObject")):
+        findings.append(
+            _finding(
+                SEVERITY_BLOCKER,
+                "The object is flagged isCriticalSystemObject",
+                "AD Connect never syncs critical system objects.",
+                "This is not a normal state for a user account — confirm the object is the one "
+                "you mean.",
+            )
+        )
+    if "SamAccountName" in payload and not str(payload.get("SamAccountName") or "").strip():
+        findings.append(
+            _finding(
+                SEVERITY_BLOCKER,
+                "The object has no sAMAccountName",
+                "AD Connect's out-of-box filter discards user objects without a sAMAccountName.",
+                "Set sAMAccountName on the AD object, then run a full (Initial) sync.",
+            )
+        )
+    return findings
+
+
 def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[str, str]:
     """Name the cause of a failed connector-space query instead of guessing.
 
@@ -369,8 +411,18 @@ def interpret_diagnostics(
     object_error = object_error_for_lookup(payload)
     # "No such object" answers the question the lookup was asked; only a failure
     # to reach the engine leaves the object-level checks unanswered.
-    object_absent = bool(object_error) and any(
-        marker in object_error.lower() for marker in _NOT_FOUND_MARKERS
+    #
+    # Endpoint failures are checked first and win: the WCF named-pipe error
+    # carries an inner "the system cannot find the file specified", which matched
+    # the not-found markers and turned "could not ask" into a confident "the
+    # object is not there" — for an object that was sitting in the connector
+    # space the whole time.
+    lowered = object_error.lower()
+    unreachable = any(marker in lowered for marker in _PIPE_ENDPOINT_MARKERS)
+    object_absent = (
+        bool(object_error)
+        and not unreachable
+        and any(marker in lowered for marker in _NOT_FOUND_MARKERS)
     )
     if object_absent:
         object_error = ""
@@ -400,6 +452,8 @@ def interpret_diagnostics(
     anchor_finding = _anchor_finding(anchor, payload)
     if anchor_finding is not None:
         findings.append(anchor_finding)
+
+    findings.extend(_projection_filter_findings(payload))
 
     scope = evaluate_connector_scope(connectors, distinguished_name)
     scope_finding = _scope_finding(scope)
@@ -450,11 +504,12 @@ def interpret_diagnostics(
                 _finding(
                     SEVERITY_BLOCKER,
                     "Imported, but not joined to a metaverse object",
-                    "The object is in the connector space with no metaverse link, so no export is "
-                    "ever staged for it. Join and projection rules are only re-evaluated when the "
-                    "object is reprocessed.",
-                    "Run a full (Initial) sync cycle — a delta will not re-evaluate an object that "
-                    "has not changed on-prem.",
+                    "The object sits in the connector space as a disconnector — 'Connector' reads "
+                    "False in Search Connector Space — so no export is ever staged for it. "
+                    "Scope and anchors are downstream of this and cannot matter until it joins.",
+                    "If a full (Initial) sync has already run, a sync rule is discarding it: open "
+                    "the object in Synchronization Service Manager, click Preview, generate a full "
+                    "sync preview, and read which rule filters it.",
                 )
             )
         else:

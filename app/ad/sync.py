@@ -103,6 +103,9 @@ $result = [ordered]@{{
     AdObjectGuidAnchor = ''
     AdConsistencyAnchor = ''
     AdReadError = ''
+    AdminDescription = ''
+    IsCriticalSystemObject = $false
+    SamAccountName = ''
     RunErrors = @()
 }}
 # Which AD attribute AD Connect exports as the source anchor. Reads from the
@@ -119,8 +122,11 @@ try {{
 # missed or unreadable attribute shows up as a disagreement instead of silence.
 try {{
     Import-Module ActiveDirectory -ErrorAction Stop
-    $adUser = Get-ADUser -Identity $dn -Properties objectGUID,'mS-DS-ConsistencyGuid' -ErrorAction Stop
+    $adUser = Get-ADUser -Identity $dn -Properties objectGUID,'mS-DS-ConsistencyGuid',adminDescription,isCriticalSystemObject,sAMAccountName -ErrorAction Stop
     $result.AdObjectGuidAnchor = [Convert]::ToBase64String($adUser.ObjectGUID.ToByteArray())
+    $result.AdminDescription = "$($adUser.adminDescription)"
+    $result.IsCriticalSystemObject = [bool]$adUser.isCriticalSystemObject
+    $result.SamAccountName = "$($adUser.sAMAccountName)"
     $consistency = $adUser.'mS-DS-ConsistencyGuid'
     if ($consistency) {{
         $result.AdConsistencyAnchor = [Convert]::ToBase64String([byte[]]$consistency)
