@@ -651,6 +651,7 @@ async function handleSendSsoDocument(dryRun, button) {
       selectId: "ue-sso-mode",
       addressId: "ue-sso-address",
       newAccountId: "ue-sso-new-account",
+      attachPdfId: "ue-sso-attach-pdf",
     }),
     dryRun,
     button,

@@ -64,11 +64,15 @@ export function wireSsoAddressMode({ selectId, addressWrapId }) {
   sync();
 }
 
-export function readSsoOptions({ selectId, addressId, newAccountId } = {}) {
+export function readSsoOptions({ selectId, addressId, newAccountId, attachPdfId } = {}) {
+  const attach = attachPdfId ? $(attachPdfId) : null;
   return {
     addressMode: $(selectId)?.value || ADDRESS_CAMPUS,
     toAddress: ($(addressId)?.value || "").trim(),
     newAccount: Boolean($(newAccountId)?.checked),
+    // Absent control means the screen does not offer the choice — the bulk
+    // paths don't — and the default stands.
+    attachPdf: attach ? Boolean(attach.checked) : true,
   };
 }
 
@@ -86,7 +90,12 @@ export async function runSsoDispatch({
   button,
 } = {}) {
   if (!accounts?.length) throw new Error("Select at least one account.");
-  const { addressMode = ADDRESS_CAMPUS, toAddress = "", newAccount = false } = options;
+  const {
+    addressMode = ADDRESS_CAMPUS,
+    toAddress = "",
+    newAccount = false,
+    attachPdf = true,
+  } = options;
   const count = accounts.length;
 
   if (addressMode === ADDRESS_CUSTOM && !toAddress && !accounts.every((row) => row.to_address)) {
@@ -101,7 +110,11 @@ export async function runSsoDispatch({
       intent: destinationSentence(addressMode, toAddress, count),
       rows: accountRows(accounts, { tone: "warn" }),
       notes: [
-        ...(from ? [`Sent from ${from}, with each account's login-instruction PDF attached.`] : []),
+        ...(from
+          ? [attachPdf
+            ? `Sent from ${from}. The message carries the login instructions, with the PDF attached too.`
+            : `Sent from ${from}. The message carries the login instructions; no PDF is attached.`]
+          : []),
         newAccount
           ? "The message states the temporary-password formula, so only send it for accounts that really are new."
           : "The message does not mention a password — it says the existing one is unchanged.",
@@ -127,6 +140,7 @@ export async function runSsoDispatch({
       addressMode,
       toAddress,
       newAccount,
+      attachPdf,
       dryRun,
     });
     const summary = data.notification_summary || {};

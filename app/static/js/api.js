@@ -682,6 +682,7 @@ export async function sendSsoDocument({
   toAddress = "",
   newAccount = false,
   note = "",
+  attachPdf = true,
   dryRun = true,
   confirm = "SEND",
 } = {}) {
@@ -694,6 +695,7 @@ export async function sendSsoDocument({
       to_address: toAddress,
       new_account: newAccount,
       note,
+      attach_pdf: attachPdf,
       dry_run: dryRun,
     }),
   });

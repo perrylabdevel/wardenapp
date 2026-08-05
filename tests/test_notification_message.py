@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 
-from app.notifications.message import Attachment, compose
+from app.notifications.message import Attachment, compose, compose_sso_document
 
 
 def build(**overrides):
@@ -109,3 +109,91 @@ def test_display_name_is_html_escaped():
 def test_missing_display_name_degrades_to_a_plain_greeting():
     message = build(display_name="")
     assert message.body_text.startswith("Hello,")
+
+
+# ---------------------------------------------------------------------------
+# On-demand SSO handout — the message body *is* the document
+# ---------------------------------------------------------------------------
+
+
+def handout(**overrides):
+    kwargs = {
+        "sam_account_name": "maya.robinson",
+        "campus_email": "maya.robinson@mvsu.edu",
+        "to_address": "maya.robinson@mvsu.edu",
+        "from_address": "helpdesk@mvsu.edu",
+        "reply_to": "helpdesk@mvsu.edu",
+        "subject": "Your MVSU SSO account",
+        "help_desk": "helpdesk@mvsu.edu",
+    }
+    kwargs.update(overrides)
+    return compose_sso_document(**kwargs)
+
+
+def test_both_parts_carry_the_credentials():
+    """The plain-text part is what a client that strips HTML shows."""
+    message = handout()
+    for body in (message.body_text, message.body_html):
+        assert "maya.robinson" in body
+        assert "maya.robinson@mvsu.edu" in body
+
+
+def test_a_reissue_never_mentions_a_password():
+    message = handout()
+    assert "Temporary password" not in message.body_html
+    assert "Temporary password" not in message.body_text
+    assert "Unchanged" in message.body_html
+
+
+def test_a_new_account_gets_the_formula_and_never_the_password():
+    """Solving the formula for this recipient would put their password in an inbox."""
+    message = handout(new_account=True, sam_account_name="john.smith")
+    assert "then your initials in capitals" in message.body_html
+    # The worked example is John Smith's, exactly as the PDF prints it — a
+    # generic illustration, not this account's credentials.
+    assert "V00140346@JS" in message.body_html
+    assert "V00140346@JS" in message.body_text
+
+
+def test_the_body_is_laid_out_for_a_phone():
+    html_body = handout().body_html
+    # Single column at a readable base size, capped at a width a phone can show.
+    assert "max-width:600px" in html_body
+    assert "font-size:17px" in html_body
+    assert 'name="viewport"' in html_body
+    # Anything a mail client would drop on the floor.
+    assert "display:flex" not in html_body
+    assert "display:grid" not in html_body
+    assert "<link" not in html_body
+
+
+def test_dark_mode_is_declared_rather_than_left_to_the_client():
+    """Undeclared, iOS Mail invents an inversion that leaves the brand green muddy."""
+    html_body = handout().body_html
+    assert 'name="color-scheme"' in html_body
+    assert "@media (prefers-color-scheme: dark)" in html_body
+
+
+def test_the_help_desk_number_dials_from_the_message():
+    html_body = handout().body_html
+    assert 'href="tel:+16622548404"' in html_body
+    assert "662-254-8404" in handout().body_text
+
+
+def test_the_handout_explains_itself_to_an_unintended_recipient():
+    message = handout()
+    for body in (message.body_text, message.body_html):
+        assert "Mississippi Valley State University" in body
+        assert "were not expecting it" in body
+
+
+def test_a_note_reaches_both_parts():
+    message = handout(note="Your account was migrated on 4 August.")
+    assert "migrated on 4 August" in message.body_text
+    assert "migrated on 4 August" in message.body_html
+
+
+def test_values_are_escaped_into_the_html():
+    message = handout(sam_account_name="a&b", campus_email="a&b@mvsu.edu")
+    assert "a&amp;b" in message.body_html
+    assert "a&b@mvsu.edu" not in message.body_html

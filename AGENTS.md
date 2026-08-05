@@ -253,8 +253,15 @@ host. Host-specific keys when the Tailscale name or port differs:
   rather than trusting the calling screen's row, because a report records what an import *planned*.
   Addressing is `campus`, `custom` (typed), or `personal`, and **`personal` is only offered from a
   job report** — `FINAID` came off the source CSV and lives nowhere else; AD has no personal-address
-  attribute. The default wording promises no password (an existing account's is not knowable);
-  `new_account` restores the create-time formula. Gated by `notifications.sso_document.enabled`,
+  attribute. **The message body is the handout** (`sso_document_html` / `sso_document_text` in
+  `notifications/message.py`): single column, 600px cap, 17px base, tables and inline styles only,
+  because a US Letter PDF fitted to a phone renders body copy at about 3.4pt. Dark mode is declared
+  with `color-scheme` plus explicit `@media (prefers-color-scheme: dark)` rules — undeclared, iOS
+  Mail invents an inversion that leaves the brand green muddy. The PDF rides along as the printable
+  copy, and `attach_pdf: false` sends without one. The default wording promises no password (an
+  existing account's is not knowable); `new_account` restores the create-time formula, whose worked
+  example stays John Smith's — solving it for the recipient would put their real password in an
+  inbox. Gated by `notifications.sso_document.enabled`,
   which deliberately does **not** fall back to `notifications.account_created.enabled` — the mailbox
   settings do. Dry runs write nothing and stay available while the switch is off. **The Graph
   `Mail.Send` grant for `helpdesk@mvsu.edu` is in place and this switch is on**; the automatic

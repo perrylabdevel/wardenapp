@@ -60,7 +60,7 @@ half-ticked rather than on or off.
 | Dry-run disable / Disable accounts | Disables and moves to the DISABLED OU |
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
-| SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login-instruction PDF |
+| SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login instructions |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
@@ -223,8 +223,14 @@ either is missing the button is visible but disabled, with the gate named on hov
 ### Send SSO document
 
 Also on the **Lifecycle** tab, and on the Directory selection bar and Jobs report grid. Emails the
-account's login-instruction PDF — the same document the create-time notice attaches — whenever it is
-asked for rather than only at the moment the account is made.
+account's login instructions whenever they are asked for, rather than only at the moment the account
+is made.
+
+**The message body is the handout.** It carries the whole document — credentials, where to sign in,
+campus Wi-Fi, the Help Desk — in a single column at 17&nbsp;px, so it reflows to a phone instead of
+arriving as a US&nbsp;Letter page scaled to roughly a third of its designed size. The Help Desk
+number is a `tel:` link that dials from the message, and dark mode is declared rather than left for
+iOS Mail to invent. The plain-text part carries the same content for clients that strip HTML.
 
 - **Send to** — *this account's campus mailbox*, or *another address* you type. The Directory
   selection offers the same two (one typed address covers the whole batch); a **job report** adds a
@@ -233,6 +239,10 @@ asked for rather than only at the moment the account is made.
 - **This account is new** — off by default. Off, the message says the existing password has not
   changed, which is the only thing Warden can honestly say about an account it did not just create.
   On, it carries the temporary-password *formula* (never a password, here or anywhere).
+- **Attach the printable PDF as well** — on by default, and on the account card you can turn it off.
+  The body already says everything the PDF does, so a Help Desk resend to someone holding a phone
+  does not need one; keep it for a person who will print or file the page. The bulk paths always
+  attach.
 - **Dry-run send** resolves every address and reports what it would do without sending or writing a
   PDF. It stays available while sending is switched off — seeing who would receive one is how you
   decide whether to ask for the grant.

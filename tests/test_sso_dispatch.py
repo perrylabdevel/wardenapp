@@ -224,18 +224,36 @@ def test_the_reissue_wording_promises_no_temporary_password(tmp_path) -> None:
 
 
 def test_the_new_account_wording_carries_the_formula_not_a_password(tmp_path) -> None:
+    """The worked example is a generic one, never solved for the recipient.
+
+    The recipient here is deliberately *not* the example's John Smith: with the
+    same name and ID the two are indistinguishable, and the thing under test is
+    that this account's own formula is never worked out.
+    """
+    dn = "CN=Maya Robinson,OU=process,DC=mvsu,DC=edu"
+    details = {
+        dn: {
+            **DETAIL,
+            "distinguished_name": dn,
+            "display_name": "Maya Robinson",
+            "given_name": "Maya",
+            "surname": "Robinson",
+            "sam_account_name": "maya.robinson",
+            "mail": "maya.robinson@mvsu.edu",
+            "extension_attribute3": "V00255444",
+        }
+    }
     sender = RecordingSender()
-    service = _service(tmp_path, sender=sender)
+    service = _service(tmp_path, sender=sender, details=details)
     with _patched_render():
-        service.dispatch(
-            [{"distinguished_name": DETAIL["distinguished_name"]}],
-            new_account=True,
-            dry_run=False,
-        )
+        service.dispatch([{"distinguished_name": dn}], new_account=True, dry_run=False)
     body = sender.sent[0].body_text
     assert "Temporary password" in body
-    assert "your student ID" in body
-    assert "V00140346@JS" not in body
+    assert "University ID" in body
+    # The generic illustration is present…
+    assert "V00140346@JS" in body
+    # …and this account's actual password is not.
+    assert "V00255444@MR" not in body
 
 
 def test_ad_is_authoritative_over_what_the_caller_passed(tmp_path) -> None:
@@ -467,3 +485,33 @@ def test_the_route_is_classified_and_typed_confirmation_gated() -> None:
 def test_operators_may_send_and_readers_may_not() -> None:
     assert NOTIFICATION_SEND in DEFAULT_ROLE_PERMISSIONS[ROLE_OPERATOR]
     assert NOTIFICATION_SEND not in DEFAULT_ROLE_PERMISSIONS[ROLE_READER]
+
+
+# ---------------------------------------------------------------------------
+# the printable copy is optional
+# ---------------------------------------------------------------------------
+
+
+def test_the_pdf_can_be_left_off_and_the_body_still_carries_the_handout(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        attach_pdf=False,
+        dry_run=False,
+    )
+    message = sender.sent[0]
+    assert message.attachments == ()
+    assert job.artifacts == []
+    assert "john.smith" in message.body_text
+    assert "john.smith" in message.body_html
+    assert job.rows[0]["status"] == STATUS_SENT
+    assert "no PDF attached" in job.rows[0]["details"]
+
+
+def test_attaching_the_pdf_is_still_the_default(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch([{"distinguished_name": DETAIL["distinguished_name"]}], dry_run=False)
+    assert len(sender.sent[0].attachments) == 1

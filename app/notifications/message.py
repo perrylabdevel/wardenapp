@@ -153,9 +153,314 @@ def compose(
     )
 
 
+
+# ---------------------------------------------------------------------------
+# On-demand SSO handout
+# ---------------------------------------------------------------------------
+
+#: The Help Desk's voice line, as printed on the PDF. A `tel:` link dials it
+#: from the message, which is the one thing the attachment cannot do and half
+#: the reason this body is worth treating as the handout rather than a wrapper
+#: around it.
+HELP_DESK_PHONE = "662-254-8404"
+HELP_DESK_PHONE_TEL = "+16622548404"
+
+#: Non-breaking hyphen. "Wi-Fi" and the phone number wrapping mid-token on a
+#: narrow screen is the sort of thing that reads as broken rather than tight.
+NBHY = "&#8209;"
+
+#: Dark-mode overrides, in a `<style>` block because inline styles cannot carry
+#: a media query. `!important` is required: an inline style beats a stylesheet
+#: rule, and every colour below is overriding one.
+#:
+#: Without the `color-scheme` declarations in the head, iOS Mail invents its own
+#: inversion — it darkens the card but leaves the brand green untouched, and the
+#: result is muddy. Declaring support and shipping explicit rules is what keeps
+#: the palette ours in both appearances.
+_SSO_DARK_STYLES = """
+@media (prefers-color-scheme: dark) {
+  .m-body { background: #0F1512 !important; }
+  .m-card { background: #161D19 !important; }
+  .m-ink { color: #E6EDE8 !important; }
+  .m-soft { color: #AEBDB4 !important; }
+  .m-panel { background: #1C2721 !important; border-color: #2E3C34 !important; }
+  .m-hair { border-color: #2E3C34 !important; }
+  .m-link { color: #7FD0A2 !important; }
+  .m-mono { color: #E6EDE8 !important; }
+  .m-label { color: #9FB2A7 !important; }
+}
+"""
+
+_MONO_STACK = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+_SANS_STACK = "-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+
+
+def _label(text: str) -> str:
+    return (
+        '<p class="m-label" style="margin:0 0 5px; font-size:12px; font-weight:700; '
+        f'letter-spacing:.1em; text-transform:uppercase; color:#6A796F;">{html.escape(text)}</p>'
+    )
+
+
+def _value(text: str, *, bottom: int = 16) -> str:
+    return (
+        f'<p class="m-mono" style="margin:0 0 {bottom}px; font-size:20px; line-height:1.35; '
+        f'font-family:{_MONO_STACK}; color:#132F1F; word-break:break-all;">{html.escape(text)}</p>'
+    )
+
+
+def _cell(inner: str, *, padding: str) -> str:
+    return f'<tr><td style="padding:{padding};">{inner}</td></tr>'
+
+
+def sso_document_html(
+    *,
+    sam_account_name: str,
+    campus_email: str,
+    help_desk: str,
+    new_account: bool = False,
+    note: str = "",
+) -> str:
+    """The handout as an email body, laid out for a phone.
+
+    Single column, 600px maximum, 17px base, tables and inline styles only —
+    no flexbox, no grid, no external stylesheet, because Outlook renders with
+    the Word engine and several clients strip anything they cannot inline.
+
+    The order is deliberate and differs from the PDF's. The document opens by
+    explaining what an SSO account is; this opens with the two strings the
+    reader has to type, because on a phone the top of the message is most of
+    the message. Everything else is reference material they will read once.
+    """
+    sam = html.escape(sam_account_name)
+    desk = html.escape(help_desk)
+
+    masthead = _cell(
+        '<p style="margin:0 0 5px; font-family:Georgia,\'Times New Roman\',serif; font-size:24px; '
+        'line-height:1.1; color:#FFFFFF; letter-spacing:.01em;">MVSU</p>'
+        '<p style="margin:0; font-size:10.5px; font-weight:600; line-height:1.4; '
+        'letter-spacing:.13em; color:#C8E3D3; text-transform:uppercase;">'
+        "Office of Information Technology</p>",
+        padding="20px 22px 18px",
+    ).replace('<td style="', '<td style="background:#006F3C; ')
+
+    intro = _cell(
+        '<h1 class="m-ink" style="margin:0 0 10px; font-size:25px; line-height:1.25; '
+        'font-weight:600; color:#132F1F;">Your MVSU SSO account</h1>'
+        '<p class="m-soft" style="margin:0; font-size:17px; line-height:1.55; color:#3A3C36;">'
+        f"One account for email, campus Wi{NBHY}Fi, university computers, and MVSU online "
+        "services. Here is what to sign in with.</p>",
+        padding="28px 22px 0",
+    )
+
+    credentials = _cell(
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-panel" style="background:#E9F2EC; border:1px solid #CFE0D5; border-radius:10px;">'
+        '<tr><td style="padding:18px 18px 16px;">'
+        + _label("Email address")
+        + _value(campus_email)
+        + _label("Username")
+        + _value(sam_account_name, bottom=6)
+        + '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.5; color:#6A796F;">'
+        f"Just the part before the @ sign. Use this one for Wi{NBHY}Fi and lab computers.</p>"
+        "</td></tr></table>",
+        padding="22px 22px 0",
+    )
+
+    if new_account:
+        # The formula, never solved for this recipient. Working it out here
+        # would put their actual password in an inbox — the one thing every
+        # path in Warden refuses to do — so the example stays John Smith's,
+        # exactly as the PDF prints it.
+        password = _cell(
+            _label("Temporary password")
+            + '<p class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.5; '
+            'font-weight:600; color:#132F1F;">'
+            "Your University ID, then @, then your initials in capitals.</p>"
+            '<p class="m-soft" style="margin:0 0 12px; font-size:15px; line-height:1.5; '
+            'color:#3A3C36;">For example, John Smith with University ID '
+            f'<span style="font-family:{_MONO_STACK};">V00140346</span> would type '
+            f'<span style="font-family:{_MONO_STACK};">V00140346@JS</span>.</p>'
+            '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.5; color:#3A3C36;">'
+            "Change it after you sign in.</p>",
+            padding="18px 22px 0",
+        )
+    else:
+        password = _cell(
+            _label("Password")
+            + '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.5; '
+            'color:#3A3C36;">Unchanged &mdash; keep using the password you already have. '
+            "If you cannot remember it, call the Help Desk below and we will reset it.</p>",
+            padding="18px 22px 0",
+        )
+
+    note_row = (
+        _cell(
+            '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; '
+            f'color:#3A3C36;">{html.escape(note)}</p>',
+            padding="18px 22px 0",
+        )
+        if note
+        else ""
+    )
+
+    mail_section = _cell(
+        '<hr class="m-hair" style="border:0; border-top:1px solid #EBE9E3; margin:0 0 18px;">'
+        '<h2 class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.4; '
+        'font-weight:600; color:#132F1F;">Reading your email</h2>'
+        '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; color:#3A3C36;">'
+        'Go to <a class="m-link" href="https://outlook.office.com" '
+        'style="color:#006F3C; font-weight:600;">outlook.office.com</a> and sign in with your '
+        "full MVSU email address.</p>",
+        padding="22px 22px 0",
+    )
+
+    wifi_section = _cell(
+        '<h2 class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.4; '
+        f'font-weight:600; color:#132F1F;">Campus Wi{NBHY}Fi and university computers</h2>'
+        '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; color:#3A3C36;">'
+        f'Sign in with your username &mdash; <span class="m-mono" style="font-family:{_MONO_STACK}; '
+        f'color:#132F1F;">{sam}</span> &mdash; and your password. Not your full email address.</p>',
+        padding="20px 22px 0",
+    )
+
+    help_section = _cell(
+        '<hr class="m-hair" style="border:0; border-top:1px solid #EBE9E3; margin:0 0 18px;">'
+        '<h2 class="m-ink" style="margin:0 0 10px; font-size:17px; line-height:1.4; '
+        'font-weight:600; color:#132F1F;">If you cannot sign in</h2>'
+        '<p class="m-soft" style="margin:0 0 12px; font-size:16px; line-height:1.55; '
+        f'color:#3A3C36;">Call <a class="m-link" href="tel:{HELP_DESK_PHONE_TEL}" '
+        'style="color:#006F3C; font-weight:600; white-space:nowrap;">'
+        f'{HELP_DESK_PHONE.replace("-", NBHY)}</a> or email '
+        f'<a class="m-link" href="mailto:{desk}" style="color:#006F3C; font-weight:600;">{desk}</a>'
+        ", Monday to Friday, 8:00&nbsp;a.m. to 5:00&nbsp;p.m. Most requests get a reply within "
+        "two to four hours.</p>"
+        '<p class="m-soft" style="margin:0 0 6px; font-size:15px; line-height:1.5; '
+        'color:#6A796F;">Please include:</p>'
+        '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.7; color:#3A3C36;">'
+        "Your full name<br>Your University ID<br>A phone number we can reach you on<br>"
+        "What happens when you try to sign in</p>",
+        padding="22px 22px 0",
+    )
+
+    security_note = _cell(
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-panel" style="background:#E9F2EC; border-left:3px solid #006F3C; '
+        'border-radius:0 8px 8px 0;"><tr><td style="padding:14px 16px;">'
+        '<p class="m-ink" style="margin:0 0 4px; font-size:15px; font-weight:600; '
+        'color:#132F1F;">Never share your password</p>'
+        '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.5; color:#3A3C36;">'
+        "MVSU staff will never ask for it. Do not put it in an email, a text message, or a "
+        "support request.</p></td></tr></table>",
+        padding="22px 22px 0",
+    )
+
+    footer = _cell(
+        '<hr class="m-hair" style="border:0; border-top:1px solid #EBE9E3; margin:0 0 14px;">'
+        '<p class="m-soft" style="margin:0; font-size:13px; line-height:1.55; color:#6A796F;">'
+        "Mississippi Valley State University &middot; Office of Information Technology<br>"
+        "You are receiving this because an MVSU account was issued to you. If you were not "
+        "expecting it, contact the Help Desk.</p>",
+        padding="24px 22px 28px",
+    )
+
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark">'
+        '<meta name="supported-color-schemes" content="light dark">'
+        "<title>Your MVSU SSO account</title>"
+        f"<style>{_SSO_DARK_STYLES}</style></head>"
+        '<body class="m-body" style="margin:0; padding:0; background:#F1F4F1; '
+        '-webkit-text-size-adjust:100%;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-body" style="background:#F1F4F1;"><tr><td align="center" style="padding:0;">'
+        '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-card" style="width:100%; max-width:600px; background:#FFFFFF; '
+        f'font-family:{_SANS_STACK};">'
+        + masthead
+        + intro
+        + credentials
+        + password
+        + note_row
+        + mail_section
+        + wifi_section
+        + help_section
+        + security_note
+        + footer
+        + "</table></td></tr></table></body></html>"
+    )
+
+
+def sso_document_text(
+    *,
+    sam_account_name: str,
+    campus_email: str,
+    help_desk: str,
+    new_account: bool = False,
+    note: str = "",
+) -> str:
+    """The same handout as plain text.
+
+    Not an afterthought: it is what a client that strips HTML shows, and it is
+    already the most readable thing Warden sends on a small screen. Same order
+    as the HTML — credentials first — and short lines, since a phone wraps
+    plain text at whatever width it likes.
+    """
+    lines = [
+        "YOUR MVSU SSO ACCOUNT",
+        "",
+        "One account for email, campus Wi-Fi, university computers, and",
+        "MVSU online services.",
+        "",
+        f"Email address: {campus_email}",
+        f"Username: {sam_account_name}",
+        "  (just the part before the @ sign — use it for Wi-Fi and lab computers)",
+        "",
+    ]
+    if new_account:
+        lines += [
+            "Temporary password: your University ID, then @, then your initials",
+            "  in capitals.",
+            "  For example, John Smith with University ID V00140346 would type",
+            "  V00140346@JS. Change it after you sign in.",
+            "",
+        ]
+    else:
+        lines += [
+            "Password: unchanged — keep using the one you already have. If you",
+            "  cannot remember it, call the Help Desk and we will reset it.",
+            "",
+        ]
+    if note:
+        lines += [note, ""]
+    lines += [
+        "READING YOUR EMAIL",
+        "Go to outlook.office.com and sign in with your full MVSU email address.",
+        "",
+        "CAMPUS WI-FI AND UNIVERSITY COMPUTERS",
+        f"Sign in with your username — {sam_account_name} — and your password,",
+        "not your full email address.",
+        "",
+        "IF YOU CANNOT SIGN IN",
+        f"Call {HELP_DESK_PHONE} or email {help_desk}, Monday to Friday,",
+        "8:00 a.m. to 5:00 p.m. Please include your full name, your University",
+        "ID, a phone number, and what happens when you try to sign in.",
+        "",
+        "NEVER SHARE YOUR PASSWORD",
+        "MVSU staff will never ask for it. Do not put it in an email, a text",
+        "message, or a support request.",
+        "",
+        "Mississippi Valley State University · Office of Information Technology",
+        "You are receiving this because an MVSU account was issued to you. If",
+        "you were not expecting it, contact the Help Desk.",
+    ]
+    return "\n".join(lines)
+
+
 def compose_sso_document(
     *,
-    display_name: str,
+    display_name: str = "",
     sam_account_name: str,
     campus_email: str,
     to_address: str,
@@ -169,92 +474,42 @@ def compose_sso_document(
 ) -> NotificationMessage:
     """Build the on-demand SSO handout mail.
 
-    Deliberately not `compose()`. That message opens with "the university has
-    created your account", which is a claim about *when* — true immediately
-    after a live create and false a semester later, when the Help Desk is
-    re-sending the handout to someone who cannot sign in. `new_account` restores
-    the create wording for the case where it is still true (a resend for an
-    account made minutes ago), and nothing else changes.
+    Deliberately not `compose()`. That message is a *notice* — it announces that
+    an account was created, which is true for minutes and false a semester later
+    when the Help Desk is re-sending the handout to someone who cannot sign in.
+    This one is the handout itself: the message body carries the whole document,
+    so it reflows to the reader's screen instead of arriving as a US Letter page
+    scaled to about a third of its designed size on a phone.
 
-    Like `compose()`, this carries the password *formula* at most, never a
-    password, and only when the account is genuinely new: an existing account's
-    password is not knowable here and must not be guessed at.
+    The PDF still goes along when the caller attaches one, as the printable copy
+    rather than the main event.
+
+    `display_name` is accepted and unused. The body does not greet by name: it
+    opens with the two strings the reader has to type, and "You are receiving
+    this because an MVSU account was issued to you" in the footer does the work
+    a greeting would have done for someone who got it unexpectedly.
+
+    Like `compose()`, this carries a password *formula* at most, never a
+    password, and only when the account is genuinely new.
     """
-    opening = (
-        "Mississippi Valley State University has created your account."
-        if new_account
-        else "Here are the sign-in instructions for your MVSU SSO account."
-    )
-    credential_lines = [
-        f"Username: {sam_account_name}",
-        f"Campus email: {campus_email}",
-    ]
-    if new_account:
-        credential_lines.append(f"Temporary password: {password_formula_hint()}")
-
-    closing_steps = (
-        next_steps_sentences(force_password_change=False, has_attachment=bool(attachments))
-        if new_account
-        else (
-            ["The attached guide walks through signing in and setting up your account."]
-            if attachments
-            else []
-        )
-    )
-
-    lines = [
-        _greeting(display_name),
-        "",
-        opening,
-        "",
-        *credential_lines,
-        "",
-        *([note, ""] if note else []),
-        *closing_steps,
-        *([""] if closing_steps else []),
-        f"If you were not expecting this message, please contact the Help Desk at {help_desk}.",
-        "",
-        "MVSU Office of Information Technology",
-        f"{help_desk}",
-    ]
-    body_text = "\n".join(lines)
-
-    rows = "".join(
-        f"<tr><th align='left' style='padding:4px 16px 4px 0'>{html.escape(label)}</th>"
-        f"<td style='padding:4px 0'><code>{html.escape(value)}</code></td></tr>"
-        for label, value in (
-            ("Username", sam_account_name),
-            ("Campus email", campus_email),
-        )
-    )
-    password_html = (
-        f"<p><strong>Temporary password:</strong> {html.escape(password_formula_hint())}</p>"
-        if new_account
-        else ""
-    )
-    note_html = f"<p>{html.escape(note)}</p>" if note else ""
-    steps_html = f"<p>{html.escape(' '.join(closing_steps))}</p>" if closing_steps else ""
-    body_html = (
-        "<div style=\"font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933\">"
-        f"<p>{html.escape(_greeting(display_name))}</p>"
-        f"<p>{html.escape(opening)}</p>"
-        f"<table style='border-collapse:collapse;margin:16px 0'>{rows}</table>"
-        f"{password_html}"
-        f"{note_html}"
-        f"{steps_html}"
-        "<p>If you were not expecting this message, please contact the Help Desk at "
-        f"<a href=\"mailto:{html.escape(help_desk)}\">{html.escape(help_desk)}</a>.</p>"
-        "<p style='color:#616e7c;font-size:13px'>MVSU Office of Information Technology<br>"
-        f"<a href=\"mailto:{html.escape(help_desk)}\">{html.escape(help_desk)}</a></p>"
-        "</div>"
-    )
-
     return NotificationMessage(
         to_address=to_address,
         from_address=from_address,
         reply_to=reply_to,
         subject=subject,
-        body_text=body_text,
-        body_html=body_html,
+        body_text=sso_document_text(
+            sam_account_name=sam_account_name,
+            campus_email=campus_email,
+            help_desk=help_desk,
+            new_account=new_account,
+            note=note,
+        ),
+        body_html=sso_document_html(
+            sam_account_name=sam_account_name,
+            campus_email=campus_email,
+            help_desk=help_desk,
+            new_account=new_account,
+            note=note,
+        ),
         attachments=attachments,
     )

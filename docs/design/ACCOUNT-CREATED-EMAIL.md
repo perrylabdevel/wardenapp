@@ -349,6 +349,16 @@ What differs, and why:
 - **Its own permission and phrase** — `notification.send` (Operator and above) and a typed `SEND`,
   applied to the dry run too, because "rehearse" and "mail four hundred students" differ by one
   checkbox on that screen.
+- **The body is the document, not a cover note.** The trigger's message points at an attachment;
+  this one carries the handout itself. A US Letter page is 612pt wide and Quick Look fits page width
+  to screen, so on ~2.6in of iPhone glass the whole document renders at about 31% — 11pt body copy
+  lands near 3.4pt and the 8.4pt field labels near 2.6pt. Nothing you can do to a fixed page size
+  changes that a PDF *scales* where HTML *reflows*, so the body was the fix rather than a second
+  page geometry. Single column, 600px cap, 17px base, tables and inline styles only (Outlook renders
+  with the Word engine); `color-scheme` declared with explicit dark rules, because iOS Mail's own
+  inversion leaves the brand green muddy; and a `tel:` Help Desk link, which is the one thing the
+  attachment cannot do. The PDF still goes along as the printable copy unless `attach_pdf` says
+  otherwise.
 - **It covers staff.** The PDF was only ever called student-only because the *trigger* is — the
   staff export has no personal-address column, so there is nobody to send a create-time notice to
   (see [Staff coverage](#staff-coverage)). That constraint is about the address, not the document:

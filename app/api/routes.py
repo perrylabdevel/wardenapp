@@ -347,6 +347,9 @@ class SsoDispatchRequest(BaseModel):
     #: the operator says the account really is new.
     new_account: bool = False
     note: str = ""
+    #: Attach the PDF as well. The body now carries the whole handout, so a
+    #: Help Desk resend to a phone can go without one.
+    attach_pdf: bool = True
     dry_run: bool = True
 
 
@@ -757,6 +760,7 @@ async def send_sso_document(request: SsoDispatchRequest) -> dict[str, Any]:
             to_address=request.to_address,
             new_account=request.new_account,
             note=request.note,
+            attach_pdf=request.attach_pdf,
             dry_run=request.dry_run,
         )
     except ValueError as exc:

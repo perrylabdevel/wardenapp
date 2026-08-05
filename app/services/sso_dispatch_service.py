@@ -241,6 +241,7 @@ class SsoDispatchService(ConfigBackedService):
         to_address: str = "",
         new_account: bool = False,
         note: str = "",
+        attach_pdf: bool = True,
         dry_run: bool = True,
     ) -> ImportJob:
         self.reload_config()
@@ -372,31 +373,35 @@ class SsoDispatchService(ConfigBackedService):
                     self.audit.append_event(job, row)
                     continue
 
-                try:
-                    # The artifact is recorded as `student_sso_pdf` whoever it is
-                    # for. The kind is the on-disk contract the download route
-                    # and every job already written key on, and renaming it would
-                    # orphan the handouts in existing job bundles to say
-                    # something the document itself never said — it reads
-                    # "University ID", not "Student ID".
-                    artifact = documents.render_and_store(job, document)
-                    row["student_sso_artifact_id"] = artifact["artifact_id"]
-                    attachment = Attachment(
-                        filename=_safe_attachment_name(
-                            document.sam_account_name, document.student_id
-                        ),
-                        content_bytes=self.audit.artifact_path(
-                            job.job_id, artifact["artifact_id"]
-                        ).read_bytes(),
-                    )
-                except Exception as exc:
-                    row["status"] = STATUS_FAILED
-                    row["details"] = f"Could not generate the SSO PDF: {exc}"
-                    row["messages"] = [row["details"]]
-                    counts["failed"] += 1
-                    consecutive_failures += 1
-                    self.audit.append_event(job, row)
-                    continue
+                attachments: tuple[Attachment, ...] = ()
+                if attach_pdf:
+                    try:
+                        # The artifact is recorded as `student_sso_pdf` whoever it
+                        # is for. The kind is the on-disk contract the download
+                        # route and every job already written key on, and renaming
+                        # it would orphan the handouts in existing job bundles to
+                        # say something the document itself never said — it reads
+                        # "University ID", not "Student ID".
+                        artifact = documents.render_and_store(job, document)
+                        row["student_sso_artifact_id"] = artifact["artifact_id"]
+                        attachments = (
+                            Attachment(
+                                filename=_safe_attachment_name(
+                                    document.sam_account_name, document.student_id
+                                ),
+                                content_bytes=self.audit.artifact_path(
+                                    job.job_id, artifact["artifact_id"]
+                                ).read_bytes(),
+                            ),
+                        )
+                    except Exception as exc:
+                        row["status"] = STATUS_FAILED
+                        row["details"] = f"Could not generate the SSO PDF: {exc}"
+                        row["messages"] = [row["details"]]
+                        counts["failed"] += 1
+                        consecutive_failures += 1
+                        self.audit.append_event(job, row)
+                        continue
 
                 message = compose_sso_document(
                     display_name=document.display_name,
@@ -409,7 +414,7 @@ class SsoDispatchService(ConfigBackedService):
                     help_desk=from_address,
                     new_account=new_account,
                     note=note,
-                    attachments=(attachment,),
+                    attachments=attachments,
                 )
 
                 try:
@@ -419,7 +424,10 @@ class SsoDispatchService(ConfigBackedService):
 
                 if result.sent:
                     row["status"] = STATUS_SENT
-                    row["details"] = f"SSO document emailed to {address} ({source})"
+                    row["details"] = (
+                        f"SSO document emailed to {address} ({source})"
+                        + ("" if attach_pdf else " — message body only, no PDF attached")
+                    )
                     row["messages"] = [row["details"]]
                     counts["sent"] += 1
                     consecutive_failures = 0
