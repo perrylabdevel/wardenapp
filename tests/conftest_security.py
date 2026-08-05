@@ -43,9 +43,16 @@ def configure_auth(**security_overrides: Any):
 
 
 def disable_auth():
+    """Run as the local development operator.
+
+    Sets `enabled: false` explicitly rather than inheriting it: config.yaml is a
+    real install's file now and ships with sign-in *on*, so trusting it here
+    silently turned this helper into a no-op.
+    """
     session_store.revoke_all()
     rate_limiter.reset()
     config = load_yaml_config(project_root() / "config.yaml")
+    config.setdefault("security", {}).setdefault("auth", {})["enabled"] = False
     return runtime.configure(config)
 
 
