@@ -276,6 +276,38 @@ Get-ADSyncRunProfileResult -ConnectorId $aad.Identifier -NumberRequested 5 |
 `stopped-server-down` = could not reach or authenticate to the tenant.
 `stopped-extension-dll-exception` = the connector's own code threw, typically a partial upgrade.
 
+### 1b. Read event 109 before blaming the local install
+
+`stopped-extension-dll-exception` names the *wrapper*, not the cause: the connector raises it when
+the tenant-side service throws during import. The real error is event **109** in the Application
+log:
+
+```
+Failure while importing entries from Windows Azure Active Directory.
+Exception: An error occurred. Error Code: 78. Error Description: An internal error has occurred.
+This operation will be retried during the next synchronization. If the issue persists for more
+than 24 hours, contact Technical Support. Tracking ID: <guid>
+```
+
+**Error Code 78 with a Tracking ID is a service-side failure.** Repairing or upgrading the local
+installation does not address it, and neither do credentials, Conditional Access, or TLS - which is
+worth checking against the run history: **if Export succeeds while only Import fails, authentication
+and connectivity are proven good** and only the import path is broken.
+
+What to do:
+
+1. Wizard -> **Configure** -> **Refresh directory schema**. Clears an import failure caused by a
+   stale connector schema after tenant-side changes. Cheap and supported.
+2. Re-run **Full Import** and compare the staging count where it stops. A consistent count (for
+   example 739 objects every time) means a specific tenant object is deterministically breaking
+   the import - useful evidence for support.
+3. **Open a Microsoft support case** with the Tracking IDs from the 109 events. The message asks
+   for this after 24 hours; the tracking IDs let support find the server-side failure directly.
+
+There is no local stack trace for this class of failure. The Connection Status and Synchronization
+Errors panes in Synchronization Service Manager stay empty because the run failed at the connector
+level, not on an object - the event log is the detail.
+
 ### 2. Application event log
 
 ```powershell
