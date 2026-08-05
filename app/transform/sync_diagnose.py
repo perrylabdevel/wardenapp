@@ -37,6 +37,26 @@ _PIPE_ENDPOINT_MARKERS = (
     "no endpoint listening",
 )
 
+# A lookup that reaches the engine and finds nothing is an answer, not a
+# failure: the object is absent from the connector space.
+_NOT_FOUND_MARKERS = (
+    "not found",
+    "no object",
+    "cannot find",
+    "does not exist",
+)
+
+
+def object_error_for_lookup(payload: dict[str, Any]) -> str:
+    """The error from the connector that owns this DN, not whichever failed first."""
+    errors = [item for item in (payload.get("ObjectErrors") or []) if isinstance(item, dict)]
+    for item in errors:
+        if str(item.get("Type") or "").strip().upper() == "AD":
+            return str(item.get("Error") or "").strip()
+    if errors:
+        return str(errors[0].get("Error") or "").strip()
+    return str(payload.get("ObjectError") or "").strip()
+
 
 def parse_diagnostics(raw: str) -> dict[str, Any]:
     """Parse the PowerShell JSON payload, tolerating an empty or noisy result."""
@@ -211,7 +231,9 @@ def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[st
         "do not depend on it.",
         "On the sync host, restart the 'Microsoft Azure AD Sync' service, then run "
         "Get-ADSyncCSObject locally in an elevated PowerShell to confirm the endpoint is back. "
-        "A pending AD Connect upgrade leaves it down until the service restarts.",
+        "A pending AD Connect upgrade leaves it down until the service restarts. This blocks "
+        "diagnosis only — a full (Initial) sync does not go through this endpoint, so it can be "
+        "run without waiting on it.",
     )
 
 
@@ -225,7 +247,14 @@ def interpret_diagnostics(
     findings: list[dict[str, str]] = []
     connectors = [item for item in (payload.get("Connectors") or []) if isinstance(item, dict)]
     obj = payload.get("Object") if isinstance(payload.get("Object"), dict) else None
-    object_error = str(payload.get("ObjectError") or "").strip()
+    object_error = object_error_for_lookup(payload)
+    # "No such object" answers the question the lookup was asked; only a failure
+    # to reach the engine leaves the object-level checks unanswered.
+    object_absent = bool(object_error) and any(
+        marker in object_error.lower() for marker in _NOT_FOUND_MARKERS
+    )
+    if object_absent:
+        object_error = ""
 
     if _truthy(payload.get("StagingModeEnabled")):
         findings.append(

@@ -98,6 +98,7 @@ $result = [ordered]@{{
     Connectors = @()
     Object = $null
     ObjectError = ''
+    ObjectErrors = @()
 }}
 foreach ($connector in Get-ADSyncConnector) {{
     $entry = [ordered]@{{
@@ -136,7 +137,15 @@ foreach ($connector in Get-ADSyncConnector) {{
         }}
     }} catch {{ }}
     $result.Connectors += ,$entry
-    if (-not $result.Object) {{
+    # Only ask connectors whose partition actually contains this DN. The Entra
+    # connector's connector space is not keyed by AD distinguished name, so
+    # querying it produced a guaranteed error that then masked the AD
+    # connector's real answer.
+    $ownsDn = $false
+    foreach ($partition in $entry.Partitions) {{
+        if ($partition.DN -and $dn.ToLower().EndsWith($partition.DN.ToLower())) {{ $ownsDn = $true }}
+    }}
+    if (-not $result.Object -and $ownsDn) {{
         try {{
             $cs = @(Get-ADSyncCSObject -ConnectorName $connector.Name -DistinguishedName $dn -ErrorAction Stop)
             if ($cs.Count -gt 0) {{
@@ -157,7 +166,13 @@ foreach ($connector in Get-ADSyncConnector) {{
                 }}
             }}
         }} catch {{
-            if (-not $result.ObjectError) {{ $result.ObjectError = "$($_.Exception.Message)" }}
+            $message = "$($_.Exception.Message)"
+            $result.ObjectErrors += ,[ordered]@{{
+                Connector = "$($connector.Name)"
+                Type = "$($connector.Type)"
+                Error = $message
+            }}
+            if (-not $result.ObjectError) {{ $result.ObjectError = $message }}
         }}
     }}
 }}

@@ -274,6 +274,35 @@ def test_missing_object_with_good_scope_does_not_blame_the_ou_filter() -> None:
     assert "OU filter" not in finding["action"]
 
 
+def test_the_ad_connectors_error_wins_over_another_connectors() -> None:
+    result = interpret_diagnostics(
+        payload(
+            Object=None,
+            ObjectError=PIPE_ERROR,
+            ObjectErrors=[
+                {"Connector": "mvsu.onmicrosoft.com - AAD", "Type": "Extensible2", "Error": PIPE_ERROR},
+                {"Connector": "mvsu.edu", "Type": "AD", "Error": "The object was not found."},
+            ],
+            Connectors=[ad_connector([])],
+        ),
+        distinguished_name=DN,
+    )
+    # The AD connector reached the engine and found nothing — that is the answer,
+    # not the endpoint failure the other connector reported first.
+    assert "The AD object is not in the connector space" in titles(result)
+    assert result["partial"] is False
+    assert not any("management endpoint" in title for title in titles(result))
+
+
+def test_a_not_found_lookup_is_an_answer_not_a_failure() -> None:
+    result = interpret_diagnostics(
+        payload(Object=None, ObjectError="Cannot find an object with DN ..."),
+        distinguished_name=DN,
+    )
+    assert "The AD object is not in the connector space" in titles(result)
+    assert result["partial"] is False
+
+
 def test_pipe_failure_with_a_healthy_service_does_not_blame_adsyncadmins() -> None:
     result = interpret_diagnostics(
         payload(
