@@ -205,10 +205,13 @@ A third, new, because the result set is about to include real people:
 
 * **Server-side**, a new `DirectoryService.find_users(query, limit)` searching
   `snapshot.ad_users` in memory. No LDAP, no Graph, no config reload per
-  keystroke. On a 6,000-account directory this is a scan of 6,000 records over
-  five fields — well under a millisecond, so no index structure is needed at
-  first. If it ever matters, the place to add one is `_rebuild_indexes`, which
-  already exists for exactly this purpose.
+  keystroke. Measured on a real snapshot (§2.7): **~5 ms** per query over 12,659
+  records and seven fields, against a fresh LDAPS bind for the same answer
+  today. No tree or trigram index is needed — but the **case- and accent-folded
+  key cache is not optional**: without it the same scan is ~39 ms, eight times
+  worse, because it re-normalises every field of every record on every
+  keystroke. Build it once when the snapshot is loaded (~47 ms) and hang it off
+  `_rebuild_indexes`, which exists for exactly this.
 * **No snapshot?** Return `matches: []` with `"snapshot": null` and let the
   palette offer *"No snapshot — search the directory live"* as a result row that
   runs the existing `/api/ad/users/search`. That keeps the current behaviour
@@ -229,14 +232,99 @@ A third, new, because the result set is about to include real people:
 5. a two-token query (`mel ell`) matching given name and surname in either
    order — "smith john" should find John Smith.
 
+**The campus ID matches on prefix and exact only, never on substring.** Every ID
+at this institution begins `V00`, so `v001` substring-matches **2,193 of 12,659
+accounts** — the field that should be the sharpest signal in the ranking becomes
+the noisiest. Rule 4 covers names and mail; it must not cover
+`extension_attribute3`.
+
+**Two-token matching is load-bearing, not a nicety.** In the measured snapshot
+the most common surname is shared by **247 accounts**, and **1,396 of 4,107
+distinct surnames** belong to more than one person. A surname alone will
+routinely fail to identify anyone, which is also why the secondary line on a
+result row (UPN and campus ID) is part of the design rather than decoration.
+
 Case-folded and accent-folded once when the snapshot is loaded, cached beside
 it, so matching never re-normalises 6,000 records per keystroke.
 
 **Cloud-only accounts** live in `snapshot.cloud_users` and should be searched
 too, marked as such, since an account that exists only in Entra is exactly the
-kind of thing someone is hunting when a lookup surprises them.
+kind of thing someone is hunting when a lookup surprises them. This is not an
+edge case: **2,328 of 7,042** cloud objects in the measured snapshot have no
+matching AD account.
 
-### 2.5 Interface
+**The primary label cannot be `display_name`.** It is populated on only **69.9%**
+of AD records — 3,809 accounts have none, and 3,804 of those do have
+`given_name`/`surname`. So the label falls back
+`display_name` → `given_name surname` → `sam_account_name`, or a third of
+results render blank.
+
+### 2.5 Measured against a real snapshot
+
+Everything above is calibrated against `latest.json` from an actual install,
+captured 2026-08-06, ~1 h old when measured, both sources reporting `ok`.
+
+| | |
+| --- | --- |
+| AD accounts | 12,659 |
+| Entra objects | 7,042 (2,328 with no AD match) |
+| On disk | 13 MB |
+| Naive scan, 7 folded fields | **~5 ms** per query |
+| Same scan without the folded cache | ~39 ms |
+| Building the folded cache | ~47 ms, once per snapshot |
+
+Field coverage, which is what the ranking and the result row have to survive:
+
+| Field | Populated |
+| --- | --- |
+| `sam_account_name` | 100% |
+| `user_principal_name` | 99.9% |
+| `given_name` / `surname` | 99.6% / 99.5% |
+| `mail` | 97.1% |
+| `extension_attribute3` (campus ID) | 95.8% |
+| `display_name` | **69.9%** |
+| `extension_attribute9` | 26.1% |
+
+That answers the open question this plan opened with — snapshots do get taken,
+and a fresh one was sitting there. It also moved four things:
+the perf claim (§2.4, I had guessed sub-millisecond and it is five), the folded
+cache from "nice" to required, the campus-ID matching rule, and the
+`display_name` fallback.
+
+**One caveat on the distribution.** 12,517 of the 12,659 accounts sit in
+`DISABLED`, `DirsyncTesting OU` or `TEMP`, leaving 142 elsewhere — that shape
+says test forest, not production (`docs/TEST-ENVIRONMENT.md`). The measurements
+that scale with *record count* carry over; the ones about *which* accounts
+dominate should be re-checked against production before §2.6's default is
+settled. The direction is unlikely to change — an account lifecycle console
+accumulates disabled accounts by design — but "63%" is this forest's number, not
+necessarily the campus's.
+
+### 2.6 Which accounts are searchable at all
+
+The single biggest decision, and the measured snapshot is what makes it obvious.
+**63% of AD accounts (7,945 of 12,659) are disabled**, and the three largest OUs
+are `DISABLED` (7,943), `DirsyncTesting OU` (3,113) and `TEMP` (1,461). Filter
+those three the way `ad_audit.exclude_ous` already filters the Users workspace
+and `smith` goes from **203 hits to 1**.
+
+So the people provider **applies `ad_audit.exclude_ous` by default**, exactly as
+browse does — not a new judgement, the existing one, applied consistently. Two
+consequences to build in:
+
+* a result footer saying `N more in excluded OUs` with a way to include them,
+  because "the account I want is in DISABLED" is a real and frequent case —
+  re-enabling someone starts by finding them;
+* the toggle is per-search and not sticky, so nobody ends up permanently
+  searching a directory that is two-thirds tombstones without remembering why.
+
+What the provider must **not** do is rank on `enabled` from the snapshot. The OU
+filter is a config-driven scoping rule; enabled/disabled is a *fact about the
+account right now*, and the snapshot is not evidence of it (§1.3). Scope by OU,
+re-read on open, and let the user editor be the thing that says what state an
+account is in.
+
+### 2.7 Interface
 
 A `<dialog>`, same chrome as the command palette and the consent layer.
 
@@ -251,7 +339,7 @@ A `<dialog>`, same chrome as the command palette and the consent layer.
 * **no results** is a state with an offer in it, not a dead end — the live-search
   row, or "Refresh snapshot", depending on why.
 
-### 2.6 Retiring the old palette
+### 2.8 Retiring the old palette
 
 `palette.js` becomes the people/navigation/command providers plus a thin shim,
 and `Ctrl+K` opens the new component. Doing it in one change rather than running
@@ -287,11 +375,7 @@ different sources.
 
 ## Part 5 — Open questions
 
-* **Does the snapshot exist often enough?** If most operators never refresh it,
-  quick search is empty most of the time and this plan's premise is wrong. Worth
-  checking `data/snapshots/` on the live install before building phase 1. If it
-  is usually absent, the fix is upstream — refresh on first use, or on a
-  schedule — and quick search should wait for it.
+* ~~**Does the snapshot exist often enough?**~~ **Answered — yes.** See §2.5.
 * **Should quick search refresh the snapshot itself** when it is older than some
   threshold? It would make the feature self-sufficient, and it would also mean a
   keystroke can trigger a full two-directory fetch. Leaning no: offer the
