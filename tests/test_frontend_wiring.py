@@ -23,47 +23,86 @@ JS_DIR = STATIC_DIR / "js"
 EXPORT_RE = re.compile(
     r"^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([\w$]+)", re.M
 )
-IMPORT_RE = re.compile(r"import\s*\{([^}]*)\}\s*from\s*[\"']\./([\w.-]+\.js)[\"']", re.S)
-DEFAULT_IMPORT_RE = re.compile(r"import\s+[\w$]+\s+from\s*[\"']\./([\w.-]+\.js)[\"']")
+#: `export { a, b as c } from "./x.js"` and `export { a, b }`. A module that
+#: only re-exports looked like a module that exported nothing until this — and
+#: the seam in front of quick-search is exactly that shape.
+REEXPORT_RE = re.compile(r"^export\s*\{([^}]*)\}", re.M)
+IMPORT_RE = re.compile(r"import\s*\{([^}]*)\}\s*from\s*[\"']([./\w-]+\.js)[\"']", re.S)
+DEFAULT_IMPORT_RE = re.compile(r"import\s+[\w$]+\s+from\s*[\"']([./\w-]+\.js)[\"']")
+#: `import "./side-effect.js"` — no names, but the file still has to exist.
+BARE_IMPORT_RE = re.compile(r"^import\s*[\"']([./\w-]+\.js)[\"']", re.M)
 DOLLAR_RE = re.compile(r"""\$\(\s*["']([\w-]+)["']\s*\)""")
 
 
+def _modules() -> list[Path]:
+    """Every module, including the ones in subdirectories.
+
+    `quick-search/` is a directory of them, and a check that only globbed the
+    top level would have declared the whole feature import-clean without
+    reading a line of it.
+    """
+    return sorted(JS_DIR.rglob("*.js"))
+
+
+def _key(path: Path) -> str:
+    return path.relative_to(JS_DIR).as_posix()
+
+
+def _resolve(importer: Path, target: str) -> Path:
+    return (importer.parent / target).resolve()
+
+
+def _exported_names(source: str) -> set[str]:
+    names = set(EXPORT_RE.findall(source))
+    for block in REEXPORT_RE.findall(source):
+        for raw in block.split(","):
+            name = raw.strip()
+            if not name:
+                continue
+            # `a as b` exports b, not a.
+            names.add(name.split(" as ")[-1].strip())
+    return names
+
+
 def _module_exports() -> dict[str, set[str]]:
-    return {
-        path.name: set(EXPORT_RE.findall(path.read_text(encoding="utf-8")))
-        for path in JS_DIR.glob("*.js")
-    }
+    """Exported names per module, keyed by path relative to the js directory."""
+    return {_key(path): _exported_names(path.read_text(encoding="utf-8")) for path in _modules()}
 
 
 def test_every_import_resolves_to_a_real_export() -> None:
     exports = _module_exports()
     problems: list[str] = []
 
-    for path in sorted(JS_DIR.glob("*.js")):
+    for path in _modules():
         source = path.read_text(encoding="utf-8")
         for match in IMPORT_RE.finditer(source):
-            module = match.group(2)
-            if module not in exports:
-                problems.append(f"{path.name} imports from missing module {module}")
+            target = _resolve(path, match.group(2))
+            key = target.relative_to(JS_DIR.resolve()).as_posix() if target.is_relative_to(JS_DIR.resolve()) else ""
+            if key not in exports:
+                problems.append(f"{_key(path)} imports from missing module {match.group(2)}")
                 continue
             for raw in match.group(1).split(","):
                 name = raw.strip().split(" as ")[0].strip()
-                if name and name not in exports[module]:
-                    problems.append(f"{path.name} imports {name!r} from {module}, which does not export it")
+                if name and name not in exports[key]:
+                    problems.append(
+                        f"{_key(path)} imports {name!r} from {match.group(2)}, which does not export it"
+                    )
 
     assert not problems, "broken module imports:\n  " + "\n  ".join(problems)
 
 
 def test_every_module_referenced_by_an_import_exists() -> None:
     missing = []
-    for path in sorted(JS_DIR.glob("*.js")):
+    for path in _modules():
         source = path.read_text(encoding="utf-8")
-        for module in set(IMPORT_RE.findall(source)):
-            if not (JS_DIR / module[1]).exists():
-                missing.append(f"{path.name} -> {module[1]}")
-        for module in DEFAULT_IMPORT_RE.findall(source):
-            if not (JS_DIR / module).exists():
-                missing.append(f"{path.name} -> {module}")
+        targets = (
+            [match[1] for match in IMPORT_RE.findall(source)]
+            + DEFAULT_IMPORT_RE.findall(source)
+            + BARE_IMPORT_RE.findall(source)
+        )
+        for target in set(targets):
+            if not _resolve(path, target).exists():
+                missing.append(f"{_key(path)} -> {target}")
     assert not missing, "imports pointing at files that do not exist:\n  " + "\n  ".join(missing)
 
 
@@ -79,7 +118,7 @@ def test_element_ids_looked_up_by_the_js_exist_in_the_markup() -> None:
     # Renderers build markup too — a table header that writes its own
     # `id="jobs-select-page-check"` is as real as one in index.html. Collect
     # those rather than keeping a hand-maintained allowlist that goes stale.
-    for path in JS_DIR.glob("*.js"):
+    for path in JS_DIR.rglob("*.js"):
         present |= set(re.findall(r'id="([\w-]+)"', path.read_text(encoding="utf-8")))
 
     # Built from a template literal, so the literal id never appears anywhere.

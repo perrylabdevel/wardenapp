@@ -1,7 +1,7 @@
 # Quick search — Ctrl+Shift+P, and why finding a person is slow today
 
-Status: **Phase 1 shipped** (Part 3). Phases 2 and 3 — the palette component
-and the provider registry — are still plans.
+Status: **Phases 1 and 2 shipped.** Phase 3 — per-result actions, the jobs
+provider, and the snapshot-age footer — is still a plan.
 
 The ask: a VS Code-style quick search on **Ctrl+Shift+P**, because looking up a
 student is the most frequent thing anyone does in this console, built so that
@@ -403,7 +403,7 @@ on adjacent shortcuts is worse than either alone.
 | Phase | Work | Independent value |
 | --- | --- | --- |
 | **1** ✅ | `find_users` on `DirectoryService` + `GET /api/directory/find`, snapshot-backed, with the ranking of §2.4 and the folded-key cache | Shipped. Ctrl+K points at it; a lookup went from an LDAPS bind plus a Graph call to ~5 ms |
-| **2** | The provider registry and the new palette component; port navigation, commands and people onto it; bind Ctrl+Shift+P and Ctrl+K | The ask |
+| **2** ✅ | The provider registry and the new palette component; port navigation, commands and people onto it; bind Ctrl+Shift+P and Ctrl+K | Shipped. Ctrl+Shift+P goes straight to people; adding a kind of result is a file |
 | **3** | Per-result actions (`→`), the jobs provider, live-search fallback row, snapshot-age footer | Where "further actions, effortlessly" gets proven — if adding the jobs provider is not a single small file, phase 2 got the seam wrong |
 
 Phase 1 is worth doing on its own even if the palette work slips: it is the part
@@ -489,3 +489,49 @@ is not re-parsed. Every read path in the app got faster, not just this one.
 * **No new permission.** Finding one person by name or ID is the capability
   `USER_VIEW` already covers. Reading a snapshot instead of the directory
   changes the cost, not who should be allowed to ask.
+
+---
+
+## What Phase 2 actually shipped
+
+`quick-search/registry.js` (providers, scopes, fan-out), `quick-search/palette.js`
+(the dialog, the keys, the rendering — and no knowledge of what can be found),
+and three providers under `quick-search/providers/`: navigation reads the
+workspace tabs, commands wraps the existing registry, people calls
+`/api/directory/find`. `palette.js` is now a shim that imports the three and
+re-exports the component, so `app.js` did not change.
+
+Ctrl+Shift+P opens with the people scope; Ctrl+K opens everything; `/`, `>` and
+`@` narrow, and Tab cycles. Results are grouped by kind with a heading each, so
+one talkative provider cannot look like the answer, and a person's row carries
+the UPN and the OU on a second line — with two accounts named "Maria Elliott" in
+the list, that line is the only thing telling them apart.
+
+### Three things worth recording
+
+**The extensibility claim is a test, not a comment.**
+`test_a_provider_registered_from_outside_appears` registers a provider at
+runtime, from the test, touching nothing in the palette — then expects it to be
+searchable, scoped, grouped, advertised in the footer, and runnable. It failed
+the first time for a real reason: the footer was rendered once at startup, so a
+provider added later worked but never said so. It reads the registry on every
+open now. If that test ever needs a change inside the palette to keep passing,
+the seam has stopped being a seam.
+
+**`test_frontend_wiring.py` could not see any of this.** It globbed the top
+level of `js/` and understood `export function` but not `export { … } from`, so
+a directory of new modules was unchecked and the shim looked like a module that
+exported nothing. It now walks subdirectories, resolves relative imports, and
+reads re-exports — which is how it should have been before there was anything
+for it to miss.
+
+**Results arrive per provider, not all at once.** Navigation and commands answer
+from memory and paint immediately; people arrive behind them when the request
+lands. A provider that throws is skipped and the rest still render, so quick
+search stays a navigator when the directory is unreachable.
+
+### Still Phase 3
+
+Per-result actions (`→` for "copy UPN", "open in Jobs"), the jobs provider, the
+snapshot-age footer, and the "search live instead" row when no snapshot exists.
+The registry already carries an `actions` hook for the first of those.

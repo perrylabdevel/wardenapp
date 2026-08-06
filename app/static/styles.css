@@ -2302,7 +2302,7 @@ td:has(.grid-tag-row) { white-space: normal; }
 
 /* ---------- Command palette ---------- */
 .palette {
-  width: min(560px, 92vw);
+  width: min(620px, 92vw);
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -2311,7 +2311,7 @@ td:has(.grid-tag-row) { white-space: normal; }
   box-shadow: var(--shadow-md);
   margin-top: 12vh;
 }
-.palette::backdrop { background: rgba(2, 6, 23, 0.6); }
+.palette::backdrop { background: color-mix(in srgb, var(--bg-0) 70%, transparent); }
 .palette-head {
   display: flex;
   align-items: center;
@@ -2344,7 +2344,7 @@ td:has(.grid-tag-row) { white-space: normal; }
 }
 .palette-item {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.6rem;
   padding: 0.4rem 0.55rem;
   border-radius: var(--radius-sm);
@@ -2360,11 +2360,61 @@ td:has(.grid-tag-row) { white-space: normal; }
   text-transform: uppercase;
   color: var(--text-faint);
 }
-.palette-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.palette-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.palette-label { min-width: 0; overflow-wrap: anywhere; }
 /* Every command carries its shortcut. A shortcut nobody is told about is a
    shortcut nobody uses, which was true of Ctrl+B until this listed it. */
 .palette-hint { flex: none; font-size: 11px; color: var(--text-faint); font-family: var(--mono); }
 .palette-empty { padding: 0.9rem 0.6rem; text-align: center; font-size: 12px; color: var(--text-faint); }
+
+/* The active scope, shown as a chip rather than left as a bare sigil in the
+   field — "@" means nothing to someone who has not been told what it does. */
+.palette-scope {
+  flex: none;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.palette-scope-narrowed {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  background: var(--accent-soft);
+}
+
+/* A heading per provider, so one talkative source cannot look like the answer. */
+.palette-group {
+  padding: 0.5rem 0.55rem 0.15rem;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.palette-group:first-child { padding-top: 0.15rem; }
+
+/* The second line on a result: for a person, the UPN and the OU. Where an
+   account sits is what tells two people with the same surname apart. */
+.palette-detail {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.palette-foot {
+  display: flex;
+  gap: 1rem;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-family: var(--mono);
+}
 
 /* ---------- Swatch editor ----------
    Rides on the consent dialog's chrome, which is already fully tokenised — so

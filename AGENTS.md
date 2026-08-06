@@ -341,13 +341,19 @@ host. Host-specific keys when the Tailscale name or port differs:
   for the case where the undo button has itself become invisible. Adding a token means adding it to
   `TOKEN_KEYS`, to every palette, to the `:root` fallback in `styles.css`, and to `TOKEN_GROUPS` in
   `theme-editor.js` — tests fail on each of those separately, on purpose.
-- **Command palette (`palette.js`, Ctrl+K):** one field resolving navigation (read from the workspace
-  tabs, so a new workspace needs no change here), commands (registered by `app.js` via
-  `registerCommands`), and people (the user editor's search endpoint, debounced, late responses
-  dropped by token). **Commands click the control that owns the action, never the handler behind it**,
-  so a destructive command still meets the consent dialog. Do not add a command that calls a
-  remediation handler directly — that is a second path around the guard rail. Every command shows its
-  shortcut; that listing is how operators learn Ctrl+B and Alt+1…5 exist.
+- **Quick search (`quick-search/`, Ctrl+K and Ctrl+Shift+P):** one dialog resolving every kind of
+  result. **Ctrl+Shift+P** opens straight into people — the frequent lookup here is a person, which is
+  why it is not VS Code's mapping — and **Ctrl+K** opens everything. A leading sigil narrows the
+  search (`/` workspaces, `>` commands, `@` people) and Tab cycles them.
+  **The palette knows nothing about what it can find.** `quick-search/registry.js` holds the
+  providers, one per file under `quick-search/providers/`, and adding a kind of result is adding a
+  file that calls `registerProvider` — `tests/test_quick_search_browser.py` registers one at runtime
+  and asserts it appears, so that claim is checked rather than promised. `palette.js` is a shim that
+  imports the three shipped providers and re-exports the component, for callers that still import it.
+  Two rules a provider does not get to bend: **`run` clicks the control that owns the action**, never
+  the handler behind it, so a destructive command still meets the consent dialog; and every entry
+  shows its shortcut. People come from the snapshot via `/api/directory/find` (~5 ms), falling back to
+  the live search only when there is no snapshot or the endpoint cannot be reached.
 - **Value tags (`tags.js`):** the controlled vocabularies inside a grid — status, category, action,
   flag, user type — rendered as buttons that drive the table's own filter control. `tagHtml(value)`
   picks the tone; `wireTagFilters(tableEl, onPick)` binds one delegated listener per grid.
