@@ -304,6 +304,30 @@ What to do:
 3. **Open a Microsoft support case** with the Tracking IDs from the 109 events. The message asks
    for this after 24 hours; the tracking IDs let support find the server-side failure directly.
 
+#### Finding the object that breaks the import
+
+A Full Import that stops at the same staging count every time is failing on one specific object.
+That object is **not** in the connector space - it never staged - so Search Connector Space cannot
+show it. Connector tracing can:
+
+1. Note the current staging count where the import stops (the boundary).
+2. Edit `C:\Program Files\Microsoft Azure AD Sync\Bin\miiserver.exe.config`. Under
+   `<system.diagnostics>` find the source used by the connectors (commonly `ConnectorsLog`) and set
+   `switchValue="Verbose"`. Keep a copy of the original file.
+3. Restart the **Microsoft Azure AD Sync** service.
+4. Run **Full Import** on the Entra connector so it fails again.
+5. Read the newest `C:\ProgramData\AADConnect\trace-*.log`. The tail holds the exception; the
+   last object identifiers logged before it are the boundary, and the object after them is the one
+   the service could not return.
+6. **Set the trace level back** and restart the service. Verbose tracing writes large files
+   containing directory data.
+
+To capture what did stage, for comparison: Connectors -> the Entra connector -> Actions ->
+**Export Connector Space**, then run `CSExportAnalyzer` over the XML.
+
+Remember the import covers every synced object type - a group, contact, or device can be the poison
+object, not a user.
+
 There is no local stack trace for this class of failure. The Connection Status and Synchronization
 Errors panes in Synchronization Service Manager stay empty because the run failed at the connector
 level, not on an object - the event log is the detail.
