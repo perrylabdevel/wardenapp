@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate `app/static/themes/boot.js` from the palette JSON files.
+"""Generate `app/static/themes/boot.js` and `manifest.json` from the palette JSON.
 
 The palettes used to live in three places: the two JSON files, a hand-pasted
 copy inside boot.js, and a third partial copy inline in index.html. A test
@@ -7,13 +7,21 @@ asserted boot.js matched the JSON — which caught drift but left a human to fix
 it by hand every time a token changed. Generating the file instead means there
 is one source and the copy cannot be wrong.
 
+The manifest is generated for the same reason: it repeated each palette's name,
+description and swatches, nothing compared the two copies, and the swatch list
+was four hand-picked hexes that no longer had to resemble the palette. It is now
+derived — see `swatches_for`.
+
 boot.js has to stay a plain synchronous script with the payload inlined: it runs
 before first paint so the app never flashes the wrong palette, and fetching the
-JSON at that point would defeat the purpose.
+JSON at that point would defeat the purpose. It also carries the bootstrap that
+reads the saved preference and applies it, which used to be a fourth copy of the
+defaults sitting inline in index.html — that copy was the only reason the CSP
+still needed `script-src 'unsafe-inline'`.
 
 Usage:
-  python scripts/build_themes.py           # write boot.js
-  python scripts/build_themes.py --check   # exit 1 if boot.js is out of date
+  python scripts/build_themes.py           # write boot.js and manifest.json
+  python scripts/build_themes.py --check   # exit 1 if either is out of date
 """
 
 from __future__ import annotations
@@ -62,7 +70,20 @@ TOKEN_KEYS: tuple[str, ...] = (
     "code-bg",
 )
 
+MODES: tuple[str, ...] = ("dark", "light")
+
 DEFAULT_PALETTE = "warden-midnight"
+DEFAULT_MODE = "system"
+
+#: Palette ids that shipped under the old product name. Read once at boot so a
+#: saved preference survives the rename; written here rather than in the browser
+#: so boot.js and theme-manager.js cannot disagree about it.
+LEGACY_PALETTE_IDS: dict[str, str] = {"argos-midnight": "warden-midnight"}
+
+STORAGE_KEY = "warden-theme-v1"
+LEGACY_STORAGE_KEY = "argos-theme-v1"
+
+MANIFEST_VERSION = 1
 
 TEMPLATE = """\
 /* Built-in theme boot — sync load before paint (theme-manager.js extends this). */
@@ -70,34 +91,105 @@ TEMPLATE = """\
 (function () {{
   var PALETTES = {palettes};
   var TOKEN_KEYS = {token_keys};
+  var LEGACY_PALETTE_IDS = {legacy_palette_ids};
+  var DEFAULT_PALETTE = '{default_palette}';
+  var DEFAULT_MODE = '{default_mode}';
+  var STORAGE_KEY = '{storage_key}';
+  var LEGACY_STORAGE_KEY = '{legacy_storage_key}';
 
+  /* Migrate a renamed id, and fall back rather than apply nothing at all if the
+     saved palette has since been removed. */
+  function resolvePaletteId(paletteId) {{
+    var id = LEGACY_PALETTE_IDS[paletteId] || paletteId;
+    return PALETTES[id] ? id : DEFAULT_PALETTE;
+  }}
+
+  function resolveMode(mode) {{
+    if (mode === 'light' || mode === 'dark') return mode;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }}
+
+  function readState() {{
+    var state = {{ mode: DEFAULT_MODE, paletteId: DEFAULT_PALETTE }};
+    try {{
+      var raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+      var saved = raw ? JSON.parse(raw) : {{}};
+      if (saved && typeof saved === 'object') {{
+        if (saved.mode) state.mode = saved.mode;
+        if (saved.paletteId) state.paletteId = saved.paletteId;
+      }}
+    }} catch (e) {{ /* private mode, or a corrupt value — the defaults stand. */ }}
+    state.paletteId = resolvePaletteId(state.paletteId);
+    return state;
+  }}
+
+  /* Clearing a token the incoming palette does not define matters: a custom
+     palette carrying only some keys must fall through to the :root defaults,
+     not inherit whatever the previously applied palette left behind. */
   function applyTheme(paletteId, resolvedMode) {{
-    var palette = PALETTES[paletteId] || PALETTES['{default}'];
+    var palette = PALETTES[resolvePaletteId(paletteId)];
     var tokens = palette[resolvedMode] || palette.dark;
     var root = document.documentElement;
     TOKEN_KEYS.forEach(function (key) {{
-      if (tokens[key] !== undefined) root.style.setProperty('--' + key, tokens[key]);
+      var value = tokens[key];
+      if (value === undefined || value === null || value === '') root.style.removeProperty('--' + key);
+      else root.style.setProperty('--' + key, value);
     }});
-    root.dataset.palette = PALETTES[paletteId] ? paletteId : '{default}';
+    root.dataset.palette = resolvePaletteId(paletteId);
     root.dataset.resolvedMode = resolvedMode;
     root.style.colorScheme = resolvedMode;
   }}
 
-  window.__WARDEN_THEMES__ = {{ palettes: PALETTES, tokenKeys: TOKEN_KEYS, applyTheme: applyTheme }};
+  window.__WARDEN_THEMES__ = {{
+    palettes: PALETTES,
+    tokenKeys: TOKEN_KEYS,
+    legacyPaletteIds: LEGACY_PALETTE_IDS,
+    defaultPaletteId: DEFAULT_PALETTE,
+    defaultMode: DEFAULT_MODE,
+    storageKey: STORAGE_KEY,
+    legacyStorageKey: LEGACY_STORAGE_KEY,
+    resolvePaletteId: resolvePaletteId,
+    resolveMode: resolveMode,
+    readState: readState,
+    applyTheme: applyTheme
+  }};
+
+  /* Before first paint. theme-manager.js re-applies on load; this is what stops
+     the app rendering one palette and then swapping to another. */
+  var state = readState();
+  applyTheme(state.paletteId, resolveMode(state.mode));
+  document.documentElement.dataset.themeMode = state.mode;
 }})();
 """
 
 
 def palette_files() -> list[Path]:
-    manifest = json.loads((THEMES_DIR / "manifest.json").read_text(encoding="utf-8"))
-    return [THEMES_DIR / f"{entry['id']}.json" for entry in manifest["palettes"]]
+    """Every palette in the themes directory, in gallery order.
+
+    Discovered rather than listed, so adding a palette is adding a file. Order
+    is editorial and belongs with the palette, hence the ``order`` field; ties
+    break on name so the output is stable whatever the filesystem returns.
+    """
+    files = [p for p in THEMES_DIR.glob("*.json") if p.name != "manifest.json"]
+
+    def sort_key(path: Path) -> tuple[int, str]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return (int(data.get("order", 100)), str(data.get("name", path.stem)))
+
+    return sorted(files, key=sort_key)
 
 
-def render() -> str:
-    palettes: dict[str, dict] = {}
+def load_palettes() -> list[dict]:
+    """Read and validate every palette file."""
+    palettes = []
     for path in palette_files():
         data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("id") != path.stem:
+            raise SystemExit(f"{path.name}: id {data.get('id')!r} does not match the filename")
         variants = data["variants"]
+        for mode in MODES:
+            if mode not in variants:
+                raise SystemExit(f"{path.name} is missing variants.{mode}")
         for mode, tokens in variants.items():
             missing = set(TOKEN_KEYS) - set(tokens)
             extra = set(tokens) - set(TOKEN_KEYS)
@@ -106,12 +198,56 @@ def render() -> str:
                     f"{path.name} variants.{mode} does not match the token contract: "
                     f"missing={sorted(missing)}, extra={sorted(extra)}"
                 )
-        palettes[data["id"]] = variants
+        palettes.append(data)
 
+    ids = [p["id"] for p in palettes]
+    if DEFAULT_PALETTE not in ids:
+        raise SystemExit(f"the default palette {DEFAULT_PALETTE!r} has no file in {THEMES_DIR}")
+    return palettes
+
+
+def swatches_for(palette: dict) -> list[str]:
+    """The four colours the gallery chip shows, read off the palette itself.
+
+    Dark background, dark accent, light accent, light background — left to right
+    the chip runs dark to light, so a palette whose two modes carry different
+    accents (MVSU Valley's gold and green) shows both, and a hand-authored list
+    can no longer describe a palette it no longer matches.
+    """
+    dark = palette["variants"]["dark"]
+    light = palette["variants"]["light"]
+    return [dark["bg-0"], dark["accent"], light["accent"], light["bg-0"]]
+
+
+def render_manifest(palettes: list[dict]) -> str:
+    manifest = {
+        "version": MANIFEST_VERSION,
+        "defaultPalette": DEFAULT_PALETTE,
+        "defaultMode": DEFAULT_MODE,
+        "palettes": [
+            {
+                "id": palette["id"],
+                "name": palette["name"],
+                "description": palette.get("description", ""),
+                "source": palette.get("source", "builtin"),
+                "swatches": swatches_for(palette),
+            }
+            for palette in palettes
+        ],
+    }
+    return json.dumps(manifest, indent=2) + "\n"
+
+
+def render(palettes: list[dict] | None = None) -> str:
+    palettes = palettes if palettes is not None else load_palettes()
     return TEMPLATE.format(
-        palettes=json.dumps(palettes),
+        palettes=json.dumps({p["id"]: p["variants"] for p in palettes}),
         token_keys=json.dumps(list(TOKEN_KEYS)),
-        default=DEFAULT_PALETTE,
+        legacy_palette_ids=json.dumps(LEGACY_PALETTE_IDS),
+        default_palette=DEFAULT_PALETTE,
+        default_mode=DEFAULT_MODE,
+        storage_key=STORAGE_KEY,
+        legacy_storage_key=LEGACY_STORAGE_KEY,
     )
 
 
@@ -120,26 +256,34 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify boot.js is up to date instead of writing it.",
+        help="Verify the generated files are up to date instead of writing them.",
     )
     args = parser.parse_args()
 
-    target = THEMES_DIR / "boot.js"
-    generated = render()
+    palettes = load_palettes()
+    targets = {
+        THEMES_DIR / "boot.js": render(palettes),
+        THEMES_DIR / "manifest.json": render_manifest(palettes),
+    }
 
     if args.check:
-        current = target.read_text(encoding="utf-8") if target.exists() else ""
-        if current != generated:
+        stale = [
+            path.name
+            for path, generated in targets.items()
+            if (path.read_text(encoding="utf-8") if path.exists() else "") != generated
+        ]
+        if stale:
             print(
-                "boot.js is out of date — run: python scripts/build_themes.py",
+                f"{', '.join(stale)} out of date — run: python scripts/build_themes.py",
                 file=sys.stderr,
             )
             return 1
-        print("boot.js is up to date")
+        print("generated theme files are up to date")
         return 0
 
-    target.write_text(generated, encoding="utf-8")
-    print(f"wrote {target.relative_to(Path.cwd())}" if target.is_relative_to(Path.cwd()) else f"wrote {target}")
+    for path, generated in targets.items():
+        path.write_text(generated, encoding="utf-8")
+        print(f"wrote {path}")
     return 0
 
 

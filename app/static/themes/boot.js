@@ -3,18 +3,72 @@
 (function () {
   var PALETTES = {"warden-midnight": {"dark": {"bg-0": "#070b14", "bg-1": "#0b1120", "panel": "rgba(17, 25, 41, 0.72)", "panel-solid": "#111a29", "border": "rgba(148, 163, 184, 0.12)", "border-strong": "rgba(148, 163, 184, 0.22)", "text": "#e6edf6", "text-dim": "#94a3b8", "text-faint": "#64748b", "accent": "#38bdf8", "accent-strong": "#0ea5e9", "accent-soft": "rgba(56, 189, 248, 0.12)", "accent-contrast": "#04222f", "accent-alt": "#a78bfa", "success": "#6ee7b7", "warning": "#fcd34d", "danger": "#fca5a5", "glow-a": "rgba(56, 189, 248, 0.10)", "glow-b": "rgba(99, 102, 241, 0.08)", "header-bg": "rgba(2, 6, 23, 0.6)", "header-border": "rgba(30, 41, 59, 0.8)", "sidebar-bg": "rgba(2, 6, 23, 0.3)", "input-bg": "rgba(7, 11, 20, 0.6)", "btn-secondary-bg": "rgba(30, 41, 59, 0.6)", "btn-secondary-hover": "rgba(51, 65, 85, 0.7)", "selection-bg": "rgba(56, 189, 248, 0.28)", "selection-text": "#f8fafc", "surface-subtle": "rgba(30, 41, 59, 0.38)", "surface-hover": "rgba(51, 65, 85, 0.62)", "table-header-bg": "rgba(11, 17, 32, 0.96)", "table-sticky-bg": "rgba(11, 17, 32, 0.98)", "code-bg": "rgba(2, 6, 23, 0.8)"}, "light": {"bg-0": "#f1f5f9", "bg-1": "#e2e8f0", "panel": "rgba(255, 255, 255, 0.88)", "panel-solid": "#ffffff", "border": "rgba(100, 116, 139, 0.18)", "border-strong": "rgba(100, 116, 139, 0.28)", "text": "#0f172a", "text-dim": "#475569", "text-faint": "#64748b", "accent": "#0284c7", "accent-strong": "#0369a1", "accent-soft": "rgba(2, 132, 199, 0.12)", "accent-contrast": "#f8fafc", "accent-alt": "#6d28d9", "success": "#059669", "warning": "#d97706", "danger": "#dc2626", "glow-a": "rgba(2, 132, 199, 0.08)", "glow-b": "rgba(99, 102, 241, 0.06)", "header-bg": "rgba(255, 255, 255, 0.85)", "header-border": "rgba(148, 163, 184, 0.35)", "sidebar-bg": "rgba(241, 245, 249, 0.75)", "input-bg": "rgba(255, 255, 255, 0.9)", "btn-secondary-bg": "rgba(226, 232, 240, 0.9)", "btn-secondary-hover": "rgba(203, 213, 225, 0.95)", "selection-bg": "rgba(2, 132, 199, 0.22)", "selection-text": "#0f172a", "surface-subtle": "rgba(226, 232, 240, 0.72)", "surface-hover": "rgba(203, 213, 225, 0.82)", "table-header-bg": "rgba(241, 245, 249, 0.97)", "table-sticky-bg": "rgba(248, 250, 252, 0.99)", "code-bg": "rgba(226, 232, 240, 0.9)"}}, "mvsu-valley": {"dark": {"bg-0": "#041a10", "bg-1": "#062818", "panel": "rgba(8, 46, 28, 0.78)", "panel-solid": "#0a2e1c", "border": "rgba(0, 111, 60, 0.22)", "border-strong": "rgba(239, 178, 17, 0.22)", "text": "#ecfdf3", "text-dim": "#a7d4b8", "text-faint": "#6b9f7d", "accent": "#EFB211", "accent-strong": "#d49a0f", "accent-soft": "rgba(239, 178, 17, 0.14)", "accent-contrast": "#1a1200", "accent-alt": "#7fd4a3", "success": "#6ee7b7", "warning": "#fcd34d", "danger": "#f87171", "glow-a": "rgba(0, 111, 60, 0.18)", "glow-b": "rgba(239, 178, 17, 0.10)", "header-bg": "rgba(4, 26, 16, 0.82)", "header-border": "rgba(0, 111, 60, 0.35)", "sidebar-bg": "rgba(4, 26, 16, 0.45)", "input-bg": "rgba(4, 26, 16, 0.55)", "btn-secondary-bg": "rgba(10, 46, 28, 0.75)", "btn-secondary-hover": "rgba(0, 111, 60, 0.35)", "selection-bg": "rgba(239, 178, 17, 0.28)", "selection-text": "#1a1200", "surface-subtle": "rgba(10, 46, 28, 0.52)", "surface-hover": "rgba(0, 111, 60, 0.38)", "table-header-bg": "rgba(4, 26, 16, 0.96)", "table-sticky-bg": "rgba(4, 26, 16, 0.98)", "code-bg": "rgba(4, 26, 16, 0.82)"}, "light": {"bg-0": "#faf8f4", "bg-1": "#f3efe6", "panel": "rgba(255, 255, 255, 0.92)", "panel-solid": "#ffffff", "border": "rgba(0, 111, 60, 0.15)", "border-strong": "rgba(0, 111, 60, 0.25)", "text": "#0f2918", "text-dim": "#2d5a40", "text-faint": "#5c7a68", "accent": "#006F3C", "accent-strong": "#005a31", "accent-soft": "rgba(0, 111, 60, 0.10)", "accent-contrast": "#faf8f4", "accent-alt": "#00693a", "success": "#047857", "warning": "#b45309", "danger": "#E51836", "glow-a": "rgba(0, 111, 60, 0.08)", "glow-b": "rgba(239, 178, 17, 0.10)", "header-bg": "rgba(255, 255, 255, 0.9)", "header-border": "rgba(0, 111, 60, 0.2)", "sidebar-bg": "rgba(250, 248, 244, 0.9)", "input-bg": "rgba(255, 255, 255, 0.95)", "btn-secondary-bg": "rgba(243, 239, 230, 0.95)", "btn-secondary-hover": "rgba(0, 111, 60, 0.08)", "selection-bg": "rgba(0, 111, 60, 0.18)", "selection-text": "#0f2918", "surface-subtle": "rgba(243, 239, 230, 0.88)", "surface-hover": "rgba(0, 111, 60, 0.1)", "table-header-bg": "rgba(250, 248, 244, 0.98)", "table-sticky-bg": "rgba(255, 255, 255, 0.99)", "code-bg": "rgba(243, 239, 230, 0.94)"}}};
   var TOKEN_KEYS = ["bg-0", "bg-1", "panel", "panel-solid", "border", "border-strong", "text", "text-dim", "text-faint", "accent", "accent-strong", "accent-soft", "accent-contrast", "accent-alt", "success", "warning", "danger", "glow-a", "glow-b", "header-bg", "header-border", "sidebar-bg", "input-bg", "btn-secondary-bg", "btn-secondary-hover", "selection-bg", "selection-text", "surface-subtle", "surface-hover", "table-header-bg", "table-sticky-bg", "code-bg"];
+  var LEGACY_PALETTE_IDS = {"argos-midnight": "warden-midnight"};
+  var DEFAULT_PALETTE = 'warden-midnight';
+  var DEFAULT_MODE = 'system';
+  var STORAGE_KEY = 'warden-theme-v1';
+  var LEGACY_STORAGE_KEY = 'argos-theme-v1';
 
+  /* Migrate a renamed id, and fall back rather than apply nothing at all if the
+     saved palette has since been removed. */
+  function resolvePaletteId(paletteId) {
+    var id = LEGACY_PALETTE_IDS[paletteId] || paletteId;
+    return PALETTES[id] ? id : DEFAULT_PALETTE;
+  }
+
+  function resolveMode(mode) {
+    if (mode === 'light' || mode === 'dark') return mode;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function readState() {
+    var state = { mode: DEFAULT_MODE, paletteId: DEFAULT_PALETTE };
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+      var saved = raw ? JSON.parse(raw) : {};
+      if (saved && typeof saved === 'object') {
+        if (saved.mode) state.mode = saved.mode;
+        if (saved.paletteId) state.paletteId = saved.paletteId;
+      }
+    } catch (e) { /* private mode, or a corrupt value — the defaults stand. */ }
+    state.paletteId = resolvePaletteId(state.paletteId);
+    return state;
+  }
+
+  /* Clearing a token the incoming palette does not define matters: a custom
+     palette carrying only some keys must fall through to the :root defaults,
+     not inherit whatever the previously applied palette left behind. */
   function applyTheme(paletteId, resolvedMode) {
-    var palette = PALETTES[paletteId] || PALETTES['warden-midnight'];
+    var palette = PALETTES[resolvePaletteId(paletteId)];
     var tokens = palette[resolvedMode] || palette.dark;
     var root = document.documentElement;
     TOKEN_KEYS.forEach(function (key) {
-      if (tokens[key] !== undefined) root.style.setProperty('--' + key, tokens[key]);
+      var value = tokens[key];
+      if (value === undefined || value === null || value === '') root.style.removeProperty('--' + key);
+      else root.style.setProperty('--' + key, value);
     });
-    root.dataset.palette = PALETTES[paletteId] ? paletteId : 'warden-midnight';
+    root.dataset.palette = resolvePaletteId(paletteId);
     root.dataset.resolvedMode = resolvedMode;
     root.style.colorScheme = resolvedMode;
   }
 
-  window.__WARDEN_THEMES__ = { palettes: PALETTES, tokenKeys: TOKEN_KEYS, applyTheme: applyTheme };
+  window.__WARDEN_THEMES__ = {
+    palettes: PALETTES,
+    tokenKeys: TOKEN_KEYS,
+    legacyPaletteIds: LEGACY_PALETTE_IDS,
+    defaultPaletteId: DEFAULT_PALETTE,
+    defaultMode: DEFAULT_MODE,
+    storageKey: STORAGE_KEY,
+    legacyStorageKey: LEGACY_STORAGE_KEY,
+    resolvePaletteId: resolvePaletteId,
+    resolveMode: resolveMode,
+    readState: readState,
+    applyTheme: applyTheme
+  };
+
+  /* Before first paint. theme-manager.js re-applies on load; this is what stops
+     the app rendering one palette and then swapping to another. */
+  var state = readState();
+  applyTheme(state.paletteId, resolveMode(state.mode));
+  document.documentElement.dataset.themeMode = state.mode;
 })();

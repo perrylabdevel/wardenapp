@@ -13,15 +13,11 @@ module.exports = {
   content: ["./app/static/index.html", "./app/static/js/**/*.js"],
   theme: {
     extend: {
-      colors: {
-        surface: {
-          DEFAULT: "var(--bg-0)",
-          raised: "var(--panel-solid)",
-          border: "var(--border-strong)",
-        },
-        accent: { DEFAULT: "var(--accent)", strong: "var(--accent-strong)" },
-        muted: { DEFAULT: "var(--text-dim)", faint: "var(--text-faint)" },
-      },
+      // No `colors` here. There was a set — surface/accent/muted aliased to the
+      // theme tokens — and nothing ever used it: the palette reaches the app
+      // through the custom properties in styles.css, not through utilities. It
+      // could not have worked well either, since an opacity modifier
+      // (`bg-accent/50`) cannot be applied to a raw `var()`.
       fontFamily: { sans: ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
     },
   },

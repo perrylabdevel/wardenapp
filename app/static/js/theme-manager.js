@@ -1,47 +1,53 @@
 /**
- * Theme manager — palette + light/dark/system mode (Phase 1).
+ * Theme manager — palette + light/dark/system mode.
+ *
+ * The defaults, the storage key and the legacy-id migration all live in the
+ * generated `themes/boot.js`, which has to know them anyway to apply a palette
+ * before first paint. This module reads them off `window.__WARDEN_THEMES__`
+ * rather than restating them: they were written in four places, and the copies
+ * were the kind that stay right until the day one of them does not.
  */
-const STORAGE_KEY = "warden-theme-v1";
-// Pre-rename key/palette id — read once so saved preferences survive the upgrade.
-const LEGACY_STORAGE_KEY = "argos-theme-v1";
-const LEGACY_PALETTE_IDS = { "argos-midnight": "warden-midnight" };
 
-function readState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!raw) return {};
-    const state = JSON.parse(raw);
-    if (state.paletteId && LEGACY_PALETTE_IDS[state.paletteId]) {
-      state.paletteId = LEGACY_PALETTE_IDS[state.paletteId];
-    }
-    return state;
-  } catch {
-    return {};
-  }
-}
+const boot = () => window.__WARDEN_THEMES__;
 
-function writeState(state) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-}
-
-export function getThemeState() {
-  const saved = readState();
+function storageKeys() {
+  const themes = boot();
   return {
-    mode: saved.mode || "system",
-    paletteId: saved.paletteId || "warden-midnight",
+    key: themes?.storageKey || "warden-theme-v1",
+    legacyKey: themes?.legacyStorageKey || "argos-theme-v1",
   };
 }
 
+function readState() {
+  const themes = boot();
+  if (themes) return themes.readState();
+  return { mode: "system", paletteId: "" };
+}
+
+function writeState(state) {
+  try {
+    localStorage.setItem(storageKeys().key, JSON.stringify(state));
+  } catch {
+    // Private mode, or a full quota. The theme still applies for this session.
+  }
+}
+
+export function getThemeState() {
+  return readState();
+}
+
 export function resolveMode(mode) {
+  const themes = boot();
+  if (themes) return themes.resolveMode(mode);
   if (mode === "light" || mode === "dark") return mode;
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export function applyTheme(paletteId, mode) {
-  const boot = window.__WARDEN_THEMES__;
-  if (!boot) return resolveMode(mode);
-  const resolved = mode === "light" || mode === "dark" ? mode : resolveMode(mode);
-  boot.applyTheme(paletteId, resolved);
+  const themes = boot();
+  const resolved = resolveMode(mode);
+  if (!themes) return resolved;
+  themes.applyTheme(paletteId, resolved);
   document.documentElement.dataset.themeMode = mode;
   return resolved;
 }
@@ -79,27 +85,59 @@ function syncPaletteCards(paletteId) {
   });
 }
 
+/**
+ * A colour value we are willing to hand to the style engine.
+ *
+ * Swatches used to be interpolated into a `style` attribute inside an innerHTML
+ * string, which is fine for four hexes committed to the repo and is script
+ * injection the moment a palette can be named, coloured or imported by whoever
+ * is using it. Nothing here builds markup from a string any more, and a value
+ * that is not plainly a colour never reaches the DOM at all.
+ */
+const COLOR_PATTERN = /^(#[0-9a-f]{3,8}|rgba?\([0-9.,%\s/]+\))$/i;
+
+function applySwatchColor(el, value) {
+  if (typeof value === "string" && COLOR_PATTERN.test(value.trim())) {
+    el.style.backgroundColor = value.trim();
+  }
+}
+
+function paletteCard(palette) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "theme-palette-card";
+  btn.dataset.themePalette = palette.id;
+  btn.setAttribute("aria-pressed", "false");
+
+  const swatches = document.createElement("span");
+  swatches.className = "theme-palette-swatches";
+  (palette.swatches || []).slice(0, 4).forEach((color) => {
+    const chip = document.createElement("span");
+    chip.className = "theme-swatch";
+    applySwatchColor(chip, color);
+    swatches.appendChild(chip);
+  });
+
+  const name = document.createElement("span");
+  name.className = "theme-palette-name";
+  name.textContent = palette.name || palette.id;
+
+  const desc = document.createElement("span");
+  desc.className = "theme-palette-desc";
+  desc.textContent = palette.description || "";
+
+  btn.append(swatches, name, desc);
+  btn.addEventListener("click", () => setPalette(palette.id));
+  return btn;
+}
+
 function renderPaletteGallery() {
   const host = document.getElementById("theme-palette-gallery");
   if (!host) return;
   fetch("/static/themes/manifest.json")
     .then((r) => r.json())
     .then((manifest) => {
-      host.innerHTML = "";
-      for (const palette of manifest.palettes || []) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "theme-palette-card";
-        btn.dataset.themePalette = palette.id;
-        btn.setAttribute("aria-pressed", "false");
-        const swatches = (palette.swatches || [])
-          .slice(0, 4)
-          .map((c) => `<span class="theme-swatch" style="background:${c}"></span>`)
-          .join("");
-        btn.innerHTML = `<span class="theme-palette-swatches">${swatches}</span><span class="theme-palette-name">${palette.name}</span><span class="theme-palette-desc">${palette.description || ""}</span>`;
-        btn.addEventListener("click", () => setPalette(palette.id));
-        host.appendChild(btn);
-      }
+      host.replaceChildren(...(manifest.palettes || []).map(paletteCard));
       syncPaletteCards(getThemeState().paletteId);
     })
     .catch(() => {});

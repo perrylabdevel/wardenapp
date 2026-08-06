@@ -11,14 +11,16 @@ from app.security.permissions import ROLE_ADMIN, normalize_role, permissions_for
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
-# Tailwind is vendored, so no external origin appears here at all. 'unsafe-inline'
-# is the one remaining loosener, for the theme bootstrap script in index.html.
+# Tailwind is vendored, so no external origin appears here at all, and after the
+# theme bootstrap moved into boot.js no script loosener either. style-src keeps
+# 'unsafe-inline' for the style attributes the UI sets from JS.
 DEFAULT_CSP = (
     "default-src 'self'; "
     # Tailwind is vendored (app/static/vendor/tailwind.css), so the CDN origin and
-    # the 'unsafe-eval' its runtime compiler needed are both gone. 'unsafe-inline'
-    # stays for the theme bootstrap script in index.html.
-    "script-src 'self' 'unsafe-inline'; "
+    # the 'unsafe-eval' its runtime compiler needed are both gone. The theme
+    # bootstrap is now part of the generated boot.js rather than an inline block,
+    # so 'unsafe-inline' is gone as well: index.html carries no inline script.
+    "script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "

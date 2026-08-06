@@ -1,6 +1,7 @@
 # Theme palettes — expansion, swatch editing, and the drift to clean up first
 
-Status: **plan**. Nothing here is implemented yet.
+Status: **Phase 1 shipped** (Part 2 below). Parts 3 and 4 — the new palettes and
+the swatch editor — are still plans.
 
 Two asks drive this document:
 
@@ -82,7 +83,7 @@ especially in **light mode**, they render as sky-blue/slate islands:
 | `.status-READY`, `.status-FAILED`, `.status-DUPLICATE_*`, `.status-*_SUFFIXED` (table cells) | same four hexes | same four tokens |
 | `.btn-danger` and its `:hover` / `:active` | `#dc2626`, `#e14a4a`, `#b91c1c`, `#fff` | derive from `--danger`; it is the only button in the app that ignores the palette |
 | `.panel-warn` | `rgba(245,158,11,.28)` border over a slate gradient | `--warning` over `--panel` |
-| `.panel::before`, `.shimmer`, `.shimmer::after`, `.btn-loading::after`, `.grid-col-resize:hover` | white-alpha overlays | fine on dark, near-invisible on light — needs a `--overlay-hi` token, see §3.3 |
+| `.panel::before`, `.shimmer`, `.shimmer::after`, `.btn-loading::after`, `.grid-col-resize:hover` | white-alpha overlays | fine on dark, near-invisible on light. No new token needed in the end: mixing from `--text` inverts with the palette on its own |
 | `.theme-swatch` border | `rgba(255,255,255,.12)` | `--border-strong`; ironic given this is the swatch chip in the theme picker itself |
 
 Also: `.btn-danger.btn-loading::after` (`styles.css:277`) tints its spinner with
@@ -161,6 +162,16 @@ validated colour values *before* the editor ships, not after.
   `script-src` still carries `'unsafe-inline'` (noted in `ROADMAP.md:52`). The
   editor adds no new inline script, and moving the bootstrap into `boot.js`
   itself (see §2.2) removes the last one, so the roadmap item comes free here.
+* **The vendored Tailwind build is stale.** `npm run build:css` against the
+  markup at HEAD produces a file that differs from the committed
+  `app/static/vendor/tailwind.css`: utilities the markup uses today — `invisible`,
+  `contents`, `mb-1.5`, and `!hidden` among them — have **no CSS at all**, and
+  others are present but no longer used. `!hidden` is the one to look at: an
+  element relying on it to be hidden is not hidden. Unrelated to the palettes
+  and deliberately not fixed here — a rebuild also *drops* classes the scanner
+  cannot see, and the config's own comment warns that dynamically constructed
+  class names are exactly what it misses, so that rebuild wants its own change
+  and its own look at the diff.
 * **The gallery re-fetches `manifest.json`** at runtime although `boot.js`
   already inlines every palette. One more moving part than the feature needs.
 * **`html[data-resolved-mode="dark"]` overrides for audit-row severity** are the
@@ -378,9 +389,45 @@ over the base's variants, apply. `theme-manager.js` gains
 
 | Phase | Contents | Ships value on its own? |
 | --- | --- | --- |
-| **1** | §2.1–2.5 — contract consolidation, generated manifest, total `applyTheme`, compat-layer repair, safe gallery | Yes: fixes the dead hovers, the erased notable/ordinary signal, the unthemed badge families, and the missing `--accent-alt` |
+| **1** ✅ | §2.1–2.5 — contract consolidation, generated manifest, total `applyTheme`, compat-layer repair, safe gallery | Shipped. Fixed the dead hovers, the erased notable/ordinary signal, the unthemed badge families, the missing `--accent-alt`, and took `'unsafe-inline'` out of `script-src` |
 | **2** | §3 — six new palettes + the contrast test | Yes: the "expand the choices" ask, standalone |
 | **3** | §4 — the editor | Depends on 1; independent of 2 |
 
 Phase 1 is the one to do first even if the editor slips: everything in it is a
 bug that exists in the console today.
+
+---
+
+## What Phase 1 actually shipped
+
+* `scripts/build_themes.py` owns the token contract, the defaults, the storage
+  keys and the legacy-id map, and generates **both** `boot.js` and
+  `manifest.json`. Palette files carry `order` and no longer hand-author
+  `swatches` — the gallery chip is derived from the tokens, and now reads dark
+  background → dark accent → light accent → light background, so a palette whose
+  two modes differ (MVSU Valley's gold and green) shows both.
+* The pre-paint bootstrap moved from an inline block in `index.html` into
+  `boot.js`. `script-src` is plain `'self'`; `index.html` has no inline script.
+* `applyTheme` removes a property the incoming palette does not define, so a
+  partial palette falls to the `:root` floor instead of the last palette applied.
+* The compatibility layer's selectors are anchored, so they no longer match
+  `hover:`/`focus:` variants, and the variants the markup uses are mapped back
+  deliberately. Feedback surfaces mix toward `transparent` rather than
+  `--panel-solid`, which restores the tint the opacity modifiers meant.
+* `.summary-badge.status-*`, the `.status-*` table cells, `.status-pill-*`,
+  `.report-link`, `.btn-danger`, `.panel-warn`, the loading spinner, the panel
+  highlight and the swatch chip all read the palette. Colour literals outside
+  `:root` went from 120 to 61, and a test holds that ceiling.
+* `.btn-danger` is the one judgement call worth flagging: it was a fixed crimson
+  fill with white text and is now `--danger` on a wash of itself, matching the
+  error pill, the danger toast and the consent dialog's high tier. It is a less
+  heavy button than it was. `--danger` is a foreground colour in the dark
+  palettes, so a solid fill of it is pale, and filling with anything else means
+  inventing a colour no palette agreed to.
+* The gallery builds nodes and sets `textContent`; swatch values are validated
+  before they reach the DOM.
+* `tests/test_themes.py` covers all of the above, including a rule that fails any
+  new unanchored compatibility selector. `tests/test_theme_browser.py` drives it
+  in Chromium: the palette applies with the module bundle blocked, a partial
+  palette falls back correctly, a hostile palette name from the manifest renders
+  as text, and a `hover:` utility no longer paints at rest.

@@ -4,21 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Warden</title>
+  <!-- Reads the saved palette and applies it before first paint. It used to be
+       an inline block here, repeating the defaults and the legacy-id migration
+       that boot.js already knew; folding it into the generated file removed the
+       copy and, with it, the last reason the CSP needed script-src
+       'unsafe-inline'. Keep it first and keep it synchronous. -->
   <script src="/static/themes/boot.js"></script>
-  <script>
-    (function () {
-      var KEY = "warden-theme-v1";
-      var LEGACY_KEY = "argos-theme-v1";
-      var saved = {};
-      try { saved = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY) || "{}"); } catch (e) {}
-      var mode = saved.mode || "system";
-      var paletteId = saved.paletteId || "warden-midnight";
-      if (paletteId === "argos-midnight") paletteId = "warden-midnight";
-      var dark = mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      if (window.__WARDEN_THEMES__) window.__WARDEN_THEMES__.applyTheme(paletteId, dark ? "dark" : "light");
-      document.documentElement.dataset.themeMode = mode;
-    })();
-  </script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/styles.css" />
   <!-- Built from tailwind.src.css by `npm run build:css`; committed so the app needs no Node at runtime. -->

@@ -3,12 +3,7 @@
   "name": "MVSU Valley",
   "description": "Mississippi Valley State green and gold",
   "source": "builtin",
-  "swatches": [
-    "#041a10",
-    "#006F3C",
-    "#EFB211",
-    "#faf8f4"
-  ],
+  "order": 20,
   "variants": {
     "dark": {
       "bg-0": "#041a10",

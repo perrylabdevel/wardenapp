@@ -1,51 +1,54 @@
+"""The theme pipeline's contract.
+
+Everything generated (`boot.js`, `manifest.json`) is asserted to be in sync with
+the palette files it is built from, and the token list is imported from the
+build script rather than restated — it used to exist in four hand-maintained
+copies, and `--accent-alt` reached the palette JSON while missing the `:root`
+fallback, which left one panel with no colour at all if the boot script did not
+run. The copies are gone; these tests are what keeps them gone.
+"""
+
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
 
+from scripts.build_themes import (
+    DEFAULT_MODE,
+    DEFAULT_PALETTE,
+    MODES,
+    TOKEN_KEYS,
+    load_palettes,
+    render,
+    render_manifest,
+    swatches_for,
+)
+
 STATIC_DIR = Path(__file__).resolve().parents[1] / "app" / "static"
 THEMES_DIR = STATIC_DIR / "themes"
-PALETTE_FILES = ("warden-midnight.json", "mvsu-valley.json")
-REQUIRED_TOKEN_KEYS = (
-    "bg-0",
-    "bg-1",
-    "panel",
-    "panel-solid",
-    "border",
-    "border-strong",
-    "text",
-    "text-dim",
-    "text-faint",
-    "accent",
-    "accent-strong",
-    "accent-soft",
-    "accent-contrast",
-    "accent-alt",
-    "success",
-    "warning",
-    "danger",
-    "glow-a",
-    "glow-b",
-    "header-bg",
-    "header-border",
-    "sidebar-bg",
-    "input-bg",
-    "btn-secondary-bg",
-    "btn-secondary-hover",
-    "selection-bg",
-    "selection-text",
-    "surface-subtle",
-    "surface-hover",
-    "table-header-bg",
-    "table-sticky-bg",
-    "code-bg",
-)
+
+#: Hex/rgb literals still sitting outside `:root`, mostly in rules the
+#: compatibility layer overrides further down. Every one of them is a colour a
+#: palette cannot reach. The number only goes down — if a change needs it to go
+#: up, the change wants a token instead.
+COLOR_LITERAL_BUDGET = 61
 
 
 def _load_json(path: Path) -> dict:
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _styles() -> str:
+    return (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+
+
+def _strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+
+def _root_block(css: str) -> str:
+    return css.split(":root {", 1)[1].split("\n}", 1)[0]
 
 
 def _boot_payload() -> tuple[dict, list[str]]:
@@ -57,70 +60,169 @@ def _boot_payload() -> tuple[dict, list[str]]:
     return json.loads(palettes_match.group(1)), json.loads(keys_match.group(1))
 
 
-def test_manifest_structure() -> None:
-    manifest = _load_json(THEMES_DIR / "manifest.json")
-    assert isinstance(manifest.get("palettes"), list)
-    assert manifest["palettes"], "manifest must list at least one palette"
+# ---------------------------------------------------------------------------
+# palette sources
+# ---------------------------------------------------------------------------
 
-    for palette in manifest["palettes"]:
+
+def test_every_palette_file_satisfies_the_token_contract() -> None:
+    palettes = load_palettes()
+    assert palettes, "there must be at least one palette"
+
+    for palette in palettes:
         assert isinstance(palette.get("id"), str) and palette["id"]
         assert isinstance(palette.get("name"), str) and palette["name"]
-        assert isinstance(palette.get("swatches"), list) and palette["swatches"]
-
-
-def test_palette_files_have_complete_theme_contract() -> None:
-    manifest = _load_json(THEMES_DIR / "manifest.json")
-    manifest_ids = {palette["id"] for palette in manifest["palettes"]}
-
-    for filename in PALETTE_FILES:
-        data = _load_json(THEMES_DIR / filename)
-        assert data.get("id") == filename.removesuffix(".json")
-        assert data["id"] in manifest_ids
-
-        variants = data.get("variants")
-        assert isinstance(variants, dict)
-        for mode in ("dark", "light"):
-            assert mode in variants, f"{filename} missing variants.{mode}"
-            tokens = variants[mode]
-            assert isinstance(tokens, dict)
-            assert set(tokens) == set(REQUIRED_TOKEN_KEYS), (
-                f"{filename} variants.{mode} token contract drifted: "
-                f"missing={set(REQUIRED_TOKEN_KEYS) - set(tokens)}, "
-                f"extra={set(tokens) - set(REQUIRED_TOKEN_KEYS)}"
+        for mode in MODES:
+            tokens = palette["variants"][mode]
+            assert set(tokens) == set(TOKEN_KEYS), (
+                f"{palette['id']} variants.{mode} token contract drifted: "
+                f"missing={set(TOKEN_KEYS) - set(tokens)}, extra={set(tokens) - set(TOKEN_KEYS)}"
             )
-            for key in REQUIRED_TOKEN_KEYS:
-                value = tokens.get(key)
-                assert isinstance(value, str) and value, (
-                    f"{filename} variants.{mode}.{key} must be a non-empty string"
+            for key, value in tokens.items():
+                assert isinstance(value, str) and value.strip(), (
+                    f"{palette['id']} variants.{mode}.{key} must be a non-empty string"
                 )
 
 
-def test_boot_payload_matches_palette_sources() -> None:
-    boot_palettes, token_keys = _boot_payload()
-    assert tuple(token_keys) == REQUIRED_TOKEN_KEYS
+def test_palette_files_do_not_restate_generated_metadata() -> None:
+    """`swatches` is derived from the tokens, so a file must not carry its own.
 
-    for filename in PALETTE_FILES:
-        data = _load_json(THEMES_DIR / filename)
-        assert boot_palettes[data["id"]] == data["variants"]
+    The manifest and the palette files used to hold separate copies of the name,
+    description and swatch list, and nothing compared them.
+    """
+    for path in THEMES_DIR.glob("*.json"):
+        if path.name == "manifest.json":
+            continue
+        assert "swatches" not in _load_json(path), (
+            f"{path.name} must not hand-author swatches — they come from the variants"
+        )
+
+
+# ---------------------------------------------------------------------------
+# generated files
+# ---------------------------------------------------------------------------
 
 
 def test_boot_js_is_generated_from_the_palette_sources() -> None:
     """boot.js is built, not hand-synced.
 
-    The assertion above catches drift; this one says whose job it is to fix.
-    A failure here means someone edited a palette without regenerating.
+    A failure here means someone edited a palette without regenerating:
+    run `python scripts/build_themes.py`.
     """
-    from scripts.build_themes import render
+    assert (THEMES_DIR / "boot.js").read_text(encoding="utf-8") == render()
 
-    current = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
-    assert current == render(), (
-        "boot.js is stale — run: python scripts/build_themes.py"
+
+def test_manifest_is_generated_from_the_palette_sources() -> None:
+    assert (THEMES_DIR / "manifest.json").read_text(encoding="utf-8") == render_manifest(
+        load_palettes()
     )
 
 
+def test_boot_payload_matches_palette_sources() -> None:
+    boot_palettes, token_keys = _boot_payload()
+    assert tuple(token_keys) == TOKEN_KEYS
+    for palette in load_palettes():
+        assert boot_palettes[palette["id"]] == palette["variants"]
+
+
+def test_manifest_swatches_are_real_palette_colours() -> None:
+    manifest = _load_json(THEMES_DIR / "manifest.json")
+    assert manifest["defaultPalette"] == DEFAULT_PALETTE
+    assert manifest["defaultMode"] == DEFAULT_MODE
+
+    by_id = {p["id"]: p for p in load_palettes()}
+    assert [entry["id"] for entry in manifest["palettes"]] == list(by_id)
+    for entry in manifest["palettes"]:
+        assert entry["swatches"] == swatches_for(by_id[entry["id"]])
+
+
+def test_boot_clears_tokens_a_palette_does_not_define() -> None:
+    """A partial palette must fall through to :root, not to the last palette applied.
+
+    Custom properties set on documentElement persist across a palette switch, so
+    an applyTheme that only ever sets means a missing token silently inherits
+    whatever was showing before.
+    """
+    boot = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
+    assert "removeProperty" in boot
+
+
+def test_boot_owns_the_defaults_and_applies_before_paint() -> None:
+    boot = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
+    for expected in ("defaultPaletteId", "legacyPaletteIds", "storageKey", "readState"):
+        assert expected in boot, f"boot.js must expose {expected} for theme-manager.js"
+    assert re.search(r"applyTheme\(state\.paletteId", boot), (
+        "boot.js must apply the saved palette itself — that is what makes it pre-paint"
+    )
+
+
+def test_index_carries_no_inline_script() -> None:
+    """The pre-paint bootstrap moved into boot.js, so the CSP can drop a loosener.
+
+    An inline <script> reappearing here silently requires script-src
+    'unsafe-inline' back, and the page would break instead of saying so.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for tag in re.findall(r"<script\b[^>]*>", html):
+        assert "src=" in tag, f"inline script in index.html: {tag}"
+
+    from app.security.settings import DEFAULT_CSP
+
+    script_src = next(d for d in DEFAULT_CSP.split("; ") if d.startswith("script-src"))
+    assert "unsafe-inline" not in script_src
+    assert "unsafe-eval" not in script_src
+
+
+# ---------------------------------------------------------------------------
+# the :root fallback
+# ---------------------------------------------------------------------------
+
+
+def test_root_fallback_covers_and_matches_the_default_palette() -> None:
+    root = _root_block(_styles())
+    values = {k: v.strip() for k, v in re.findall(r"--([a-z0-9-]+):\s*([^;]+);", root)}
+
+    default_dark = next(p for p in load_palettes() if p["id"] == DEFAULT_PALETTE)["variants"]["dark"]
+    missing = set(TOKEN_KEYS) - set(values)
+    assert not missing, f":root is missing a fallback for {sorted(missing)}"
+    for key, expected in default_dark.items():
+        assert values[key] == expected, (
+            f":root --{key} is {values[key]!r}, but {DEFAULT_PALETTE} dark says {expected!r}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# the compatibility layer
+# ---------------------------------------------------------------------------
+
+
+def test_compatibility_selectors_cannot_match_a_variant_prefix() -> None:
+    """`[class*="text-sky-"]` also matches `hover:text-sky-400`.
+
+    That is how every hover-coloured link in the app came to render its hover
+    colour permanently, with !important, beating the utility it stood in for.
+    A colour-mapping selector must anchor to the start of the class attribute or
+    to a space; only a rule that deliberately handles a variant may name one,
+    and it must carry the matching pseudo-class.
+    """
+    css = _strip_comments(_styles())
+    for rule in re.findall(r"[^{}]+\{[^{}]*\}", css):
+        selector = rule.split("{", 1)[0]
+        for value in re.findall(r'\[class\*="([^"]+)"\]', selector):
+            if ":" in value:
+                assert ":hover" in selector or ":focus" in selector, (
+                    f"variant selector {value!r} must apply only in its own state: {selector.strip()}"
+                )
+            else:
+                assert value.startswith(" "), (
+                    f'unanchored [class*="{value}"] also matches hover:/focus: variants — '
+                    f'write it as [class^="{value}"], [class*=" {value}"]'
+                )
+
+
 def test_theme_compatibility_layer_covers_legacy_color_utilities() -> None:
-    styles = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
-    required_selectors = (
+    styles = _styles()
+    required = (
         ".theme-text",
         ".theme-text-dim",
         ".theme-text-faint",
@@ -135,17 +237,82 @@ def test_theme_compatibility_layer_covers_legacy_color_utilities() -> None:
         ".settings-group { background: var(--surface-subtle); }",
         "table thead th { background: var(--table-header-bg);",
     )
-    for selector in required_selectors:
+    for selector in required:
         assert selector in styles, f"theme compatibility selector missing: {selector}"
 
 
-def test_dynamic_renderers_use_semantic_theme_classes_for_statuses() -> None:
-    for relative_path in (
-        "js/ui.js",
-        "js/name-lookup.js",
-        "js/user-editor.js",
-        "js/app.js",
+def test_hover_variants_are_restored_deliberately() -> None:
+    """Anchoring the mapping rules removes the accidental hover; put it back.
+
+    These are the variants the markup actually uses. Losing one is a link that
+    no longer responds to the pointer, which is exactly the bug this file's
+    substring selectors used to cause from the other direction.
+    """
+    styles = _styles()
+    for variant in (
+        'hover:text-sky-',
+        'hover:text-slate-300',
+        'hover:bg-slate-',
+        'hover:text-amber-',
+        'hover:text-rose-',
     ):
+        assert f'[class*="{variant}' in styles, f"no hover rule for {variant}"
+
+
+def test_status_families_read_the_palette() -> None:
+    """The families that Phase 1 found still painting fixed midnight colours."""
+    styles = _styles()
+    expectations = {
+        ".summary-badge.status-FAILED": "var(--danger)",
+        ".summary-badge.status-DRY_DELETE": "var(--warning)",
+        ".summary-badge.status-OU_SUMMARY": "var(--accent)",
+        ".summary-badge.status-AD_ONLY": "var(--accent-alt)",
+        ".status-FAILED": "var(--danger)",
+        ".status-NEEDS_REVIEW": "var(--warning)",
+        ".status-EMAIL_SUFFIXED": "var(--accent)",
+        ".status-pill-error": "var(--danger)",
+    }
+    for selector, token in expectations.items():
+        match = re.search(re.escape(selector) + r"[^{}]*\{([^{}]*)\}", styles)
+        assert match, f"{selector} is gone"
+        assert token in match.group(1), f"{selector} should paint with {token}"
+
+    danger_button = re.search(r"\.btn-danger \{([^{}]*)\}", styles)
+    assert danger_button and "var(--danger)" in danger_button.group(1), (
+        ".btn-danger was the only button ignoring the palette; it must read --danger"
+    )
+
+
+def test_no_new_hardcoded_colors_outside_the_token_block() -> None:
+    css = _strip_comments(_styles())
+    outside_root = css.replace(_root_block(css), "")
+    literals = re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)", outside_root)
+    assert len(literals) <= COLOR_LITERAL_BUDGET, (
+        f"{len(literals)} hardcoded colour literals outside :root, budget is "
+        f"{COLOR_LITERAL_BUDGET}. A colour written here cannot follow a palette — "
+        f"use a token or a color-mix of one."
+    )
+
+
+# ---------------------------------------------------------------------------
+# the gallery
+# ---------------------------------------------------------------------------
+
+
+def test_palette_gallery_builds_nodes_rather_than_markup() -> None:
+    """Palette names and colours must not be concatenated into HTML.
+
+    Harmless while every palette is a file in this repo; script injection into
+    an authenticated session the moment one can be named, coloured or imported
+    by whoever is using the console.
+    """
+    source = _strip_comments((STATIC_DIR / "js" / "theme-manager.js").read_text(encoding="utf-8"))
+    assert "innerHTML" not in source
+    assert "textContent" in source and "createElement" in source
+
+
+def test_dynamic_renderers_use_semantic_theme_classes_for_statuses() -> None:
+    for relative_path in ("js/ui.js", "js/name-lookup.js", "js/user-editor.js", "js/app.js"):
         content = (STATIC_DIR / relative_path).read_text(encoding="utf-8")
         assert "feedback-" in content or "theme-text-" in content, (
             f"{relative_path} must use semantic theme presentation classes"

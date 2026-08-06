@@ -47,9 +47,12 @@ design.
   development installs keep working. It must be turned on before any off-site access.
 - CSRF is enforced **only when a session exists** — with sign-in disabled there is no
   session to bind a token to.
-- CSP no longer permits any external origin. Tailwind is vendored at
-  `app/static/vendor/tailwind.css`, so `script-src` is down to `'self' 'unsafe-inline'`
-  (the inline theme bootstrap is the only remaining loosener) and `'unsafe-eval'` is gone.
+- CSP no longer permits any external origin, and `script-src` is down to `'self'`:
+  Tailwind is vendored at `app/static/vendor/tailwind.css`, so `'unsafe-eval'` went
+  with the CDN's runtime compiler, and the theme bootstrap moved from an inline
+  block in `index.html` into the generated `app/static/themes/boot.js`, which took
+  `'unsafe-inline'` with it. `index.html` now carries no inline script at all —
+  `tests/test_themes.py` asserts it stays that way.
 
 **Outstanding here is rollout and enabling sign-in, not implementation.**
 

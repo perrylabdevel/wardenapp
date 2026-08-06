@@ -7,7 +7,13 @@
    leaves no external origin at all. To actually get Inter, vendor the woff2
    files under app/static/vendor/ and @font-face them locally. */
 
-/* ---------- Design tokens ---------- */
+/* ---------- Design tokens ----------
+   The colour block below mirrors the default palette's dark variant exactly.
+   It is the floor: what the page renders with if themes/boot.js has not run
+   yet, and what a palette that omits a token falls back to. `--accent-alt`
+   reached the palette JSON without reaching this block once, which left the
+   Entra authentication panel with no colour at all; tests/test_themes.py now
+   asserts key-for-key and value-for-value that the two agree. */
 :root {
   --bg-0: #070b14;
   --bg-1: #0b1120;
@@ -22,6 +28,7 @@
   --accent-strong: #0ea5e9;
   --accent-soft: rgba(56, 189, 248, 0.12);
   --accent-contrast: #04222f;
+  --accent-alt: #a78bfa;
   --success: #6ee7b7;
   --warning: #fcd34d;
   --danger: #fca5a5;
@@ -174,12 +181,12 @@ body::before {
   inset: 0 0 auto 0;
   height: 1px;
   border-radius: var(--radius) var(--radius) 0 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 8%, transparent), transparent);
   pointer-events: none;
 }
 .panel-warn {
-  border-color: rgba(245, 158, 11, 0.28);
-  background: linear-gradient(180deg, rgba(120, 53, 15, 0.14), rgba(17, 25, 41, 0.72));
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 12%, transparent), var(--panel));
 }
 
 /* Section label */
@@ -251,14 +258,29 @@ body::before {
 }
 .btn-secondary:active:not(:disabled) { background: var(--surface-subtle); }
 
+/* The only button that used to ignore the palette entirely: a fixed crimson
+   fill with white text, which under MVSU Valley's light mode was the one
+   control that had not moved.
+
+   It reads the palette now, in the same shape the rest of the danger language
+   already uses — the error pill, the danger toast, the consent dialog's high
+   tier are all `--danger` on a wash of itself. That is deliberately not a solid
+   fill: `--danger` is a *foreground* colour in the dark palettes (a light red
+   meant to be read on near-black), so filling with it produces a pale button,
+   and filling with something else means inventing a colour the palette never
+   agreed to. A heavy border and semibold label carry the weight instead, and
+   the consent dialog is what actually guards the action behind it. */
 .btn-danger {
-  background: #dc2626;
-  color: #fff;
-  border-color: rgba(248, 113, 113, 0.6);
+  background: color-mix(in srgb, var(--danger) 22%, var(--panel-solid));
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 65%, var(--border-strong));
   font-weight: 600;
 }
-.btn-danger:hover:not(:disabled) { background: #e14a4a; border-color: rgba(252, 165, 165, 0.75); }
-.btn-danger:active:not(:disabled) { background: #b91c1c; }
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 32%, var(--panel-solid));
+  border-color: var(--danger);
+}
+.btn-danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 40%, var(--panel-solid)); }
 
 /* Loading spinner on buttons */
 .btn-loading { position: relative; color: transparent !important; }
@@ -268,13 +290,15 @@ body::before {
   position: absolute;
   width: 0.95rem;
   height: 0.95rem;
-  border: 2px solid rgba(255, 255, 255, 0.5);
+  /* Mixing from --text rather than white inverts with the palette on its own:
+     light on a dark theme, dark on a light one, no mode-conditional rule. */
+  border: 2px solid color-mix(in srgb, var(--text) 50%, transparent);
   border-right-color: transparent;
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
 }
 .btn-primary.btn-loading::after,
-.btn-danger.btn-loading::after { border-color: color-mix(in srgb, var(--accent-contrast) 55%, transparent); border-right-color: transparent; }
+.btn-danger.btn-loading::after { border-color: color-mix(in srgb, var(--danger) 70%, transparent); border-right-color: transparent; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -488,14 +512,14 @@ body::before {
   background: currentColor;
   box-shadow: 0 0 6px currentColor;
 }
-.status-pill-ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.3); }
-.status-pill-error { background: rgba(248, 113, 113, 0.14); color: #fca5a5; border-color: rgba(248, 113, 113, 0.3); }
-.status-pill-unknown { background: rgba(100, 116, 139, 0.14); color: #94a3b8; border-color: rgba(100, 116, 139, 0.3); }
+.status-pill-ok { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); border-color: color-mix(in srgb, var(--success) 36%, transparent); }
+.status-pill-error { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 36%, transparent); }
+.status-pill-unknown { background: var(--surface-subtle); color: var(--text-dim); border-color: var(--border-strong); }
 .status-pill-checking,
 .status-pill-running {
-  background: rgba(56, 189, 248, 0.12);
-  color: #7dd3fc;
-  border-color: rgba(56, 189, 248, 0.25);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .status-pill-checking::before,
 .status-pill-running::before { animation: pulse-dot 1.2s ease-in-out infinite; }
@@ -513,9 +537,9 @@ body::before {
   padding: 0.2rem 0.6rem;
   font-size: 0.6875rem;
   font-weight: 600;
-  background: rgba(30, 41, 59, 0.55);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-strong);
-  color: #cbd5e1;
+  color: var(--text-dim);
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 /* A badge that narrows the grid to its own count. Same shape as the static
@@ -536,14 +560,14 @@ body::before {
 .summary-badge.status-LINKED,
 .summary-badge.status-FOUND,
 .summary-badge.status-CSV_MATCH,
-.summary-badge.status-ENABLED { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+.summary-badge.status-ENABLED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
 
-.summary-badge.status-FAILED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
+.summary-badge.status-FAILED { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
 
 /* An irreversible outcome reads as loud as a failure, on purpose. */
-.summary-badge.status-DELETED { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
-.summary-badge.status-DRY_DELETE { color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
-.summary-badge.status-DRY_ENABLE { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+.summary-badge.status-DELETED { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
+.summary-badge.status-DRY_DELETE { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
+.summary-badge.status-DRY_ENABLE { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
 
 .summary-badge.status-DUPLICATE_ID,
 .summary-badge.status-DUPLICATE_MAIL,
@@ -552,22 +576,22 @@ body::before {
 .summary-badge.status-NEEDS_REVIEW,
 .summary-badge.status-AMBIGUOUS,
 .summary-badge.status-CSV_MAIL_OTHER_ID,
-.summary-badge.status-CSV_ID_MAIL_MISMATCH { color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
+.summary-badge.status-CSV_ID_MAIL_MISMATCH { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
 
 .summary-badge.status-DUPLICATE_EXT3,
 .summary-badge.status-DUPLICATE_UPN,
 .summary-badge.status-DUPLICATE_SAM,
 .summary-badge.status-CSV_MISSING_AD,
 .summary-badge.status-NOT_FOUND,
-.summary-badge.status-CSV_DUPLICATE_ID_IN_AD { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
+.summary-badge.status-CSV_DUPLICATE_ID_IN_AD { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
 
-.summary-badge.status-LICENSE_ASSIGNED { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
-.summary-badge.status-LICENSE_FAILED { color: #fb7185; border-color: rgba(244, 63, 94, 0.35); }
+.summary-badge.status-LICENSE_ASSIGNED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
+.summary-badge.status-LICENSE_FAILED { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
 
-.summary-badge.status-MISSING_EXT3 { color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
-.summary-badge.status-OU_SUMMARY { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
-.summary-badge.status-AD_ONLY { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
-.summary-badge.status-PARSE_ERROR { color: #94a3b8; border-color: rgba(100, 116, 139, 0.35); }
+.summary-badge.status-MISSING_EXT3 { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
+.summary-badge.status-OU_SUMMARY { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
+.summary-badge.status-AD_ONLY { color: var(--accent-alt); border-color: color-mix(in srgb, var(--accent-alt) 42%, var(--border-strong)); }
+.summary-badge.status-PARSE_ERROR { color: var(--text-dim); border-color: var(--border-strong); }
 
 /* The report sheet keeps a floor. The Jobs action bar grows with the run type —
    an AD report now offers disable, enable with an OU picker, and delete — and on
@@ -585,12 +609,12 @@ body::before {
   gap: 0.3rem;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #7dd3fc;
+  color: var(--accent);
   text-decoration: none;
   padding: 0.25rem 0.6rem;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .report-link::before {
@@ -823,14 +847,14 @@ tbody tr:not(#empty-state):not(#audit-empty-state) { animation: row-in 0.25s eas
 .status-READY,
 .status-CREATED,
 .status-UPDATED,
-.status-LINKED { color: #4ade80; }
+.status-LINKED { color: var(--success); }
 .status-DUPLICATE_ID,
 .status-DUPLICATE_MAIL,
 .status-SKIPPED,
-.status-NEEDS_REVIEW { color: #fbbf24; }
+.status-NEEDS_REVIEW { color: var(--warning); }
 .status-SAM_SUFFIXED,
-.status-EMAIL_SUFFIXED { color: #38bdf8; }
-.status-FAILED { color: #f87171; }
+.status-EMAIL_SUFFIXED { color: var(--accent); }
+.status-FAILED { color: var(--danger); }
 
 /* Reconcile inline inputs */
 .reconcile-input {
@@ -1217,7 +1241,7 @@ body.is-resizing-cols {
   width: 1.25rem;
   height: 1.25rem;
   border-radius: var(--radius-xs);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-strong);
 }
 
 .theme-palette-name {
@@ -1272,21 +1296,60 @@ body.is-resizing-cols {
 
 /* ---------- Palette compatibility layer ----------
    Legacy markup uses Tailwind's original slate/sky/feedback utilities. Map those
-   visual utilities to semantic theme tokens while retaining layout utilities. */
-.theme-text, [class*="text-slate-100"], [class*="text-slate-200"], [class*="text-slate-300"] { color: var(--text) !important; }
-.theme-text-dim, [class*="text-slate-400"] { color: var(--text-dim) !important; }
-.theme-text-faint, [class*="text-slate-500"], [class*="text-slate-600"] { color: var(--text-faint) !important; }
-.theme-accent, [class*="text-sky-"] { color: var(--accent) !important; }
+   visual utilities to semantic theme tokens while retaining layout utilities.
+
+   Every selector here is written as a pair — `[class^="x"]` and `[class*=" x"]`
+   — rather than the single `[class*="x"]` it started as. The reason is that a
+   substring match cannot tell a class from a *variant* of one:
+   `hover:text-sky-400` contains `text-sky-`, so the plain rule matched it, fired
+   at rest, and won on `!important` against the very utility it was standing in
+   for. Every hover-coloured link in the app was rendering its hover colour
+   permanently; at ui.js:1219 both branches of a notable/ordinary ternary carried
+   `hover:text-sky-400`, so the two states painted identically and the signal
+   disappeared. Anchoring to the start of the attribute or to a space matches a
+   class and never a `hover:`/`focus:`/`group-hover:` prefix of one.
+
+   The variants that markup actually uses are then restored deliberately, below,
+   so a hover is something this file grants rather than something it leaks. */
+.theme-text,
+[class^="text-slate-100"], [class*=" text-slate-100"],
+[class^="text-slate-200"], [class*=" text-slate-200"],
+[class^="text-slate-300"], [class*=" text-slate-300"] { color: var(--text) !important; }
+.theme-text-dim, [class^="text-slate-400"], [class*=" text-slate-400"] { color: var(--text-dim) !important; }
+.theme-text-faint,
+[class^="text-slate-500"], [class*=" text-slate-500"],
+[class^="text-slate-600"], [class*=" text-slate-600"] { color: var(--text-faint) !important; }
+.theme-accent, [class^="text-sky-"], [class*=" text-sky-"] { color: var(--accent) !important; }
 .theme-link { color: var(--accent); }
 .theme-link:hover { color: var(--accent-strong); }
-.theme-surface-subtle, [class*="bg-slate-800"] { background-color: var(--surface-subtle) !important; }
-.theme-surface-code, [class*="bg-slate-950"], [class*="bg-slate-900"] { background-color: var(--code-bg) !important; }
+.theme-surface-subtle, [class^="bg-slate-800"], [class*=" bg-slate-800"] { background-color: var(--surface-subtle) !important; }
+.theme-surface-code,
+[class^="bg-slate-950"], [class*=" bg-slate-950"],
+[class^="bg-slate-900"], [class*=" bg-slate-900"] { background-color: var(--code-bg) !important; }
+.theme-border, [class^="border-slate-"], [class*=" border-slate-"] { border-color: var(--border-strong) !important; }
+[class^="divide-slate-"] > :not([hidden]) ~ :not([hidden]),
+[class*=" divide-slate-"] > :not([hidden]) ~ :not([hidden]) { border-color: var(--border) !important; }
+.theme-accent-surface, [class^="bg-sky-"], [class*=" bg-sky-"] { background-color: var(--accent-soft) !important; }
+.theme-accent-border, [class^="border-sky-"], [class*=" border-sky-"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)) !important; }
+[class^="ring-sky-"], [class*=" ring-sky-"],
+[class*="focus:ring-sky-"]:focus { --tw-ring-color: color-mix(in srgb, var(--accent) 38%, transparent) !important; }
+
+/* The variants the markup uses, mapped on purpose. A hover that brightens an
+   already-accent link needs somewhere to go, so it mixes toward --text: that
+   lightens on a dark palette and darkens on a light one, which is what "a bit
+   more emphatic" means in each. */
 .theme-surface-hover, [class*="hover:bg-slate-"]:hover { background-color: var(--surface-hover) !important; }
-.theme-border, [class*="border-slate-"] { border-color: var(--border-strong) !important; }
-[class*="divide-slate-"] > :not([hidden]) ~ :not([hidden]) { border-color: var(--border) !important; }
-.theme-accent-surface, [class*="bg-sky-"] { background-color: var(--accent-soft) !important; }
-.theme-accent-border, [class*="border-sky-"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)) !important; }
-[class*="ring-sky-"] { --tw-ring-color: color-mix(in srgb, var(--accent) 38%, transparent) !important; }
+[class*="hover:bg-sky-"]:hover { background-color: var(--accent-soft) !important; }
+[class*="hover:text-sky-"]:hover { color: color-mix(in srgb, var(--accent) 82%, var(--text)) !important; }
+[class*="hover:text-slate-100"]:hover,
+[class*="hover:text-slate-200"]:hover,
+[class*="hover:text-slate-300"]:hover { color: var(--text) !important; }
+[class*="hover:text-slate-400"]:hover { color: var(--text-dim) !important; }
+[class*="hover:text-slate-500"]:hover,
+[class*="hover:text-slate-600"]:hover { color: var(--text-faint) !important; }
+[class*="hover:text-emerald-"]:hover { color: var(--success) !important; }
+[class*="hover:text-amber-"]:hover, [class*="hover:text-orange-"]:hover { color: var(--warning) !important; }
+[class*="hover:text-red-"]:hover, [class*="hover:text-rose-"]:hover { color: var(--danger) !important; }
 
 .theme-control, input[type="checkbox"], input[type="radio"] {
   accent-color: var(--accent);
@@ -1296,16 +1359,32 @@ body.is-resizing-cols {
   background-color: var(--input-bg);
 }
 
-.feedback-success, [class*="text-emerald-"] { color: var(--success) !important; }
-.feedback-warning, [class*="text-amber-"], [class*="text-orange-"] { color: var(--warning) !important; }
-.feedback-danger, [class*="text-red-"], [class*="text-rose-"] { color: var(--danger) !important; }
+.feedback-success, [class^="text-emerald-"], [class*=" text-emerald-"] { color: var(--success) !important; }
+.feedback-warning,
+[class^="text-amber-"], [class*=" text-amber-"],
+[class^="text-orange-"], [class*=" text-orange-"] { color: var(--warning) !important; }
+.feedback-danger,
+[class^="text-red-"], [class*=" text-red-"],
+[class^="text-rose-"], [class*=" text-rose-"] { color: var(--danger) !important; }
 .feedback-info { color: var(--accent); }
-.feedback-success-surface, [class*="bg-emerald-"] { background-color: color-mix(in srgb, var(--success) 13%, var(--panel-solid)) !important; }
-.feedback-warning-surface, [class*="bg-amber-"], [class*="bg-orange-"] { background-color: color-mix(in srgb, var(--warning) 14%, var(--panel-solid)) !important; }
-.feedback-danger-surface, [class*="bg-red-"], [class*="bg-rose-"] { background-color: color-mix(in srgb, var(--danger) 13%, var(--panel-solid)) !important; }
-[class*="border-emerald-"] { border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)) !important; }
-[class*="border-amber-"], [class*="border-orange-"] { border-color: color-mix(in srgb, var(--warning) 44%, var(--border-strong)) !important; }
-[class*="border-red-"], [class*="border-rose-"] { border-color: color-mix(in srgb, var(--danger) 44%, var(--border-strong)) !important; }
+
+/* Mixed toward `transparent`, not toward `--panel-solid`. These stand in for
+   utilities that carried an opacity modifier (`bg-amber-950/10` on a review
+   row), and substituting an opaque wash made those rows shout: the tint has to
+   composite over whatever is behind it — a striped table row, a hover state —
+   the way the utility it replaces did. */
+.feedback-success-surface, [class^="bg-emerald-"], [class*=" bg-emerald-"] { background-color: color-mix(in srgb, var(--success) 13%, transparent) !important; }
+.feedback-warning-surface,
+[class^="bg-amber-"], [class*=" bg-amber-"],
+[class^="bg-orange-"], [class*=" bg-orange-"] { background-color: color-mix(in srgb, var(--warning) 13%, transparent) !important; }
+.feedback-danger-surface,
+[class^="bg-red-"], [class*=" bg-red-"],
+[class^="bg-rose-"], [class*=" bg-rose-"] { background-color: color-mix(in srgb, var(--danger) 13%, transparent) !important; }
+[class^="border-emerald-"], [class*=" border-emerald-"] { border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)) !important; }
+[class^="border-amber-"], [class*=" border-amber-"],
+[class^="border-orange-"], [class*=" border-orange-"] { border-color: color-mix(in srgb, var(--warning) 44%, var(--border-strong)) !important; }
+[class^="border-red-"], [class*=" border-red-"],
+[class^="border-rose-"], [class*=" border-rose-"] { border-color: color-mix(in srgb, var(--danger) 44%, var(--border-strong)) !important; }
 
 /* Components authored before palettes: neutralize their fixed midnight values. */
 ::selection { color: var(--selection-text); }
@@ -1326,13 +1405,7 @@ body.is-resizing-cols {
 .history-item-type, .report-link { color: var(--accent); }
 .history-item-summary { color: var(--text-dim); }
 
-.summary-badge { background: var(--surface-subtle); border-color: var(--border-strong); color: var(--text-dim); }
-.report-link { border-color: color-mix(in srgb, var(--accent) 38%, var(--border-strong)); background: var(--accent-soft); }
 .report-link:hover { background: color-mix(in srgb, var(--accent) 18%, var(--panel-solid)); border-color: var(--accent); }
-.status-pill-ok { background: color-mix(in srgb, var(--success) 13%, var(--panel-solid)); color: var(--success); border-color: color-mix(in srgb, var(--success) 38%, var(--border-strong)); }
-.status-pill-error { background: color-mix(in srgb, var(--danger) 13%, var(--panel-solid)); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--border-strong)); }
-.status-pill-unknown { background: var(--surface-subtle); color: var(--text-dim); border-color: var(--border-strong); }
-.status-pill-checking, .status-pill-running { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--border-strong)); }
 
 .data-sheet th, .data-sheet td, .jobs-compare-table th, .jobs-compare-table td { border-color: var(--border); }
 .data-sheet th, .jobs-compare-table thead th, .jobs-compare-table tr.jobs-compare-section th { color: var(--text-dim); }

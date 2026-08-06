@@ -3,12 +3,7 @@
   "name": "Warden Midnight",
   "description": "Default sky-on-slate operator UI (shipped 2026-07)",
   "source": "builtin",
-  "swatches": [
-    "#070b14",
-    "#38bdf8",
-    "#111a29",
-    "#6ee7b7"
-  ],
+  "order": 10,
   "variants": {
     "dark": {
       "bg-0": "#070b14",
