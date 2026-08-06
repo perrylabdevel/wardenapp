@@ -234,8 +234,8 @@ A third, new, because the result set is about to include real people:
 
 **The campus ID matches on prefix and exact only, never on substring.** Every ID
 at this institution begins `V00`, so `v001` substring-matches **2,193 of 12,659
-accounts** — the field that should be the sharpest signal in the ranking becomes
-the noisiest. Rule 4 covers names and mail; it must not cover
+accounts** — 1,647 of them even after the OU filter of §2.6 — so the field that
+should be the sharpest signal in the ranking becomes the noisiest. Rule 4 covers names and mail; it must not cover
 `extension_attribute3`.
 
 **Two-token matching is load-bearing, not a nicety.** In the measured snapshot
@@ -285,32 +285,32 @@ Field coverage, which is what the ranking and the result row have to survive:
 | `display_name` | **69.9%** |
 | `extension_attribute9` | 26.1% |
 
+Note this is the **live campus directory**, not a lab — see the caveat below.
+
 That answers the open question this plan opened with — snapshots do get taken,
 and a fresh one was sitting there. It also moved four things:
 the perf claim (§2.4, I had guessed sub-millisecond and it is five), the folded
 cache from "nice" to required, the campus-ID matching rule, and the
 `display_name` fallback.
 
-**One caveat on the distribution.** 12,517 of the 12,659 accounts sit in
-`DISABLED`, `DirsyncTesting OU` or `TEMP`, leaving 142 elsewhere — that shape
-says test forest, not production (`docs/TEST-ENVIRONMENT.md`). The measurements
-that scale with *record count* carry over; the ones about *which* accounts
-dominate should be re-checked against production before §2.6's default is
-settled. The direction is unlikely to change — an account lifecycle console
-accumulates disabled accounts by design — but "63%" is this forest's number, not
-necessarily the campus's.
+**This is production.** 12,517 of the 12,659 accounts sit in `DISABLED`,
+`DirsyncTesting OU` or `TEMP`, leaving 142 in the named staff and student OUs —
+which reads like a test forest and is not one. Cleaning that up is part of what
+this console is for, so quick search has to work well *in* that state rather
+than assume it away. Two consequences, both in §2.6.
 
 ### 2.6 Which accounts are searchable at all
 
 The single biggest decision, and the measured snapshot is what makes it obvious.
-**63% of AD accounts (7,945 of 12,659) are disabled**, and the three largest OUs
-are `DISABLED` (7,943), `DirsyncTesting OU` (3,113) and `TEMP` (1,461). Filter
-those three the way `ad_audit.exclude_ous` already filters the Users workspace
-and `smith` goes from **203 hits to 1**.
+**63% of AD accounts (7,945 of 12,659) are disabled**, and almost all of them are
+in one place: `OU=DISABLED` holds 7,943, which is the only entry in this
+install's `ad_audit.exclude_ous`.
 
 So the people provider **applies `ad_audit.exclude_ous` by default**, exactly as
-browse does — not a new judgement, the existing one, applied consistently. Two
-consequences to build in:
+browse does — not a new judgement, the existing one, applied consistently. That
+takes `smith` from **203 hits to 73**, `joh` from 315 to 143.
+
+Two consequences to build in:
 
 * a result footer saying `N more in excluded OUs` with a way to include them,
   because "the account I want is in DISABLED" is a real and frequent case —
@@ -318,11 +318,27 @@ consequences to build in:
 * the toggle is per-search and not sticky, so nobody ends up permanently
   searching a directory that is two-thirds tombstones without remembering why.
 
-What the provider must **not** do is rank on `enabled` from the snapshot. The OU
-filter is a config-driven scoping rule; enabled/disabled is a *fact about the
-account right now*, and the snapshot is not evidence of it (§1.3). Scope by OU,
-re-read on open, and let the user editor be the thing that says what state an
-account is in.
+**Do not extend the filter beyond what is configured.** The next two OUs by size
+are `DirsyncTesting OU` (3,113) and `TEMP` (1,461) — together **97% of the 4,716
+accounts that survive the DISABLED filter**. They look like staging debris and
+they are real production accounts; excluding them would hide most of the
+directory from search, and finding an account parked in `TEMP` is exactly the
+kind of thing this console exists to help with. The config file decides what is
+out of scope, and one line in `config.yaml` remains the way to change that.
+
+**Show each result's OU on the row.** This is the design point the real data
+argues for hardest: when 97% of live accounts are in two staging OUs, *where an
+account is* is the most informative thing about it after its name. Two people
+named Smith, one in `MVSU Active Employees` and one in `TEMP`, are not
+ambiguous at all once the row says so.
+
+**Ranking on `enabled` would buy nothing anyway.** Of the 4,716 accounts outside
+`OU=DISABLED`, **4,712 are enabled** — the OU and the flag agree to within four
+accounts, so the filter already does that work. Which is convenient, because the
+provider must not rank on it regardless: the OU filter is a config-driven
+scoping rule, while enabled/disabled is a *fact about the account right now*,
+and the snapshot is not evidence of it (§1.3). Scope by OU, re-read on open, and
+let the user editor be the thing that says what state an account is in.
 
 ### 2.7 Interface
 
