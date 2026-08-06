@@ -276,6 +276,32 @@ Get-ADSyncRunProfileResult -ConnectorId $aad.Identifier -NumberRequested 5 |
 `stopped-server-down` = could not reach or authenticate to the tenant.
 `stopped-extension-dll-exception` = the connector's own code threw, typically a partial upgrade.
 
+### 1a. Known cause: `Schema could not get attribute reasonFiltered`
+
+**Confirmed at MVSU, August 2026.** Full Import on the Entra connector failed with
+`stopped-extension-dll-exception` at a fixed object count, and the Application event log carried:
+
+```
+Schema could not get attribute reasonFiltered
+```
+
+**Cause:** on 2026-06-26 the **Azure AD Connect Agent Updater** (1.5.4846.0) auto-updated the AAD
+connector DLL. The new connector uses the `ImportV2` import path, which requires the
+`reasonFiltered` attribute - but the stored connector schema had not been updated to include it, so
+every import crashed the moment the code reached it.
+
+**Fix:** refresh the connector schema so it carries `reasonFiltered` (Entra Connect wizard ->
+Configure -> **Refresh directory schema**), then run Full Import.
+
+**Why the object count is a fixed number:** the crash happens at the point in the import stream
+where the attribute is first needed, not on a "poison object". A deterministic staging count is
+therefore *not* proof of a corrupt tenant object - check the event log for a schema error before
+concluding otherwise.
+
+**Note the pairing:** `stopped-extension-dll-exception` on Full Import (schema, local, fixable) can
+coexist with `stopped-server-down` / Error Code 78 on Delta Import (service-side). Treat them as
+two findings, not one.
+
 ### 1b. Read event 109 before blaming the local install
 
 `stopped-extension-dll-exception` names the *wrapper*, not the cause: the connector raises it when

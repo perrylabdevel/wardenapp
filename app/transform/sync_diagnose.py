@@ -595,9 +595,12 @@ def interpret_diagnostics(
                     f"Run profile {profile} at {run.get('StartDate') or 'unknown time'} did not "
                     "start, or could not reach the far end. While this is true nothing syncs for "
                     "anyone, and no per-account finding below can be acted on meaningfully.",
-                    "Fix the connector before looking at any individual account: read the run's "
-                    "error in Synchronization Service Manager, check the Application event log "
-                    "for ADSync errors, and verify the sync service account and connectivity.",
+                    "Fix the connector before looking at any individual account. The run result "
+                    "names the failure class; the cause is in the Application event log (source "
+                    "ADSync). 'Schema could not get attribute <name>' means the connector binary "
+                    "expects an attribute the stored schema lacks - refresh the directory schema. "
+                    "'Error Code: 78' with a tracking ID is service-side - open a support case "
+                    "with it.",
                 )
             )
             continue

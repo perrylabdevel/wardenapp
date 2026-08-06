@@ -708,6 +708,59 @@ if ($connectorReport) {
 }
 
 # ---------------------------------------------------------------------------
+# 3b. ADSync errors in the Application event log
+# ---------------------------------------------------------------------------
+
+Write-Section "3b. ADSync errors in the Application event log"
+
+# The run result names the failure class; the event log names the cause. A
+# stopped-extension-dll-exception is a wrapper - the message underneath is what
+# says whether it is a schema problem, a service-side error, or something else.
+try {
+    $events = @(Get-WinEvent -LogName Application -MaxEvents 600 -ErrorAction Stop |
+        Where-Object { $_.ProviderName -match 'ADSync|Directory Sync|Azure AD' -and
+                       $_.LevelDisplayName -in 'Error', 'Warning' })
+
+    if ($events.Count -eq 0) {
+        Add-Note "No ADSync errors or warnings in the last 600 Application events."
+    } else {
+        Add-Note "$($events.Count) ADSync error/warning event(s) found; newest $($events[0].TimeCreated)"
+        $events | Select-Object TimeCreated, Id, LevelDisplayName, ProviderName, Message |
+            Format-List | Out-File -FilePath (Join-Path $OutputFolder "03b-AdSyncEvents.txt") -Encoding UTF8 -Width 500
+        $events | Select-Object TimeCreated, Id, LevelDisplayName, ProviderName |
+            Export-Csv -NoTypeInformation -Path (Join-Path $OutputFolder "03b-AdSyncEvents.csv")
+
+        $seenSignature = @{}
+        foreach ($event in $events) {
+            $message = "$($event.Message)"
+
+            # Known signature: the connector asks for an attribute its schema does
+            # not carry, and the engine crashes. Seen after an Agent Updater push
+            # moved the connector to ImportV2, which needs reasonFiltered.
+            if ($message -match 'Schema could not get attribute\s+(\S+)') {
+                $attribute = $matches[1].TrimEnd('.', '"', "'")
+                if (-not $seenSignature.ContainsKey('schema')) {
+                    $seenSignature['schema'] = $true
+                    Add-RedFlag "The connector schema is missing attribute '$attribute' ($($event.TimeCreated))." "Refresh the directory schema: Entra Connect wizard -> Configure -> Refresh directory schema, then run Full Import. The connector binary expects an attribute the stored schema does not list, which crashes every import."
+                }
+            }
+
+            if ($message -match 'Error Code:\s*78') {
+                if (-not $seenSignature.ContainsKey('code78')) {
+                    $seenSignature['code78'] = $true
+                    Add-RedFlag "Import returned service-side Error Code 78 ($($event.TimeCreated))." "Collect the Tracking IDs from 03b-AdSyncEvents.txt. If a schema refresh does not clear it, open a Microsoft support case with them."
+                }
+            }
+            if ($message -match 'Tracking ID:\s*([0-9a-fA-F-]{36})') {
+                Add-Note "Tracking ID $($matches[1]) at $($event.TimeCreated)"
+            }
+        }
+    }
+} catch {
+    Add-Note "Could not read the Application event log: $($_.Exception.Message)"
+}
+
+# ---------------------------------------------------------------------------
 # 4. Connector space - both sides
 # ---------------------------------------------------------------------------
 
