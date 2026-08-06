@@ -224,19 +224,52 @@ A third, new, because the result set is about to include real people:
 
 **Matching**, in the order results should rank:
 
-1. exact `extension_attribute3` (campus ID) — typing `V00195688` should produce
-   one row, not a prefix scan;
+1. exact `extension_attribute3` (campus ID), in either format, compared on
+   digits — typing `V00195688` or the bare nine-digit form should produce the
+   row it identifies, not a prefix scan;
 2. exact `sam_account_name`, `user_principal_name`, or `mail`;
 3. prefix match on `surname`, `given_name`, `display_name`, `sam_account_name`;
 4. substring anywhere in those, plus the local part of `mail`;
 5. a two-token query (`mel ell`) matching given name and surname in either
    order — "smith john" should find John Smith.
 
-**The campus ID matches on prefix and exact only, never on substring.** Every ID
-at this institution begins `V00`, so `v001` substring-matches **2,193 of 12,659
-accounts** — 1,647 of them even after the OU filter of §2.6 — so the field that
-should be the sharpest signal in the ranking becomes the noisiest. Rule 4 covers names and mail; it must not cover
-`extension_attribute3`.
+**The campus ID needs its own matching rule, and it is not the obvious one.**
+Three facts from the snapshot, each of which breaks a naive approach:
+
+* **There are two ID formats.** 9,815 IDs (81%) are **all digits**, nine of them;
+  2,192 (18%) are a `V` followed by eight digits. A rule written for one format
+  misses four accounts in five, or one in five. Normalise by stripping a leading
+  `V` and compare digits — the two spaces do not collide (no V-form ID has the
+  same digits as an existing all-numeric one), so this is safe both ways: typing
+  the digits finds the `V` account, typing `V…` finds the numeric one. A further
+  119 IDs are neither — 45 of shape `123456789@XX`, the rest `VENDOR:`/
+  `SERVICE:` prefixed, matching the `vendor_ext3_prefixes` the non-person
+  classifier already knows about. Match those literally.
+* **A prefix match is nearly useless, because the prefix is a year.** The numeric
+  IDs cluster on `202…` (7,728 of them), then `201…` and `200…`, so the leading
+  digits carry almost no information:
+
+  | Query width | First N digits | Last N digits |
+  | --- | --- | --- |
+  | 3 | 866 accounts on average, worst 7,728 | 11 on average, worst 24 |
+  | 4 | **205** on average, worst 2,007 | **1.9** on average, worst 13 |
+  | 5 | 148 on average | 1.4 on average |
+  | 6 | 31 on average | 1.0 on average |
+
+  **The last four digits are about a hundred times more selective than the first
+  four.** So the ID rule is *exact, then suffix* — prefix only once the query is
+  seven digits or longer, where it finally averages 6 accounts. Under four
+  digits a numeric query is not an ID lookup at all; it falls through to names
+  and mail.
+* **Never substring.** `v001` substring-matches 2,193 accounts (1,647 even after
+  the OU filter of §2.6) — that is the entire `V`-prefixed population. Rule 4
+  covers names and mail; it must not cover `extension_attribute3`.
+
+**An exact ID can legitimately match more than one account.** Eight IDs in this
+snapshot are held by two accounts each. The result list must not assume
+uniqueness or auto-open a lone hit without showing it — and since `DUPLICATE_ID`
+is a status this console already reports, surfacing the collision is the useful
+behaviour rather than an inconvenience to design around.
 
 **Two-token matching is load-bearing, not a nicety.** In the measured snapshot
 the most common surname is shared by **247 accounts**, and **1,396 of 4,107
@@ -281,7 +314,7 @@ Field coverage, which is what the ranking and the result row have to survive:
 | `user_principal_name` | 99.9% |
 | `given_name` / `surname` | 99.6% / 99.5% |
 | `mail` | 97.1% |
-| `extension_attribute3` (campus ID) | 95.8% |
+| `extension_attribute3` (campus ID) | 95.8% — in two formats, see below |
 | `display_name` | **69.9%** |
 | `extension_attribute9` | 26.1% |
 
