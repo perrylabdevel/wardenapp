@@ -25,6 +25,8 @@ from app.transform.directory_filter import (
     sort_rows,
 )
 from app.transform.duplicate_ids import find_duplicate_ids, summarize_duplicate_clusters
+from app.transform.people_search import TIER_NAMES
+from app.transform.people_search import search as search_people
 from app.transform.person_classify import parse_non_person_config, partition_ad_users
 from app.services.base import ConfigBackedService
 
@@ -173,6 +175,76 @@ class DirectoryService(ConfigBackedService):
             "excluded_ou_count": excluded_ou_count,
             "facets": build_facets(all_rows),
             "ou_dns": ou_dn_index(users),
+        }
+
+
+    def find_users(
+        self,
+        query: str,
+        *,
+        limit: int = 25,
+        include_excluded_ous: bool = False,
+    ) -> dict[str, Any]:
+        """Look one person up in the snapshot. No LDAP, no Graph, no round trip.
+
+        The lookup path this replaces opened a fresh LDAPS bind and then asked
+        Microsoft Graph, on every debounced keystroke. Everything it needs is
+        already in the snapshot the Users workspace reads, so this reads that
+        instead and the search stops costing a network call.
+
+        Two things it will not do:
+
+        * **it never refreshes.** A keystroke must not be able to trigger a
+          two-directory fetch. If there is no snapshot this returns nothing and
+          says so, and the caller decides whether to offer a live search or a
+          refresh — both are the operator's call to make, not this method's;
+        * **it never reports account state.** The rows carry identity and
+          location, not `enabled`. A snapshot is a dated observation, and
+          whether an account is disabled *now* is a question only a live read
+          answers. See the note at the top of `snapshot_service`.
+        """
+        self.reload_config()
+        self.snapshot_service.reload_config()
+        snapshot = self.snapshot_service.current()
+        if snapshot is None:
+            return {
+                "matches": [],
+                "count": 0,
+                "total": 0,
+                "excluded_count": 0,
+                "truncated": False,
+                "snapshot": None,
+            }
+
+        audit_cfg = self.config.get("ad_audit", {})
+        # The same exclusions browse honours. Not a new judgement — the existing
+        # one, applied consistently, and it matters: 63% of accounts sit in the
+        # excluded DISABLED OU, so without this most results are tombstones.
+        exclude_ous = audit_cfg.get("exclude_ous", []) or []
+
+        accounts, tiers, total, excluded_count = search_people(
+            snapshot.search_index(),
+            query,
+            limit=limit,
+            exclude_ous=exclude_ous,
+            include_excluded_ous=include_excluded_ous,
+        )
+
+        matches = []
+        for account, tier in zip(accounts, tiers):
+            row = account.as_row()
+            # Why this row is here, so a caller can group or explain results —
+            # "campus id ending" reads very differently from "contains".
+            row["matched_on"] = TIER_NAMES.get(tier, "")
+            matches.append(row)
+
+        return {
+            "matches": matches,
+            "count": len(matches),
+            "total": total,
+            "excluded_count": excluded_count,
+            "truncated": total > len(matches),
+            "snapshot": snapshot.status(),
         }
 
 

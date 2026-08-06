@@ -584,6 +584,29 @@ async def search_ad_users(
     return {"matches": matches, "count": len(matches)}
 
 
+@router.get("/directory/find")
+async def find_directory_users(
+    q: str = Query(..., min_length=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    include_excluded_ous: bool = Query(default=False),
+) -> dict[str, Any]:
+    """Look one person up in the snapshot — no LDAP bind, no Graph call.
+
+    The lookup this exists for runs on every keystroke, so it must not be able
+    to reach the network. When there is no snapshot it says so (`snapshot:
+    null`) rather than quietly falling back to the slow path: whether to search
+    live or take a snapshot is the operator's call, and one of them costs a
+    two-directory fetch.
+    """
+    result = await asyncio.to_thread(
+        get_directory_service().find_users,
+        q,
+        limit=limit,
+        include_excluded_ous=include_excluded_ous,
+    )
+    return result
+
+
 @router.get("/ad/users/detail")
 async def get_ad_user_detail(
     dn: str | None = Query(default=None),

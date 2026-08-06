@@ -28,6 +28,7 @@ from app.ad.user_record import ADUserRecord, normalize_key, ou_from_dn
 from app.azure.graph_client import parse_sign_in_activity
 from app.config import project_root
 from app.services.base import ConfigBackedService
+from app.transform.people_search import SearchableAccount, build_index
 
 #: Bumped when the on-disk shape changes. A snapshot written by an older Warden
 #: is discarded rather than misread — it costs one refresh, not a wrong answer.
@@ -136,6 +137,10 @@ class DirectorySnapshot:
         self._rebuild_indexes()
 
     def _rebuild_indexes(self) -> None:
+        # Dropped rather than rebuilt: the search index costs ~280 ms to fold
+        # and most snapshots are never searched. Every mutation routes through
+        # here, so invalidating in one place is enough.
+        self._search_index: list[SearchableAccount] | None = None
         self._cloud_by_dn: dict[str, dict[str, Any]] = {}
         self._cloud_by_identity: dict[str, dict[str, Any]] = {}
         for cloud in self.cloud_users:
@@ -146,6 +151,18 @@ class DirectorySnapshot:
                 normalized = normalize_key(str(key or ""))
                 if normalized:
                     self._cloud_by_identity.setdefault(normalized, cloud)
+
+    def search_index(self) -> list["SearchableAccount"]:
+        """Every account, pre-folded for lookup. Built on first use, then kept.
+
+        Quick search runs this against every keystroke, so the folding has to
+        happen once per snapshot rather than once per query: ~280 ms to build
+        against ~3 ms for a typical search over it. The first search after a
+        refresh pays that build; every one after it does not.
+        """
+        if self._search_index is None:
+            self._search_index = build_index(self.ad_users, self.cloud_users)
+        return self._search_index
 
     @property
     def age_seconds(self) -> int:

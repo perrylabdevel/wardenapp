@@ -742,6 +742,20 @@ export async function searchAdUsers(query) {
   return parseJson(response);
 }
 
+/**
+ * Look a person up in the snapshot — no LDAP bind, no Graph call.
+ *
+ * Returns `snapshot: null` when there is nothing stored, which is a real answer
+ * rather than an error: the caller decides whether to fall back to the live
+ * search above. It never refreshes, because a keystroke must not be able to
+ * trigger a fetch of both directories.
+ */
+export async function findDirectoryUsers(query, { limit = 8 } = {}) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const response = await fetch(`/api/directory/find?${params.toString()}`);
+  return parseJson(response);
+}
+
 export async function fetchAdUserDetail({ dn = "", cloudId = "" } = {}) {
   const params = new URLSearchParams();
   if (cloudId) params.set("cloud_id", cloudId);

@@ -117,6 +117,26 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 - stdlib naming
         if self.path == "/":
             self.path = "/static/index.html"
+        if self.path.startswith("/api/directory/find"):
+            # The palette looks here first now. Answering with a snapshot is
+            # what makes these tests exercise the fast path; dropping this stub
+            # would quietly move them onto the live-search fallback.
+            body = json.dumps(
+                {
+                    "matches": [{**ACCOUNT_DETAIL, "label": ACCOUNT_DETAIL["display_name"], "ou": "OU=Students"}],
+                    "count": 1,
+                    "total": 1,
+                    "excluded_count": 0,
+                    "truncated": False,
+                    "snapshot": {"captured_at": "2026-08-06T20:32:41Z", "age_seconds": 60},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/api/ad/users/search"):
             body = json.dumps({"matches": [ACCOUNT_DETAIL]}).encode()
             self.send_response(200)

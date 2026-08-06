@@ -12,8 +12,12 @@
  * * **commands** — registered by `app.js` from the same shape the action tray
  *   uses. This is why plan 07 was sequenced after 05: a registry is readable,
  *   sixteen button ids in `index.html` were not;
- * * **records** — a person, hitting the same search endpoint the user editor
- *   already uses, debounced, and only once the query is worth a round trip.
+ * * **records** — a person, looked up in the directory snapshot rather than in
+ *   the directory: the live path opened an LDAPS bind and then called Graph on
+ *   every debounced keystroke, and the snapshot answers the same question in
+ *   about three milliseconds. It falls back to the live search only when no
+ *   snapshot has been taken, because that is the one case where the round trip
+ *   buys something.
  *
  * Two rules the palette does not get to bend:
  *
@@ -26,7 +30,7 @@
  *   until this listed them.
  */
 
-import { searchAdUsers } from "./api.js";
+import { findDirectoryUsers, searchAdUsers } from "./api.js";
 import { debounce } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
@@ -110,8 +114,26 @@ const searchPeople = debounce(async (query) => {
   if (query.trim().length < MIN_QUERY) return;
   let found = [];
   try {
-    const data = await searchAdUsers(query.trim());
-    found = (data.matches || []).slice(0, 8);
+    // The snapshot first: it answers in about five milliseconds where the live
+    // path opens an LDAPS bind and then asks Graph, on every keystroke. It
+    // returns `snapshot: null` rather than pretending when there is nothing
+    // stored, and only then is the slow path worth its cost.
+    //
+    // A server that does not have the endpoint at all lands in the same place:
+    // the fast lookup is an optimisation, so failing to reach it has to mean a
+    // slower search, never no search.
+    let quick = null;
+    try {
+      quick = await findDirectoryUsers(query.trim());
+    } catch {
+      quick = null;
+    }
+    if (quick && quick.snapshot) {
+      found = (quick.matches || []).slice(0, 8);
+    } else {
+      const live = await searchAdUsers(query.trim());
+      found = (live.matches || []).slice(0, 8);
+    }
   } catch {
     return; // The palette still works as a navigator when AD is unreachable.
   }
@@ -120,8 +142,11 @@ const searchPeople = debounce(async (query) => {
     ...collect(query),
     ...found.map((user) => ({
       kind: "Account",
-      label: user.display_name || user.sam_account_name || user.user_principal_name || "",
-      hint: user.sam_account_name || "",
+      label: user.label || user.display_name || user.sam_account_name || user.user_principal_name || "",
+      // Where an account sits is the most useful thing about it after its name:
+      // almost every live account is in one of two staging OUs, so two people
+      // with the same surname are told apart by this line and nothing else.
+      hint: [user.sam_account_name, user.ou].filter(Boolean).join(" · "),
       run: () => {
         window.dispatchEvent(
           new CustomEvent("warden:open-user", {

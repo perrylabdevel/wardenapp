@@ -1,6 +1,7 @@
 # Quick search — Ctrl+Shift+P, and why finding a person is slow today
 
-Status: **plan**. Nothing here is implemented.
+Status: **Phase 1 shipped** (Part 3). Phases 2 and 3 — the palette component
+and the provider registry — are still plans.
 
 The ask: a VS Code-style quick search on **Ctrl+Shift+P**, because looking up a
 student is the most frequent thing anyone does in this console, built so that
@@ -401,7 +402,7 @@ on adjacent shortcuts is worse than either alone.
 
 | Phase | Work | Independent value |
 | --- | --- | --- |
-| **1** | `find_users` on `DirectoryService` + `GET /api/directory/find`, snapshot-backed, with the ranking of §2.4 and the folded-key cache | Yes — the existing Ctrl+K people search can point at it and get faster with no UI change |
+| **1** ✅ | `find_users` on `DirectoryService` + `GET /api/directory/find`, snapshot-backed, with the ranking of §2.4 and the folded-key cache | Shipped. Ctrl+K points at it; a lookup went from an LDAPS bind plus a Graph call to ~5 ms |
 | **2** | The provider registry and the new palette component; port navigation, commands and people onto it; bind Ctrl+Shift+P and Ctrl+K | The ask |
 | **3** | Per-result actions (`→`), the jobs provider, live-search fallback row, snapshot-age footer | Where "further actions, effortlessly" gets proven — if adding the jobs provider is not a single small file, phase 2 got the seam wrong |
 
@@ -433,3 +434,58 @@ different sources.
   free. Given the console is used in Edge and Chrome this is acceptable, but the
   binding should be listed in the palette itself so a Firefox user can discover
   Ctrl+K instead.
+
+---
+
+## What Phase 1 actually shipped
+
+`app/transform/people_search.py` (matching and ranking, pure functions),
+`DirectorySnapshot.search_index()` (the folded cache), `DirectoryService.find_users`,
+and `GET /api/directory/find` under the same `USER_VIEW` permission as the live
+lookup — the same capability, a different cost. `palette.js` asks it first and
+falls back to the live search when there is no snapshot **or when the endpoint
+cannot be reached at all**, because a faster lookup that is unavailable has to
+mean a slower search, never no search.
+
+Measured end to end against the production snapshot, 12,659 AD accounts and
+7,042 Entra objects:
+
+| | |
+| --- | --- |
+| A typical lookup (`smith`, `mel`, `4331`) | **~5 ms** |
+| Two-token (`john smith`) | ~12 ms |
+| Worst realistic case (a single letter, 6,220 matches) | ~47 ms |
+| Building the folded index | ~280 ms, once per snapshot |
+| What it replaced | a config parse, an LDAPS bind, a subtree search, and a Graph call — per keystroke |
+
+### Two things the plan did not predict
+
+**The folded index costs 280 ms to build, not the ~47 ms estimated in §2.4.**
+The estimate was for folding seven fields into tuples; the real index carries
+14,987 accounts as structured records, including the cloud-only ones. It is
+still built once per snapshot and dropped on any mutation, so the first search
+after a refresh pays it and nothing else does — but it is a 280 ms first
+keystroke, and worth knowing before someone tries to make it eager.
+
+**The config reload was the whole cost, not the search.** The first working
+version answered in 89 ms, and 86 of those were `reload_config()` parsing
+`config.yaml` twice — once for the directory service, once for the snapshot
+service — at ~43 ms a parse. That is the same "config reload from disk" this
+document criticises in §1.1, reproduced faithfully in its replacement. The fix
+is in `app/services/base.py`: the parse is cached against the file's
+`(mtime_ns, size)`, so the "always current" contract holds and an unchanged file
+is not re-parsed. Every read path in the app got faster, not just this one.
+
+### Deliberately not built
+
+* **No refresh.** A keystroke must never trigger a two-directory fetch. No
+  snapshot means `snapshot: null` and an empty list; whether to search live or
+  take a snapshot is the operator's call.
+* **No account state in a row.** Rows carry identity and location — `label`,
+  `sam_account_name`, `user_principal_name`, `mail`, `extension_attribute3`,
+  `distinguished_name`, `ou`, `source`, and `matched_on`. No `enabled`, no
+  `last_logon`. A snapshot is a dated observation, and what an account *is* now
+  comes from the live read that opening it already performs.
+* **No new permission.** Finding one person by name or ID is the capability
+  `USER_VIEW` already covers. Reading a snapshot instead of the directory
+  changes the cost, not who should be allowed to ask.

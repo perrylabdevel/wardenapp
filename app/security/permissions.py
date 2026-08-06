@@ -253,6 +253,11 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # it is a batch directory read, not an audit run.
     ("POST", "/api/ad/name-lookup"): USER_LOOKUP_BATCH,
     ("GET", "/api/ad/users/search"): USER_VIEW,
+    # Quick search. The same capability as the live lookup above — one person,
+    # by name or ID — so it carries the same permission rather than a new one.
+    # It reads the snapshot instead of the directory, which changes the cost,
+    # not who should be allowed to ask.
+    ("GET", "/api/directory/find"): USER_VIEW,
     ("GET", "/api/ad/users/detail"): USER_VIEW,
     ("POST", "/api/ad/users/cloud-check"): USER_VIEW,
     ("GET", "/api/ad/users/auth-phone"): USER_VIEW,
