@@ -1,7 +1,7 @@
 # Theme palettes — expansion, swatch editing, and the drift to clean up first
 
-Status: **Phase 1 shipped** (Part 2 below). Parts 3 and 4 — the new palettes and
-the swatch editor — are still plans.
+Status: **Phases 1 and 2 shipped** (Parts 2 and 3 below). Part 4, the swatch
+editor, is still a plan.
 
 Two asks drive this document:
 
@@ -259,8 +259,18 @@ Six new built-ins, eight total. Each is a JSON file with complete `dark` and
 | `warden-console` | Console | near-black, phosphor green | terminal idiom, for operators who live in one |
 | `warden-contrast` | High Contrast | pure black/white, saturated primaries | **accessibility**, not taste: every pair clears WCAG AAA. Also the reference the editor's contrast meter is calibrated against |
 
-Authoring rules, to be written into the palette files as a header comment and
-enforced by tests where they are checkable:
+The six new ones are **derived, not typed**: `scripts/derive_palette.py` holds
+18 anchors per mode per palette and a rule set that turns them into the full 32
+tokens — a panel is its surface at 72%, a border is the neutral line at 12%, the
+accent's soft wash is the accent at 12%. The rules were reverse-engineered from
+Warden Midnight and reproduce its file from its own anchors, which is what makes
+"structurally consistent with the default" a property rather than an intention,
+and what stops 64 hand-typed values per palette from drifting into six unrelated
+designs. `--check` fails if a file was edited instead of its seed. Midnight and
+Valley stay hand-authored — one predates the recipe, the other answers to a
+brand book — and both are still held to the readability rules.
+
+Authoring rules, enforced by the build:
 
 * every one of the 32 tokens present in **both** variants — already enforced;
 * alpha-carrying tokens (`panel`, `border`, `accent-soft`, `glow-*`,
@@ -272,10 +282,33 @@ enforced by tests where they are checkable:
   stay distinguishable from `accent` — a palette whose accent is green needs a
   success that is not the same green.
 
-A **new test** computes these ratios for every palette in the manifest and fails
-the build on a violation. That is what makes eight palettes maintainable rather
-than eight chances to ship something unreadable, and it is the same routine the
-editor calls at runtime (§4.3).
+`scripts/build_themes.py` computes these ratios for every palette and **refuses
+to build** on a violation; `tests/test_themes.py` asserts the same thing with a
+message that names the pair and the number. That is what makes eight palettes
+maintainable rather than eight chances to ship something unreadable, and it is
+the same routine the editor will call at runtime (§4.3).
+
+**What it turned up on the palettes that already shipped.** The rules are not
+free — two of the originals broke them:
+
+* **Warden Midnight, light mode** failed four ways: its accent (4.05:1), success
+  (3.73:1) and warning (3.15:1) were all under AA on a panel, and white on the
+  accent — every primary button's label — was 3.91:1. The accent moved to
+  `#0369a1` (accent-strong to `#075985`), success to `#047857`, warning to
+  `#b45309`. Nothing about the palette's character changed; it is the same blue,
+  one step darker, and now readable.
+* **MVSU Valley** had two collisions rather than a contrast problem. In light
+  mode the accent (`#006F3C`) and success (`#047857`) were 0.042 apart — the
+  same green, so an accent-coloured control and a success badge were
+  indistinguishable. Success moved to `#0f766e`, a teal-green that still reads
+  as success at 0.074. In dark mode the gold accent and the amber warning were
+  0.084 apart; warning moved to `#fb923c`, orange enough to tell from gold.
+
+The thresholds live in `CONTRAST_RULES`, `SEMANTIC_MIN_GAP` (0.09) and
+`ACCENT_MIN_GAP` (0.06) in `scripts/build_themes.py`, with the reasoning beside
+them. The accent is held to a looser bar than the three status colours against
+each other on purpose: a palette built on a brand colour will legitimately share
+a hue family with one of them, and the badge still carries a label.
 
 ---
 
@@ -390,7 +423,7 @@ over the base's variants, apply. `theme-manager.js` gains
 | Phase | Contents | Ships value on its own? |
 | --- | --- | --- |
 | **1** ✅ | §2.1–2.5 — contract consolidation, generated manifest, total `applyTheme`, compat-layer repair, safe gallery | Shipped. Fixed the dead hovers, the erased notable/ordinary signal, the unthemed badge families, the missing `--accent-alt`, and took `'unsafe-inline'` out of `script-src` |
-| **2** | §3 — six new palettes + the contrast test | Yes: the "expand the choices" ask, standalone |
+| **2** ✅ | §3 — six new palettes + the contrast test | Shipped. Eight palettes, all held to readability rules the build enforces; two of the originals had to move to meet them |
 | **3** | §4 — the editor | Depends on 1; independent of 2 |
 
 Phase 1 is the one to do first even if the editor slips: everything in it is a

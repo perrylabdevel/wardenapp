@@ -144,6 +144,29 @@ def test_a_saved_palette_and_mode_are_restored(page):
     assert _token(page, "accent") == _palette("mvsu-valley")["variants"]["light"]["accent"]
 
 
+def test_every_palette_in_the_manifest_applies(page):
+    """Each palette the gallery offers has to actually paint when chosen.
+
+    A palette is a file plus a manifest entry plus a payload inside boot.js, and
+    the whole point of generating the last two is that they cannot disagree with
+    the first. This is that promise, measured on a live page rather than in the
+    files.
+    """
+    manifest = json.loads((THEMES_DIR / "manifest.json").read_text(encoding="utf-8"))
+    assert len(manifest["palettes"]) >= 8
+
+    for entry in manifest["palettes"]:
+        for mode in ("dark", "light"):
+            _saved(page, entry["id"], mode)
+            assert page.evaluate("document.documentElement.dataset.palette") == entry["id"]
+            assert page.evaluate("document.documentElement.dataset.resolvedMode") == mode
+            expected = _palette(entry["id"])["variants"][mode]
+            for token in ("bg-0", "accent", "text", "danger"):
+                assert _token(page, token) == expected[token], (
+                    f"{entry['id']} {mode} --{token}"
+                )
+
+
 def test_a_renamed_or_removed_palette_still_resolves(page):
     """The pre-rename id must survive, and an id that no longer exists must not
     leave the app unthemed."""

@@ -203,7 +203,85 @@ def load_palettes() -> list[dict]:
     ids = [p["id"] for p in palettes]
     if DEFAULT_PALETTE not in ids:
         raise SystemExit(f"the default palette {DEFAULT_PALETTE!r} has no file in {THEMES_DIR}")
+
+    problems = [line for palette in palettes for line in contrast_violations(palette)]
+    if problems:
+        raise SystemExit("palette readability check failed:\n  " + "\n  ".join(problems))
     return palettes
+
+
+# ---------------------------------------------------------------------------
+# readability
+# ---------------------------------------------------------------------------
+
+#: (foreground, background, minimum WCAG ratio). Backgrounds are composited onto
+#: `bg-0` first, so a translucent panel is measured as it renders.
+#:
+#: The thresholds are what the palettes can actually hold, not an aspiration:
+#: body text at AAA, the secondary and tertiary text ramps at AA and AA-large,
+#: and everything coloured — the accent, the three status colours, and whatever
+#: has to be read on top of the accent — at AA. Nothing here is unreachable, and
+#: two shipped palettes had to move to meet it (see docs/design/THEME-PALETTES.md).
+CONTRAST_RULES: tuple[tuple[str, str, float], ...] = (
+    ("text", "bg-0", 7.0),
+    ("text", "panel", 7.0),
+    ("text", "panel-solid", 7.0),
+    ("text-dim", "bg-0", 4.5),
+    ("text-dim", "panel", 4.5),
+    ("text-faint", "bg-0", 3.0),
+    ("text-faint", "panel", 3.0),
+    ("accent", "bg-0", 4.5),
+    ("accent", "panel", 4.5),
+    ("accent-alt", "panel", 4.5),
+    ("success", "panel", 4.5),
+    ("warning", "panel", 4.5),
+    ("danger", "panel", 4.5),
+    ("accent-contrast", "accent", 4.5),
+)
+
+#: A status colour has to be told apart from the other two at a glance — that is
+#: the whole job of a badge row. OKLab ΔE, and 0.09 is the tightest pair any
+#: palette here ships with.
+SEMANTIC_KEYS: tuple[str, ...] = ("success", "warning", "danger")
+SEMANTIC_MIN_GAP = 0.09
+
+#: The accent is held to a looser bar against the same three. A palette built on
+#: a brand colour will legitimately put its accent in the same hue family as one
+#: of them — MVSU's green next to a green success — and the badge still carries
+#: a label. This catches "indistinguishable", not "related".
+ACCENT_MIN_GAP = 0.06
+
+
+def contrast_violations(palette: dict) -> list[str]:
+    """Every readability rule this palette breaks, as human-readable lines."""
+    from scripts.color_tools import contrast_ratio, perceptual_distance
+
+    problems: list[str] = []
+    for mode, tokens in palette["variants"].items():
+        base = tokens["bg-0"]
+        where = f"{palette['id']} {mode}"
+
+        for foreground, background, minimum in CONTRAST_RULES:
+            ratio = contrast_ratio(tokens[foreground], tokens[background], base)
+            if ratio < minimum:
+                problems.append(
+                    f"{where}: {foreground} on {background} is {ratio:.2f}:1, needs {minimum}:1"
+                )
+
+        for index, first in enumerate(SEMANTIC_KEYS):
+            for second in SEMANTIC_KEYS[index + 1 :]:
+                gap = perceptual_distance(tokens[first], tokens[second], base)
+                if gap < SEMANTIC_MIN_GAP:
+                    problems.append(
+                        f"{where}: {first} and {second} are {gap:.3f} apart, needs {SEMANTIC_MIN_GAP}"
+                    )
+            gap = perceptual_distance(tokens["accent"], tokens[first], base)
+            if gap < ACCENT_MIN_GAP:
+                problems.append(
+                    f"{where}: accent and {first} are {gap:.3f} apart, needs {ACCENT_MIN_GAP}"
+                )
+
+    return problems
 
 
 def swatches_for(palette: dict) -> list[str]:

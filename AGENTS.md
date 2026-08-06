@@ -43,7 +43,9 @@ scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (role
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
 scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
-scripts/build_themes.py   Generate static/themes/boot.js from the palette JSON (--check in CI)
+scripts/build_themes.py   Generate static/themes/boot.js + manifest.json from the palette JSON, and refuse a palette that fails the readability rules (--check in CI)
+scripts/derive_palette.py Derive the post-Midnight built-in palettes from their seed anchors (--check in CI, --audit prints the contrast table)
+scripts/color_tools.py    Colour parsing, alpha compositing, WCAG contrast, OKLab distance — no dependency
 ```
 
 ## Business rules (do not change without user approval)
@@ -133,8 +135,10 @@ python -m app.main stop               # stop server
 python -m app.main status             # check server
 pytest -q                             # unit tests (also runs in CI on every push)
 python -m pyflakes app/ scripts/      # lint — CI keeps both clean
-python scripts/build_themes.py        # regenerate themes/boot.js after a palette edit
-python scripts/build_themes.py --check   # CI: fail if boot.js is stale
+PYTHONPATH=. python scripts/build_themes.py     # regenerate themes/boot.js + manifest.json after a palette edit
+PYTHONPATH=. python scripts/build_themes.py --check    # CI: fail if either is stale
+PYTHONPATH=. python scripts/derive_palette.py          # rewrite the derived palettes from their seeds
+PYTHONPATH=. python scripts/derive_palette.py --audit  # contrast + colour-distance table for all eight
 PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest

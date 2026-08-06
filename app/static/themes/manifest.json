@@ -11,7 +11,7 @@
       "swatches": [
         "#070b14",
         "#38bdf8",
-        "#0284c7",
+        "#0369a1",
         "#f1f5f9"
       ]
     },
@@ -25,6 +25,78 @@
         "#EFB211",
         "#006F3C",
         "#faf8f4"
+      ]
+    },
+    {
+      "id": "warden-graphite",
+      "name": "Graphite",
+      "description": "Neutral greys with a soft blue accent \u2014 the low-chroma option",
+      "source": "builtin",
+      "swatches": [
+        "#0c0d0f",
+        "#7aa2f7",
+        "#2b5fb8",
+        "#f4f5f6"
+      ]
+    },
+    {
+      "id": "warden-harbor",
+      "name": "Harbor",
+      "description": "Desaturated blue-grey and frost \u2014 softer contrast than Midnight",
+      "source": "builtin",
+      "swatches": [
+        "#10161d",
+        "#88c0d0",
+        "#0e7490",
+        "#eef2f5"
+      ]
+    },
+    {
+      "id": "warden-ember",
+      "name": "Ember",
+      "description": "Warm sepia dark and paper-cream light \u2014 the only warm light mode",
+      "source": "builtin",
+      "swatches": [
+        "#16110d",
+        "#f0885f",
+        "#b1401e",
+        "#faf5ee"
+      ]
+    },
+    {
+      "id": "warden-indigo",
+      "name": "Indigo Dusk",
+      "description": "Midnight's cooler sibling \u2014 indigo surfaces, violet accent",
+      "source": "builtin",
+      "swatches": [
+        "#0b0a18",
+        "#a78bfa",
+        "#6d28d9",
+        "#f5f3fb"
+      ]
+    },
+    {
+      "id": "warden-console",
+      "name": "Console",
+      "description": "Near-black with a phosphor green accent, for operators who live in one",
+      "source": "builtin",
+      "swatches": [
+        "#050705",
+        "#4ade80",
+        "#15803d",
+        "#f2f5f2"
+      ]
+    },
+    {
+      "id": "warden-contrast",
+      "name": "High Contrast",
+      "description": "Maximum separation for low vision and bright rooms \u2014 every pair clears AAA",
+      "source": "builtin",
+      "swatches": [
+        "#000000",
+        "#66d9ff",
+        "#0047b3",
+        "#ffffff"
       ]
     }
   ]

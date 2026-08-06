@@ -15,15 +15,21 @@ import re
 from pathlib import Path
 
 from scripts.build_themes import (
+    ACCENT_MIN_GAP,
+    CONTRAST_RULES,
     DEFAULT_MODE,
     DEFAULT_PALETTE,
     MODES,
+    SEMANTIC_KEYS,
+    SEMANTIC_MIN_GAP,
     TOKEN_KEYS,
+    contrast_violations,
     load_palettes,
     render,
     render_manifest,
     swatches_for,
 )
+from scripts.color_tools import contrast_ratio, over, parse_color, perceptual_distance
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "app" / "static"
 THEMES_DIR = STATIC_DIR / "themes"
@@ -99,6 +105,75 @@ def test_palette_files_do_not_restate_generated_metadata() -> None:
 
 
 # ---------------------------------------------------------------------------
+# readability
+# ---------------------------------------------------------------------------
+
+
+def test_every_palette_is_readable() -> None:
+    """The gate that makes eight palettes maintainable instead of eight risks.
+
+    `load_palettes` already refuses to build a palette that breaks these, so a
+    failure here means someone bypassed the build. The point of asserting it
+    again is the message: it names the pair and the ratio.
+    """
+    problems = [line for palette in load_palettes() for line in contrast_violations(palette)]
+    assert not problems, "palette readability:\n  " + "\n  ".join(problems)
+
+
+def test_the_readability_rules_are_actually_enforced() -> None:
+    """A palette with unreadable text must be rejected, not merely measured."""
+    palette = {
+        "id": "test-unreadable",
+        "variants": {
+            "dark": {**next(p for p in load_palettes() if p["id"] == DEFAULT_PALETTE)["variants"]["dark"]}
+        },
+    }
+    palette["variants"]["dark"]["text"] = palette["variants"]["dark"]["bg-0"]
+    problems = contrast_violations(palette)
+    assert any("text on bg-0" in line for line in problems), problems
+
+
+def test_the_distinguishability_rules_are_actually_enforced() -> None:
+    default = next(p for p in load_palettes() if p["id"] == DEFAULT_PALETTE)
+    palette = {"id": "test-samey", "variants": {"dark": {**default["variants"]["dark"]}}}
+    palette["variants"]["dark"]["warning"] = palette["variants"]["dark"]["success"]
+    problems = contrast_violations(palette)
+    assert any("success and warning" in line for line in problems), problems
+
+
+def test_contrast_math_agrees_with_known_values() -> None:
+    """Anchor the arithmetic to values anyone can check by hand.
+
+    A contrast routine that is subtly wrong passes every palette and protects
+    nothing, so this pins the two ends of the scale and the alpha case.
+    """
+    assert round(contrast_ratio("#000000", "#ffffff"), 2) == 21.0
+    assert round(contrast_ratio("#ffffff", "#ffffff"), 2) == 1.0
+    assert round(contrast_ratio("#767676", "#ffffff"), 2) == 4.54  # the classic AA boundary
+
+    # A 50% black veil over white composites to mid-grey, not to black.
+    assert over(parse_color("rgba(0, 0, 0, 0.5)"), parse_color("#ffffff")) == (
+        127.5,
+        127.5,
+        127.5,
+        1.0,
+    )
+    # Identical colours are zero apart; blue and yellow are far apart.
+    assert perceptual_distance("#38bdf8", "#38bdf8") == 0
+    # Blue against yellow is about as far apart as sRGB goes: ΔE ≈ 0.73, an
+    # order of magnitude past the 0.09 two status colours have to clear.
+    assert perceptual_distance("#0000ff", "#ffff00") > 0.5
+    assert perceptual_distance("#38bdf8", "#0ea5e9") < 0.1  # two shades of one hue
+
+
+def test_readability_thresholds_are_documented_where_they_are_set() -> None:
+    """The numbers are a judgement call; they must be defensible in one place."""
+    assert len(CONTRAST_RULES) >= 10
+    assert SEMANTIC_KEYS == ("success", "warning", "danger")
+    assert 0 < ACCENT_MIN_GAP <= SEMANTIC_MIN_GAP
+
+
+# ---------------------------------------------------------------------------
 # generated files
 # ---------------------------------------------------------------------------
 
@@ -110,6 +185,32 @@ def test_boot_js_is_generated_from_the_palette_sources() -> None:
     run `python scripts/build_themes.py`.
     """
     assert (THEMES_DIR / "boot.js").read_text(encoding="utf-8") == render()
+
+
+def test_the_derived_palettes_match_their_seeds() -> None:
+    """The palettes added after Midnight are built from anchors, not typed out.
+
+    Editing one of those files by hand is the failure this catches: the change
+    belongs in the seed, or the palette stops being consistent with the family
+    and nobody finds out until it is on a screen.
+    """
+    from scripts.derive_palette import SEEDS, render as render_palette
+
+    for palette_id in SEEDS:
+        path = THEMES_DIR / f"{palette_id}.json"
+        assert path.exists(), f"{palette_id} is seeded but has no file"
+        assert path.read_text(encoding="utf-8") == render_palette(palette_id), (
+            f"{palette_id}.json is stale — run: python scripts/derive_palette.py"
+        )
+
+
+def test_the_gallery_offers_a_real_choice() -> None:
+    """Both modes, several moods, and an accessibility option that is not a mood."""
+    palettes = {p["id"]: p for p in load_palettes()}
+    assert len(palettes) >= 8
+    assert "warden-contrast" in palettes, "the high-contrast palette is the one nobody may drop"
+    for palette in palettes.values():
+        assert set(palette["variants"]) == set(MODES)
 
 
 def test_manifest_is_generated_from_the_palette_sources() -> None:
