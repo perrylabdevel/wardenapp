@@ -1467,6 +1467,16 @@
                 <div>
                   <p class="field-label">Palette</p>
                   <div id="theme-palette-gallery" class="theme-palette-gallery"></div>
+                  <div class="mt-3 flex flex-wrap items-center gap-2">
+                    <button type="button" id="theme-palette-new" class="btn btn-secondary">Customize current…</button>
+                    <button type="button" id="theme-palette-import-btn" class="btn btn-secondary">Import…</button>
+                    <input type="file" id="theme-palette-import" accept="application/json,.json" class="sr-only" />
+                    <span id="theme-palette-import-status" class="text-[11px]"></span>
+                  </div>
+                  <p class="mt-1 text-[11px] text-slate-500">
+                    Editing a built-in palette copies it first — the originals cannot be changed. If a palette ever
+                    becomes unreadable, open the console with <code class="text-sky-400/90">?theme=reset</code> to clear it.
+                  </p>
                 </div>
               </fieldset>
               <fieldset class="settings-group lg:col-span-2">
@@ -1888,6 +1898,49 @@
       </main>
     </div>
   </div>
+
+        <!-- Swatch editor. Same <dialog> chrome as the consent layer, and the
+             same reason: it is already fully tokenised, so the editor changes
+             colour underneath itself as you edit. The rows are built by
+             theme-editor.js from the token contract rather than written here —
+             32 tokens hand-listed in markup is 32 places to forget one. -->
+        <dialog id="theme-editor" class="consent-dialog theme-editor" aria-label="Edit palette">
+          <div class="consent-head">
+            <h3 class="consent-title">Edit palette</h3>
+            <div class="theme-mode-toggle theme-mode-toggle-settings ml-auto" role="group" aria-label="Mode being edited">
+              <button type="button" class="theme-mode-btn" data-editor-mode="dark" aria-pressed="false">Dark</button>
+              <button type="button" class="theme-mode-btn" data-editor-mode="light" aria-pressed="false">Light</button>
+            </div>
+          </div>
+
+          <div class="consent-body theme-editor-body">
+            <div class="theme-editor-meta">
+              <label class="field-label" for="theme-editor-name">Name</label>
+              <input id="theme-editor-name" type="text" class="field-input" maxlength="60" />
+              <p class="theme-editor-base-note">
+                Copied from <span id="theme-editor-base" class="theme-accent"></span>. The original is left alone.
+              </p>
+            </div>
+
+            <div class="theme-editor-report-wrap">
+              <p id="theme-editor-report-summary" class="theme-editor-report-summary"></p>
+              <ul id="theme-editor-report" class="theme-editor-report"></ul>
+              <p class="theme-editor-report-note">
+                Checked against the same rules the build applies to the shipped palettes. A warning does not stop you.
+              </p>
+            </div>
+
+            <div id="theme-editor-tokens" class="theme-editor-tokens"></div>
+          </div>
+
+          <div class="consent-foot">
+            <button type="button" id="theme-editor-revert" class="btn btn-secondary">Reset to built-in</button>
+            <button type="button" id="theme-editor-export" class="btn btn-secondary">Export…</button>
+            <span class="consent-foot-spacer"></span>
+            <button type="button" id="theme-editor-cancel" class="btn btn-secondary">Cancel</button>
+            <button type="button" id="theme-editor-save" class="btn btn-primary">Save palette</button>
+          </div>
+        </dialog>
 
         <!-- Command palette (Ctrl K). A native <dialog>, like the consent
              dialog — same focus trap, same Escape, nothing to reimplement. -->

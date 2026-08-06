@@ -2365,3 +2365,179 @@ td:has(.grid-tag-row) { white-space: normal; }
    shortcut nobody uses, which was true of Ctrl+B until this listed it. */
 .palette-hint { flex: none; font-size: 11px; color: var(--text-faint); font-family: var(--mono); }
 .palette-empty { padding: 0.9rem 0.6rem; text-align: center; font-size: 12px; color: var(--text-faint); }
+
+/* ---------- Swatch editor ----------
+   Rides on the consent dialog's chrome, which is already fully tokenised — so
+   the editor restyles itself as you edit, which is the point. Everything here
+   reads tokens for the same reason: a palette you are halfway through breaking
+   should look broken. */
+
+.theme-editor {
+  width: min(760px, calc(100vw - 2rem));
+  max-height: min(88vh, 52rem);
+}
+.theme-editor-body { gap: 0.875rem; }
+
+.theme-editor-meta {
+  display: grid;
+  gap: 0.3rem;
+}
+.theme-editor-base-note {
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.theme-editor-report-wrap {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  padding: 0.625rem 0.75rem;
+}
+.theme-editor-report-summary {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.theme-editor-report {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.15rem;
+}
+.theme-report-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.6875rem;
+  color: var(--text-dim);
+}
+.theme-report-row-bad { color: var(--danger); }
+.theme-report-value { font-variant-numeric: tabular-nums; }
+.theme-editor-report-note {
+  margin: 0.4rem 0 0;
+  font-size: 0.625rem;
+  color: var(--text-faint);
+}
+
+.theme-editor-tokens {
+  display: grid;
+  gap: 0.875rem;
+}
+.theme-token-group {
+  display: grid;
+  gap: 0.2rem;
+}
+.theme-token-group-title {
+  margin: 0 0 0.15rem;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* Name and description first, then the controls, so the column of colour wells
+   lines up and the eye can run down it. */
+.theme-token-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2rem 9.5rem 5rem 1.75rem;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.35rem;
+  border-radius: var(--radius-sm);
+}
+.theme-token-row:hover { background: var(--surface-hover); }
+
+.theme-token-label {
+  display: grid;
+  min-width: 0;
+}
+.theme-token-name {
+  font-size: 0.6875rem;
+  color: var(--text);
+}
+.theme-token-desc {
+  font-size: 0.625rem;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-token-well {
+  width: 2rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+}
+.theme-token-well::-webkit-color-swatch-wrapper { padding: 2px; }
+.theme-token-well::-webkit-color-swatch { border: none; border-radius: 2px; }
+
+.theme-token-field {
+  font-size: 0.6875rem;
+  padding: 0.25rem 0.4rem;
+}
+/* Rejected, not corrected — the value simply never leaves the field. */
+.theme-token-field-invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+.theme-token-alpha { width: 5rem; accent-color: var(--accent); }
+.theme-token-alpha[hidden] { visibility: hidden; display: block; }
+
+.theme-token-reset {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+.theme-token-reset:hover { color: var(--accent); border-color: var(--border-strong); }
+.theme-token-reset[hidden] { visibility: hidden; display: block; }
+
+/* ---------- Gallery actions ---------- */
+.theme-palette-slot { position: relative; display: flex; }
+.theme-palette-slot > .theme-palette-card { flex: 1; min-width: 0; }
+
+.theme-palette-actions {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  display: flex;
+  gap: 0.15rem;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.theme-palette-slot:hover .theme-palette-actions,
+.theme-palette-slot:focus-within .theme-palette-actions { opacity: 1; }
+
+.theme-palette-action {
+  width: 1.5rem;
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--panel-solid);
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.theme-palette-action:hover { color: var(--accent); border-color: var(--accent); }
+
+.theme-palette-warn {
+  font-size: 0.625rem;
+  font-weight: 600;
+}

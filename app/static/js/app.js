@@ -100,6 +100,7 @@ import {
   toggleReportMenu,
 } from "./report-menu.js";
 import { initThemeManager } from "./theme-manager.js";
+import { initThemeEditor } from "./theme-editor.js";
 import { initDensity } from "./density.js";
 import { initSettingsConsole } from "./settings-console.js";
 import { configureRestoreOus } from "./restore-ou.js";
@@ -1789,6 +1790,7 @@ let auditTray = null;
 const toastError = (err) => showToast(String(err), "error");
 
 async function init() {
+  initThemeEditor();
   initThemeManager();
   initDensity();
   initSettingsConsole();

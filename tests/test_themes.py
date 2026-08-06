@@ -412,6 +412,56 @@ def test_palette_gallery_builds_nodes_rather_than_markup() -> None:
     assert "textContent" in source and "createElement" in source
 
 
+def test_the_editor_covers_every_token_exactly_once() -> None:
+    """A token added to the palettes must reach the editor, or it is uneditable.
+
+    `TOKEN_GROUPS` is UI copy — grouping and one-line descriptions — so it lives
+    in the JS. What it must not do is disagree with the contract about which
+    tokens exist.
+    """
+    source = (STATIC_DIR / "js" / "theme-editor.js").read_text(encoding="utf-8")
+    block = source.split("export const TOKEN_GROUPS = [", 1)[1].split("\n];", 1)[0]
+    listed = re.findall(r'\["([a-z0-9-]+)",\s*"', block)
+
+    assert len(listed) == len(set(listed)), "a token appears in two groups"
+    assert set(listed) == set(TOKEN_KEYS), (
+        f"editor token drift: missing={sorted(set(TOKEN_KEYS) - set(listed))}, "
+        f"unknown={sorted(set(listed) - set(TOKEN_KEYS))}"
+    )
+
+
+def test_the_editor_reads_the_readability_rules_from_the_build() -> None:
+    """The live meter and the check that refuses a palette are one source.
+
+    The rules are generated into boot.js; the browser must not carry a second
+    hand-typed copy that can quietly diverge from what CI enforces.
+    """
+    boot = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
+    rules = json.loads(re.search(r"var CONTRAST_RULES = (\[.*?\]);\n", boot).group(1))
+    assert [tuple(rule) for rule in rules] == [tuple(rule) for rule in CONTRAST_RULES]
+    assert json.loads(re.search(r"var SEMANTIC_MIN_GAP = ([0-9.]+);", boot).group(1)) == SEMANTIC_MIN_GAP
+    assert json.loads(re.search(r"var ACCENT_MIN_GAP = ([0-9.]+);", boot).group(1)) == ACCENT_MIN_GAP
+
+    for module in ("theme-readability.js", "theme-editor.js"):
+        source = (STATIC_DIR / "js" / module).read_text(encoding="utf-8")
+        assert "contrastRules" in source or "readabilityReport" in source
+        assert "4.5" not in _strip_comments(source), (
+            f"{module} appears to hardcode a threshold; read it from boot.js instead"
+        )
+
+
+def test_a_custom_palette_cannot_smuggle_a_value_past_the_boot_script() -> None:
+    """Everything in the custom store is attacker-controlled by definition.
+
+    boot.js reads it before first paint and writes the result into inline
+    styles, so the validation has to live there and not only in the editor.
+    """
+    boot = (THEMES_DIR / "boot.js").read_text(encoding="utf-8")
+    assert "function isColor(" in boot
+    assert "TOKEN_SET[key] && isColor(" in boot, "unknown keys and non-colours must both be dropped"
+    assert "theme=reset" in boot, "the escape hatch has to be in the pre-paint script"
+
+
 def test_dynamic_renderers_use_semantic_theme_classes_for_statuses() -> None:
     for relative_path in ("js/ui.js", "js/name-lookup.js", "js/user-editor.js", "js/app.js"):
         content = (STATIC_DIR / relative_path).read_text(encoding="utf-8")

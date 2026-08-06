@@ -83,6 +83,12 @@ LEGACY_PALETTE_IDS: dict[str, str] = {"argos-midnight": "warden-midnight"}
 STORAGE_KEY = "warden-theme-v1"
 LEGACY_STORAGE_KEY = "argos-theme-v1"
 
+#: Where a palette someone edited themselves lives. Separate from the preference
+#: key so clearing one does not lose the other, and so `?theme=reset` can drop
+#: both without knowing their shapes.
+CUSTOM_STORAGE_KEY = "warden-theme-custom-v1"
+CUSTOM_PREFIX = "custom:"
+
 MANIFEST_VERSION = 1
 
 TEMPLATE = """\
@@ -96,12 +102,114 @@ TEMPLATE = """\
   var DEFAULT_MODE = '{default_mode}';
   var STORAGE_KEY = '{storage_key}';
   var LEGACY_STORAGE_KEY = '{legacy_storage_key}';
+  var CUSTOM_STORAGE_KEY = '{custom_storage_key}';
+  var CUSTOM_PREFIX = '{custom_prefix}';
+  /* The readability rules, carried over from the build so the editor's live
+     meter and the check that refuses to build a palette are the same numbers. */
+  var CONTRAST_RULES = {contrast_rules};
+  var SEMANTIC_KEYS = {semantic_keys};
+  var SEMANTIC_MIN_GAP = {semantic_min_gap};
+  var ACCENT_MIN_GAP = {accent_min_gap};
 
-  /* Migrate a renamed id, and fall back rather than apply nothing at all if the
-     saved palette has since been removed. */
+  var TOKEN_SET = {{}};
+  TOKEN_KEYS.forEach(function (key) {{ TOKEN_SET[key] = true; }});
+
+  /* Everything below reads localStorage, which anyone can write, and hands the
+     result to the style engine before the first paint. So nothing is trusted:
+     a value that is not plainly a colour never becomes a custom property. */
+  function isColor(value) {{
+    if (typeof value !== 'string') return false;
+    var text = value.trim();
+    if (text.charAt(0) === '#') {{
+      return /^#[0-9a-f]+$/i.test(text) && [4, 5, 7, 9].indexOf(text.length) >= 0;
+    }}
+    return /^rgba?\([0-9.,%\s\/]+\)$/i.test(text);
+  }}
+
+  function cleanTokens(source) {{
+    var out = {{}};
+    if (!source || typeof source !== 'object') return out;
+    Object.keys(source).forEach(function (key) {{
+      if (TOKEN_SET[key] && isColor(source[key])) out[key] = source[key].trim();
+    }});
+    return out;
+  }}
+
+  /* A fork stores only what it changed. Unknown keys are dropped, unreadable
+     values are dropped, and a base that no longer exists falls back to the
+     default rather than applying half a theme. */
+  function cleanPalette(entry, id) {{
+    if (!entry || typeof entry !== 'object') return null;
+    var base = LEGACY_PALETTE_IDS[entry.basePalette] || entry.basePalette;
+    if (!PALETTES[base]) base = DEFAULT_PALETTE;
+    var variants = entry.variants || {{}};
+    var name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : id;
+    return {{
+      id: id,
+      name: name.slice(0, 60),
+      basePalette: base,
+      variants: {{ dark: cleanTokens(variants.dark), light: cleanTokens(variants.light) }}
+    }};
+  }}
+
+  function readCustom() {{
+    var out = {{}};
+    try {{
+      var raw = localStorage.getItem(CUSTOM_STORAGE_KEY);
+      var data = raw ? JSON.parse(raw) : null;
+      var palettes = data && data.palettes;
+      if (palettes && typeof palettes === 'object') {{
+        Object.keys(palettes).forEach(function (id) {{
+          if (id.indexOf(CUSTOM_PREFIX) !== 0) return;
+          var cleaned = cleanPalette(palettes[id], id);
+          if (cleaned) out[id] = cleaned;
+        }});
+      }}
+    }} catch (e) {{ /* private mode, or a corrupt value — no custom palettes. */ }}
+    return out;
+  }}
+
+  var CUSTOM = {{}};
+
+  function writeCustom(palettes) {{
+    try {{
+      localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify({{ version: 1, palettes: palettes }}));
+    }} catch (e) {{ /* quota or private mode: the edit still applies this session. */ }}
+    CUSTOM = readCustom();
+    return CUSTOM;
+  }}
+
+  /* In memory only — this is what makes the console its own live preview while
+     someone drags a slider. Nothing is persisted until they say so. */
+  function previewCustom(entry) {{
+    var cleaned = cleanPalette(entry, entry && entry.id);
+    if (cleaned) CUSTOM[cleaned.id] = cleaned;
+    return cleaned;
+  }}
+
+  function customPalettes() {{ return CUSTOM; }}
+
   function resolvePaletteId(paletteId) {{
     var id = LEGACY_PALETTE_IDS[paletteId] || paletteId;
-    return PALETTES[id] ? id : DEFAULT_PALETTE;
+    return (PALETTES[id] || CUSTOM[id]) ? id : DEFAULT_PALETTE;
+  }}
+
+  function mergeMode(base, overrides) {{
+    var out = {{}};
+    Object.keys(base).forEach(function (key) {{ out[key] = base[key]; }});
+    Object.keys(overrides).forEach(function (key) {{ out[key] = overrides[key]; }});
+    return out;
+  }}
+
+  function variantsFor(paletteId) {{
+    var id = resolvePaletteId(paletteId);
+    var custom = CUSTOM[id];
+    if (!custom) return PALETTES[id];
+    var base = PALETTES[custom.basePalette] || PALETTES[DEFAULT_PALETTE];
+    return {{
+      dark: mergeMode(base.dark, custom.variants.dark),
+      light: mergeMode(base.light, custom.variants.light)
+    }};
   }}
 
   function resolveMode(mode) {{
@@ -127,8 +235,8 @@ TEMPLATE = """\
      palette carrying only some keys must fall through to the :root defaults,
      not inherit whatever the previously applied palette left behind. */
   function applyTheme(paletteId, resolvedMode) {{
-    var palette = PALETTES[resolvePaletteId(paletteId)];
-    var tokens = palette[resolvedMode] || palette.dark;
+    var variants = variantsFor(paletteId);
+    var tokens = variants[resolvedMode] || variants.dark;
     var root = document.documentElement;
     TOKEN_KEYS.forEach(function (key) {{
       var value = tokens[key];
@@ -140,6 +248,18 @@ TEMPLATE = """\
     root.style.colorScheme = resolvedMode;
   }}
 
+  /* The way back for someone who has made --text the same colour as --bg-0 and
+     cannot read the button that would undo it. */
+  if (/(^|[?&])theme=reset([&#]|$)/.test(window.location.search)) {{
+    try {{
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_STORAGE_KEY);
+    }} catch (e) {{ /* nothing saved is nothing to clear. */ }}
+  }}
+
+  CUSTOM = readCustom();
+
   window.__WARDEN_THEMES__ = {{
     palettes: PALETTES,
     tokenKeys: TOKEN_KEYS,
@@ -148,6 +268,18 @@ TEMPLATE = """\
     defaultMode: DEFAULT_MODE,
     storageKey: STORAGE_KEY,
     legacyStorageKey: LEGACY_STORAGE_KEY,
+    customStorageKey: CUSTOM_STORAGE_KEY,
+    customPrefix: CUSTOM_PREFIX,
+    contrastRules: CONTRAST_RULES,
+    semanticKeys: SEMANTIC_KEYS,
+    semanticMinGap: SEMANTIC_MIN_GAP,
+    accentMinGap: ACCENT_MIN_GAP,
+    isColor: isColor,
+    customPalettes: customPalettes,
+    readCustom: readCustom,
+    writeCustom: writeCustom,
+    previewCustom: previewCustom,
+    variantsFor: variantsFor,
     resolvePaletteId: resolvePaletteId,
     resolveMode: resolveMode,
     readState: readState,
@@ -326,6 +458,12 @@ def render(palettes: list[dict] | None = None) -> str:
         default_mode=DEFAULT_MODE,
         storage_key=STORAGE_KEY,
         legacy_storage_key=LEGACY_STORAGE_KEY,
+        custom_storage_key=CUSTOM_STORAGE_KEY,
+        custom_prefix=CUSTOM_PREFIX,
+        contrast_rules=json.dumps([list(rule) for rule in CONTRAST_RULES]),
+        semantic_keys=json.dumps(list(SEMANTIC_KEYS)),
+        semantic_min_gap=json.dumps(SEMANTIC_MIN_GAP),
+        accent_min_gap=json.dumps(ACCENT_MIN_GAP),
     )
 
 

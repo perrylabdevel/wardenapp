@@ -1,7 +1,8 @@
 # Theme palettes — expansion, swatch editing, and the drift to clean up first
 
-Status: **Phases 1 and 2 shipped** (Parts 2 and 3 below). Part 4, the swatch
-editor, is still a plan.
+Status: **shipped** — all three phases. Parts 1–4 below are the plan as written
+and the record of what each phase turned up; the closing sections say what
+actually landed.
 
 Two asks drive this document:
 
@@ -424,7 +425,7 @@ over the base's variants, apply. `theme-manager.js` gains
 | --- | --- | --- |
 | **1** ✅ | §2.1–2.5 — contract consolidation, generated manifest, total `applyTheme`, compat-layer repair, safe gallery | Shipped. Fixed the dead hovers, the erased notable/ordinary signal, the unthemed badge families, the missing `--accent-alt`, and took `'unsafe-inline'` out of `script-src` |
 | **2** ✅ | §3 — six new palettes + the contrast test | Shipped. Eight palettes, all held to readability rules the build enforces; two of the originals had to move to meet them |
-| **3** | §4 — the editor | Depends on 1; independent of 2 |
+| **3** ✅ | §4 — the editor | Shipped. Forks rather than mutates, stores only overrides, and cannot be edited into a corner |
 
 Phase 1 is the one to do first even if the editor slips: everything in it is a
 bug that exists in the console today.
@@ -464,3 +465,45 @@ bug that exists in the console today.
   in Chromium: the palette applies with the module bundle blocked, a partial
   palette falls back correctly, a hostile palette name from the manifest renders
   as text, and a `hover:` utility no longer paints at rest.
+
+---
+
+## What Phase 3 actually shipped
+
+Close to the plan, with three things worth recording because they were decided
+while building rather than before.
+
+* **The fork happens on open, not on first edit.** The plan left it implicit.
+  Doing it on open means the palette being previewed is always the palette that
+  will be saved — there is never a moment where the page shows edits attributed
+  to a built-in, and `Cancel` has exactly one thing to undo.
+* **Validation lives in `boot.js`, not in the editor.** The editor validates
+  too, but boot.js is what reads the custom store before first paint and writes
+  the result into inline styles, so it is the only place where validating is
+  load-bearing: unknown keys dropped, unparseable values dropped, a missing base
+  resolved to the default. The editor could be bypassed by anyone willing to
+  type into `localStorage`; the boot script cannot.
+* **The gallery and the editor talk through events, not imports.** The gallery
+  needs the readability check to mark a palette that falls short, and the editor
+  needs the gallery's names — a direct import each way is a cycle. The
+  readability rules moved into their own `theme-readability.js`, and
+  `warden:edit-palette` / `warden:export-palette` / `warden:delete-palette` /
+  `warden:import-palette` carry the rest.
+
+What did not change from the plan: the fork stores only overrides (an edited
+accent is a two-line object, and "reset this token" is deleting a key); the
+console is its own preview; the meter warns rather than blocks, and marks the
+card so a hard-to-read palette is never a mystery later; and `?theme=reset`
+clears both keys in the pre-paint script, which is the only way back once
+`--text` has been set to `--bg-0`.
+
+The readability rules are generated into `boot.js` from
+`scripts/build_themes.py`, so the meter in the browser and the check that
+refuses to build a palette are one source. A test asserts the editor's token
+list covers the contract exactly, and another asserts neither browser module
+hardcodes a threshold.
+
+**Still deliberately out of scope:** the install-wide default pushed from the
+server. It needs a settings field, an RBAC decision about who may restyle
+everyone's console, and an answer for what a client does when the server palette
+and a local fork disagree. Nothing in what shipped forecloses it.

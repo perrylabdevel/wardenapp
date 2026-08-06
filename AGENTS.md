@@ -331,6 +331,16 @@ host. Host-specific keys when the Tailscale name or port differs:
   after `populateForm` toggles `.ue-onprem-only`: which tabs apply is a property of the account. The
   action bar sits **outside** the tabs and carries a live unsaved-change count, because the hazard tabs
   introduce is an edit going off screen, not an edit being discarded — switching tabs discards nothing.
+- **Themes (`themes/boot.js`, `theme-manager.js`, `theme-editor.js`):** eight built-in palettes, each
+  32 tokens in a dark and a light variant. `boot.js` is **generated** — run
+  `PYTHONPATH=. python scripts/build_themes.py` after touching a palette, and never edit it — and it
+  is the only place that applies a theme before first paint, which is why `index.html` carries no
+  inline script and `script-src` is plain `'self'`. Editing a palette **forks** it into
+  `localStorage["warden-theme-custom-v1"]`, storing only the tokens that differ; built-ins are never
+  mutated. A palette that cannot be read is allowed but marked, and `?theme=reset` clears the store
+  for the case where the undo button has itself become invisible. Adding a token means adding it to
+  `TOKEN_KEYS`, to every palette, to the `:root` fallback in `styles.css`, and to `TOKEN_GROUPS` in
+  `theme-editor.js` — tests fail on each of those separately, on purpose.
 - **Command palette (`palette.js`, Ctrl+K):** one field resolving navigation (read from the workspace
   tabs, so a new workspace needs no change here), commands (registered by `app.js` via
   `registerCommands`), and people (the user editor's search endpoint, debounced, late responses
