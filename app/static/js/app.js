@@ -90,6 +90,7 @@ import {
   setLoadingLabel,
 } from "./ui.js";
 import { createActionTray } from "./action-tray.js";
+import { clearLocalPreferences, initPreferences } from "./preferences.js";
 import { initPalette, registerCommands } from "./palette.js";
 import { initResizers, resetShellLayout } from "./resize.js";
 import { initSidebar, toggleSidebar } from "./sidebar.js";
@@ -1763,6 +1764,19 @@ function wireEvents() {
 
 installFetchInterceptor();
 
+/**
+ * Drop this browser's cached preferences on the way out.
+ *
+ * Preferences syncing to the server is only half the fix for a shared profile
+ * on the admin workstation — without this, the next person to sign in sees the
+ * previous one's theme and density applied before their own arrive.
+ */
+function wireSignOut() {
+  $("sign-out-link")?.addEventListener("click", () => {
+    clearLocalPreferences();
+  });
+}
+
 async function showSignedInOperator() {
   const target = $("operator-identity");
   try {
@@ -1795,6 +1809,12 @@ async function init() {
   initDensity();
   initSettingsConsole();
   await showSignedInOperator();
+  // After first paint, deliberately. boot.js has already applied the palette
+  // from localStorage; this reconciles that cache against the server, which is
+  // the record. A round-trip in front of the first paint would trade a papercut
+  // for a flash of unstyled console.
+  await initPreferences();
+  wireSignOut();
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
   wireEvents();
