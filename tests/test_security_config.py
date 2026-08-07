@@ -6,6 +6,7 @@ import pytest
 
 from app.security.settings import (
     SecurityConfigError,
+    _is_usable_proxy_entry,
     is_loopback_host,
     load_security_config,
     validate_auth_config,
@@ -216,3 +217,79 @@ def test_the_shipped_config_is_internally_consistent() -> None:
     redirect_host = security.auth.redirect_url.split("//")[-1].split("/")[0].split(":")[0]
     assert redirect_host in security.web.trusted_hosts
     assert "*" not in security.web.trusted_hosts
+
+
+def test_an_unusable_proxy_entry_is_named() -> None:
+    """trusted_proxies is matched against a socket address, not a URL or a name.
+
+    A URL in this field looks like a declaration and is not one — it can never
+    match a peer, so the proxy stays untrusted and every symptom of an undeclared
+    proxy remains. Worth saying out loud because nothing else in the system will:
+    the entry is simply skipped at match time.
+    """
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {
+            "web": {"trusted_proxies": ["127.0.0.1", "https://warden.mvsu.edu/auth/callback"]}
+        },
+    }
+    warnings = validate_proxy_trust(config, load_security_config(config))
+    assert any("never match" in warning for warning in warnings)
+    assert any("warden.mvsu.edu" in warning for warning in warnings)
+
+
+def test_a_hostname_is_not_a_usable_proxy_entry() -> None:
+    """Nothing resolves this field, so a name is as inert as a URL."""
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trusted_proxies": ["nginx.mvsu.edu"]}},
+    }
+    warnings = validate_proxy_trust(config, load_security_config(config))
+    assert any("never match" in warning for warning in warnings)
+
+
+def test_an_unusable_entry_does_not_silence_the_undeclared_proxy_warning() -> None:
+    """The regression this check exists for.
+
+    The undeclared-proxy warning used to ask only whether *something*
+    non-loopback was listed. A URL satisfied that and switched the warning off —
+    so a typo in the field bought exactly the misconfiguration the warning is
+    there to report, and looked like it had fixed it.
+    """
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trusted_proxies": ["127.0.0.1", "https://warden.mvsu.edu/x"]}},
+    }
+    warnings = validate_proxy_trust(config, load_security_config(config))
+    assert any("rate-limit" in warning for warning in warnings), (
+        "an unusable entry silenced the undeclared-proxy warning"
+    )
+
+
+def test_a_cidr_network_is_a_usable_proxy_entry() -> None:
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trusted_proxies": ["10.1.2.0/24"]}},
+    }
+    assert validate_proxy_trust(config, load_security_config(config)) == []
+
+
+def test_an_unusable_entry_is_reported_even_on_a_loopback_binding() -> None:
+    """It is dead weight in either posture, and silent in both."""
+    config = {
+        "server": {"host": "127.0.0.1"},
+        "security": {"web": {"trusted_proxies": ["127.0.0.1", "warden.mvsu.edu"]}},
+    }
+    warnings = validate_proxy_trust(config, load_security_config(config))
+    assert any("never match" in warning for warning in warnings)
+
+
+def test_the_shipped_proxy_list_is_usable() -> None:
+    """Catches a URL or a hostname being pasted into the real file."""
+    from app.config import load_yaml_config, project_root
+
+    security = load_security_config(load_yaml_config(project_root() / "config.yaml"))
+    unusable = [
+        entry for entry in security.web.trusted_proxies if not _is_usable_proxy_entry(entry)
+    ]
+    assert unusable == [], f"config.yaml trusted_proxies has unusable entries: {unusable}"

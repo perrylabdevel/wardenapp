@@ -288,25 +288,78 @@ def validate_proxy_trust(config: dict[str, Any], security: SecurityConfig) -> li
       operator's, which is the field most worth having when reviewing a pilot.
 
     The signature of the mistake is narrow enough to name: forwarded headers
-    trusted, ``trusted_proxies`` still loopback-only, and the listener bound off
+    trusted, no usable non-loopback proxy declared, and the listener bound off
     loopback — meaning something in front is reaching it over the network.
+
+    "Usable" is doing real work in that sentence. ``trusted_proxies`` is matched
+    against the peer's **socket address**, so an entry that is not an IP address
+    or a CIDR network can never match anything — a hostname does not resolve here
+    and a URL is not even the right kind of value. Such an entry is not merely
+    useless: before this checked for it, it satisfied the "something
+    non-loopback is declared" test and silenced this warning, so a typo in the
+    field bought exactly the misconfiguration the warning exists to report.
     """
     if not security.web.trust_forwarded_headers:
         return []
-    if any(not is_loopback_host(entry) for entry in security.web.trusted_proxies):
-        return []
+
+    warnings: list[str] = []
+    unusable = [
+        entry for entry in security.web.trusted_proxies if not _is_usable_proxy_entry(entry)
+    ]
+    if unusable:
+        warnings.append(
+            "security.web.trusted_proxies contains entries that are not IP "
+            f"addresses or CIDR networks and can never match a client: "
+            f"{', '.join(repr(entry) for entry in unusable)}. This field is compared "
+            "against the connecting peer's socket address — a hostname is not "
+            "resolved and a URL is not an address. Use the proxy host's IP "
+            "(for example 10.1.2.9, or 10.1.2.0/24)."
+        )
+
+    usable_non_loopback = [
+        entry
+        for entry in security.web.trusted_proxies
+        if _is_usable_proxy_entry(entry) and not is_loopback_host(entry)
+    ]
+    if usable_non_loopback:
+        return warnings
+
     server = (config.get("server") or {}) if isinstance(config, dict) else {}
     host = str(server.get("host", "127.0.0.1"))
     if is_loopback_host(host):
-        return []
-    return [
-        f"server.host is {host!r} but security.web.trusted_proxies is still "
-        f"loopback-only ({', '.join(security.web.trusted_proxies)}). If a reverse "
-        "proxy on another machine is publishing this app, add its address: until "
-        "then X-Forwarded-For is ignored, so every operator shares one login "
+        return warnings
+
+    warnings.append(
+        f"server.host is {host!r} but security.web.trusted_proxies declares no "
+        f"usable non-loopback address ({', '.join(security.web.trusted_proxies)}). "
+        "If a reverse proxy on another machine is publishing this app, add its IP: "
+        "until then X-Forwarded-For is ignored, so every operator shares one login "
         "rate-limit bucket keyed on the proxy's IP and audit records are "
         "attributed to the proxy rather than the person."
-    ]
+    )
+    return warnings
+
+
+def _is_usable_proxy_entry(entry: str) -> bool:
+    """Whether an entry can ever match a peer address.
+
+    ``_ip_in`` compares the peer's socket address to each entry literally and
+    then as a network. Anything that is neither an address nor a network falls
+    through both and is dead weight in the list.
+    """
+    text = str(entry or "").strip()
+    if not text:
+        return False
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        pass
+    try:
+        ipaddress.ip_network(text, strict=False)
+        return True
+    except ValueError:
+        return False
 
 
 def validate_auth_config(security: SecurityConfig) -> list[str]:

@@ -284,11 +284,15 @@ security:
     - REPLACE-WITH-PUBLISHED-HOST
     - 127.0.0.1
     - localhost
+    # IP addresses and CIDR networks ONLY — matched against the connecting peer's
+    # socket address, so a hostname or a URL here is silently skipped and only
+    # looks like a declaration.
+    #
     # Loopback is right when TLS terminates on this machine (Tailscale Serve).
     # Behind a reverse proxy on a *different* machine this must list that host's
-    # address, or X-Forwarded-For is ignored: every operator is attributed to the
+    # IP, or X-Forwarded-For is ignored: every operator is attributed to the
     # proxy's IP, and they share one login rate-limit bucket. Startup warns when
-    # server.host is off loopback while this is still loopback-only.
+    # server.host is off loopback while no usable non-loopback proxy is declared.
     trusted_proxies:
     - 127.0.0.1
     - ::1

@@ -274,13 +274,18 @@ security:
     - an1-it-tech.tailnet-name.ts.net
     - 127.0.0.1
     - localhost
+    # IP addresses and CIDR networks ONLY — this is compared against the
+    # connecting peer's socket address. A hostname is not resolved here and a URL
+    # is not an address; either one is silently skipped at match time, so it
+    # looks like a declaration and is not one. The nginx host goes in as its LAN
+    # IP, e.g. 10.1.2.9 (or 10.1.2.0/24).
+    #
     # Loopback is correct while Tailscale Serve terminates TLS on this machine.
     # It is wrong the moment nginx runs on a different one: the peer becomes the
     # proxy's LAN address, X-Forwarded-For is ignored, and every operator shares
     # one login rate-limit bucket keyed on the proxy's IP while audit records are
-    # attributed to the proxy rather than the person. Add the nginx host's
-    # address here as part of the cutover — startup warns if server.host is off
-    # loopback while this is still loopback-only.
+    # attributed to the proxy rather than the person. Startup warns if server.host
+    # is off loopback while no usable non-loopback proxy is declared.
     trusted_proxies:
     - 127.0.0.1
     - ::1
