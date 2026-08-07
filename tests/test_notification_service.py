@@ -89,6 +89,22 @@ def make_job(audit: AuditLogger, rows, *, dry_run=False, run_type="import") -> I
     return job
 
 
+def visible_attachments(message):
+    """The attachments a recipient actually sees.
+
+    The MVSU lockup rides along as an inline `cid:` image the HTML masthead
+    references — part of the message, not a file anyone opens. These tests were
+    written before it existed and counted the raw tuple, so a mail showing one
+    attachment read as two. Counting what a mail client would show is both the
+    fix and the better assertion.
+    """
+    return tuple(a for a in message.attachments if not a.is_inline)
+
+
+def inline_attachments(message):
+    return tuple(a for a in message.attachments if a.is_inline)
+
+
 def test_sends_to_the_finaid_address_with_the_pdf_attached(audit):
     job = make_job(audit, [make_row()])
     sender = RecordingSender()
@@ -102,9 +118,10 @@ def test_sends_to_the_finaid_address_with_the_pdf_attached(audit):
     assert message.to_address == "adelynkirkland13@example.com"
     assert message.from_address == "helpdesk@mvsu.edu"
     assert message.reply_to == "helpdesk@mvsu.edu"
-    assert len(message.attachments) == 1
-    assert message.attachments[0].content_bytes == b"%PDF-1.4 fake"
-    assert message.attachments[0].filename == "MVSU-Account-adelyn.kirkland.pdf"
+    attached = visible_attachments(message)
+    assert len(attached) == 1
+    assert attached[0].content_bytes == b"%PDF-1.4 fake"
+    assert attached[0].filename == "MVSU-Account-adelyn.kirkland.pdf"
 
 
 def test_dry_run_never_sends(audit):
@@ -300,7 +317,7 @@ def test_body_does_not_mention_an_attachment_when_attaching_is_off(audit):
     ).notify_for_job(job)
 
     message = sender.sent[0]
-    assert message.attachments == ()
+    assert visible_attachments(message) == ()
     assert "attached" not in message.body_text
 
 
@@ -312,3 +329,37 @@ def test_summary_is_recorded_on_the_job(audit):
 
     assert job.notification_summary["sent"] == 1
     assert job.notification_summary["no_address"] == 1
+
+
+def test_the_masthead_logo_is_inline_and_not_a_file_to_open() -> None:
+    """The lockup is part of the body, not a second thing in the paperclip.
+
+    Attached rather than embedded, it arrives beside a student's credentials as
+    a stray `mvsu-logo.png`, and the masthead in the body renders as a broken
+    image — one flag on the attachment is the difference.
+    """
+    from app.notifications.message import LOGO_CONTENT_ID, logo_inline_attachment
+
+    logo = logo_inline_attachment()
+    if logo is None:
+        pytest.skip("the logo asset is not vendored in this checkout")
+
+    assert logo.is_inline is True
+    assert logo.content_id == LOGO_CONTENT_ID
+    assert logo.media_type == "image/png"
+
+
+def test_the_body_references_the_logo_it_attaches(audit) -> None:
+    """An inline attachment nothing points at is just a bigger message."""
+    from app.notifications.message import LOGO_CONTENT_ID, logo_inline_attachment
+
+    if logo_inline_attachment() is None:
+        pytest.skip("the logo asset is not vendored in this checkout")
+
+    job = make_job(audit, [make_row()])
+    sender = RecordingSender()
+    AccountNotificationService(config(), audit, sender=sender).notify_for_job(job)
+
+    message = sender.sent[0]
+    assert len(inline_attachments(message)) == 1
+    assert f"cid:{LOGO_CONTENT_ID}" in message.body_html

@@ -186,6 +186,22 @@ def test_an_unknown_address_mode_is_refused(tmp_path) -> None:
 # ---------------------------------------------------------------- live send
 
 
+def visible_attachments(message):
+    """The attachments a recipient actually sees.
+
+    The MVSU lockup rides along as an inline `cid:` image the HTML masthead
+    references — part of the message, not a file anyone opens. These tests were
+    written before it existed and counted the raw tuple, so a mail showing one
+    attachment read as two. Counting what a mail client would show is both the
+    fix and the better assertion.
+    """
+    return tuple(a for a in message.attachments if not a.is_inline)
+
+
+def inline_attachments(message):
+    return tuple(a for a in message.attachments if a.is_inline)
+
+
 def test_live_send_attaches_the_pdf_and_records_the_artifact(tmp_path) -> None:
     sender = RecordingSender()
     service = _service(tmp_path, sender=sender)
@@ -203,8 +219,9 @@ def test_live_send_attaches_the_pdf_and_records_the_artifact(tmp_path) -> None:
     message = sender.sent[0]
     assert message.to_address == "john.smith@mvsu.edu"
     assert message.from_address == "helpdesk@mvsu.edu"
-    assert len(message.attachments) == 1
-    assert message.attachments[0].filename.endswith(".pdf")
+    attached = visible_attachments(message)
+    assert len(attached) == 1
+    assert attached[0].filename.endswith(".pdf")
     assert [a["kind"] for a in job.artifacts] == ["student_sso_pdf"]
     assert job.rows[0]["student_sso_artifact_id"] == job.artifacts[0]["artifact_id"]
 
@@ -501,7 +518,7 @@ def test_the_pdf_can_be_left_off_and_the_body_still_carries_the_handout(tmp_path
         dry_run=False,
     )
     message = sender.sent[0]
-    assert message.attachments == ()
+    assert visible_attachments(message) == ()
     assert job.artifacts == []
     assert "john.smith" in message.body_text
     assert "john.smith" in message.body_html
@@ -514,4 +531,4 @@ def test_attaching_the_pdf_is_still_the_default(tmp_path) -> None:
     service = _service(tmp_path, sender=sender)
     with _patched_render():
         service.dispatch([{"distinguished_name": DETAIL["distinguished_name"]}], dry_run=False)
-    assert len(sender.sent[0].attachments) == 1
+    assert len(visible_attachments(sender.sent[0])) == 1

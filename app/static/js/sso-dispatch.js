@@ -22,7 +22,7 @@
  */
 
 import { sendSsoDocument } from "./api.js";
-import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
+import { CONFIRMED, DRY_RUN, confirmAction } from "./confirm-dialog.js";
 import { $, logJobSummary, runWithActivity, ssoSendFromAddress, withLoading } from "./ui.js";
 
 export const ADDRESS_CAMPUS = "campus";
@@ -43,6 +43,77 @@ function destinationSentence(addressMode, toAddress, count) {
   return count === 1
     ? "The document goes to the account's own campus mailbox."
     : "Each document goes to that account's own campus mailbox.";
+}
+
+/**
+ * Every address a row actually carries, and which column it came from.
+ *
+ * The confirmation used to list each person's campus UPN — the one address the
+ * mail is *not* going to in personal mode. Before mailing four hundred
+ * students, what an operator needs to read is where each message will land.
+ *
+ * Cells are split rather than taken whole: a source export can put more than
+ * one address in `FINAID`, and showing `a@x.com, b@y.com` as a single
+ * unusable-looking value hides that. Splitting here is display only — which
+ * of them a message is *sent* to is `app/notifications/addresses.py`, and that
+ * still takes one.
+ */
+const ADDRESS_COLUMNS = [
+  ["finaid", "personal"],
+  ["work1", "work"],
+  ["to_address", "override"],
+];
+
+const EMAIL_LIKE = /^[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}$/;
+
+export function rowAddresses(row = {}) {
+  const found = [];
+  const seen = new Set();
+  for (const [field, source] of ADDRESS_COLUMNS) {
+    for (const part of String(row[field] || "").split(/[,;\s]+/)) {
+      const value = part.trim();
+      if (!value || !EMAIL_LIKE.test(value)) continue;
+      const key = value.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push({ address: value, source });
+    }
+  }
+  return found;
+}
+
+/**
+ * The confirmation's recipient list.
+ *
+ * Campus mode is the one case where the account's own mailbox is the
+ * destination, so that is what it shows. Every other mode shows the addresses
+ * on the row, labelled by the column they came from, and says plainly when
+ * there are none — a row with no personal address is reported rather than sent,
+ * and finding that out afterwards is finding it out too late.
+ */
+export function recipientRows(accounts, addressMode, toAddress) {
+  return accounts.map((row) => {
+    const name = row.display_name || row.sam_account_name || row.user_principal_name || "(unnamed account)";
+    if (addressMode === ADDRESS_CAMPUS) {
+      return { label: name, detail: row.user_principal_name || row.mail || "", tone: "warn" };
+    }
+    if (addressMode === ADDRESS_CUSTOM && toAddress) {
+      return { label: name, detail: toAddress, tone: "warn" };
+    }
+    const found = rowAddresses(row);
+    if (!found.length) {
+      return { label: name, detail: "no address on this row — will be reported, not sent", tone: "warn" };
+    }
+    // The first is the one that will be used; the rest are shown because they
+    // exist and an operator may want the other one.
+    const [first, ...rest] = found;
+    const extra = rest.map((entry) => `${entry.address} (${entry.source})`).join(", ");
+    return {
+      label: name,
+      detail: extra ? `${first.address} — also ${extra}` : first.address,
+      tone: "warn",
+    };
+  });
 }
 
 /**
@@ -108,7 +179,7 @@ export async function runSsoDispatch({
       title: `Email the SSO document to ${count} account${count === 1 ? "" : "s"}`,
       tier: "high",
       intent: destinationSentence(addressMode, toAddress, count),
-      rows: accountRows(accounts, { tone: "warn" }),
+      rows: recipientRows(accounts, addressMode, toAddress),
       notes: [
         ...(from
           ? [attachPdf

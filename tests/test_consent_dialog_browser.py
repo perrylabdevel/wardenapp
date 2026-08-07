@@ -199,3 +199,61 @@ def test_dry_run_is_distinct_from_confirm(page):
     page.evaluate("document.getElementById('consent-dry-run').click()")
     page.wait_for_timeout(300)
     assert page.evaluate("window.__r") == "dry-run"
+
+
+# ---------------------------------------------------------------------------
+# who a mailing is actually going to
+# ---------------------------------------------------------------------------
+
+
+def _recipients(page, accounts, mode="personal", to_address=""):
+    return page.evaluate(
+        """
+        ([accounts, mode, toAddress]) =>
+          import('/static/js/sso-dispatch.js').then((m) =>
+            m.recipientRows(accounts, mode, toAddress).map((r) => r.detail))
+        """,
+        [accounts, mode, to_address],
+    )
+
+
+def test_the_recipient_list_shows_where_the_mail_will_land(page):
+    """It used to show each person's campus UPN — the one address personal mode
+    does not use. Before mailing four hundred students, the list has to name the
+    destination."""
+    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu",
+                               "finaid": "maria@gmail.com"}])
+    assert rows == ["maria@gmail.com"]
+
+
+def test_every_address_on_the_row_is_shown_not_just_the_first(page):
+    """A source export can carry more than one, and the operator may want the
+    other one."""
+    rows = _recipients(page, [{"display_name": "Maria", "finaid": "maria@gmail.com",
+                               "work1": "maria@work.example"}])
+    assert rows == ["maria@gmail.com — also maria@work.example (work)"]
+
+
+def test_several_addresses_in_one_cell_are_split_apart(page):
+    """`a@x.com, b@y.com` in a single FINAID cell is two addresses, and showing
+    it whole hides that there is a second one."""
+    rows = _recipients(page, [{"display_name": "Maria",
+                               "finaid": "maria@gmail.com; parent@example.org"}])
+    assert rows == ["maria@gmail.com — also parent@example.org (personal)"]
+
+
+def test_a_row_with_no_address_says_so_before_the_send(page):
+    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu"}])
+    assert rows == ["no address on this row — will be reported, not sent"]
+
+
+def test_campus_mode_still_shows_the_campus_mailbox(page):
+    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu",
+                               "finaid": "maria@gmail.com"}], mode="campus")
+    assert rows == ["m@mvsu.edu"]
+
+
+def test_a_custom_address_is_shown_as_the_destination(page):
+    rows = _recipients(page, [{"display_name": "Maria", "finaid": "maria@gmail.com"}],
+                       mode="custom", to_address="dean@mvsu.edu")
+    assert rows == ["dean@mvsu.edu"]

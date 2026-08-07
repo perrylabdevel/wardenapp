@@ -918,8 +918,19 @@ def test_the_tray_offers_only_what_the_mode_supports(page):
 
 
 def _open_palette(page):
+    """Open quick search and wait for rows, rather than for a fixed 350 ms.
+
+    The local providers answer synchronously, but "synchronously" still means a
+    turn of the event loop, and under a full suite of browser tests that turn
+    can land after an arbitrary sleep. Waiting on the condition is the fix; the
+    sleep was flaky exactly often enough to look like a real failure.
+    """
     page.keyboard.press("Control+k")
-    page.wait_for_timeout(350)
+    page.wait_for_function("() => document.getElementById('palette')?.open", timeout=5000)
+    page.wait_for_function(
+        "() => document.querySelectorAll('#palette-results .palette-item').length > 0",
+        timeout=5000,
+    )
 
 
 def test_ctrl_k_opens_and_closes_the_palette(page):

@@ -191,6 +191,25 @@ def _open(page, keys: str = "Control+k") -> None:
     page.wait_for_function("() => document.getElementById('palette')?.open", timeout=5000)
 
 
+def _type(page, text: str, *, expect: str = "") -> None:
+    """Type a query and wait for the results it should produce.
+
+    The people and jobs providers answer over the network, so a fixed sleep is a
+    guess about how long that takes — one that holds until the machine is busy
+    running the rest of the browser suite. `expect` is a label that must appear.
+    """
+    page.keyboard.type(text)
+    if expect:
+        page.wait_for_function(
+            """(needle) => [...document.querySelectorAll('#palette-results .palette-label')]
+                 .some((el) => el.textContent.includes(needle))""",
+            arg=expect,
+            timeout=5000,
+        )
+    else:
+        page.wait_for_timeout(400)
+
+
 # ---------------------------------------------------------------------------
 # the keybindings
 # ---------------------------------------------------------------------------
@@ -214,8 +233,7 @@ def test_ctrl_shift_p_opens_straight_into_people(page):
     assert page.input_value("#palette-input") == "@"
     assert page.locator("#palette-scope").text_content() == "Account"
 
-    page.keyboard.type("Maria")
-    page.wait_for_timeout(700)
+    _type(page, "Maria", expect="Maria Elliott")
     assert "Maria Elliott" in _labels(page)
     # Narrowed to people: nothing else is offered.
     assert set(_kinds(page)) == {"Account"}
@@ -378,8 +396,7 @@ def test_the_live_search_takes_over_when_there_is_no_snapshot(page):
     """A faster lookup that is unavailable means a slower search, never none."""
     _QuietHandler.snapshot_available = False
     _open(page, "Control+Shift+p")
-    page.keyboard.type("Maria")
-    page.wait_for_timeout(900)
+    _type(page, "Maria", expect="Maria Elliott (live)")
     assert "Maria Elliott (live)" in _labels(page)
 
 
@@ -414,8 +431,7 @@ def test_a_provider_registered_from_outside_appears(page):
         """
     )
     _open(page)
-    page.keyboard.type("~sprocket")
-    page.wait_for_timeout(400)
+    _type(page, "~sprocket", expect="widget sprocket")
 
     assert "widget sprocket" in _labels(page)
     assert page.locator("#palette-scope").text_content() == "Widget"
@@ -430,10 +446,9 @@ def test_a_provider_registered_from_outside_appears(page):
 # ---------------------------------------------------------------------------
 
 
-def _find_person(page):
+def _find_person(page, expect: str = "Maria Elliott"):
     _open(page, "Control+Shift+p")
-    page.keyboard.type("Maria")
-    page.wait_for_timeout(800)
+    _type(page, "Maria", expect=expect)
 
 
 def test_the_right_arrow_opens_a_row_s_actions(page):
@@ -491,7 +506,7 @@ def test_the_footer_says_how_old_the_answer_is(page):
 
 def test_the_footer_says_when_the_answer_came_from_the_live_directory(page):
     _QuietHandler.snapshot_available = False
-    _find_person(page)
+    _find_person(page, expect="Maria Elliott (live)")
     assert "no snapshot" in page.locator("#palette-note").text_content()
 
 
@@ -501,7 +516,11 @@ def test_accounts_in_excluded_ous_are_offered_rather_than_hidden(page):
     assert "Show 3 more in excluded OUs" in _labels(page)
 
     page.click("#palette-results .palette-item >> nth=1")
-    page.wait_for_timeout(800)
+    page.wait_for_function(
+        """() => [...document.querySelectorAll('#palette-results .palette-label')]
+             .some((el) => el.textContent.includes('retired'))""",
+        timeout=5000,
+    )
 
     # Still open, query intact, and the held-back account is now listed.
     assert page.evaluate("document.getElementById('palette').open") is True
@@ -513,7 +532,11 @@ def test_accounts_in_excluded_ous_are_offered_rather_than_hidden(page):
 def test_widening_does_not_stick_across_openings(page):
     _find_person(page)
     page.click("#palette-results .palette-item >> nth=1")
-    page.wait_for_timeout(800)
+    page.wait_for_function(
+        """() => [...document.querySelectorAll('#palette-results .palette-label')]
+             .some((el) => el.textContent.includes('retired'))""",
+        timeout=5000,
+    )
     assert RETIRED["label"] in _labels(page)
 
     _press(page, "Escape")
@@ -528,8 +551,7 @@ def test_widening_does_not_stick_across_openings(page):
 
 def test_jobs_are_searchable_on_their_own_sigil(page):
     _open(page)
-    page.keyboard.type("#roster")
-    page.wait_for_timeout(700)
+    _type(page, "#roster", expect="import")
     assert page.locator("#palette-scope").text_content() == "Job"
     assert _labels(page) == ["import"]
     assert "fall-roster.csv" in page.locator("#palette-results .palette-detail").first.text_content()
@@ -537,8 +559,7 @@ def test_jobs_are_searchable_on_their_own_sigil(page):
 
 def test_a_job_is_found_by_type_and_by_id(page):
     _open(page)
-    page.keyboard.type("#ad_audit")
-    page.wait_for_timeout(700)
+    _type(page, "#ad_audit", expect="ad audit")
     assert _labels(page) == ["ad audit (dry run)"]
 
     page.fill("#palette-input", "#job-20260806")
@@ -548,8 +569,7 @@ def test_a_job_is_found_by_type_and_by_id(page):
 
 def test_choosing_a_job_opens_the_jobs_workspace(page):
     _open(page)
-    page.keyboard.type("#roster")
-    page.wait_for_timeout(700)
+    _type(page, "#roster", expect="import")
     _press(page, "Enter")
     page.wait_for_timeout(600)
     assert "workspace-tab-active" in page.locator("#tab-jobs").get_attribute("class")
