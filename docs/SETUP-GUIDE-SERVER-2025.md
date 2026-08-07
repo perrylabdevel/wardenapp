@@ -7,8 +7,10 @@ foreground console process rather than a Windows service.
 > this one builds the **tailnet** posture: reachable over Tailscale Serve by
 > people on the institutional tailnet. If the host is going to answer at a
 > public name behind nginx — `warden.mvsu.edu` — build it with
-> [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) instead, and
-> give the network technician
+> [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) instead,
+> build the proxy with
+> [SETUP-GUIDE-NGINX-LINUX.md](SETUP-GUIDE-NGINX-LINUX.md), and give the network
+> engineer
 > [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md).
 >
 > Phases 0–4 and 6–8 below apply to both; only **Phase 5** (publishing) and the
@@ -391,7 +393,8 @@ Things that cost time and are not obvious from the code.
 ## More
 
 - [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) — the same host published at a public name behind nginx, and the OS decision behind it
-- [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md) — self-contained, for whoever runs nginx and the firewall
+- [SETUP-GUIDE-NGINX-LINUX.md](SETUP-GUIDE-NGINX-LINUX.md) — the Linux reverse proxy that terminates TLS for that name
+- [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md) — self-contained, for the network engineer: the FortiGate only
 - [SETUP-GUIDE.md](SETUP-GUIDE.md) — side-by-side upgrade and cutover on an existing host
 - [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) — the security design
 - [DEPLOYMENT.md](DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth
