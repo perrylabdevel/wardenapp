@@ -188,7 +188,12 @@ def save_preferences(object_id: str, updates: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def resolve(object_id: str, path: str, config: dict[str, Any] | None = None) -> Any:
+def resolve(
+    object_id: str,
+    path: str,
+    config: dict[str, Any] | None = None,
+    stored: dict[str, Any] | None = None,
+) -> Any:
     """The effective value of a setting for one operator.
 
     Most specific first::
@@ -201,9 +206,10 @@ def resolve(object_id: str, path: str, config: dict[str, Any] | None = None) -> 
     global, and adding one means deciding which.
     """
     if path in PREFERENCE_PATHS:
-        stored = load_preferences(object_id)
-        if path in stored:
-            return stored[path]
+        # `stored` lets a caller resolving several paths read the file once.
+        current = load_preferences(object_id) if stored is None else stored
+        if path in current:
+            return current[path]
     if path in UI_PATHS or path == FORCE_DRY_RUN:
         # Chrome has no global counterpart to fall back to.
         return None
@@ -214,7 +220,8 @@ def resolve(object_id: str, path: str, config: dict[str, Any] | None = None) -> 
 def effective_settings(object_id: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Every preference path resolved for this operator, for the UI to apply."""
     cfg = config if config is not None else load_yaml_config(config_path())
-    return {path: resolve(object_id, path, cfg) for path in sorted(PREFERENCE_PATHS)}
+    stored = load_preferences(object_id)
+    return {path: resolve(object_id, path, cfg, stored) for path in sorted(PREFERENCE_PATHS)}
 
 
 def for_current_operator(path: str, config: dict[str, Any] | None = None) -> Any:

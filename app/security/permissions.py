@@ -285,6 +285,14 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/server/restart"): SERVER_RESTART,
     ("GET", "/api/server/supervision"): SERVER_VIEW,
     ("GET", "/api/config"): SETTINGS_VIEW,
+    # Reader-tier, and therefore readable by every pilot account: the whole
+    # install configuration, including SKU ids, OU paths and the AD Connect host.
+    # No secrets — those are read from the environment and never enter config.yaml
+    # — but it is a real disclosure of how the directory is laid out, and it is a
+    # decision rather than an oversight. Move it to SETTINGS_MANAGE if an install
+    # wants operators who cannot read the install's shape; the console degrades
+    # rather than breaks, since it falls back to defaults for anything it cannot
+    # read.
     ("GET", "/api/config/settings"): SETTINGS_VIEW,
     ("PUT", "/api/config/settings"): SETTINGS_MANAGE,
     ("GET", "/api/auth/roles"): ROLE_MANAGE,
