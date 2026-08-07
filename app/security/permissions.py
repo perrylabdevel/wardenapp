@@ -52,6 +52,21 @@ CLOUD_REMEDIATE = "cloud.remediate"
 SYNC_TRIGGER = "sync.trigger"
 AUDIT_EXPORT = "audit.export"
 
+# "May turn a plan into a change." Unlike every other entry in this catalog it
+# gates no route of its own — for almost every mutating feature the dry run and
+# the live write are the same endpoint, distinguished by a `dry_run` field the
+# client picks, so route-level permission cannot tell the two apart. This one is
+# checked once, where the request asks for `dry_run: false`, by the DryRunnable
+# base model in app/security/dry_run.py. It is what makes a preview-only account
+# possible without splitting seventeen endpoints into preview and live verbs.
+WRITE_EXECUTE = "write.execute"
+
+# Downloading a job artifact. Separate from IMPORT_EXECUTE because the two stopped
+# meaning the same thing once a role existed that may dry-run an import without
+# committing it: student SSO packets carry initial passwords, and "may preview a
+# create" must not imply "may read the credentials a real create produced".
+ARTIFACT_DOWNLOAD = "artifact.download"
+
 # Administrator
 ENTRA_RESTORE = "entra.restore"
 # Switching a cloud account back on. Not ENTRA_RESTORE: that pulls an object out
@@ -96,6 +111,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         CLOUD_REMEDIATE,
         SYNC_TRIGGER,
         AUDIT_EXPORT,
+        WRITE_EXECUTE,
+        ARTIFACT_DOWNLOAD,
         ENTRA_RESTORE,
         ENTRA_ENABLE,
         ENTRA_DELETE,
@@ -114,6 +131,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 ROLE_READER = "Warden.Reader"
+ROLE_OBSERVER = "Warden.Observer"
 ROLE_OPERATOR = "Warden.Operator"
 ROLE_ADMIN = "Warden.Admin"
 
@@ -131,11 +149,23 @@ _READER_PERMISSIONS = frozenset(
     }
 )
 
-_OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
+# An Observer opens every workspace an Operator does, selects accounts, builds a
+# batch and runs it against the real directory — and can only ever run it in dry
+# mode, because WRITE_EXECUTE is what turns a plan into a change and this role
+# does not have it. It is the role a pilot user gets.
+#
+# What it deliberately leaves out, beyond WRITE_EXECUTE itself:
+#
+# * SYNC_TRIGGER and AUDIT_EXPORT — a sync cycle is a real write with no preview
+#   mode at all, and an export walks history out of the building.
+# * ARTIFACT_DOWNLOAD — the reason it stopped riding on IMPORT_EXECUTE.
+# * USER_UNLOCK and USER_PASSWORD_RESET — these carry no route today, so granting
+#   them would grant nothing now; the objection is what happens later. Neither
+#   has a preview mode to build, so the route that eventually carries them will
+#   be a live write with no dry run, and it would arrive already in this role.
+_OBSERVER_PERMISSIONS = _READER_PERMISSIONS | {
     IMPORT_PREVIEW,
     IMPORT_EXECUTE,
-    USER_UNLOCK,
-    USER_PASSWORD_RESET,
     USER_UPDATE,
     USER_DISABLE,
     USER_ENABLE,
@@ -143,6 +173,16 @@ _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
     NOTIFICATION_SEND,
     CLOUD_REMEDIATE,
     ENTRA_ENABLE,
+}
+
+_OPERATOR_PERMISSIONS = _OBSERVER_PERMISSIONS | {
+    USER_UNLOCK,
+    USER_PASSWORD_RESET,
+    # The permission the Observer exists to lack: everything above is reachable
+    # in dry mode without it, and nothing is reachable in live mode with it
+    # missing.
+    WRITE_EXECUTE,
+    ARTIFACT_DOWNLOAD,
     # Staged live import runs create → sync → license from the browser, so an
     # operator who may import must also be able to trigger the sync it needs.
     SYNC_TRIGGER,
@@ -151,6 +191,7 @@ _OPERATOR_PERMISSIONS = _READER_PERMISSIONS | {
 
 DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ROLE_READER: _READER_PERMISSIONS,
+    ROLE_OBSERVER: frozenset(_OBSERVER_PERMISSIONS),
     ROLE_OPERATOR: frozenset(_OPERATOR_PERMISSIONS),
     ROLE_ADMIN: ALL_PERMISSIONS,
 }
@@ -163,9 +204,11 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 # to users, so dropping these would lock out every existing operator.
 ROLE_ALIASES: dict[str, str] = {
     "reader": ROLE_READER,
+    "observer": ROLE_OBSERVER,
     "operator": ROLE_OPERATOR,
     "admin": ROLE_ADMIN,
     "warden.reader": ROLE_READER,
+    "warden.observer": ROLE_OBSERVER,
     "warden.operator": ROLE_OPERATOR,
     "warden.admin": ROLE_ADMIN,
     "argosimporter.reader": ROLE_READER,
@@ -311,8 +354,10 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/jobs/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/report/{report_type}"): REPORT_VIEW,
-    # Student SSO packets carry initial credentials — not a reader-level download.
-    ("GET", "/api/jobs/{job_id}/artifacts/{artifact_id}"): IMPORT_EXECUTE,
+    # Student SSO packets carry initial credentials — not a reader-level download,
+    # and no longer an IMPORT_EXECUTE one either: an Observer holds that so it can
+    # dry-run a create, and must not inherit the credentials of a real one.
+    ("GET", "/api/jobs/{job_id}/artifacts/{artifact_id}"): ARTIFACT_DOWNLOAD,
     ("DELETE", "/api/jobs/{job_id}"): JOB_DELETE,
     ("POST", "/api/jobs/{job_id}/assign-licenses"): LICENSE_MANAGE,
 }
@@ -330,6 +375,29 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",
+}
+
+#: Routes that change something and have no preview mode to offer.
+#:
+#: WRITE_EXECUTE cannot protect these — there is no `dry_run: false` to catch,
+#: because there is no dry run. The only way a preview-only role stays
+#: preview-only is by not holding the permissions that gate them, so this table
+#: exists to be asserted against ``Warden.Observer`` rather than to be consulted
+#: at request time. A new endpoint that writes without a preview belongs here,
+#: and the test will say so if its permission is one an Observer holds.
+COMMITTING_ROUTES: dict[tuple[str, str], str] = {
+    ("POST", "/api/ad/sync"): "Starts a real AD Connect cycle",
+    ("POST", "/api/jobs/{job_id}/assign-licenses"): "Consumes tenant licences",
+    ("DELETE", "/api/jobs/{job_id}"): "Destroys audit history",
+    ("PUT", "/api/config/settings"): "Rewrites config.yaml for everyone",
+    ("POST", "/api/server/restart"): "Signs every session out",
+    ("POST", "/api/auth/sessions/revoke-all"): "Signs every session out",
+    ("GET", "/api/jobs/export"): "Walks audit history out of the building",
+    ("GET", "/api/jobs/{job_id}/export"): "Walks audit history out of the building",
+    (
+        "GET",
+        "/api/jobs/{job_id}/artifacts/{artifact_id}",
+    ): "SSO packets carry initial passwords",
 }
 
 #: Path prefixes served as static assets: the app shell, not application data.

@@ -22,6 +22,7 @@ from app.audit.logger import (
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.security import runtime
+from app.security.dry_run import DryRunnable
 from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
 from app.server_supervision import MODE_BARE, detect_supervision, request_supervisor_restart
@@ -126,24 +127,21 @@ def _mixed_batch_http_error(exc: MixedBatchError) -> HTTPException:
     )
 
 
-class RemediationRequest(BaseModel):
+class RemediationRequest(DryRunnable):
     actions: list[dict[str, Any]]
-    dry_run: bool = True
     target_ou: str = ""
 
 
-class AccountDeleteRequest(BaseModel):
+class AccountDeleteRequest(DryRunnable):
     accounts: list[dict[str, Any]]
-    dry_run: bool = True
 
 
-class AccountEnableRequest(BaseModel):
+class AccountEnableRequest(DryRunnable):
     accounts: list[dict[str, Any]]
     # Where the account should land. Empty means enable in place — AD does not
     # record which OU an account was retired from, so there is no sane default
     # to guess and the caller has to say.
     target_ou: str = ""
-    dry_run: bool = True
 
 
 class SnapshotRefreshRequest(BaseModel):
@@ -189,10 +187,9 @@ def _get_audit() -> AuditLogger:
     return build_audit_logger(load_yaml_config(project_root() / "config.yaml"), project_root())
 
 
-class ImportRequest(BaseModel):
+class ImportRequest(DryRunnable):
     planned_rows: list[dict[str, Any]]
     source_files: list[str] = Field(default_factory=list)
-    dry_run: bool = True
     run_adsync: bool = False
     assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
@@ -231,30 +228,26 @@ class SettingsUpdateRequest(BaseModel):
     updates: dict[str, Any]
 
 
-class UserEditRequest(BaseModel):
+class UserEditRequest(DryRunnable):
     distinguished_name: str
     updates: dict[str, Any]
-    dry_run: bool = True
 
 
-class UserHealRequest(BaseModel):
+class UserHealRequest(DryRunnable):
     distinguished_name: str
-    dry_run: bool = True
     keep_aliases: list[str] = Field(default_factory=list)
     run_adsync: bool = False
 
 
-class UserBulkHealRequest(BaseModel):
+class UserBulkHealRequest(DryRunnable):
     distinguished_names: list[str] = Field(default_factory=list)
-    dry_run: bool = True
     run_adsync: bool = False
 
 
-class UserRenameRequest(BaseModel):
+class UserRenameRequest(DryRunnable):
     distinguished_name: str
     given_name: str
     surname: str
-    dry_run: bool = True
     heal_proxies: bool = True
     keep_aliases: list[str] = Field(default_factory=list)
     run_adsync: bool = False
@@ -265,39 +258,33 @@ class UserCloudCheckRequest(BaseModel):
     cloud_id: str = ""
 
 
-class UserCloudFixRequest(BaseModel):
+class UserCloudFixRequest(DryRunnable):
     distinguished_name: str = ""
     cloud_id: str = ""
-    dry_run: bool = True
 
 
-class UserAuthPhoneRequest(BaseModel):
+class UserAuthPhoneRequest(DryRunnable):
     distinguished_name: str = ""
     cloud_id: str = ""
     phone_number: str
     phone_type: str = "mobile"
-    dry_run: bool = True
     acknowledge_risk: bool = False
 
 
-class CloudAliasRemediationRequest(BaseModel):
+class CloudAliasRemediationRequest(DryRunnable):
     rows: list[dict[str, Any]]
-    dry_run: bool = True
 
 
-class CloudRemediationRequest(BaseModel):
+class CloudRemediationRequest(DryRunnable):
     actions: list[dict[str, Any]]
-    dry_run: bool = True
 
 
-class DeletedObjectRemovalRequest(BaseModel):
+class DeletedObjectRemovalRequest(DryRunnable):
     object_id: str
-    dry_run: bool = True
 
 
-class StudentPilotMigrationRequest(BaseModel):
+class StudentPilotMigrationRequest(DryRunnable):
     distinguished_name: str
-    dry_run: bool = True
     run_adsync: bool = False
 
 
@@ -311,9 +298,8 @@ class UserPlanCreateRequest(BaseModel):
     student_identity_pilot: bool | None = None
 
 
-class UserCreateRequest(BaseModel):
+class UserCreateRequest(DryRunnable):
     planned_row: dict[str, Any]
-    dry_run: bool = True
     run_adsync: bool = False
     assign_license: bool = False
 
@@ -329,7 +315,7 @@ class NameLookupRequest(BaseModel):
     use_scan_cache: bool = True
 
 
-class SsoDispatchRequest(BaseModel):
+class SsoDispatchRequest(DryRunnable):
     """Email the student SSO handout to a chosen set of accounts.
 
     `accounts` carries whatever the calling screen already knows — a DN from the
@@ -350,7 +336,6 @@ class SsoDispatchRequest(BaseModel):
     #: Attach the PDF as well. The body now carries the whole handout, so a
     #: Help Desk resend to a phone can go without one.
     attach_pdf: bool = True
-    dry_run: bool = True
 
 
 class AdSyncWaitRequest(BaseModel):
