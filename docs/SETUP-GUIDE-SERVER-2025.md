@@ -3,6 +3,17 @@
 A clean build of Warden on a new domain-joined Windows Server 2025 host, run as a
 foreground console process rather than a Windows service.
 
+> **Which guide is this?** There are now two ways Warden gets published, and
+> this one builds the **tailnet** posture: reachable over Tailscale Serve by
+> people on the institutional tailnet. If the host is going to answer at a
+> public name behind nginx — `warden.mvsu.edu` — build it with
+> [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) instead, and
+> give the network technician
+> [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md).
+>
+> Phases 0–4 and 6–8 below apply to both; only **Phase 5** (publishing) and the
+> tailnet-shaped `redirect_url` / `trusted_hosts` differ.
+
 For upgrading **beside a live install** on MVSU-AZURE, use
 [SETUP-GUIDE.md](SETUP-GUIDE.md) instead.
 
@@ -56,6 +67,13 @@ tailnet under a personal account makes that dependent on one individual's
 lifecycle. Use an institutional tailnet, tag the node (`tag:warden-server`), and
 restrict reachability with grants/ACLs.
 
+**If the current tailnet is under a personal account, that is a reason to move
+to the public name rather than a detail to tidy up later.** Publishing at
+`warden.mvsu.edu` behind the institution's own DNS, certificate and firewall
+puts access under institutional control, and removes a dependency on one
+person's account continuing to exist. See
+[SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md).
+
 ### What console mode actually costs you
 
 | Behaviour | Consequence |
@@ -77,7 +95,11 @@ it stopped.
 
 Server 2025 ships with none of these.
 
-1. **Python 3.12 or newer**, added to `PATH`. Verify with `python --version`.
+1. **Python 3.11 or newer**, added to `PATH`. Verify with `python --version`.
+   CI runs the suite on 3.11, so that is the floor this project actually tests;
+   3.12 and 3.13 are fine and are what a fresh Server 2025 build will get from
+   python.org. This line used to say 3.12 or newer, which was stricter than
+   anything in the code required.
 2. **git**.
 3. **Tailscale**, signed in to the institutional tailnet.
 4. Confirm the host is domain-joined and can reach the estate:
@@ -117,6 +139,15 @@ and `security.web.trusted_hosts` for that machine's Tailscale name.
 On a fresh host there is no live instance to avoid, so take the simplest layout:
 backend on **8080**, Serve on the default **443**. Your redirect URI then carries
 no port, which is the form production keeps.
+
+> **The port is a per-host choice, and the tree is not consistent about it.**
+> The deploy scripts default to `8080` (`Set-TailscaleServe.ps1`,
+> `Set-WardenFirewall.ps1`), the tracked `config.yaml` currently says `8081`
+> because that is what the existing install runs on, and the docs quote both.
+> Whichever you pick, it has to match in three places: `server.port`, the
+> publishing step (Serve or the nginx upstream), and the firewall rule. If you
+> are handing the host to a network technician, tell them the number — do not
+> let them read it out of a document.
 
 In `config.yaml`:
 
@@ -349,15 +380,18 @@ Things that cost time and are not obvious from the code.
 | Sign-in loops when testing on loopback | `cookie_secure: true` means the session cookie is never set over HTTP, and the redirect URI is the HTTPS one | Sign in via the tailnet HTTPS URL |
 | Signed in, everything returns 403 | The account holds no Warden app role | Assign a role, then sign out and back in |
 | Everyone signed out at once | Sessions are in process memory and the process restarted | Expected — sign in again |
-| `pytest` errors out ~34 tests on a configured host | The suite loads the real `config.yaml` and boots the app, so `auth.enabled: true` requires `WARDEN_OIDC_CLIENT_SECRET` in that shell | Export the variable before running tests |
+| ~~`pytest` errors out ~34 tests on a configured host~~ | **No longer true.** `tests/conftest.py` neutralizes the install's *deployment* posture for the suite — sign-in off, `testserver` added to `trusted_hosts` — so a fresh clone, a CI runner and a configured host all run the same tests without secrets | Nothing to do; if you see this, the fixture is missing |
 | A deploy script dies in a wall of parser errors | Windows PowerShell 5.1 misreads UTF-8 without a BOM | Fixed in-tree by adding BOMs; if you add a script, keep it ASCII or BOM it |
 | `funnel-disabled` fails though Funnel is off | `funnel status` echoes the Serve config once Serve exists, so its text cannot prove Funnel is off | Fixed in-tree — the check now reads `AllowFunnel` from `serve status --json` |
 | Tailnet URL answers but the app is dead | Serve is a separate system service and outlives the console process | Restart the console process |
 | Licensing or the soft-deleted cloud audit fails | The Graph app is missing `Organization.Read.All` (SKU reads) or `Directory.Read.All` (deleted objects) | Grant and admin-consent the missing permissions |
 | HTTP 428 on delete/restart/purge | Destructive routes need a typed confirmation | Use the UI, or send `X-Warden-Confirm` |
+| The console renders blank or unstyled behind a proxy, with CSP errors | `script-src` is now plain `'self'` — `index.html` carries no inline script at all — so anything that injects into the HTML is blocked rather than tolerated | Exclude the host from HTML rewriting / content injection on the proxy or the firewall |
 
 ## More
 
+- [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) — the same host published at a public name behind nginx, and the OS decision behind it
+- [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md) — self-contained, for whoever runs nginx and the firewall
 - [SETUP-GUIDE.md](SETUP-GUIDE.md) — side-by-side upgrade and cutover on an existing host
 - [OFFSITE-DEPLOYMENT.md](OFFSITE-DEPLOYMENT.md) — the security design
 - [DEPLOYMENT.md](DEPLOYMENT.md) — MVSU-AZURE production, EXO certificate auth

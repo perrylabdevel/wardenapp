@@ -2,6 +2,11 @@
 
 > **Shipped on `master`.** Operator checklist: [SETUP-GUIDE.md](SETUP-GUIDE.md).
 > Clean pilot host: [SETUP-GUIDE-SERVER-2025.md](SETUP-GUIDE-SERVER-2025.md).
+>
+> **This document is the Tailscale-published design.** The security model —
+> loopback binding, native authn/authz, WinSW, the CSP — carries over unchanged
+> to the public deployment at `warden.mvsu.edu`; only the publishing layer
+> differs. See [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md).
 
 ## Goal
 

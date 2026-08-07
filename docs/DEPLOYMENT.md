@@ -1,5 +1,12 @@
 # Deployment notes
 
+> These notes describe the **tailnet** posture — Warden on loopback, published by
+> Tailscale Serve. For the move to a public name behind nginx
+> (`warden.mvsu.edu`), see
+> [SETUP-GUIDE-WARDEN-MVSU-EDU.md](SETUP-GUIDE-WARDEN-MVSU-EDU.md) and
+> [NETWORK-HANDOFF-WARDEN-MVSU-EDU.md](NETWORK-HANDOFF-WARDEN-MVSU-EDU.md).
+> Everything below about which host can reach what still applies to both.
+
 ## Environments
 
 | Host | Role | Capabilities |
