@@ -642,11 +642,12 @@
                 SSO doc to
                 <select id="ue-dir-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
                   <option value="campus">Each campus mailbox</option>
+                  <option value="personal">Each personal address on file</option>
                   <option value="custom">One address…</option>
                 </select>
               </label>
               <div id="ue-dir-sso-address-wrap" class="hidden items-center gap-1.5">
-                <input id="ue-dir-sso-address" type="email" class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org" aria-label="Address to send the SSO documents to" />
+                <input id="ue-dir-sso-address" type="email" multiple class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org, second@…" aria-label="Address to send the SSO documents to" />
               </div>
               <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
               <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
@@ -1124,10 +1125,14 @@
                   <label class="field-label" for="ue-sso-mode">Send to</label>
                   <select id="ue-sso-mode" class="field-input field-input-compact" aria-label="Where to send the SSO document">
                     <option value="campus">This account's campus mailbox</option>
+                    <!-- Recovered from the job that created the account: AD has
+                         no personal-address attribute, so this is the only
+                         record of what the source export gave. -->
+                    <option value="personal">Personal address on file</option>
                     <option value="custom">Another address…</option>
                   </select>
                   <div id="ue-sso-address-wrap" class="mt-2 hidden items-center gap-2">
-                    <input id="ue-sso-address" type="email" class="field-input font-mono text-xs" placeholder="name@example.org" aria-label="Address to send the SSO document to" />
+                    <input id="ue-sso-address" type="email" multiple class="field-input font-mono text-xs" placeholder="name@example.org, second@example.org" aria-label="Address to send the SSO document to" />
                   </div>
                   <label class="mt-2 flex items-start gap-2 text-xs text-slate-300">
                     <input id="ue-sso-new-account" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800" />
@@ -1353,7 +1358,7 @@
                     </select>
                   </label>
                   <div id="jobs-action-sso-address-wrap" class="hidden items-center gap-1.5">
-                    <input id="jobs-action-sso-address" type="email" class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org" aria-label="Address to send the SSO documents to" />
+                    <input id="jobs-action-sso-address" type="email" multiple class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org, second@…" aria-label="Address to send the SSO documents to" />
                   </div>
                   <button type="button" id="jobs-action-sso-dry-btn" class="btn btn-secondary hidden">Dry-run SSO email</button>
                   <button type="button" id="jobs-action-sso-send-btn" class="btn btn-primary hidden">Send SSO document</button>

@@ -32,13 +32,19 @@ export const ADDRESS_CUSTOM = "custom";
 /** How each mode reads in a confirmation, given what the run will do. */
 function destinationSentence(addressMode, toAddress, count) {
   if (addressMode === ADDRESS_CUSTOM) {
-    return toAddress
-      ? `Every document goes to ${toAddress}.`
-      : "Each document goes to the address on its row.";
+    if (!toAddress) return "Each document goes to the address on its row.";
+    const typed = rowAddresses({ to_address: toAddress });
+    // A typed list means a copy each — say so, because "every document goes to
+    // a@x.com, b@y.com" reads like one message to a strange address.
+    return typed.length > 1
+      ? `Every document goes to all ${typed.length}: ${typed.map((t) => t.address).join(", ")}. `
+        + "Each address receives its own copy."
+      : `Every document goes to ${toAddress}.`;
   }
   if (addressMode === ADDRESS_PERSONAL) {
-    return "Each document goes to the personal address recorded on its source row. "
-      + "Rows without one are reported, not sent.";
+    return "Each document goes to the personal address on file — from the row itself, or "
+      + "recovered from the job that created the account. Accounts without one are "
+      + "reported, not sent.";
   }
   return count === 1
     ? "The document goes to the account's own campus mailbox."
@@ -98,11 +104,19 @@ export function recipientRows(accounts, addressMode, toAddress) {
       return { label: name, detail: row.user_principal_name || row.mail || "", tone: "warn" };
     }
     if (addressMode === ADDRESS_CUSTOM && toAddress) {
-      return { label: name, detail: toAddress, tone: "warn" };
+      const typed = rowAddresses({ to_address: toAddress }).map((t) => t.address);
+      return { label: name, detail: typed.join(", ") || toAddress, tone: "warn" };
     }
     const found = rowAddresses(row);
     if (!found.length) {
-      return { label: name, detail: "no address on this row — will be reported, not sent", tone: "warn" };
+      // The account card and the directory read AD, which has no personal
+      // address; the server recovers one from the job that created the account.
+      // This list cannot know the answer, so it says which it is rather than
+      // claiming there is none.
+      const detail = addressMode === ADDRESS_PERSONAL
+        ? "personal address looked up from job history at send time"
+        : "no address on this row — will be reported, not sent";
+      return { label: name, detail, tone: "warn" };
     }
     // The first is the one that will be used; the rest are shown because they
     // exist and an operator may want the other one.

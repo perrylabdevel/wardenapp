@@ -532,3 +532,168 @@ def test_attaching_the_pdf_is_still_the_default(tmp_path) -> None:
     with _patched_render():
         service.dispatch([{"distinguished_name": DETAIL["distinguished_name"]}], dry_run=False)
     assert len(visible_attachments(sender.sent[0])) == 1
+
+
+# ---------------------------------------------------------------------------
+# a typed list of addresses
+# ---------------------------------------------------------------------------
+
+
+def test_a_typed_list_sends_a_copy_to_each_address(tmp_path) -> None:
+    """An operator who pastes two addresses is asking for two copies.
+
+    This is the one place several destinations are right: it is explicit intent
+    from a person, where two addresses in a FINAID cell are a source export
+    whose second value may be a parent's.
+    """
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        job = service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_CUSTOM,
+            to_address="dean@mvsu.edu, registrar@mvsu.edu",
+            dry_run=False,
+        )
+
+    assert [m.to_address for m in sender.sent] == ["dean@mvsu.edu", "registrar@mvsu.edu"]
+    # One row per account, however many copies went out.
+    assert len(job.rows) == 1
+    assert job.rows[0]["status"] == STATUS_SENT
+    assert job.rows[0]["notification_address"] == "dean@mvsu.edu, registrar@mvsu.edu"
+
+
+def test_each_copy_is_addressed_only_to_its_own_recipient(tmp_path) -> None:
+    """Nobody in the list learns who else received it."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_CUSTOM,
+            to_address="one@example.org; two@example.org",
+            dry_run=False,
+        )
+    for message in sender.sent:
+        assert "@" in message.to_address
+        assert "," not in message.to_address
+
+
+def test_a_bad_address_anywhere_in_the_list_stops_the_send(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_CUSTOM,
+        to_address="good@example.org, not-an-address",
+        dry_run=False,
+    )
+    assert sender.sent == []
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+    assert "not-an-address" in job.rows[0]["details"]
+
+
+def test_a_dry_run_names_every_address_it_would_use(tmp_path) -> None:
+    service = _service(tmp_path, sender=RecordingSender())
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_CUSTOM,
+        to_address="one@example.org, two@example.org",
+        dry_run=True,
+    )
+    assert "one@example.org, two@example.org" in job.rows[0]["details"]
+
+
+# ---------------------------------------------------------------------------
+# the personal address, recovered from job history
+# ---------------------------------------------------------------------------
+
+
+def _job_with_personal_address(audit, **row_overrides):
+    """A past import job that recorded a personal address for John Smith."""
+    row = {
+        "status": "CREATED",
+        "sam_account_name": DETAIL["sam_account_name"],
+        "extension_attribute3": DETAIL["extension_attribute3"],
+        "display_name": DETAIL["display_name"],
+        "finaid": "john.personal@gmail.com",
+        "work1": "",
+    }
+    row.update(row_overrides)
+    job = audit.create_job(dry_run=False, source_files=["roster.csv"], run_type="import")
+    job.rows.append(row)
+    audit.save_job(job)
+    return job
+
+
+def test_the_account_card_can_reach_the_personal_address_a_job_recorded(tmp_path) -> None:
+    """Active Directory has no personal-address attribute.
+
+    So "personal address on file" used to be an option only the Jobs screen
+    could honour — the account card had no way to know one. It reads the job
+    that created the account instead.
+    """
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(service.audit)
+
+    with _patched_render():
+        job = service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+
+    assert [m.to_address for m in sender.sent] == ["john.personal@gmail.com"]
+    assert job.rows[0]["status"] == STATUS_SENT
+    assert "from job" in job.rows[0]["notification_source"]
+
+
+def test_an_address_on_the_row_still_wins_over_history(tmp_path) -> None:
+    """History is a record of what an export once said; the row is now."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(service.audit)
+
+    with _patched_render():
+        service.dispatch(
+            [{
+                "distinguished_name": DETAIL["distinguished_name"],
+                "finaid": "current@example.org",
+            }],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+    assert [m.to_address for m in sender.sent] == ["current@example.org"]
+
+
+def test_an_account_history_knows_nothing_about_is_reported_not_sent(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_PERSONAL,
+        dry_run=False,
+    )
+    assert sender.sent == []
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+
+
+def test_history_is_read_once_for_a_whole_run(tmp_path) -> None:
+    """Four hundred accounts must not mean four hundred passes over history."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(service.audit)
+
+    calls = []
+    real = service.audit.find_personal_addresses
+    service.audit.find_personal_addresses = lambda keys=None, **kw: (calls.append(keys), real(keys, **kw))[1]
+
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}] * 3,
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=True,
+        )
+    assert len(calls) == 1

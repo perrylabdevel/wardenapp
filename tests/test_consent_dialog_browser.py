@@ -243,8 +243,22 @@ def test_several_addresses_in_one_cell_are_split_apart(page):
 
 
 def test_a_row_with_no_address_says_so_before_the_send(page):
-    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu"}])
+    """Custom mode has nothing to fall back on, so it says so plainly."""
+    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu"}],
+                       mode="custom", to_address="")
     assert rows == ["no address on this row — will be reported, not sent"]
+
+
+def test_personal_mode_says_the_address_is_looked_up_rather_than_claiming_none(page):
+    """The account card reads AD, which has no personal address.
+
+    The server recovers one from the job that created the account, so a row with
+    no `finaid` in front of it is not a row with no address — and telling the
+    operator "no address" before a send that will in fact find one is the wrong
+    thing to say.
+    """
+    rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu"}])
+    assert rows == ["personal address looked up from job history at send time"]
 
 
 def test_campus_mode_still_shows_the_campus_mailbox(page):

@@ -475,6 +475,74 @@ class AuditLogger:
     def job_count(self) -> int:
         return len(self._sorted_items())
 
+    #: Row fields that identify the same person as an AD account does. A job
+    #: written by the importer carries the campus ID as `extension_attribute3`;
+    #: one written from a paste list calls it `student_id`.
+    PERSON_KEY_FIELDS = (
+        "sam_account_name",
+        "extension_attribute3",
+        "student_id",
+        "distinguished_name",
+        "user_principal_name",
+        "mail",
+    )
+
+    def find_personal_addresses(
+        self, keys: set[str] | None = None, *, max_jobs: int = 200
+    ) -> dict[str, dict[str, Any]]:
+        """Recover the personal addresses a source export gave for these people.
+
+        Active Directory has no personal-address attribute, so `FINAID` exists in
+        exactly one place after an import: the job row that created the account.
+        That is why "the personal address on file" was offered on the Jobs screen
+        and nowhere else — the account card had no way to know one.
+
+        This is that way. Jobs are read newest-first, so the newest record of an
+        address wins, and the return maps every casefolded identifier found to
+        `{finaid, work1, job_id, created_at}`.
+
+        `keys` narrows the scan and lets it stop as soon as all of them are
+        answered. Pass `None` to index everything, which is what a dispatch run
+        does: it cannot know an account's `sAMAccountName` until it has read
+        Active Directory, and an import row does not reliably carry the
+        distinguished name the caller has — so the identifiers on either side of
+        the lookup do not overlap until both are in hand.
+
+        A recovered address is a record of what the export said at import time.
+        It is not authoritative and can be stale — someone may have changed it —
+        which is why the interface names the job it came from rather than
+        presenting it as a fact about the account.
+        """
+        wanted = {key for key in (keys or set()) if key}
+        if keys is not None and not wanted:
+            return {}
+
+        found: dict[str, dict[str, Any]] = {}
+        for item in self._sorted_items()[:max_jobs]:
+            job_id = str(item.get("job_id") or "")
+            if not job_id:
+                continue
+            for row in self._load_rows(job_id):
+                finaid = str(row.get("finaid") or "").strip()
+                work1 = str(row.get("work1") or "").strip()
+                if not finaid and not work1:
+                    continue
+                identifiers = {
+                    str(row.get(field) or "").strip().casefold()
+                    for field in self.PERSON_KEY_FIELDS
+                } - {""}
+                matched = identifiers & wanted if wanted else identifiers
+                for key in matched - set(found):
+                    found[key] = {
+                        "finaid": finaid,
+                        "work1": work1,
+                        "job_id": job_id,
+                        "created_at": str(item.get("created_at") or ""),
+                    }
+            if wanted and set(found) >= wanted:
+                break
+        return found
+
     def query_rows(
         self,
         job_id: str,

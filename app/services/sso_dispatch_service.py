@@ -29,7 +29,7 @@ from typing import Any
 
 from app.audit.logger import ImportJob
 from app.documents.student_sso import StudentSsoDocumentService, document_from_row
-from app.notifications.addresses import is_deliverable, resolve_address
+from app.notifications.addresses import is_deliverable, resolve_address, split_addresses
 from app.notifications.message import Attachment, compose_sso_document
 from app.notifications.sender import (
     CREDENTIALS_INCOMPLETE,
@@ -148,6 +148,9 @@ class SsoDispatchService(ConfigBackedService):
     def __init__(self, *, sender: NotificationSender | None = None) -> None:
         super().__init__()
         self.sender = sender
+        #: Personal addresses recovered from job history for this run, or None
+        #: when the mode does not need them. Primed once in `dispatch`.
+        self._recovered: dict[str, dict[str, Any]] | None = None
 
     # ------------------------------------------------------------------
     # per-account preparation
@@ -197,6 +200,27 @@ class SsoDispatchService(ConfigBackedService):
             row["enabled"] = bool(detail.get("enabled"))
         return row
 
+    def _person_keys(self, row: dict[str, Any]) -> set[str]:
+        return {
+            str(row.get(field) or "").strip().casefold()
+            for field in ("sam_account_name", "extension_attribute3", "distinguished_name",
+                          "user_principal_name", "mail")
+        } - {""}
+
+    def _recovered_address(self, row: dict[str, Any]) -> dict[str, Any] | None:
+        """The personal address a past job recorded for this account, if any.
+
+        Built once per dispatch run and cached: a run of four hundred accounts
+        must read job history once, not four hundred times.
+        """
+        if self._recovered is None:
+            return None
+        for key in self._person_keys(row):
+            hit = self._recovered.get(key)
+            if hit:
+                return {"finaid": hit["finaid"], "work1": hit["work1"], "_job_id": hit["job_id"]}
+        return None
+
     def _resolve_destination(
         self,
         row: dict[str, Any],
@@ -205,34 +229,62 @@ class SsoDispatchService(ConfigBackedService):
         fallback_address: str,
         item: dict[str, Any],
         allow_work1: bool,
-    ) -> tuple[str, str]:
-        """(address, source) for this row, or ("", reason) when there is none."""
+    ) -> tuple[tuple[str, ...], str]:
+        """(addresses, source) for this row, or ((), reason) when there is none.
+
+        Several addresses only ever come from a typed list — see the note in the
+        custom branch. Every other mode resolves to exactly one.
+        """
         if address_mode == ADDRESS_CAMPUS:
             address = row.get("mail") or row.get("user_principal_name") or ""
             if not address:
-                return "", "the account has no mail or userPrincipalName"
-            return address, "campus mailbox"
+                return (), "the account has no mail or userPrincipalName"
+            return (address,), "campus mailbox"
 
         if address_mode == ADDRESS_PERSONAL:
             resolved = resolve_address(row, config=self.config, allow_work1=allow_work1)
             if not resolved:
-                return "", "no personal address on file for this account"
+                # Nothing on the row itself. That is every screen except Jobs:
+                # the account card and the directory read Active Directory, and
+                # AD has no personal-address attribute. The address exists in
+                # the job that created the account, so look there before giving
+                # up — otherwise "personal address" is an option only one screen
+                # can honour, which is how it started.
+                recovered = self._recovered_address(row)
+                if recovered:
+                    resolved = resolve_address(recovered, config=self.config, allow_work1=allow_work1)
+                    if resolved:
+                        origin = recovered.get("_job_id") or "an earlier job"
+                        return (resolved.address,), f"personal address on file (from job {origin})"
+                return (), "no personal address on file for this account"
             if resolved.alternates:
                 # Say which of several was used, in the row's own details, so a
                 # report of four hundred sends can be read afterwards.
                 others = ", ".join(resolved.alternates)
-                return resolved.address, f"personal address ({resolved.source}; not sent to {others})"
-            return resolved.address, f"personal address ({resolved.source})"
+                return (resolved.address,), f"personal address ({resolved.source}; not sent to {others})"
+            return (resolved.address,), f"personal address ({resolved.source})"
 
         typed = str(item.get("to_address") or "").strip() or fallback_address
         if not typed:
-            return "", "no address was given"
-        # A campus address typed by hand is legitimate here — unlike the
-        # create-time notice, the recipient may well be able to read it — so the
-        # only check is that it is an address at all.
-        if not is_deliverable(typed, campus_domains=()):
-            return "", f"{typed} is not a valid email address"
-        return typed, "typed address"
+            return (), "no address was given"
+
+        # A typed list goes to every address in it. This is the one place where
+        # several destinations are the right answer: an operator who pastes two
+        # addresses is asking for two copies, where a FINAID cell holding two is
+        # a source export whose second value may be a parent's. Explicit intent
+        # from a person is the difference, so it is honoured here and not there.
+        addresses = split_addresses(typed)
+        # A campus address typed by hand is legitimate — unlike the create-time
+        # notice, the recipient may well be able to read it — so the only check
+        # is that each is an address at all.
+        for candidate in addresses:
+            if not is_deliverable(candidate, campus_domains=()):
+                return (), f"{candidate} is not a valid email address"
+        if not addresses:
+            return (), "no address was given"
+
+        label = "typed address" if len(addresses) == 1 else f"{len(addresses)} typed addresses"
+        return addresses, label
 
     # ------------------------------------------------------------------
     # main pass
@@ -269,6 +321,19 @@ class SsoDispatchService(ConfigBackedService):
         reply_to = str(cfg["reply_to"] or from_address).strip()
         subject = str(cfg["subject"])
         allow_work1 = bool(cfg["allow_work1"])
+
+        # Personal mode is offered from screens that read Active Directory,
+        # which has no personal-address attribute. One pass over job history now
+        # is what lets the account card answer the same question the Jobs screen
+        # could always answer; a run of four hundred reads history once.
+        self._recovered = None
+        if address_mode == ADDRESS_PERSONAL:
+            # Indexed by every identifier rather than by the ones the caller
+            # sent: the account card sends a distinguished name, and an import
+            # row does not reliably carry one — the identifier they share is the
+            # sAMAccountName, which is not known until Active Directory is read
+            # inside the loop below.
+            self._recovered = self.audit.find_personal_addresses()
         note = str(note or "").strip()
 
         job = self.audit.create_job(
@@ -344,16 +409,20 @@ class SsoDispatchService(ConfigBackedService):
                     self.audit.append_event(job, row)
                     continue
 
-                address, source = self._resolve_destination(
+                addresses, source = self._resolve_destination(
                     row,
                     address_mode=address_mode,
                     fallback_address=fallback_address,
                     item=item,
                     allow_work1=allow_work1,
                 )
+                # One row per account however many copies go out: the row is the
+                # account's record of what happened to it, and splitting it per
+                # recipient would make a report of four hundred sends unreadable.
+                address = ", ".join(addresses)
                 row["notification_address"] = address
-                row["notification_source"] = source if address else ""
-                if not address:
+                row["notification_source"] = source if addresses else ""
+                if not addresses:
                     row["status"] = STATUS_NO_ADDRESS
                     row["details"] = f"Not sent — {source}"
                     row["messages"] = [row["details"]]
@@ -408,24 +477,35 @@ class SsoDispatchService(ConfigBackedService):
                         self.audit.append_event(job, row)
                         continue
 
-                message = compose_sso_document(
-                    display_name=document.display_name,
-                    sam_account_name=document.sam_account_name,
-                    campus_email=document.campus_email,
-                    to_address=address,
-                    from_address=from_address,
-                    reply_to=reply_to,
-                    subject=subject,
-                    help_desk=from_address,
-                    new_account=new_account,
-                    note=note,
-                    attachments=attachments,
-                )
-
-                try:
-                    result = sender.send(message)  # type: ignore[union-attr]
-                except Exception as exc:  # transport blew up rather than declining
-                    result = SendResult(sent=False, detail=str(exc))
+                # A separate copy each, rather than one message with several
+                # recipients: nobody in the list learns who else received it,
+                # which matters when the list is a student and a parent.
+                result = SendResult(sent=True, detail="")
+                for recipient in addresses:
+                    message = compose_sso_document(
+                        display_name=document.display_name,
+                        sam_account_name=document.sam_account_name,
+                        campus_email=document.campus_email,
+                        to_address=recipient,
+                        from_address=from_address,
+                        reply_to=reply_to,
+                        subject=subject,
+                        help_desk=from_address,
+                        new_account=new_account,
+                        note=note,
+                        attachments=attachments,
+                    )
+                    try:
+                        result = sender.send(message)  # type: ignore[union-attr]
+                    except Exception as exc:  # transport blew up rather than declining
+                        result = SendResult(sent=False, detail=str(exc))
+                    if not result.sent:
+                        # Report the address that failed, not just that one did.
+                        if len(addresses) > 1:
+                            result = SendResult(
+                                sent=False, detail=f"{recipient}: {result.detail}"
+                            )
+                        break
 
                 if result.sent:
                     row["status"] = STATUS_SENT
