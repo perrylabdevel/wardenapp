@@ -262,7 +262,10 @@ security:
     tenant_id: ''
     client_id: ''
     client_secret_env: WARDEN_OIDC_CLIENT_SECRET
-    redirect_url: https://REPLACE-WITH-TAILNET-HOST.ts.net/auth/callback
+    # The published URL operators reach — the public name in front of nginx, or
+    # the Tailscale Serve name. Must match the Entra app registration exactly,
+    # and must appear in trusted_hosts below; the two change together.
+    redirect_url: https://REPLACE-WITH-PUBLISHED-HOST/auth/callback
     allowed_tenants: []
     allow_guests: false
     role_claim: roles
@@ -278,9 +281,14 @@ security:
     # Tailnet hostname for HTTPS access. Include loopback entries so console
     # access and deploy/tailscale/Test-WardenDeployment.ps1 still work.
     trusted_hosts:
-    - REPLACE-WITH-TAILNET-HOST.ts.net
+    - REPLACE-WITH-PUBLISHED-HOST
     - 127.0.0.1
     - localhost
+    # Loopback is right when TLS terminates on this machine (Tailscale Serve).
+    # Behind a reverse proxy on a *different* machine this must list that host's
+    # address, or X-Forwarded-For is ignored: every operator is attributed to the
+    # proxy's IP, and they share one login rate-limit bucket. Startup warns when
+    # server.host is off loopback while this is still loopback-only.
     trusted_proxies:
     - 127.0.0.1
     - ::1

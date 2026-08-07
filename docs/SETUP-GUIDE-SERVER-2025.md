@@ -232,7 +232,7 @@ Funnel is never configured, and both scripts refuse to proceed if it is enabled.
 Verify from the server:
 
 ```powershell
-.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -TailnetUrl https://<host>
+.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -PublicUrl https://<host>
 ```
 
 `unauthenticated-refused` is expected to fail until Phase 6; everything else must
@@ -255,13 +255,17 @@ several, and the old host stays usable as a fallback.
 For a new registration: single tenant, platform **Web**, redirect URI
 `https://<host>/auth/callback` — exact, including any port.
 
-Create a client secret, and three app roles with member type **Users/Groups**:
+Create a client secret, and four app roles with member type **Users/Groups**:
 
 | Display name | Value |
 |---|---|
 | Warden Reader | `Warden.Reader` |
+| Warden Observer | `Warden.Observer` |
 | Warden Operator | `Warden.Operator` |
 | Warden Admin | `Warden.Admin` |
+
+`Warden.Observer` previews everything and applies nothing. It is what a second
+person should get before they get Operator.
 
 Then Enterprise applications → Users and groups, and assign roles. Assign to the
 account you will actually sign in with — sign-in is refused outright for an
@@ -302,7 +306,7 @@ Restart. A misconfiguration fails loudly at startup naming the missing field.
 ### 6c. Verify
 
 ```powershell
-.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -TailnetUrl https://<host>
+.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -PublicUrl https://<host>
 ```
 
 `unauthenticated-refused` must now pass with HTTP 401. Then in a browser at

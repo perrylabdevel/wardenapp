@@ -184,12 +184,24 @@ server {
         proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_set_header X-Forwarded-Host  \$host;
+
+        # Fills the audit log's \`device\` column. Warden used to take this from
+        # \`tailscale-user-login\`, which does not exist off the tailnet — so
+        # without a line here the column is empty on every record from now on,
+        # which reads as "we don't know" rather than "we stopped collecting it".
+        #
+        # \$remote_addr is the honest minimum: it is the client address as nginx
+        # sees it, which is at least a machine. If you have something better —
+        # a client-certificate CN, a header your SSO proxy sets — put that here
+        # instead. Warden reads this header only from a peer in
+        # \`trusted_proxies\`, so a client cannot set its own.
+        proxy_set_header X-Warden-Device   \$remote_addr;
     }
 }
 EOF
 ```
 
-Four lines in there are load-bearing, and each fails in a way that does not
+Five lines in there are load-bearing, and each fails in a way that does not
 point at itself:
 
 * **`Host $host`** — Warden rejects any request whose `Host` is not in
@@ -202,6 +214,10 @@ point at itself:
   only from a peer listed in `security.web.trusted_proxies`, which must contain
   this host's IP (`PROXY_IP`). Get one of the two wrong and every administrative
   action in the log is attributed to the proxy.
+* **`X-Warden-Device`** — the audit log's `device` column, empty on every record
+  without it. The quietest of the five: nothing fails, the field just stops
+  having a value, and you find out when you go looking for which machine did
+  something.
 * **`client_max_body_size`** — a `413` on a large CSV, and nothing in Warden's
   own logs, because the request never arrived.
 

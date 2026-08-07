@@ -269,6 +269,46 @@ def validate_server_binding(config: dict[str, Any]) -> list[str]:
     return warnings
 
 
+def validate_proxy_trust(config: dict[str, Any], security: SecurityConfig) -> list[str]:
+    """Warn when the app is behind a proxy it has not been told about.
+
+    ``trusted_proxies`` defaults to loopback, which is right under Tailscale
+    Serve: it terminates TLS on the same host and reaches the backend over
+    127.0.0.1. It is wrong the moment nginx runs on a different machine — the
+    peer address becomes the proxy's LAN address, the peer is not trusted, and
+    three things change without any error being raised:
+
+    * ``X-Forwarded-For`` is ignored, so every operator's requests are
+      attributed to the proxy's IP. The login rate limit is keyed on client IP,
+      so several pilot users signing in at once share one bucket and lock each
+      other out — an app bug from the outside, and an afternoon to diagnose.
+    * ``X-Forwarded-Proto`` is ignored, so the scheme stays http and the HSTS
+      header is never sent even though the browser is on HTTPS.
+    * Security events and audit records carry the proxy's address instead of the
+      operator's, which is the field most worth having when reviewing a pilot.
+
+    The signature of the mistake is narrow enough to name: forwarded headers
+    trusted, ``trusted_proxies`` still loopback-only, and the listener bound off
+    loopback — meaning something in front is reaching it over the network.
+    """
+    if not security.web.trust_forwarded_headers:
+        return []
+    if any(not is_loopback_host(entry) for entry in security.web.trusted_proxies):
+        return []
+    server = (config.get("server") or {}) if isinstance(config, dict) else {}
+    host = str(server.get("host", "127.0.0.1"))
+    if is_loopback_host(host):
+        return []
+    return [
+        f"server.host is {host!r} but security.web.trusted_proxies is still "
+        f"loopback-only ({', '.join(security.web.trusted_proxies)}). If a reverse "
+        "proxy on another machine is publishing this app, add its address: until "
+        "then X-Forwarded-For is ignored, so every operator shares one login "
+        "rate-limit bucket keyed on the proxy's IP and audit records are "
+        "attributed to the proxy rather than the person."
+    ]
+
+
 def validate_auth_config(security: SecurityConfig) -> list[str]:
     """Validate the OIDC configuration. Returns warnings; raises on hard errors."""
     warnings: list[str] = []
@@ -298,13 +338,28 @@ def validate_auth_config(security: SecurityConfig) -> list[str]:
     if not auth.redirect_url.lower().startswith("https://"):
         if not is_loopback_host(auth.redirect_url.split("//")[-1].split(":")[0].split("/")[0]):
             raise SecurityConfigError(
-                "security.auth.redirect_url must be HTTPS (the Tailscale Serve URL)."
+                "security.auth.redirect_url must be HTTPS — the published URL "
+                "operators reach, whether that is the Tailscale Serve name or the "
+                "public name in front of nginx."
             )
         warnings.append("security.auth.redirect_url is not HTTPS — acceptable only for local testing.")
 
     if security.web.trusted_hosts == ("*",):
         warnings.append(
-            "security.web.trusted_hosts is '*' — set it to the Tailscale hostname "
+            "security.web.trusted_hosts is '*' — set it to the published hostname "
             "so Host-header attacks cannot forge login redirects."
+        )
+
+    # The two are welded together: the redirect URI Entra sends the browser back
+    # to and the Host header the app will accept it on. A cutover that changes
+    # one and not the other fails at the callback, after sign-in has apparently
+    # succeeded, which is the confusing end of the failure.
+    host = auth.redirect_url.split("//")[-1].split("/")[0].split(":")[0].lower()
+    hosts = {entry.lower() for entry in security.web.trusted_hosts}
+    if host and hosts and "*" not in hosts and host not in hosts:
+        warnings.append(
+            f"security.auth.redirect_url points at {host!r}, which is not in "
+            "security.web.trusted_hosts — the OIDC callback will be rejected with "
+            "'Invalid host header'. These two change together at cutover."
         )
     return warnings

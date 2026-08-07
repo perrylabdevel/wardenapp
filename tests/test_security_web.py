@@ -222,3 +222,50 @@ def test_wrong_confirmation_phrase_is_refused(client: TestClient) -> None:
         headers={"X-CSRF-Token": csrf, "X-Warden-Confirm": "yes please"},
     )
     assert response.status_code == 428
+
+
+# ---------------------------------------------------------------------------
+# device identity after the tailnet
+# ---------------------------------------------------------------------------
+
+
+def _device_for(headers: dict[str, str], *, trusted: bool = True) -> str:
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+    }
+    return SecurityMiddleware._device_identity(Request(scope), trusted)
+
+
+def test_device_identity_prefers_the_proxy_neutral_header() -> None:
+    """`device` used to come from a Tailscale header alone.
+
+    Off the tailnet that is empty forever, and every audit record silently
+    loses the column — which reads as "we don't know" rather than "we stopped
+    collecting it". nginx sets the neutral name instead.
+    """
+    assert _device_for({"x-warden-device": "WKSTN-14"}) == "WKSTN-14"
+
+
+def test_device_identity_still_reads_the_tailscale_header() -> None:
+    """The tailnet posture is still supported and must keep working unchanged."""
+    assert _device_for({"tailscale-user-login": "tech@mvsu.edu"}) == "tech@mvsu.edu"
+
+
+def test_the_neutral_header_wins_when_both_are_present() -> None:
+    headers = {"x-warden-device": "WKSTN-14", "tailscale-user-login": "tech@mvsu.edu"}
+    assert _device_for(headers) == "WKSTN-14"
+
+
+def test_device_identity_is_ignored_from_an_untrusted_peer() -> None:
+    """Otherwise any client could write whatever it liked into the audit trail."""
+    assert _device_for({"x-warden-device": "spoofed"}, trusted=False) == ""
+    assert _device_for({"tailscale-user-login": "spoofed"}, trusted=False) == ""
+
+
+def test_device_identity_is_empty_when_no_proxy_sets_it() -> None:
+    assert _device_for({}) == ""

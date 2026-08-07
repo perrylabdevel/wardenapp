@@ -9,6 +9,7 @@ from app.security.settings import (
     is_loopback_host,
     load_security_config,
     validate_auth_config,
+    validate_proxy_trust,
     validate_server_binding,
 )
 
@@ -120,3 +121,98 @@ def test_example_config_matches_the_live_config_shape() -> None:
     assert set(example) == set(live)
     assert is_loopback_host(example["server"]["host"])
     assert example["security"]["auth"]["enabled"] is False
+
+
+# ---------------------------------------------------------------------------
+# the move off the tailnet
+# ---------------------------------------------------------------------------
+
+
+def _auth_config(**overrides: object) -> dict:
+    auth = {
+        "enabled": True,
+        "tenant_id": "tenant-1",
+        "client_id": "client-1",
+        "client_secret": "secret",
+        "redirect_url": "https://warden.mvsu.edu/auth/callback",
+        **overrides,
+    }
+    return {"security": {"auth": auth}}
+
+
+def test_undeclared_off_host_proxy_is_warned_about() -> None:
+    """The single most likely way a pilot falls over on day one.
+
+    Loopback in `trusted_proxies` is right under Tailscale Serve and wrong the
+    moment nginx runs on another machine. Nothing errors — X-Forwarded-For is
+    just quietly ignored, so every operator shares one login rate-limit bucket
+    keyed on the proxy's IP and locks the others out. That reads as an app bug
+    from the outside, which is why it is worth naming at startup.
+    """
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trusted_proxies": ["127.0.0.1", "::1"]}},
+    }
+    security = load_security_config(config)
+    warnings = validate_proxy_trust(config, security)
+    assert len(warnings) == 1
+    assert "trusted_proxies" in warnings[0]
+    assert "rate-limit" in warnings[0]
+
+
+def test_a_declared_proxy_address_is_not_warned_about() -> None:
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trusted_proxies": ["10.1.2.9"]}},
+    }
+    assert validate_proxy_trust(config, load_security_config(config)) == []
+
+
+def test_loopback_binding_is_not_warned_about() -> None:
+    """Serve on the same host is the configuration loopback-only is correct for."""
+    config = {"server": {"host": "127.0.0.1"}, "security": {"web": {}}}
+    assert validate_proxy_trust(config, load_security_config(config)) == []
+
+
+def test_not_trusting_forwarded_headers_at_all_is_not_warned_about() -> None:
+    """Nothing to get wrong when the headers are ignored by policy."""
+    config = {
+        "server": {"host": "10.1.2.3"},
+        "security": {"web": {"trust_forwarded_headers": False}},
+    }
+    assert validate_proxy_trust(config, load_security_config(config)) == []
+
+
+def test_a_redirect_host_outside_trusted_hosts_is_warned_about() -> None:
+    """Half a cutover fails at the callback, after sign-in appears to succeed.
+
+    Entra sends the browser back to `redirect_url`; the app rejects it with
+    'Invalid host header' if that name is not in `trusted_hosts`. Changing one
+    without the other is the mistake, and the symptom points nowhere near it.
+    """
+    config = _auth_config()
+    config["security"]["web"] = {"trusted_hosts": ["an1-it-tech.tailnet-name.ts.net"]}
+    warnings = validate_auth_config(load_security_config(config))
+    assert any("trusted_hosts" in warning and "warden.mvsu.edu" in warning for warning in warnings)
+
+
+def test_matching_redirect_and_trusted_hosts_are_not_warned_about() -> None:
+    config = _auth_config()
+    config["security"]["web"] = {"trusted_hosts": ["warden.mvsu.edu", "127.0.0.1"]}
+    warnings = validate_auth_config(load_security_config(config))
+    assert not any("Invalid host header" in warning for warning in warnings)
+
+
+def test_the_shipped_config_is_internally_consistent() -> None:
+    """The cutover values in config.yaml agree with each other.
+
+    This is the pair the plan calls welded together — it catches a future edit
+    that moves one and forgets the other, on the real file rather than a fixture.
+    """
+    from app.config import load_yaml_config, project_root
+
+    config = load_yaml_config(project_root() / "config.yaml")
+    security = load_security_config(config)
+    redirect_host = security.auth.redirect_url.split("//")[-1].split("/")[0].split(":")[0]
+    assert redirect_host in security.web.trusted_hosts
+    assert "*" not in security.web.trusted_hosts

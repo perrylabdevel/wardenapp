@@ -180,6 +180,7 @@ Roles (implemented in `app/security/permissions.py`):
 | Role | Intended access |
 |------|-----------------|
 | `Warden.Reader` | View jobs, reports, health details, and read-only audits |
+| `Warden.Observer` | Everything an Operator can *preview*, and nothing it can apply — the role for a pilot or an evaluation |
 | `Warden.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
 | `Warden.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
 
@@ -195,16 +196,38 @@ Reader     job.view  report.view  audit.run  settings.view
            server.view  sync.view  user.view  user.browse
            user.lookup_batch
 
-Operator   import.preview  import.execute  user.unlock  user.password_reset
-           user.update  user.disable  user.rename  cloud.remediate
+Observer   import.preview  import.execute  user.update  user.disable
+           user.enable  user.rename  notification.send  cloud.remediate
+           entra.enable
+
+Operator   user.unlock  user.password_reset  write.execute  artifact.download
            sync.trigger  audit.export
 
 Admin      entra.restore  entra.delete  entra.link  license.manage  settings.manage
-           role.manage  server.restart  job.delete
+           role.manage  server.restart  job.delete  ad.delete
 ```
 
+`write.execute` is the odd one and worth reading twice. It gates no route. For
+almost every mutating feature the preview and the live write are the *same*
+endpoint, told apart by a `dry_run` field the client picks — so route permission
+cannot tell them apart, and the permission that lets someone preview a disable is
+the one that performs it. `write.execute` is checked once, where a request body
+asks for `dry_run: false`. An account without it reaches every preview and no
+commit; that is the whole of `Warden.Observer`.
+
+Two consequences worth stating:
+
+- `artifact.download` exists because an Observer holds `import.execute` in order
+  to dry-run a create, and student SSO packets carry initial passwords. "May
+  preview a create" must not imply "may read the credentials a real one
+  produced".
+- Endpoints with no dry run at all — sync, licence assignment, job deletion,
+  settings, restart, the exports — cannot be protected by `write.execute`,
+  because there is nothing to catch. An Observer is kept out of those by not
+  holding their permission, which `COMMITTING_ROUTES` in `permissions.py` asserts.
+
 Roles are strictly nested: Admin holds every permission, Operator holds every
-Reader permission. `GET /api/auth/roles` returns the live mapping together with
+Observer permission, Observer holds every Reader permission. `GET /api/auth/roles` returns the live mapping together with
 the full route matrix, and role overrides may be set in
 `security.auth.role_permissions` (an unknown permission name fails startup).
 
@@ -486,8 +509,10 @@ are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 
 1. Register an Entra application with redirect URI
    `https://<tailnet-host>/auth/callback` (Web platform).
-2. Define app roles `Warden.Reader`, `Warden.Operator`, and
-   `Warden.Admin`, and assign them to operators.
+2. Define app roles `Warden.Reader`, `Warden.Observer`, `Warden.Operator`, and
+   `Warden.Admin`, and assign them to operators. `Warden.Observer` is the one to
+   hand out while people are still learning the tool: it reaches every preview
+   and no live write.
 3. Require MFA for the application through Conditional Access.
 4. Set `WARDEN_OIDC_CLIENT_ID` and `WARDEN_OIDC_CLIENT_SECRET` in the service
    environment (never in `config.yaml` or `.env` — the security layer reads OIDC
@@ -505,7 +530,7 @@ are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 | Revoke every operator session | `POST /api/auth/sessions/revoke-all` with `X-Warden-Confirm: REVOKE` |
 | Stop the service | `Manage-WardenService.ps1 -Action Stop` |
 | Roll back a release | `Manage-WardenService.ps1 -Action Rollback -Ref <tag>` |
-| Verify the deployment | `deploy/tailscale/Test-WardenDeployment.ps1 -TailnetUrl https://<host>` |
+| Verify the deployment | `deploy/tailscale/Test-WardenDeployment.ps1 -PublicUrl https://<host>` |
 
 Restarting the service invalidates all sessions by design: sessions live in
 process memory.

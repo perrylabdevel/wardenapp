@@ -250,7 +250,11 @@ security:
     tenant_id: 00000000-0000-0000-0000-000000000001
     client_id: 00000000-0000-0000-0000-000000000002
     client_secret_env: WARDEN_OIDC_CLIENT_SECRET
-    redirect_url: https://an1-it-tech.tailnet-name.ts.net:8443/auth/callback
+    # The published name operators reach. This and trusted_hosts below change
+    # together, and the URI has to already exist in the Entra app registration —
+    # changing it here alone produces AADSTS50011 at sign-in and nothing else.
+    # Keep the tailnet URI registered in Entra until the old host is off.
+    redirect_url: https://warden.mvsu.edu/auth/callback
     allowed_tenants: []
     allow_guests: false
     role_claim: roles
@@ -264,9 +268,19 @@ security:
       absolute_hours: 8
   web:
     trusted_hosts:
+    - warden.mvsu.edu
+    # Kept through the cutover window so the tailnet host keeps answering while
+    # both are up. Remove it once the old host is off.
     - an1-it-tech.tailnet-name.ts.net
     - 127.0.0.1
     - localhost
+    # Loopback is correct while Tailscale Serve terminates TLS on this machine.
+    # It is wrong the moment nginx runs on a different one: the peer becomes the
+    # proxy's LAN address, X-Forwarded-For is ignored, and every operator shares
+    # one login rate-limit bucket keyed on the proxy's IP while audit records are
+    # attributed to the proxy rather than the person. Add the nginx host's
+    # address here as part of the cutover — startup warns if server.host is off
+    # loopback while this is still loopback-only.
     trusted_proxies:
     - 127.0.0.1
     - ::1

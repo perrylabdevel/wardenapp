@@ -21,6 +21,7 @@ from app.security.routes import auth_api_router, auth_router
 from app.security.settings import (
     SecurityConfigError,
     validate_auth_config,
+    validate_proxy_trust,
     validate_server_binding,
 )
 from app.server_process import (
@@ -64,6 +65,7 @@ def apply_security_startup_checks(config: dict) -> list[str]:
     warnings = validate_server_binding(config)
     security = security_runtime.configure(config)
     warnings.extend(validate_auth_config(security))
+    warnings.extend(validate_proxy_trust(config, security))
     warnings.extend(
         f"Route {method} {path} has no authorization classification and will be denied."
         for method, path in unclassified_routes(registered_api_routes(app))

@@ -205,7 +205,7 @@ Then verify from your workstation, on the tailnet:
 
 ```powershell
 # Windows PowerShell 5.1 (default on Server) or PowerShell 7 both work.
-.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8081 -TailnetUrl https://<host>:8443
+.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8081 -PublicUrl https://<host>:8443
 ```
 
 Every check must pass except `unauthenticated-refused`, which is expected to
@@ -317,11 +317,12 @@ console is how you fix it.
      (this is the *test* URL; you add the production one at cutover)
 2. Certificates & secrets → New client secret. Copy the value now; it is shown
    once. Record its expiry in your calendar.
-3. App roles → create three, all with allowed member type **Users/Groups**:
+3. App roles → create four, all with allowed member type **Users/Groups**:
 
    | Display name | Value | Description |
    |---|---|---|
    | Warden Reader | `Warden.Reader` | View jobs, reports, and read-only audits |
+   | Warden Observer | `Warden.Observer` | Preview every change against the real directory; apply none of them |
    | Warden Operator | `Warden.Operator` | Preview, import, and approved user changes |
    | Warden Admin | `Warden.Admin` | Settings, roles, licensing, and destructive actions |
 
@@ -396,7 +397,7 @@ field. Fix it and restart; the service will not start half-configured.
 ### 5c. Verify sign-in is actually enforced
 
 ```powershell
-.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8081 -TailnetUrl https://<host>:8443
+.\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8081 -PublicUrl https://<host>:8443
 ```
 
 `unauthenticated-refused` must now **pass**. Then in a browser:
@@ -474,7 +475,7 @@ Only when Phases 3–6 all passed.
    ```powershell
    .\deploy\tailscale\Set-TailscaleServe.ps1 -BackendPort 8080
    .\deploy\winsw\Manage-WardenService.ps1 -Action Restart -ServiceId WardenNext -AppRoot C:\Warden-next
-   .\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -TailnetUrl https://<host>
+   .\deploy\tailscale\Test-WardenDeployment.ps1 -BackendPort 8080 -PublicUrl https://<host>
    ```
 7. Confirm at `https://<host>`: sign-in works, job history is complete, a
    dry-run import runs.

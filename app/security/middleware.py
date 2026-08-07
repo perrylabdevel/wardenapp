@@ -50,6 +50,20 @@ CSRF_COOKIE = "warden_csrf"
 CONFIRM_HEADER = "x-warden-confirm"
 CORRELATION_HEADER = "x-correlation-id"
 
+#: Where the `device` field on an audit record comes from, in order.
+#:
+#: It used to be `tailscale-user-login` alone, which is a Tailscale header:
+#: off the tailnet it is empty forever, and every audit record silently loses
+#: the column. An always-empty field is worse than no field, because it reads
+#: as "we don't know" rather than "we stopped collecting it" — so the
+#: proxy-neutral name comes first and nginx sets it (see
+#: SETUP-GUIDE-WARDEN-MVSU-EDU.md), while the tailnet posture keeps working
+#: unchanged through the fallback.
+#:
+#: Both are only read from a trusted peer. A client that can set its own
+#: headers could otherwise write whatever it liked into the audit trail.
+DEVICE_HEADERS: tuple[str, ...] = ("x-warden-device", "tailscale-user-login")
+
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 #: Responses on these paths must never be stored by a browser or proxy cache.
@@ -377,12 +391,25 @@ class SecurityMiddleware:
             permissions=permissions,
             session_id=session.session_id,
             source_ip=client_ip,
-            # Tailscale identity is only meaningful when it arrives through our
-            # own proxy path; the header is never read from arbitrary clients.
-            device=request.headers.get("tailscale-user-login", "") if trusted_peer else "",
+            device=SecurityMiddleware._device_identity(request, trusted_peer),
             authenticated=True,
         )
         return operator, session
+
+    @staticmethod
+    def _device_identity(request: Request, trusted_peer: bool) -> str:
+        """Which machine the operator is on, as the proxy in front reports it.
+
+        Only ever read from a trusted peer: an arbitrary client setting its own
+        header would be writing directly into the audit trail.
+        """
+        if not trusted_peer:
+            return ""
+        for header in DEVICE_HEADERS:
+            value = request.headers.get(header, "").strip()
+            if value:
+                return value
+        return ""
 
     # ------------------------------------------------------------------
     # request guards
