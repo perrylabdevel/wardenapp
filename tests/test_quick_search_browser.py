@@ -51,6 +51,36 @@ PERSON = {
 }
 
 
+RETIRED = {
+    **PERSON,
+    "label": "Maria Elliott (retired)",
+    "sam_account_name": "melliott-old",
+    "ou": "DISABLED",
+    "distinguished_name": "CN=Maria Elliott,OU=DISABLED,DC=mvsu,DC=edu",
+}
+
+JOBS = [
+    {
+        "job_id": "job-20260806-import-01",
+        "created_at": "2026-08-06T14:02:00Z",
+        "run_type": "import",
+        "dry_run": False,
+        "source_files": ["fall-roster.csv"],
+        "target_ou": "OU=Active Students",
+        "summary": {"created": 42, "skipped": 3},
+    },
+    {
+        "job_id": "job-20260805-audit-07",
+        "created_at": "2026-08-05T09:31:00Z",
+        "run_type": "ad_audit",
+        "dry_run": True,
+        "source_files": [],
+        "target_ou": "",
+        "summary": {"stale": 118},
+    },
+]
+
+
 def _chromium_path() -> str | None:
     for candidate in CHROMIUM_CANDIDATES:
         if Path(candidate).exists():
@@ -83,10 +113,15 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
                     {"matches": [], "count": 0, "total": 0, "excluded_count": 0,
                      "truncated": False, "snapshot": None}
                 )
+            widened = "include_excluded_ous=true" in self.path
+            matches = [PERSON, RETIRED] if widened else [PERSON]
             return self._json(
-                {"matches": [PERSON], "count": 1, "total": 1, "excluded_count": 0,
-                 "truncated": False, "snapshot": {"age_seconds": 60}}
+                {"matches": matches, "count": len(matches), "total": len(matches),
+                 "excluded_count": 0 if widened else 3,
+                 "truncated": False, "snapshot": {"age_seconds": 900}}
             )
+        if path == "/api/jobs":
+            return self._json({"jobs": JOBS, "count": len(JOBS), "total": len(JOBS)})
         if path == "/api/ad/users/search":
             # The live fallback. A different name, so a test can tell which
             # path produced the row it is looking at.
@@ -198,6 +233,19 @@ def test_escape_closes(page):
     assert page.evaluate("document.getElementById('palette').open") is False
 
 
+def test_escape_closes_even_with_something_typed(page):
+    """One press, not two.
+
+    Left to the browser, Escape in a `type="search"` field empties it instead —
+    so dismissing a palette someone had typed into took two presses.
+    """
+    _open(page)
+    page.keyboard.type("audit")
+    page.wait_for_timeout(300)
+    _press(page, "Escape")
+    assert page.evaluate("document.getElementById('palette').open") is False
+
+
 # ---------------------------------------------------------------------------
 # scopes
 # ---------------------------------------------------------------------------
@@ -216,13 +264,24 @@ def test_a_sigil_narrows_and_backspacing_over_it_widens(page):
 
 
 def test_tab_cycles_the_scopes(page):
+    """Every scope, then back to Everything.
+
+    The count is read from the registry rather than written here: a provider
+    added later joins the cycle, and a test that hard-coded four would fail for
+    the wrong reason the day it did.
+    """
     _open(page)
+    scopes = page.evaluate(
+        "() => import('/static/js/quick-search/registry.js').then((r) => r.scopes().map((s) => s.kind))"
+    )
+    assert scopes[:3] == ["Go to", "Command", "Account"]
+
     seen = []
-    for _ in range(4):
+    for _ in range(len(scopes) + 1):
         _press(page, "Tab")
         seen.append(page.locator("#palette-scope").text_content())
-    assert seen[:3] == ["Go to", "Command", "Account"]
-    assert seen[3] == "Everything", "the cycle comes back round"
+    assert seen[: len(scopes)] == scopes
+    assert seen[-1] == "Everything", "the cycle comes back round"
 
 
 def test_the_footer_advertises_the_scopes_from_the_registry(page):
@@ -288,11 +347,17 @@ def test_a_person_row_shows_where_they_are(page):
 
 
 def test_a_person_row_never_claims_the_account_is_enabled(page):
+    """Identity and location only.
+
+    Scoped to the person's own row on purpose: the row offering the accounts in
+    excluded OUs does name DISABLED, because that is an OU rather than a claim
+    about any account's state.
+    """
     _open(page, "Control+Shift+p")
     page.keyboard.type("Maria")
     page.wait_for_timeout(700)
-    text = page.locator("#palette-results").text_content().lower()
-    assert "enabled" not in text and "disabled" not in text
+    row = page.locator("#palette-results .palette-item").first.text_content().lower()
+    assert "enabled" not in row and "disabled" not in row
 
 
 def test_people_are_not_asked_for_a_single_character(page):
@@ -358,3 +423,133 @@ def test_a_provider_registered_from_outside_appears(page):
 
     _press(page, "Enter")
     assert page.evaluate("window.__ran") == "sprocket"
+
+
+# ---------------------------------------------------------------------------
+# per-result actions
+# ---------------------------------------------------------------------------
+
+
+def _find_person(page):
+    _open(page, "Control+Shift+p")
+    page.keyboard.type("Maria")
+    page.wait_for_timeout(800)
+
+
+def test_the_right_arrow_opens_a_row_s_actions(page):
+    _find_person(page)
+    _press(page, "ArrowRight")
+    labels = _labels(page)
+    assert labels[0] == "Open in the user editor"
+    assert any(PERSON["user_principal_name"] in label for label in labels)
+    assert any(PERSON["extension_attribute3"] in label for label in labels)
+
+
+def test_left_backs_out_of_the_actions_without_losing_the_query(page):
+    _find_person(page)
+    _press(page, "ArrowRight")
+    _press(page, "ArrowLeft")
+    assert page.input_value("#palette-input") == "@Maria"
+    assert PERSON["label"] in _labels(page)
+
+
+def test_escape_leaves_the_actions_before_it_closes_the_palette(page):
+    _find_person(page)
+    _press(page, "ArrowRight")
+    _press(page, "Escape")
+    assert page.evaluate("document.getElementById('palette').open") is True
+    assert PERSON["label"] in _labels(page)
+
+    _press(page, "Escape")
+    assert page.evaluate("document.getElementById('palette').open") is False
+
+
+def test_an_action_runs_on_the_row_it_was_opened_from(page):
+    page.evaluate(
+        "window.__opened = null;"
+        "window.addEventListener('warden:open-user', (e) => { window.__opened = e.detail; })"
+    )
+    _find_person(page)
+    _press(page, "ArrowRight")
+    _press(page, "Enter")
+    assert page.evaluate("window.__opened?.dn") == PERSON["distinguished_name"]
+
+
+# ---------------------------------------------------------------------------
+# what a result set says about itself
+# ---------------------------------------------------------------------------
+
+
+def test_the_footer_says_how_old_the_answer_is(page):
+    """A person hired this morning is not in last night's snapshot.
+
+    Without the age, that reads as "no such account" rather than "refresh".
+    """
+    _find_person(page)
+    assert "15m old" in page.locator("#palette-note").text_content()
+
+
+def test_the_footer_says_when_the_answer_came_from_the_live_directory(page):
+    _QuietHandler.snapshot_available = False
+    _find_person(page)
+    assert "no snapshot" in page.locator("#palette-note").text_content()
+
+
+def test_accounts_in_excluded_ous_are_offered_rather_than_hidden(page):
+    """Finding someone in DISABLED is how re-enabling them starts."""
+    _find_person(page)
+    assert "Show 3 more in excluded OUs" in _labels(page)
+
+    page.click("#palette-results .palette-item >> nth=1")
+    page.wait_for_timeout(800)
+
+    # Still open, query intact, and the held-back account is now listed.
+    assert page.evaluate("document.getElementById('palette').open") is True
+    assert page.input_value("#palette-input") == "@Maria"
+    assert RETIRED["label"] in _labels(page)
+    assert "including excluded OUs" in page.locator("#palette-note").text_content()
+
+
+def test_widening_does_not_stick_across_openings(page):
+    _find_person(page)
+    page.click("#palette-results .palette-item >> nth=1")
+    page.wait_for_timeout(800)
+    assert RETIRED["label"] in _labels(page)
+
+    _press(page, "Escape")
+    _find_person(page)
+    assert RETIRED["label"] not in _labels(page), "the widened scope leaked into a new search"
+
+
+# ---------------------------------------------------------------------------
+# the jobs provider — the test of whether the seam held
+# ---------------------------------------------------------------------------
+
+
+def test_jobs_are_searchable_on_their_own_sigil(page):
+    _open(page)
+    page.keyboard.type("#roster")
+    page.wait_for_timeout(700)
+    assert page.locator("#palette-scope").text_content() == "Job"
+    assert _labels(page) == ["import"]
+    assert "fall-roster.csv" in page.locator("#palette-results .palette-detail").first.text_content()
+
+
+def test_a_job_is_found_by_type_and_by_id(page):
+    _open(page)
+    page.keyboard.type("#ad_audit")
+    page.wait_for_timeout(700)
+    assert _labels(page) == ["ad audit (dry run)"]
+
+    page.fill("#palette-input", "#job-20260806")
+    page.wait_for_timeout(700)
+    assert _labels(page) == ["import"]
+
+
+def test_choosing_a_job_opens_the_jobs_workspace(page):
+    _open(page)
+    page.keyboard.type("#roster")
+    page.wait_for_timeout(700)
+    _press(page, "Enter")
+    page.wait_for_timeout(600)
+    assert "workspace-tab-active" in page.locator("#tab-jobs").get_attribute("class")

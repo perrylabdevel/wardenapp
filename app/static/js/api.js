@@ -750,8 +750,9 @@ export async function searchAdUsers(query) {
  * search above. It never refreshes, because a keystroke must not be able to
  * trigger a fetch of both directories.
  */
-export async function findDirectoryUsers(query, { limit = 8 } = {}) {
+export async function findDirectoryUsers(query, { limit = 8, includeExcludedOus = false } = {}) {
   const params = new URLSearchParams({ q: query, limit: String(limit) });
+  if (includeExcludedOus) params.set("include_excluded_ous", "true");
   const response = await fetch(`/api/directory/find?${params.toString()}`);
   return parseJson(response);
 }

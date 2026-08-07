@@ -353,7 +353,11 @@ host. Host-specific keys when the Tailscale name or port differs:
   Two rules a provider does not get to bend: **`run` clicks the control that owns the action**, never
   the handler behind it, so a destructive command still meets the consent dialog; and every entry
   shows its shortcut. People come from the snapshot via `/api/directory/find` (~5 ms), falling back to
-  the live search only when there is no snapshot or the endpoint cannot be reached.
+  the live search only when there is no snapshot or the endpoint cannot be reached. `→` opens a row's
+  actions (copy UPN / account / campus ID), `←` and Escape back out one level, and `#` searches job
+  history. A provider may return `{items, note}` — the note is the footer line saying how old the
+  snapshot behind the answers is — and an item may set `keepOpen` to widen its own result set, which
+  is how "show N more in excluded OUs" works without a second control.
 - **Value tags (`tags.js`):** the controlled vocabularies inside a grid — status, category, action,
   flag, user type — rendered as buttons that drive the table's own filter control. `tagHtml(value)`
   picks the tone; `wireTagFilters(tableEl, onPick)` binds one delegated listener per grid.

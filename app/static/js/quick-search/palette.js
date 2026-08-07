@@ -21,10 +21,29 @@ import { allProviders, parseInput, providersFor, runSearch, scopes } from "./reg
 
 const $ = (id) => document.getElementById(id);
 
-let groups = [];      // [{ provider, items }] in provider order
+let groups = [];      // [{ provider, items, note }] in provider order
 let flat = [];        // the same items, flattened, for cursor movement
 let cursor = 0;
 let token = 0;
+
+/**
+ * The row whose actions are on screen, or null.
+ *
+ * A second list rather than a second dialog: the actions replace the results in
+ * place, `←` and Escape go back, and the query is still in the field when they
+ * do. Anything heavier would make "and then do X to them" cost more than doing
+ * X the long way, which is the opposite of the point.
+ */
+let actionsFor = null;
+
+/**
+ * The last query searched for.
+ *
+ * Not read back off the input when it is needed: Escape in a `type="search"`
+ * field clears it, which is the browser's behaviour and a reasonable one — but
+ * it means the field is not a reliable record of what is on screen.
+ */
+let lastQuery = "";
 
 // ---------------------------------------------------------------------------
 // rendering
@@ -77,7 +96,39 @@ function row(item, index) {
   return li;
 }
 
+function actionItems() {
+  if (!actionsFor) return [];
+  let offered = [];
+  try {
+    offered = actionsFor.provider.actions(actionsFor) || [];
+  } catch {
+    offered = [];
+  }
+  return offered.map((action) => ({
+    label: action.label,
+    hint: action.hint || "",
+    provider: { kind: "Action", run: () => action.run(actionsFor) },
+  }));
+}
+
+function renderActions() {
+  const list = $("palette-results");
+  if (!list) return;
+  flat = actionItems();
+  cursor = Math.min(cursor, Math.max(flat.length - 1, 0));
+
+  const heading = document.createElement("li");
+  heading.className = "palette-group";
+  heading.setAttribute("role", "presentation");
+  heading.textContent = actionsFor.label;
+
+  list.replaceChildren(heading, ...flat.map((item, index) => row(item, index)));
+  $("palette-input")?.setAttribute("aria-activedescendant", `palette-item-${cursor}`);
+  setNote("← back");
+}
+
 function render() {
+  if (actionsFor) return renderActions();
   const list = $("palette-results");
   if (!list) return;
   flatten();
@@ -125,9 +176,21 @@ function syncScope(raw) {
  * never say so, and a sigil nobody is told about is a sigil nobody uses.
  */
 function syncFooter() {
-  const foot = $("palette-foot");
+  const foot = $("palette-scopes");
   if (!foot) return;
   foot.textContent = scopes().map((s) => `${s.prefix} ${s.kind.toLowerCase()}`).join("   ");
+}
+
+/**
+ * What a result set says about itself.
+ *
+ * How old the snapshot behind these people is, or that they came from the live
+ * directory instead. No single row can carry that, and leaving it unsaid is how
+ * someone ends up wondering why a person hired this morning is not in the list.
+ */
+function setNote(text) {
+  const note = $("palette-note");
+  if (note) note.textContent = text || "";
 }
 
 // ---------------------------------------------------------------------------
@@ -136,18 +199,23 @@ function syncFooter() {
 
 function refresh(raw) {
   const current = ++token;
+  lastQuery = raw;
   const { prefix } = parseInput(raw);
-  groups = providersFor(prefix).map((provider) => ({ provider, items: [] }));
+  groups = providersFor(prefix).map((provider) => ({ provider, items: [], note: "" }));
   cursor = 0;
+  actionsFor = null;
+  setNote("");
 
   runSearch(raw, {
     token: current,
-    onResults: (provider, items, forToken) => {
+    onResults: (provider, items, forToken, note) => {
       if (forToken !== token || !isOpen()) return;
       const group = groups.find((g) => g.provider.id === provider.id);
       if (!group) return;
       group.items = items;
+      group.note = note;
       render();
+      setNote(groups.map((g) => g.note).filter(Boolean).join(" · "));
     },
   });
 
@@ -157,12 +225,44 @@ function refresh(raw) {
 
 function choose(index) {
   const item = flat[index];
-  close();
+  if (!item) return;
+
+  // An item that widens its own result set stays put and re-runs the search.
+  // Closing and reopening would lose the query someone just typed.
+  const keepOpen = Boolean(item.keepOpen);
+  if (!keepOpen) close();
   try {
-    item?.provider?.run?.(item);
+    item.provider?.run?.(item);
   } catch {
     // A provider whose action fails must not take the palette down with it.
   }
+  if (keepOpen) refresh(lastQuery);
+}
+
+function openActions() {
+  const item = flat[cursor];
+  if (!item?.provider?.actions) return;
+  const offered = (() => {
+    try {
+      return item.provider.actions(item) || [];
+    } catch {
+      return [];
+    }
+  })();
+  if (!offered.length) return;
+  actionsFor = item;
+  cursor = 0;
+  render();
+}
+
+function closeActions() {
+  if (!actionsFor) return false;
+  actionsFor = null;
+  cursor = 0;
+  const input = $("palette-input");
+  if (input && input.value !== lastQuery) input.value = lastQuery;
+  refresh(lastQuery);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +279,11 @@ export function openPalette(prefix = "") {
   const input = $("palette-input");
   if (!dialog || !input) return;
   input.value = prefix;
+  actionsFor = null;
+  // Providers hold per-session state — whether people search reaches into
+  // excluded OUs, how stale a cached job list is. They reset themselves on
+  // this rather than the palette knowing which of them have any.
+  window.dispatchEvent(new CustomEvent("warden:quick-search-opened"));
   if (!dialog.open) dialog.showModal();
   syncFooter();
   refresh(input.value);
@@ -216,6 +321,17 @@ export function initQuickSearch() {
   input.addEventListener("input", () => refresh(input.value));
 
   input.addEventListener("keydown", (event) => {
+    // Escape means one thing here: back out one level. Left to the browser it
+    // would empty the search field instead — reasonable for a search box, and
+    // wrong for a palette, where it costs a second press to dismiss something
+    // that should take one. The field keeps its own clear button.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (actionsFor) closeActions();
+      else close();
+      return;
+    }
     if (event.key === "Tab") {
       event.preventDefault();
       cycleScope(event.shiftKey);
@@ -228,9 +344,32 @@ export function initQuickSearch() {
       render();
       return;
     }
+    if (event.key === "ArrowRight" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+      // Only when the caret is at the end, or ArrowRight would stop being a
+      // way to move through what someone is typing.
+      const atEnd = input.selectionStart === input.value.length;
+      if (event.key === "Enter" || atEnd) {
+        event.preventDefault();
+        openActions();
+        return;
+      }
+    }
+    if (event.key === "ArrowLeft" && actionsFor) {
+      event.preventDefault();
+      closeActions();
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       choose(cursor);
+    }
+  });
+
+  // Escape backs out of the action list first, and only then closes.
+  dialog.addEventListener("cancel", (event) => {
+    if (actionsFor) {
+      event.preventDefault();
+      closeActions();
     }
   });
 

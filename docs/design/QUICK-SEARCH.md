@@ -1,7 +1,6 @@
 # Quick search — Ctrl+Shift+P, and why finding a person is slow today
 
-Status: **Phases 1 and 2 shipped.** Phase 3 — per-result actions, the jobs
-provider, and the snapshot-age footer — is still a plan.
+Status: **shipped** — all three phases.
 
 The ask: a VS Code-style quick search on **Ctrl+Shift+P**, because looking up a
 student is the most frequent thing anyone does in this console, built so that
@@ -404,7 +403,7 @@ on adjacent shortcuts is worse than either alone.
 | --- | --- | --- |
 | **1** ✅ | `find_users` on `DirectoryService` + `GET /api/directory/find`, snapshot-backed, with the ranking of §2.4 and the folded-key cache | Shipped. Ctrl+K points at it; a lookup went from an LDAPS bind plus a Graph call to ~5 ms |
 | **2** ✅ | The provider registry and the new palette component; port navigation, commands and people onto it; bind Ctrl+Shift+P and Ctrl+K | Shipped. Ctrl+Shift+P goes straight to people; adding a kind of result is a file |
-| **3** | Per-result actions (`→`), the jobs provider, live-search fallback row, snapshot-age footer | Where "further actions, effortlessly" gets proven — if adding the jobs provider is not a single small file, phase 2 got the seam wrong |
+| **3** ✅ | Per-result actions (`→`), the jobs provider, live-search fallback row, snapshot-age footer | Shipped. The jobs provider is one file and touched nothing else, which is the seam holding |
 
 Phase 1 is worth doing on its own even if the palette work slips: it is the part
 that makes looking someone up fast, and it is a bug fix as much as a feature —
@@ -535,3 +534,52 @@ search stays a navigator when the directory is unreachable.
 Per-result actions (`→` for "copy UPN", "open in Jobs"), the jobs provider, the
 snapshot-age footer, and the "search live instead" row when no snapshot exists.
 The registry already carries an `actions` hook for the first of those.
+
+---
+
+## What Phase 3 actually shipped
+
+**Per-result actions.** `→` (or Ctrl+Enter) opens the focused row's actions in
+place of the results; `←` and Escape back out with the query intact. A person
+offers open-in-editor and copy for the UPN, the account name and the campus ID.
+Two additions to the provider contract carry it: `search` may return
+`{ items, note }`, and an item may set `keepOpen`.
+
+**The jobs provider** searches run history on `#`, matching what someone
+actually remembers about a job — its type, the file it ran against, the day —
+and its id, because that is what a colleague's message contains. It is **one
+file that touched nothing else**, which was the whole point of Phase 2. It
+caches the index per palette session: job history changes when a job runs, not
+between keystrokes.
+
+**The footer says what a result set cannot.** `snapshot 15m old`, or
+`live directory — no snapshot` when the fast path was unavailable. A person
+hired this morning is not in last night's snapshot, and without the age that
+reads as "no such account" rather than "refresh".
+
+**Accounts in excluded OUs are offered, not hidden** — a trailing row,
+`Show 3 more in excluded OUs`, which widens the search in place rather than
+closing the palette. Per search and reset on every open, so nobody ends up
+permanently searching a directory that is two-thirds tombstones.
+
+### Deviating from §2.4 on the no-snapshot case
+
+The plan wanted an explicit "search the directory live" row rather than an
+automatic fallback, to make the cost visible. Phase 2 shipped the automatic
+fallback, and this phase kept it: an extra keystroke on *every* lookup, for as
+long as no snapshot exists, is a worse trade than a footer that names the cost.
+The note does the work the row was meant to do.
+
+### Two things the browser found
+
+**Escape was being eaten by the search field.** `type="search"` clears on
+Escape before anything else sees it, so dismissing a palette someone had typed
+into took two presses, and backing out of the action list left the results
+showing a query the field no longer held. Escape now means one thing — back out
+one level — and the query is remembered rather than read back off an input the
+browser is allowed to empty.
+
+**A test hard-coded the number of scopes.** `test_tab_cycles_the_scopes` walked
+four Tab presses and expected to be home; adding the jobs provider made that
+five. It reads the count from the registry now, so the next provider joins the
+cycle without a test failing for the wrong reason.

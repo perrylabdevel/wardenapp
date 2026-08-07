@@ -16,6 +16,7 @@
 import "./quick-search/providers/navigation.js";
 import "./quick-search/providers/commands.js";
 import "./quick-search/providers/people.js";
+import "./quick-search/providers/jobs.js";
 
 export { registerCommands } from "./quick-search/providers/commands.js";
 export { close, isOpen, openPalette } from "./quick-search/palette.js";

@@ -1953,9 +1953,15 @@
             <kbd class="palette-kbd">Esc</kbd>
           </div>
           <ul id="palette-results" class="palette-results" role="listbox" aria-label="Results"></ul>
-          <!-- Filled from the registry, so a provider added later advertises
-               its own sigil without anyone editing this line. -->
-          <div id="palette-foot" class="palette-foot"></div>
+          <div id="palette-foot" class="palette-foot">
+            <!-- Filled from the registry, so a provider added later advertises
+                 its own sigil without anyone editing this line. -->
+            <span id="palette-scopes" class="palette-scopes"></span>
+            <!-- What a result set says about itself: how old the snapshot
+                 behind these people is, or that they came from the live
+                 directory instead. -->
+            <span id="palette-note" class="palette-note"></span>
+          </div>
         </dialog>
 
   <div id="toast-container" class="toast-container pointer-events-none fixed right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>

@@ -33,6 +33,16 @@
  * cannot inject markup, which matters because one of them returns names out of
  * Active Directory.
  *
+ * Two optional shapes a provider can reach for:
+ *
+ * * **`search` may return `{ items, note }`** instead of a bare array. The note
+ *   goes in the footer — how old the snapshot behind these results is, or that
+ *   they came from the live directory instead. It is where a result set says
+ *   something about itself that no single row can.
+ * * **an item may set `keepOpen: true`.** Running it leaves the palette open
+ *   and re-runs the search, which is what lets a row widen its own result set —
+ *   "show the 3 more in excluded OUs" is an item, not a second control.
+ *
  * Two rules a provider does not get to bend, inherited from the palette this
  * replaces and just as binding here:
  *
@@ -111,6 +121,8 @@ export function providersFor(prefix) {
  * Cancellation is by token, not by time: typing "mel" then "mell" can land in
  * either order, and the older answer arriving second would otherwise replace
  * the newer one.
+ *
+ * `onResults(provider, items, token, note)`.
  */
 export function runSearch(raw, { token, onResults }) {
   const { prefix, query } = parseInput(raw);
@@ -127,12 +139,18 @@ export function runSearch(raw, { token, onResults }) {
       continue;
     }
 
+    const deliver = (result) => {
+      // A bare array or `{ items, note }` — the second form only exists so a
+      // provider can say something about the set as a whole.
+      const items = Array.isArray(result) ? result : result?.items || [];
+      const note = Array.isArray(result) ? "" : result?.note || "";
+      onResults(provider, items, token, note);
+    };
+
     if (outcome && typeof outcome.then === "function") {
-      outcome
-        .then((items) => onResults(provider, items || [], token))
-        .catch(() => {});
+      outcome.then(deliver).catch(() => {});
     } else {
-      onResults(provider, outcome || [], token);
+      deliver(outcome);
     }
   }
 }
