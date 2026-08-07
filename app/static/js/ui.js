@@ -188,12 +188,23 @@ export function canCommit() {
   return hasPermission(WRITE_EXECUTE);
 }
 
-/** Why live mode is unavailable, or "" when it is on offer. */
+/**
+ * Why live mode is unavailable, or "" when it is on offer.
+ *
+ * Worded for someone learning the app, because that is who reads it. The role
+ * exists so a person can run the real thing against the real directory and find
+ * out what it does — the restriction is on the last step only, and saying
+ * "training mode" rather than naming a permission they lack keeps that the
+ * point. Whoever needs the permission name can hover the control and read it in
+ * `applyPermissionGate`, or ask; whoever is learning does not need to be told
+ * they are less trusted.
+ */
 export function commitBlockedReason() {
   return canCommit()
     ? ""
-    : "Observer accounts preview changes; they don't apply them. "
-      + "Applying needs the write.execute permission (Warden.Operator).";
+    : "Training mode — this account runs everything as a rehearsal and never "
+      + "writes to Active Directory or Entra. The preview is real: real accounts, "
+      + "real reasons. Ask for the Operator role when you want to apply changes.";
 }
 
 /**

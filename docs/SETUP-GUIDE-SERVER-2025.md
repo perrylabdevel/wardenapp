@@ -264,8 +264,9 @@ Create a client secret, and four app roles with member type **Users/Groups**:
 | Warden Operator | `Warden.Operator` |
 | Warden Admin | `Warden.Admin` |
 
-`Warden.Observer` previews everything and applies nothing. It is what a second
-person should get before they get Operator.
+`Warden.Observer` is training mode: it rehearses everything against the real
+directory and applies nothing. It is what someone learning the app should hold
+before they get Operator.
 
 Then Enterprise applications → Users and groups, and assign roles. Assign to the
 account you will actually sign in with — sign-in is refused outright for an

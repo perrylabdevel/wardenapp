@@ -36,9 +36,9 @@ from app.security.permissions import WRITE_EXECUTE
 #: Shown to the operator on denial, and worth keeping specific: "403" alone
 #: reads as a bug in the app, and this is not one.
 COMMIT_DENIED_DETAIL = (
-    "This account may preview changes but not apply them. "
-    "Re-run with dry run on, or ask for the write.execute permission "
-    "(Warden.Operator) to commit."
+    "Training mode — this account runs everything as a rehearsal and never "
+    "writes to Active Directory or Entra. Re-run with dry run on, or ask for "
+    "the Operator role to apply changes."
 )
 
 #: A 409 rather than a 403: nothing is missing, the operator has asked for this

@@ -149,16 +149,29 @@ _READER_PERMISSIONS = frozenset(
     }
 )
 
-# An Observer opens every workspace an Operator does, selects accounts, builds a
-# batch and runs it against the real directory — and can only ever run it in dry
-# mode, because WRITE_EXECUTE is what turns a plan into a change and this role
-# does not have it. It is the role a pilot user gets.
+# Training mode, as a role. Someone learning Warden opens every workspace an
+# Operator does, selects real accounts, builds a real batch and runs it against
+# the real directory — and it can only ever be a rehearsal, because WRITE_EXECUTE
+# is what turns a plan into a change and this role does not have it.
 #
-# What it deliberately leaves out, beyond WRITE_EXECUTE itself:
+# The point is fidelity: everything short of the write should behave exactly as
+# it does for an Operator, because a rehearsal you cannot learn from is not worth
+# having. So this role is generous on purpose, and the exclusions below are the
+# short list of things that either cannot be rehearsed or would expose somebody
+# else's data.
 #
-# * SYNC_TRIGGER and AUDIT_EXPORT — a sync cycle is a real write with no preview
-#   mode at all, and an export walks history out of the building.
-# * ARTIFACT_DOWNLOAD — the reason it stopped riding on IMPORT_EXECUTE.
+# * SYNC_TRIGGER — an AD Connect cycle is a real write with no preview mode at
+#   all, so there is nothing here to rehearse.
+# * ARTIFACT_DOWNLOAD — worth stating precisely, because the obvious reading is
+#   that this blocks a teaching moment. It does not. `document_operation` in
+#   app/documents/student_sso.py returns "" for any dry run, so a rehearsal
+#   never produces an artifact and there is nothing of *their own* to withhold.
+#   What the permission actually guards is other people's *live* jobs, which are
+#   visible in shared history at reader tier and whose SSO packets carry real
+#   initial passwords. Granting it would teach nothing and expose exactly that.
+# * AUDIT_EXPORT — the per-job CSV reports are REPORT_VIEW and stay available, so
+#   a learner sees the full output of their own rehearsal. This permission is the
+#   bulk index export, which walks everyone's history out of the building.
 # * USER_UNLOCK and USER_PASSWORD_RESET — these carry no route today, so granting
 #   them would grant nothing now; the objection is what happens later. Neither
 #   has a preview mode to build, so the route that eventually carries them will

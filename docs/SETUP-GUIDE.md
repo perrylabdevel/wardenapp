@@ -322,7 +322,7 @@ console is how you fix it.
    | Display name | Value | Description |
    |---|---|---|
    | Warden Reader | `Warden.Reader` | View jobs, reports, and read-only audits |
-   | Warden Observer | `Warden.Observer` | Preview every change against the real directory; apply none of them |
+   | Warden Observer | `Warden.Observer` | Training mode — rehearse every change against the real directory; apply none |
    | Warden Operator | `Warden.Operator` | Preview, import, and approved user changes |
    | Warden Admin | `Warden.Admin` | Settings, roles, licensing, and destructive actions |
 

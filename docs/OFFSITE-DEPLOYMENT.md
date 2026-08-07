@@ -180,7 +180,7 @@ Roles (implemented in `app/security/permissions.py`):
 | Role | Intended access |
 |------|-----------------|
 | `Warden.Reader` | View jobs, reports, health details, and read-only audits |
-| `Warden.Observer` | Everything an Operator can *preview*, and nothing it can apply — the role for a pilot or an evaluation |
+| `Warden.Observer` | Training mode: everything an Operator can *preview*, run against the real directory, and nothing it can apply |
 | `Warden.Operator` | Preview, dry-run, approved imports, unlocks, resets, and selected user changes |
 | `Warden.Admin` | Settings, role administration, licensing, sync, destructive cloud actions, and all operator functions |
 
