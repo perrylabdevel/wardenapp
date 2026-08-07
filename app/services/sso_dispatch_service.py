@@ -217,6 +217,11 @@ class SsoDispatchService(ConfigBackedService):
             resolved = resolve_address(row, config=self.config, allow_work1=allow_work1)
             if not resolved:
                 return "", "no personal address on file for this account"
+            if resolved.alternates:
+                # Say which of several was used, in the row's own details, so a
+                # report of four hundred sends can be read afterwards.
+                others = ", ".join(resolved.alternates)
+                return resolved.address, f"personal address ({resolved.source}; not sent to {others})"
             return resolved.address, f"personal address ({resolved.source})"
 
         typed = str(item.get("to_address") or "").strip() or fallback_address

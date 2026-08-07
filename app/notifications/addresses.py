@@ -27,12 +27,33 @@ WORK1 = "work1"
 class ResolvedAddress:
     address: str
     source: str
+    #: Other deliverable addresses on the same row, in the order found. Nothing
+    #: is sent to these — they exist so an operator can see that the row offered
+    #: a choice and which one was taken.
+    alternates: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.address)
 
 
 NO_ADDRESS = ResolvedAddress(address="", source="")
+
+# A cell can hold more than one address. The source export separates them with a
+# comma, a semicolon, or whitespace, and none of those can appear inside an
+# address, so splitting on them cannot break a single valid one apart.
+_SEPARATORS = re.compile(r"[,;\s]+")
+
+
+def split_addresses(value: str) -> tuple[str, ...]:
+    """Every candidate in one cell.
+
+    `FINAID` is not reliably single-valued. Before this, a cell reading
+    `a@x.com, b@y.com` failed the address grammar outright — commas are not
+    legal in it — so `resolve_address` returned NO_ADDRESS and the row was
+    counted as having no personal email. A student with two addresses on file
+    got fewer messages than one with none had any right to expect: zero.
+    """
+    return tuple(part for part in _SEPARATORS.split((value or "").strip()) if part)
 
 
 def is_deliverable(value: str, *, campus_domains: tuple[str, ...]) -> bool:
@@ -72,16 +93,37 @@ def resolve_address(
     populated on 2.0%, and on those rows it is usually either the person's own
     campus mailbox or a parent/guardian — so it is opt-in, and campus values are
     filtered out of both columns regardless.
+
+    A cell holding several addresses yields the first deliverable one; the rest
+    come back in `alternates` so the row can show what else was on offer. See
+    `split_addresses` for why a multi-value cell used to yield nothing at all.
     """
     campus = campus_domains_from_config(config)
+    columns = (FINAID, WORK1) if allow_work1 else (FINAID,)
 
-    finaid = first_value(row, (FINAID,))
-    if is_deliverable(finaid, campus_domains=campus):
-        return ResolvedAddress(address=finaid.strip(), source=FINAID)
+    chosen: ResolvedAddress | None = None
+    others: list[str] = []
+    seen: set[str] = set()
 
-    if allow_work1:
-        work1 = first_value(row, (WORK1,))
-        if is_deliverable(work1, campus_domains=campus):
-            return ResolvedAddress(address=work1.strip(), source=WORK1)
+    for column in columns:
+        for candidate in split_addresses(first_value(row, (column,))):
+            value = candidate.strip()
+            if not is_deliverable(value, campus_domains=campus):
+                continue
+            key = value.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            if chosen is None:
+                chosen = ResolvedAddress(address=value, source=column)
+            else:
+                others.append(value)
 
-    return NO_ADDRESS
+    if chosen is None:
+        return NO_ADDRESS
+    # One message, to one person. Which of several a row offers is the first
+    # deliverable one in column order — FINAID before WORK1, and left to right
+    # within a cell — because the alternative is deciding on a student's behalf
+    # that a second address, which may be a parent's, should also receive their
+    # credentials.
+    return ResolvedAddress(address=chosen.address, source=chosen.source, alternates=tuple(others))

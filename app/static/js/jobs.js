@@ -50,8 +50,8 @@ import {
 } from "./tags.js";
 
 const COLUMN_PRESETS = {
-  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "license_status", "flags", "messages"],
-  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "flags", "messages"],
+  import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "notification_alternates", "license_status", "flags", "messages"],
+  preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "notification_alternates", "flags", "messages"],
   cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
@@ -61,7 +61,7 @@ const COLUMN_PRESETS = {
   ad_enable: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "target_ou", "distinguished_name", "details"],
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
-  user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "details", "messages"],
+  user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "notification_alternates", "details", "messages"],
   // A dispatch report answers one question — who was mailed, at what address —
   // so the address and its source lead, ahead of the identity columns that say
   // which handout went out.

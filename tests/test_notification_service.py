@@ -363,3 +363,28 @@ def test_the_body_references_the_logo_it_attaches(audit) -> None:
     message = sender.sent[0]
     assert len(inline_attachments(message)) == 1
     assert f"cid:{LOGO_CONTENT_ID}" in message.body_html
+
+
+def test_a_row_with_two_addresses_is_mailed_and_says_which_one(audit) -> None:
+    """Before the split it was counted as having no address and skipped."""
+    job = make_job(audit, [make_row(finaid="adelynkirkland13@example.com, parent@example.org")])
+    sender = RecordingSender()
+
+    counts = AccountNotificationService(config(), audit, sender=sender).notify_for_job(job)
+
+    assert counts["sent"] == 1
+    assert counts["no_address"] == 0
+    assert sender.sent[0].to_address == "adelynkirkland13@example.com"
+    assert job.rows[0]["notification_address"] == "adelynkirkland13@example.com"
+    assert job.rows[0]["notification_alternates"] == "parent@example.org"
+
+
+def test_only_one_message_goes_out_however_many_addresses_a_row_carries(audit) -> None:
+    """The second address may be a parent's. One message, to one person."""
+    job = make_job(audit, [make_row(finaid="a@example.org; b@example.org; c@example.org")])
+    sender = RecordingSender()
+
+    AccountNotificationService(config(), audit, sender=sender).notify_for_job(job)
+
+    assert len(sender.sent) == 1
+    assert sender.sent[0].to_address == "a@example.org"

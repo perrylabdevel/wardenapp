@@ -183,6 +183,12 @@ class AccountNotificationService:
             attempted += 1
             row["notification_address"] = resolved.address
             row["notification_source"] = resolved.source
+            # What else the row offered. One message goes to one person, so the
+            # rest are recorded rather than used — otherwise a cell holding a
+            # student's address and a parent's looks identical in the report to
+            # a cell holding one address, and nobody can tell which was picked.
+            if resolved.alternates:
+                row["notification_alternates"] = ", ".join(resolved.alternates)
             try:
                 result = sender.send(message)
             except Exception as exc:  # transport blew up rather than declining
