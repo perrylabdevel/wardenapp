@@ -306,6 +306,7 @@ function renderSelectionBar() {
   applyPermissionGate($("ue-dir-enable-btn"), "user.enable", {
     enabledTitle: "Enable the selected accounts and move them to the chosen OU",
     roleHint: "Operator and above",
+    commits: true,
   });
   // Delete stays on screen whether or not it is available — the config switch
   // and the ad.delete permission both explain themselves on hover.
@@ -316,6 +317,7 @@ function renderSelectionBar() {
   applyAccountDeleteGate(
     $("ue-dir-delete-btn"),
     "Delete the selected accounts from Active Directory — cannot be undone",
+    { commits: true },
   );
   // Dry run stays available while the send switch is off: seeing which of a
   // selection would even receive one is how an operator decides to ask for it.

@@ -330,3 +330,76 @@ def test_resize_exports_reset_shell_layout() -> None:
     exports = _module_exports()
     assert "resetShellLayout" in exports["resize.js"]
     assert "runJobActivity" in exports["ui.js"]
+
+
+# ---------------------------------------------------------------------------
+# the commit gate
+# ---------------------------------------------------------------------------
+
+
+def test_action_tray_cannot_leave_dry_mode_without_the_permission() -> None:
+    """The tray owns the dry/live toggle for the audit workspace.
+
+    The API is the enforcement and this is the courtesy — but the courtesy is
+    what a pilot user actually experiences, and a tray that lets an Observer
+    tick "live" and then collects a 403 teaches them nothing about why.
+
+    `isDryRun()` is the assertion that matters: three places force the flag on,
+    and this is the one every action goes through, so it is the one that must
+    not be able to answer wrong even if the checkbox is somehow flipped.
+    """
+    source = (JS_DIR / "action-tray.js").read_text(encoding="utf-8")
+
+    assert "canCommit" in source, "the tray never consults the commit permission"
+    assert "isDryRun: () => dryRun || !canCommit()" in source, (
+        "isDryRun() can report live mode for an account that may not commit"
+    )
+    assert "mode.disabled = Boolean(reason)" in source, (
+        "the dry-run checkbox is not disabled for a preview-only account"
+    )
+
+
+def test_every_live_button_is_in_the_commit_gate_list() -> None:
+    """A live control paired with a dry-run sibling must be gated.
+
+    The naming convention is the only thing that makes this checkable: a control
+    with a `-dry-btn` twin is by construction the live half of a pair, and the
+    live half is exactly what an Observer must not be offered. A new pair added
+    to index.html without a line in COMMIT_BUTTON_IDS is the failure this
+    catches — the button would render enabled and collect a 403.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    ui = (JS_DIR / "ui.js").read_text(encoding="utf-8")
+
+    ids = set(re.findall(r'id="([\w-]+-btn)"', html))
+    listed = set(re.findall(r'^\s*"([\w-]+-btn)",', ui, re.M))
+
+    # `ue-sso-dry-btn` pairs with `ue-sso-send-btn`, not `ue-sso-btn` — the live
+    # half of a pair is not always the id with `-dry` deleted.
+    def live_twin(dry_id: str) -> str | None:
+        stem = dry_id.replace("-dry-btn", "")
+        for candidate in (f"{stem}-btn", f"{stem}-send-btn", f"{stem}-live-btn"):
+            if candidate in ids:
+                return candidate
+        return None
+
+    missing = sorted(
+        twin
+        for dry_id in ids
+        if dry_id.endswith("-dry-btn") and (twin := live_twin(dry_id)) and twin not in listed
+    )
+    assert missing == [], (
+        "these live buttons have a dry-run sibling but no entry in "
+        "COMMIT_BUTTON_IDS, so a preview-only account is offered them: "
+        + ", ".join(missing)
+    )
+
+
+def test_commit_gate_list_names_real_buttons() -> None:
+    """A typo would make the test above pass while gating nothing."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    ui = (JS_DIR / "ui.js").read_text(encoding="utf-8")
+    listed = set(re.findall(r'^\s*"([\w-]+-btn)",', ui, re.M))
+    assert listed, "COMMIT_BUTTON_IDS did not parse — the regex or the list moved"
+    unknown = sorted(button for button in listed if f'id="{button}"' not in html)
+    assert unknown == [], f"COMMIT_BUTTON_IDS names buttons not in index.html: {unknown}"

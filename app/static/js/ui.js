@@ -37,6 +37,11 @@ let notificationConfig = { sso_document: { enabled: false, from_address: "" } };
 
 const AD_DELETE = "ad.delete";
 const NOTIFICATION_SEND = "notification.send";
+// The permission that turns a plan into a change. It gates no endpoint of its
+// own — the API checks it where a request asks for dry_run: false — so nothing
+// here is the enforcement. It is the courtesy: a person who clicks a live
+// button and gets a 403 learns less than one who sees it greyed with why.
+const WRITE_EXECUTE = "write.execute";
 
 export function configureRemediation(config) {
   remediationConfig = config?.remediation || { allow_account_delete: false };
@@ -70,10 +75,14 @@ export function ssoSendBlockedReason() {
   return "";
 }
 
-/** Show a live Send control in whatever state the gates leave it. */
+/** Show a live Send control in whatever state the gates leave it.
+ *
+ * Always a commit: unlike Delete and Enable there is no dry-run sibling calling
+ * this, because a dispatch preview goes through `applyPermissionGate` instead.
+ */
 export function applySsoSendGate(button, enabledTitle) {
   if (!button) return;
-  const reason = ssoSendBlockedReason();
+  const reason = ssoSendBlockedReason() || commitBlockedReason();
   button.classList.remove("hidden");
   button.disabled = Boolean(reason);
   button.classList.toggle("opacity-50", Boolean(reason));
@@ -88,10 +97,120 @@ export function applySsoSendGate(button, enabledTitle) {
 export function configureIdentity(identity) {
   const permissions = identity?.permissions;
   operatorPermissions = Array.isArray(permissions) ? new Set(permissions) : null;
+  applyCommitGates();
+}
+
+/**
+ * Every control whose click writes to Active Directory, Entra or an inbox.
+ *
+ * All of them are static markup in index.html, and most have a `-dry-btn`
+ * sibling that stays available — which is the shape of the Observer role: the
+ * rehearsal is never the thing being withheld.
+ *
+ * Listing them here rather than gating each at its own wire-up is deliberate.
+ * A little over half already had a permission gate on their render path and
+ * pass `commits: true` there; the rest had none, and adding twelve scattered
+ * calls would have made "is every live button gated?" a question nobody could
+ * answer without reading twelve files. Missing from this list is the failure
+ * mode, so the list is one thing to read.
+ *
+ * Excluded on purpose: restart, settings save, job delete, licence assignment
+ * and the exports. Those write too, but they have no dry run to fall back to,
+ * so an Observer is kept out of them by not holding their permission at all —
+ * `COMMITTING_ROUTES` in app/security/permissions.py is that half of the rule.
+ */
+const COMMIT_BUTTON_IDS = [
+  "import-btn",
+  "jobs-action-ad-delete-btn",
+  "jobs-action-ad-disable-btn",
+  "jobs-action-ad-enable-btn",
+  "jobs-action-alias-fix-btn",
+  "jobs-action-cloud-delete-btn",
+  "jobs-action-cloud-enable-btn",
+  "jobs-action-cloud-restore-btn",
+  "jobs-action-sso-send-btn",
+  "ue-auth-phone-btn",
+  "ue-cloud-fix-btn",
+  "ue-cloud-link-btn",
+  "ue-create-live-btn",
+  "ue-delete-btn",
+  "ue-dir-delete-btn",
+  "ue-dir-disable-btn",
+  "ue-dir-enable-btn",
+  "ue-dir-heal-btn",
+  "ue-dir-sso-send-btn",
+  "ue-disable-btn",
+  "ue-dup-delete-btn",
+  "ue-dup-retire-btn",
+  "ue-edit-btn",
+  "ue-enable-btn",
+  "ue-heal-btn",
+  "ue-pilot-migrate-btn",
+  "ue-rename-btn",
+  "ue-sso-send-btn",
+];
+
+export { COMMIT_BUTTON_IDS };
+
+/**
+ * Lock every live control for an account that may only preview.
+ *
+ * Only ever *adds* a reason: a button already disabled by its own gate keeps
+ * that gate's explanation, because "you need ad.delete" is more actionable than
+ * "this account previews" when both are true.
+ */
+export function applyCommitGates() {
+  const reason = commitBlockedReason();
+  if (!reason) return;
+  for (const id of COMMIT_BUTTON_IDS) {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    if (button.disabled && button.title) continue;
+    button.disabled = true;
+    button.classList.add("opacity-50", "cursor-not-allowed");
+    button.title = reason;
+  }
 }
 
 function hasPermission(permission) {
   return operatorPermissions === null || operatorPermissions.has(permission);
+}
+
+/**
+ * Whether this operator may run anything for real, or only preview it.
+ *
+ * Every workspace asks this, because on almost every screen the live action and
+ * the dry run are the same control in two modes. An account without it — a
+ * Warden.Observer, which is what a pilot user gets — keeps every preview and
+ * loses every commit.
+ */
+export function canCommit() {
+  return hasPermission(WRITE_EXECUTE);
+}
+
+/** Why live mode is unavailable, or "" when it is on offer. */
+export function commitBlockedReason() {
+  return canCommit()
+    ? ""
+    : "Observer accounts preview changes; they don't apply them. "
+      + "Applying needs the write.execute permission (Warden.Operator).";
+}
+
+/**
+ * The same visible-but-disabled treatment for a control that commits.
+ *
+ * Separate from `applyPermissionGate` because the reason is not "you need
+ * write.execute" — that reads as a missing grant to chase. It is "this account
+ * previews", which is the whole shape of the role and worth saying in those
+ * words.
+ */
+export function applyCommitGate(button, enabledTitle = "") {
+  if (!button) return;
+  const reason = commitBlockedReason();
+  button.disabled = Boolean(reason);
+  button.classList.toggle("opacity-50", Boolean(reason));
+  button.classList.toggle("cursor-not-allowed", Boolean(reason));
+  button.title = reason || enabledTitle || "";
 }
 
 /**
@@ -119,15 +238,24 @@ export function accountDeleteBlockedReason() {
  * `roleHint` names the role that carries it, because "you need user.enable" is
  * only actionable if you know who to ask for it.
  */
-export function applyPermissionGate(button, permission, { enabledTitle = "", roleHint = "" } = {}) {
+export function applyPermissionGate(
+  button,
+  permission,
+  { enabledTitle = "", roleHint = "", commits = false } = {},
+) {
   if (!button) return;
-  const allowed = hasPermission(permission);
-  button.disabled = !allowed;
-  button.classList.toggle("opacity-50", !allowed);
-  button.classList.toggle("cursor-not-allowed", !allowed);
-  button.title = allowed
-    ? enabledTitle
+  // The specific permission first. Both reasons can apply at once — a Reader
+  // looking at a live Enable button neither holds user.enable nor may commit —
+  // and "you need user.enable" is the one that names something to go and ask
+  // for. "This account previews" is the answer only when the grant is already
+  // there and live mode still isn't.
+  const reason = hasPermission(permission)
+    ? (commits ? commitBlockedReason() : "")
     : `Needs the ${permission} permission${roleHint ? ` (${roleHint})` : ""}.`;
+  button.disabled = Boolean(reason);
+  button.classList.toggle("opacity-50", Boolean(reason));
+  button.classList.toggle("cursor-not-allowed", Boolean(reason));
+  button.title = reason || enabledTitle;
 }
 
 /**
@@ -135,9 +263,9 @@ export function applyPermissionGate(button, permission, { enabledTitle = "", rol
  * visible-but-disabled with the reason on hover. A missing button is a mystery;
  * a disabled one with a tooltip is an answer.
  */
-export function applyAccountDeleteGate(button, enabledTitle) {
+export function applyAccountDeleteGate(button, enabledTitle, { commits = false } = {}) {
   if (!button) return;
-  const reason = accountDeleteBlockedReason();
+  const reason = accountDeleteBlockedReason() || (commits ? commitBlockedReason() : "");
   button.classList.remove("hidden");
   button.disabled = Boolean(reason);
   button.classList.toggle("opacity-50", Boolean(reason));

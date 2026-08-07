@@ -27,6 +27,8 @@
  * registry already holds.
  */
 
+import { canCommit, commitBlockedReason } from "./ui.js";
+
 const $ = (id) => document.getElementById(id);
 
 const TONE_CLASS = {
@@ -58,7 +60,30 @@ export function createActionTray({ trayId, actionsId, modeId }) {
   let dryRun = true;
   if (mode) mode.checked = true;
 
+  /**
+   * Lock the mode on for an account that may only preview.
+   *
+   * Re-read on every render rather than captured once: the tray is built during
+   * wire-up and `/api/auth/me` may not have answered yet, so a value read at
+   * construction time would be "we don't know" frozen into the UI.
+   */
+  function applyCommitGate() {
+    if (!mode) return;
+    const reason = commitBlockedReason();
+    if (reason) {
+      dryRun = true;
+      mode.checked = true;
+    }
+    mode.disabled = Boolean(reason);
+    mode.title = reason;
+    // The checkbox is the whole affordance, so the label has to carry the
+    // explanation too — a disabled tickbox with a tooltip is easy to miss.
+    const label = mode.closest("label");
+    if (label) label.title = reason;
+  }
+
   function applyModeStyling() {
+    applyCommitGate();
     tray.dataset.mode = dryRun ? "dry" : "live";
     for (const button of host.querySelectorAll("[data-tray-action]")) {
       const action = actions.find((item) => item.id === button.dataset.trayAction);
@@ -98,7 +123,11 @@ export function createActionTray({ trayId, actionsId, modeId }) {
   }
 
   mode?.addEventListener("change", () => {
-    dryRun = mode.checked;
+    // A disabled checkbox does not fire this, but the flag is not allowed to
+    // depend on that: the mode is the only thing standing between a selection
+    // and a write, so it is re-derived from the permission rather than trusted
+    // from the DOM.
+    dryRun = mode.checked || !canCommit();
     applyModeStyling();
   });
 
@@ -125,6 +154,15 @@ export function createActionTray({ trayId, actionsId, modeId }) {
       tray.classList.toggle("flex", selectionCount > 0);
     },
     selectionCount: () => selectionCount,
-    isDryRun: () => dryRun,
+    /**
+     * The mode every action reads before it runs.
+     *
+     * Unconditionally true without the permission. `dryRun` is already forced
+     * on in three places above; this is the one every caller actually goes
+     * through, so it is the one that must not be able to answer wrong.
+     */
+    isDryRun: () => dryRun || !canCommit(),
+    /** Let a workspace re-lock the tray once identity has arrived. */
+    refreshPermissions: () => applyModeStyling(),
   };
 }

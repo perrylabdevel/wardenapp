@@ -523,6 +523,7 @@ function updateActionVisibility() {
     applyPermissionGate($("jobs-action-cloud-enable-btn"), "entra.enable", {
       enabledTitle: "Set accountEnabled = true on the selected Entra accounts",
       roleHint: "Operator and above",
+      commits: true,
     });
   }
   show("jobs-action-cloud-delete-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
@@ -557,6 +558,7 @@ function updateActionVisibility() {
     applyPermissionGate($("jobs-action-ad-enable-btn"), "user.enable", {
       enabledTitle: "Enable the selected accounts and move them to the chosen OU",
       roleHint: "Operator and above",
+      commits: true,
     });
     applyAccountDeleteGate(
       $("jobs-action-ad-delete-dry-btn"),
@@ -565,6 +567,7 @@ function updateActionVisibility() {
     applyAccountDeleteGate(
       $("jobs-action-ad-delete-btn"),
       "Delete the selected accounts from Active Directory — cannot be undone",
+      { commits: true },
     );
   }
   // Re-sending the handout belongs to the run types whose rows are people the
