@@ -370,6 +370,14 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
+    # --- Banner (SIS) student email ---
+    # These write to the system of record, not just to AD. Operator-level for
+    # consistency with the other user mutations; raise them if the Registrar
+    # wants SIS writes held to a higher bar. Both carry a dry run, so an
+    # Observer reaches the rehearsal and WRITE_EXECUTE gates the commit.
+    ("GET", "/api/banner/student-email/status"): SERVER_VIEW,
+    ("POST", "/api/banner/student-email"): USER_UPDATE,
+    ("POST", "/api/banner/student-email/batch"): USER_UPDATE,
     ("POST", "/api/ad/users/link-sync-anchor"): ENTRA_LINK,
     # Read-only connector-space query on the sync host — the same trust as
     # reading sync status, not the trust to start a cycle.
@@ -472,6 +480,8 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/server/update"): "UPDATE",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",
+    # A batch SIS write is not reversible from inside the app.
+    ("POST", "/api/banner/student-email/batch"): "CONFIRM",
 }
 
 #: Routes that change something and have no preview mode to offer.

@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     azure_client_id: str = Field(default="", alias="AZURE_CLIENT_ID")
     azure_client_secret: str = Field(default="", alias="AZURE_CLIENT_SECRET")
 
+    # Optional ORDS service for writing institutional student email to Banner.
+    banner_email_api_url: str = Field(default="", alias="BANNER_EMAIL_API_URL")
+    banner_email_token_url: str = Field(default="", alias="BANNER_EMAIL_TOKEN_URL")
+    banner_email_client_id: str = Field(default="", alias="BANNER_EMAIL_CLIENT_ID")
+    banner_email_client_secret: str = Field(default="", alias="BANNER_EMAIL_CLIENT_SECRET")
+    banner_email_type_code: str = Field(default="", alias="BANNER_EMAIL_TYPE_CODE")
+    banner_email_timeout_seconds: float = Field(default=30.0, alias="BANNER_EMAIL_TIMEOUT_SECONDS")
+    banner_email_verify_tls: bool = Field(default=True, alias="BANNER_EMAIL_VERIFY_TLS")
+
 
 def load_yaml_config(path: str | Path = "config.yaml") -> dict[str, Any]:
     config_path = Path(path)

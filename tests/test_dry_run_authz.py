@@ -70,6 +70,22 @@ DRY_RUNNABLE_ENDPOINTS: list[tuple[str, str, dict[str, Any], str]] = [
     # Not in the pilot plan's table because no role short of Admin can reach it,
     # but it carries a dry run and so it carries the gate.
     ("POST", "/api/ad/users/delete", {"accounts": []}, "DELETE"),
+    # Banner (SIS) writes. These arrived after the gate was built — the first
+    # real test of whether a new dry-runnable endpoint picks it up rather than
+    # shipping its own `dry_run` field and quietly opting out. They write to the
+    # system of record, which AD is downstream of, so they matter more than most.
+    (
+        "POST",
+        "/api/banner/student-email",
+        {"student_id": "900123456", "email_address": "a@mvsu.edu"},
+        "",
+    ),
+    (
+        "POST",
+        "/api/banner/student-email/batch",
+        {"rows": [{"student_id": "900123456", "email_address": "a@mvsu.edu"}]},
+        "CONFIRM",
+    ),
 ]
 
 #: A role that may reach every one of those routes and still may not commit.

@@ -1,0 +1,135 @@
+openapi: 3.0.3
+info:
+  title: MVSU Banner Student Email API
+  version: 1.0.0
+  description: >-
+    Narrow server-to-server API used by the Argos AD Importer to preview or update
+    one institutional student email address in Banner.
+servers:
+  - url: https://banner-api.example.edu/ords/mvsu
+security:
+  - oauth2ClientCredentials: []
+paths:
+  /banner/student-email:
+    post:
+      operationId: updateStudentEmail
+      summary: Preview or update a student's institutional email address
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentEmailUpdateRequest'
+      responses:
+        '200':
+          description: Preview, no-change, or successful update
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentEmailUpdateResponse'
+        '400':
+          description: Invalid ID, email address, email type, or request
+        '401':
+          description: Missing or invalid OAuth token
+        '403':
+          description: Client lacks the Banner student-email role
+        '404':
+          description: Active Banner person not found for the supplied student ID
+        '409':
+          description: Request ID was already used with different input
+        '500':
+          description: Banner validation or update failed
+        '503':
+          description: Banner adapter is not configured
+components:
+  securitySchemes:
+    oauth2ClientCredentials:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://banner-api.example.edu/ords/mvsu/oauth/token
+          scopes: {}
+  schemas:
+    StudentEmailUpdateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - email_address
+        - email_type
+        - dry_run
+        - requested_by
+        - request_id
+      properties:
+        student_id:
+          type: string
+          minLength: 3
+          maxLength: 20
+          example: V00123456
+        email_address:
+          type: string
+          format: email
+          maxLength: 254
+          example: jsmith1@students.mvsu.edu
+        email_type:
+          type: string
+          minLength: 1
+          maxLength: 10
+          description: Institution-approved Banner email type code supplied by the DBA.
+          example: CAMP
+        dry_run:
+          type: boolean
+          default: true
+        requested_by:
+          type: string
+          maxLength: 128
+          example: svc-warden@mvsu.edu
+        request_id:
+          type: string
+          maxLength: 64
+          example: 8e221a2d-d369-4f39-bae1-7fd20ad119a8
+        source:
+          type: string
+          maxLength: 64
+          default: argos-ad-importer
+    StudentEmailUpdateResponse:
+      type: object
+      required:
+        - status
+        - student_id
+        - email_address
+        - email_type
+        - changed
+        - request_id
+        - message
+      properties:
+        status:
+          type: string
+          enum: [DRY_RUN, UPDATED, NO_CHANGE]
+        student_id:
+          type: string
+        pidm:
+          type: integer
+          format: int64
+        old_email:
+          type: string
+          nullable: true
+        new_email:
+          type: string
+        email_address:
+          type: string
+        email_type:
+          type: string
+        changed:
+          type: boolean
+        request_id:
+          type: string
+        message:
+          type: string
