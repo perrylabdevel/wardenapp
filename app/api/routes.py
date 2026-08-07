@@ -21,7 +21,18 @@ from app.audit.logger import (
 )
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
+from app.preferences.store import (
+    OPERATIONAL_PATHS,
+    PREFERENCE_PATHS,
+    PreferenceError,
+    effective_settings,
+    for_current_operator,
+    global_defaults,
+    load_preferences,
+    save_preferences,
+)
 from app.security import runtime
+from app.security.identity import current_operator
 from app.security.dry_run import DryRunnable
 from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
@@ -468,6 +479,56 @@ def update_config_settings(request: SettingsUpdateRequest) -> dict[str, Any]:
         return get_service().update_settings(request.updates)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class PreferenceUpdateRequest(BaseModel):
+    """Preferences to merge. A null value clears one back to the install default."""
+
+    updates: dict[str, Any]
+
+
+def _preference_owner() -> str:
+    """Whose preferences this request reads and writes: always the caller's.
+
+    There is deliberately no endpoint that takes an object id. Reading someone
+    else's theme is harmless; reading their operational defaults is a small
+    disclosure, and an endpoint that can name a subject is the shape that grows
+    a "just for admins" exception later. The caller's own id is not a parameter.
+    """
+    operator = current_operator()
+    if operator is None:  # pragma: no cover - middleware denies first
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return operator.object_id
+
+
+@router.get("/preferences/me")
+def get_my_preferences() -> dict[str, Any]:
+    config = load_yaml_config(project_root() / "config.yaml")
+    object_id = _preference_owner()
+    return {
+        # What is actually stored — the UI needs this to tell "I chose the same
+        # value the install uses" from "I have not chosen".
+        "preferences": load_preferences(object_id),
+        "effective": effective_settings(object_id, config),
+        "global_defaults": global_defaults(config),
+        "preference_paths": sorted(PREFERENCE_PATHS),
+        "operational_paths": sorted(OPERATIONAL_PATHS),
+    }
+
+
+@router.put("/preferences/me")
+def update_my_preferences(request: PreferenceUpdateRequest) -> dict[str, Any]:
+    object_id = _preference_owner()
+    try:
+        stored = save_preferences(object_id, request.updates)
+    except PreferenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    config = load_yaml_config(project_root() / "config.yaml")
+    return {
+        "preferences": stored,
+        "effective": effective_settings(object_id, config),
+        "global_defaults": global_defaults(config),
+    }
 
 
 @router.get("/ad/users/directory")
@@ -1333,8 +1394,12 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
         dry_run=request.dry_run,
         run_adsync=request.run_adsync,
         assign_license=request.assign_license,
+        # Resolved for this operator, not for the install. Flipping the global
+        # used to change what everyone else's next import did, mid-session, with
+        # no signal in their browser — the setting most likely to produce a
+        # confusing incident while several people are learning the tool.
         auto_sync_after_import=bool(
-            service.config.get("adsync", {}).get("auto_sync_after_import", False)
+            for_current_operator("adsync.auto_sync_after_import", service.config)
         ),
     )
     if should_sync:

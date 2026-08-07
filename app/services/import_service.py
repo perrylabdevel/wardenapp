@@ -13,6 +13,7 @@ from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
 from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
 from app.documents.student_sso import StudentSsoDocumentService
+from app.preferences.store import for_current_operator
 from app.notifications.service import AccountNotificationService
 from app.services.sso_dispatch_service import dispatch_status as sso_dispatch_status
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
@@ -62,8 +63,11 @@ class ImportService(ConfigBackedService):
                 "account_enabled": self.config.get("import", {}).get("account_enabled", True),
                 "force_password_change": self.config.get("import", {}).get("force_password_change", False),
                 "ms_np_allow_dialin": self.config.get("import", {}).get("ms_np_allow_dialin", True),
-                "allow_mixed_batch": self.config.get("import", {}).get("allow_mixed_batch", False),
-                "default_batch_mode": self.config.get("import", {}).get("default_batch_mode", "strict"),
+                # Per-operator where a preference exists, so the console shows
+                # this person what their next run will actually do rather than
+                # what the install would do for somebody else.
+                "allow_mixed_batch": bool(for_current_operator("import.allow_mixed_batch", self.config)),
+                "default_batch_mode": for_current_operator("import.default_batch_mode", self.config) or "strict",
                 "exclude_ous": excluded_ous_from_config(self.config),
             },
             "snapshot": (
@@ -85,7 +89,12 @@ class ImportService(ConfigBackedService):
                 "winrm_host": adsync.get("winrm_host", ""),
                 "current_host": current_host(),
                 "default_policy": adsync.get("default_policy", "delta"),
-                "auto_sync_after_import": adsync.get("auto_sync_after_import", False),
+                "auto_sync_after_import": bool(
+                    for_current_operator("adsync.auto_sync_after_import", self.config)
+                ),
+                "default_policy_effective": for_current_operator(
+                    "adsync.default_policy", self.config
+                ) or "delta",
             },
             "ad_audit": {
                 "search_base": (audit_cfg.get("search_base") or base_dn).strip(),
@@ -399,10 +408,13 @@ class ImportService(ConfigBackedService):
         An explicit mixed request requires import.allow_mixed_batch; a mixed
         config default without the flag silently falls back to strict (safe).
         """
-        import_cfg = self.config.get("import", {})
-        allow_mixed = bool(import_cfg.get("allow_mixed_batch", False))
+        # Both resolved for the operator making the request, falling back to the
+        # install value. `allow_mixed_batch` can only be narrowed by a preference
+        # — an operator may refuse mixed batches for themselves, never permit
+        # them where the install does not — so this cannot widen anything.
+        allow_mixed = bool(for_current_operator("import.allow_mixed_batch", self.config))
         mode = (requested or "").strip().lower() or str(
-            import_cfg.get("default_batch_mode", "strict")
+            for_current_operator("import.default_batch_mode", self.config) or "strict"
         ).strip().lower()
         if mode not in {"strict", "mixed"}:
             raise ValueError("batch_mode must be 'strict' or 'mixed'")

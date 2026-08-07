@@ -274,6 +274,11 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/docs"): AUTHENTICATED,
     ("GET", "/api/health"): AUTHENTICATED,
     ("GET", "/api/auth/me"): AUTHENTICATED,
+    # Reading and writing your *own* preferences needs no permission beyond
+    # being signed in — there is nothing here to be trusted with. The endpoints
+    # take no subject, so there is deliberately no way to read anyone else's.
+    ("GET", "/api/preferences/me"): AUTHENTICATED,
+    ("PUT", "/api/preferences/me"): AUTHENTICATED,
     # --- server / configuration ---
     ("GET", "/api/health/dependencies"): SERVER_VIEW,
     ("GET", "/api/server/status"): SERVER_VIEW,

@@ -39,3 +39,6 @@ def ensure_data_dirs(config: dict[str, Any]) -> None:
     for key in ("uploads", "audit", "snapshots"):
         rel = paths.get(key, f"data/{key}")
         (project_root() / rel).mkdir(parents=True, exist_ok=True)
+    # Per-operator preferences. Not in `paths` because it is not relocatable —
+    # one file per operator, keyed on Entra object id, and nothing else reads it.
+    (project_root() / "data" / "preferences").mkdir(parents=True, exist_ok=True)

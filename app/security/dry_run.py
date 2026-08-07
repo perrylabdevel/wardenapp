@@ -41,6 +41,38 @@ COMMIT_DENIED_DETAIL = (
     "(Warden.Operator) to commit."
 )
 
+#: A 409 rather than a 403: nothing is missing, the operator has asked for this
+#: and can lift it themselves. Saying so is the difference between a guardrail
+#: and a bug report.
+FORCED_DRY_RUN_DETAIL = (
+    "Your account has 'force dry run' switched on, so live mode is refused. "
+    "Turn it off in your preferences to apply changes."
+)
+
+
+def _operator_forced_dry_run(operator) -> bool:
+    """Whether this operator has opted into the Observer's guardrails.
+
+    A preference, not a permission — a full Operator asking to be held to
+    previews for an afternoon, which is a useful thing to have while people are
+    learning. It only ever removes capability, which is why a preference is
+    allowed to set it at all: the rule next to the preference store is that a
+    preference may narrow what you do and never widen it, and this is the same
+    rule as ``write.execute`` seen from the other side.
+
+    Imported here rather than at module scope because the preference store reads
+    the operator context this module also uses; keeping it local avoids tying
+    the security layer's import order to the preferences package.
+    """
+    from app.preferences.store import FORCE_DRY_RUN, load_preferences
+
+    if not operator.object_id:
+        return False
+    try:
+        return bool(load_preferences(operator.object_id).get(FORCE_DRY_RUN, False))
+    except Exception:  # pragma: no cover - a preference must never break a request
+        return False
+
 
 class DryRunnable(BaseModel):
     """A request whose live mode is a real write.
@@ -59,10 +91,18 @@ class DryRunnable(BaseModel):
         if self.dry_run:
             return self
         operator = current_operator()
-        if operator is None or operator.has(WRITE_EXECUTE):
-            # None means no request context — a service or a test constructing
-            # the model directly. Authorization is a request-time decision and
-            # the middleware has already made it for anything arriving over HTTP.
+        if operator is None:
+            # No request context — a service or a test constructing the model
+            # directly. Authorization is a request-time decision and the
+            # middleware has already made it for anything arriving over HTTP.
+            return self
+        if _operator_forced_dry_run(operator):
+            # Not the enforcement, and not a denial either: the operator asked
+            # for this. Silently forcing the field would be worse than refusing,
+            # because the response would report a preview as though it were the
+            # commit that was asked for.
+            raise HTTPException(status_code=409, detail=FORCED_DRY_RUN_DETAIL)
+        if operator.has(WRITE_EXECUTE):
             return self
         # The request path is not reachable from a validator, but the correlation
         # id on every record is — this event and the middleware's request.completed
