@@ -106,12 +106,51 @@ def test_client_secret_is_read_from_the_environment(monkeypatch) -> None:
     assert security.auth.client_secret == "from-env"
 
 
-def test_shipped_config_binds_to_loopback() -> None:
+def test_shipped_config_starts_and_declares_its_exposure() -> None:
+    """The shipped binding is coherent, whichever posture it is in.
+
+    This used to assert loopback outright, which was right while Tailscale Serve
+    terminated TLS on the same host. Behind nginx on another machine the backend
+    has to listen on the LAN, so "loopback" is no longer the invariant — what
+    still is, is that the file must *start*: off loopback is allowed only with
+    both acknowledgements, and startup raises without them.
+
+    The check that matters is the pairing. A host edited to a LAN address without
+    the acknowledgement is a service that will not come back after a restart, and
+    the restart is usually hours later and unattended.
+    """
     from app.config import load_yaml_config, project_root
 
     config = load_yaml_config(project_root() / "config.yaml")
-    assert is_loopback_host(config["server"]["host"])
-    assert validate_server_binding(config) == []
+    warnings = validate_server_binding(config)  # raises if the pairing is wrong
+
+    if is_loopback_host(config["server"]["host"]):
+        assert warnings == []
+    else:
+        # Exposed on purpose. Say so, and expect the reminder that the firewall
+        # rule — not this file — is what contains it.
+        binding = config["security"]["binding"]
+        assert binding["allow_non_loopback"] is True
+        assert binding["acknowledge_insecure_binding"] is True
+        assert warnings
+
+
+def test_the_shipped_config_declares_the_proxy_in_front_of_it() -> None:
+    """A LAN-bound listener with no declared proxy is the day-one pilot failure.
+
+    Not folded into the test above: that one is about whether the app starts,
+    and this is about whether it attributes anyone correctly once it has. They
+    fail separately and for different reasons.
+    """
+    from app.config import load_yaml_config, project_root
+
+    config = load_yaml_config(project_root() / "config.yaml")
+    security = load_security_config(config)
+    if is_loopback_host(config["server"]["host"]):
+        return
+    assert validate_proxy_trust(config, security) == [], (
+        "config.yaml binds off loopback without a usable proxy declaration"
+    )
 
 
 def test_example_config_matches_the_live_config_shape() -> None:

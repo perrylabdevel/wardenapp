@@ -244,10 +244,13 @@ def validate_server_binding(config: dict[str, Any]) -> list[str]:
     if not security.binding.allow_non_loopback:
         raise SecurityConfigError(
             f"server.host is {host!r}, which exposes the backend beyond loopback.\n"
-            "Warden is designed to listen on 127.0.0.1 and be published through "
-            "Tailscale Serve. Set server.host: 127.0.0.1, or — only with a documented "
-            "exception — set security.binding.allow_non_loopback: true and "
-            "security.binding.acknowledge_insecure_binding: true in config.yaml."
+            "That is correct when a reverse proxy on another machine publishes this "
+            "app, and wrong when TLS terminates here (Tailscale Serve), where "
+            "127.0.0.1 is the right value. Either set server.host: 127.0.0.1, or "
+            "declare the exposure deliberately with "
+            "security.binding.allow_non_loopback: true and "
+            "security.binding.acknowledge_insecure_binding: true in config.yaml — "
+            "and scope the port to the proxy with a host firewall rule."
         )
 
     if not security.binding.acknowledge_insecure_binding:
@@ -259,7 +262,9 @@ def validate_server_binding(config: dict[str, Any]) -> list[str]:
 
     warnings.append(
         f"server.host is {host!r}: the backend is reachable beyond loopback. "
-        "Ensure a host firewall restricts TCP access to the Tailscale proxy path."
+        "Nothing in this file contains that — ensure a host firewall restricts "
+        "TCP access on this port to the reverse proxy's address alone, and "
+        "confirm it by curling the port from a third machine and getting nothing."
     )
     if not security.auth.enabled:
         warnings.append(
