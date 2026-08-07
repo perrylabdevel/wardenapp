@@ -189,6 +189,20 @@ student_sso_documents:
     edit: false
     rename: false
 notifications:
+  # Where a person who has forgotten their password is sent. Both the
+  # create-time notice and the on-demand handout use this one value.
+  #
+  # Microsoft's portal is the default. Two things have to be true in the tenant
+  # before it works, and neither is Warden's to check: self-service password
+  # reset must be enabled for the group these people are in, and — because the
+  # same password signs them in to campus Wi-Fi and lab computers, which are
+  # AD-backed — password writeback must be on in Entra Connect. Without
+  # writeback a reset changes the cloud password only, and the person is locked
+  # out of everything on-premises while believing they just fixed it.
+  #
+  # Set to '' (empty) if SSPR is not enabled. The messages then tell people to
+  # email the Help Desk, which is the honest answer for that tenant.
+  password_reset_url: https://passwordreset.microsoftonline.com
   account_created:
     enabled: true
     from_address: helpdesk@mvsu.edu

@@ -28,6 +28,7 @@ from contextlib import ExitStack
 from typing import Any
 
 from app.audit.logger import ImportJob
+from app.config_store import password_reset_url
 from app.documents.student_sso import StudentSsoDocumentService, document_from_row
 from app.notifications.addresses import is_deliverable, resolve_address, split_addresses
 from app.notifications.message import Attachment, compose_sso_document
@@ -320,6 +321,7 @@ class SsoDispatchService(ConfigBackedService):
         from_address = str(cfg["from_address"]).strip()
         reply_to = str(cfg["reply_to"] or from_address).strip()
         subject = str(cfg["subject"])
+        reset_url = password_reset_url(self.config)
         allow_work1 = bool(cfg["allow_work1"])
 
         # Personal mode is offered from screens that read Active Directory,
@@ -396,7 +398,9 @@ class SsoDispatchService(ConfigBackedService):
                     continue
 
                 operation = "create" if new_account else "reissue"
-                document = document_from_row(row, operation=operation)
+                document = document_from_row(
+                    row, operation=operation, password_reset_url=reset_url
+                )
                 if document is None:
                     row["status"] = STATUS_NOT_ELIGIBLE
                     row["details"] = (
@@ -491,6 +495,7 @@ class SsoDispatchService(ConfigBackedService):
                         reply_to=reply_to,
                         subject=subject,
                         help_desk=from_address,
+                        password_reset_url=reset_url,
                         new_account=new_account,
                         note=note,
                         attachments=attachments,

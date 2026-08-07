@@ -1832,6 +1832,18 @@
                     <label class="field-label" for="setting-sso-stop">Stop after consecutive failures</label>
                     <input id="setting-sso-stop" type="number" min="0" class="field-input" data-setting="notifications.sso_document.stop_after_failures" data-setting-type="int" />
                   </div>
+                  <div class="sm:col-span-2">
+                    <label class="field-label" for="setting-password-reset-url">Password reset page</label>
+                    <input id="setting-password-reset-url" type="text" class="field-input" data-setting="notifications.password_reset_url" placeholder="https://passwordreset.microsoftonline.com" />
+                    <p class="mt-1 text-[11px] text-slate-500">
+                      Where a message tells someone to reset a password they have forgotten. Both the
+                      handout and the account-created notice print it, as does the PDF. Needs
+                      self-service password reset enabled in Entra, and — because the same password
+                      signs them in to Wi-Fi and lab computers — password writeback on in Entra Connect.
+                      Clear the field if neither is in place: the messages then say to email the Help
+                      Desk, which is the honest answer.
+                    </p>
+                  </div>
                 </div>
               </fieldset>
 

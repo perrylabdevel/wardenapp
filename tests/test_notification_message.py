@@ -298,3 +298,68 @@ def test_a_long_address_wraps_at_the_at_sign():
 def test_the_formula_keeps_its_capitals():
     """str.capitalize() would render it "your university id"."""
     assert "Your University ID" in build().body_html
+
+
+# ---------------------------------------------------------------------------
+# A password Warden did not set: self-service reset, Help Desk as the fallback
+# ---------------------------------------------------------------------------
+
+
+def test_a_forgotten_password_is_self_service_rather_than_a_help_desk_errand():
+    """The old copy offered exactly one route — email us — for a task the tenant
+    already lets people do themselves."""
+    message = handout()
+    for body in (message.body_text, message.body_html):
+        assert "passwordreset.microsoftonline.com" in body
+        assert "Reset it yourself" in body
+    # The Help Desk survives as the fallback it actually is, not the first step.
+    assert "email the Help Desk below and we will reset it" not in message.body_html
+    assert "we will reset it" not in message.body_text
+
+
+def test_the_reset_destination_is_a_link_not_a_url_to_retype():
+    """Self-service that starts with transcribing a 33-character host is not."""
+    html_body = handout().body_html
+    assert 'href="https://passwordreset.microsoftonline.com"' in html_body
+    # Shown without the scheme: it is a label, and the anchor carries the target.
+    assert ">passwordreset.microsoftonline.com</a>" in html_body
+
+
+def test_the_reset_paragraph_names_what_the_flow_will_ask_for():
+    """Someone who never registered security info cannot finish the reset no
+    matter how clear the link is, so they are told before they click, and told
+    where to go instead."""
+    for body in (handout().body_text, handout().body_html):
+        assert "security info" in body
+        assert "helpdesk@mvsu.edu" in body
+
+
+def test_an_empty_reset_url_returns_the_help_desk_wording():
+    """A tenant without SSPR enabled must not send people to a page they cannot
+    complete. Empty is a decision, so it is honoured rather than defaulted."""
+    message = handout(password_reset_url="")
+    for body in (message.body_text, message.body_html):
+        assert "passwordreset" not in body
+        # Collapsed: the text part is wrapped, so the sentence spans two lines.
+        assert "we will reset it" in " ".join(body.split())
+
+
+def test_a_new_account_says_nothing_about_resetting():
+    """It has a temporary password in hand; a reset link there is noise."""
+    message = handout(new_account=True)
+    assert "passwordreset.microsoftonline.com" not in message.body_html
+    assert "Reset it yourself" not in message.body_text
+
+
+def test_a_custom_reset_url_is_shown_without_its_scheme():
+    message = handout(password_reset_url="https://password.mvsu.edu/reset/")
+    assert "password.mvsu.edu/reset" in message.body_text
+    assert "https://password.mvsu.edu/reset" not in message.body_text
+    assert 'href="https://password.mvsu.edu/reset/"' in message.body_html
+
+
+def test_the_wrapped_text_part_stays_readable_on_a_phone():
+    """The reset sentences carry a URL and a mailbox from config, so unlike the
+    hand-set lines around them their length is not knowable at authoring time."""
+    body = handout(password_reset_url="https://password.mvsu.edu/self-service/reset").body_text
+    assert max(len(line) for line in body.splitlines()) <= 78

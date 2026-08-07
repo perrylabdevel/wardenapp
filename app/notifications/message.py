@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import html
+import textwrap
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.config_store import DEFAULT_PASSWORD_RESET_URL
 from app.documents.theme import LOGO_PATH, logo_available
 
 
@@ -76,6 +78,31 @@ def password_formula_hint() -> str:
 PASSWORD_NEW_FORCED = "new_forced"
 PASSWORD_NEW = "new"
 PASSWORD_UNCHANGED = "unchanged"
+
+
+def password_reset_sentences(reset_url: str, help_desk: str) -> list[str]:
+    """What to tell someone who has forgotten a password Warden did not set.
+
+    Self-service first, the Help Desk as the fallback it actually is. The second
+    sentence is not padding: a reset needs security info — a phone number or an
+    alternate address — registered *beforehand*, and someone who never
+    registered any cannot complete the flow no matter how clear the link is.
+    That is the population that used to be the whole audience for this
+    paragraph, so it keeps a route.
+    """
+    if not reset_url:
+        return [f"If you cannot remember it, email {help_desk} and we will reset it."]
+    return [
+        f"Forgotten it? Reset it yourself at {_reset_label(reset_url)}.",
+        "You will be asked to confirm your identity using the phone number or "
+        "alternate email in your security info.",
+        f"If you have not set that up, or it is out of date, email {help_desk}.",
+    ]
+
+
+def _reset_label(reset_url: str) -> str:
+    """The URL as a reader should see it: no scheme, no trailing slash."""
+    return reset_url.split("://", 1)[-1].rstrip("/")
 
 
 def _greeting(display_name: str) -> str:
@@ -272,6 +299,7 @@ def sso_document_html(
     sam_account_name: str,
     campus_email: str,
     help_desk: str,
+    password_reset_url: str = DEFAULT_PASSWORD_RESET_URL,
     password_state: str = PASSWORD_UNCHANGED,
     personal_address: bool = False,
     display_name: str = "",
@@ -373,12 +401,30 @@ def sso_document_html(
         attached = (
             " A printable copy of these instructions is attached." if has_attachment else ""
         )
+        # The reset link is the one place in this message where a recipient is
+        # asked to act, so it is a link rather than a URL to retype — the whole
+        # point of self-service is lost if the first step is transcription.
+        if password_reset_url:
+            label = html.escape(_reset_label(password_reset_url))
+            action = (
+                "Forgotten it? Reset it yourself at "
+                f'<a class="m-link" href="{html.escape(password_reset_url, quote=True)}" '
+                f'style="color:#006F3C; font-weight:600;">{label}</a>. '
+                "You will be asked to confirm your identity using the phone number or "
+                "alternate email in your security info. If you have not set that up, or "
+                f'it is out of date, email <a class="m-link" href="mailto:{desk}" '
+                f'style="color:#006F3C; font-weight:600;">{desk}</a>.'
+            )
+        else:
+            action = (
+                f'If you cannot remember it, email <a class="m-link" href="mailto:{desk}" '
+                f'style="color:#006F3C; font-weight:600;">{desk}</a> and we will reset it.'
+            )
         password = _cell(
             _label("Password")
             + '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.5; '
             'color:#3A3C36;">Unchanged &mdash; keep using the password you already have. '
-            "If you cannot remember it, email the Help Desk below and we will reset it."
-            f"{attached}</p>",
+            f"{action}{attached}</p>",
             padding="18px 22px 0",
         )
 
@@ -483,6 +529,7 @@ def sso_document_text(
     sam_account_name: str,
     campus_email: str,
     help_desk: str,
+    password_reset_url: str = DEFAULT_PASSWORD_RESET_URL,
     password_state: str = PASSWORD_UNCHANGED,
     personal_address: bool = False,
     display_name: str = "",
@@ -528,9 +575,20 @@ def sso_document_text(
             "",
         ]
     else:
+        # Wrapped rather than written short: these sentences carry a URL and a
+        # mailbox from config, so their length is not knowable here the way the
+        # hand-set lines above are.
+        reset = textwrap.wrap(
+            " ".join(password_reset_sentences(password_reset_url, help_desk)),
+            width=72,
+            initial_indent="  ",
+            subsequent_indent="  ",
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
         lines += [
-            "Password: unchanged — keep using the one you already have. If you",
-            "  cannot remember it, email the Help Desk and we will reset it.",
+            "Password: unchanged — keep using the one you already have.",
+            *reset,
             *(["  A printable copy of these instructions is attached."] if has_attachment else []),
             "",
         ]
@@ -572,6 +630,7 @@ def compose_sso_document(
     reply_to: str,
     subject: str,
     help_desk: str,
+    password_reset_url: str = DEFAULT_PASSWORD_RESET_URL,
     new_account: bool = False,
     note: str = "",
     attachments: tuple[Attachment, ...] = (),
@@ -595,6 +654,7 @@ def compose_sso_document(
         "sam_account_name": sam_account_name,
         "campus_email": campus_email,
         "help_desk": help_desk,
+        "password_reset_url": password_reset_url,
         "password_state": PASSWORD_NEW if new_account else PASSWORD_UNCHANGED,
         "personal_address": False,
         "has_attachment": bool(attachments),

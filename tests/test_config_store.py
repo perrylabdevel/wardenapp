@@ -75,3 +75,31 @@ def test_apply_editable_updates_non_person_list_passthrough() -> None:
 def test_apply_editable_updates_rejects_bad_non_person_mode() -> None:
     with pytest.raises(ValueError, match="non_person.mode"):
         apply_editable_updates({}, {"ad_audit.non_person.mode": "drop"})
+
+
+# ---------------------------------------------------------------------------
+# notifications.password_reset_url
+# ---------------------------------------------------------------------------
+
+
+def test_password_reset_url_defaults_to_the_microsoft_portal():
+    from app.config_store import DEFAULT_PASSWORD_RESET_URL, password_reset_url
+
+    assert password_reset_url({}) == DEFAULT_PASSWORD_RESET_URL
+    assert password_reset_url({"notifications": {}}) == DEFAULT_PASSWORD_RESET_URL
+
+
+def test_an_explicitly_empty_password_reset_url_is_honoured():
+    """Empty is a tenant saying SSPR is not enabled here. Falling back to the
+    default would send people to a page they cannot complete."""
+    from app.config_store import password_reset_url
+
+    assert password_reset_url({"notifications": {"password_reset_url": ""}}) == ""
+    assert password_reset_url({"notifications": {"password_reset_url": None}}) == ""
+
+
+def test_a_configured_password_reset_url_is_trimmed():
+    from app.config_store import password_reset_url
+
+    config = {"notifications": {"password_reset_url": "  https://password.mvsu.edu  "}}
+    assert password_reset_url(config) == "https://password.mvsu.edu"

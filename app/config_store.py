@@ -88,8 +88,18 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "notifications.sso_document.subject",
         "notifications.sso_document.max_per_run",
         "notifications.sso_document.stop_after_failures",
+        "notifications.password_reset_url",
     }
 )
+
+#: Microsoft's self-service reset portal — where a person who has forgotten
+#: their password goes. Both the create-time notice and the on-demand handout
+#: print this one value, and so does the PDF, because a "printable copy of these
+#: instructions" that disagrees with the mail is worse than no copy.
+#:
+#: It lives here rather than in `app.notifications` because the PDF renderer
+#: needs it too, and `app.documents` must not import the mail composer.
+DEFAULT_PASSWORD_RESET_URL = "https://passwordreset.microsoftonline.com"
 
 _PATH_DEFAULTS: dict[str, Any] = {
     "domains.student": "mvsu.edu",
@@ -146,7 +156,22 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "notifications.sso_document.subject": "Your MVSU SSO account — login instructions",
     "notifications.sso_document.max_per_run": 250,
     "notifications.sso_document.stop_after_failures": 5,
+    "notifications.password_reset_url": DEFAULT_PASSWORD_RESET_URL,
 }
+
+
+def password_reset_url(config: dict[str, Any]) -> str:
+    """`notifications.password_reset_url`, or Microsoft's portal.
+
+    A key that is present but **empty** is a decision — SSPR is not enabled in
+    this tenant — so it is honoured rather than falling back. Hence the
+    membership test instead of `.get(key) or DEFAULT`: sending someone to a
+    reset page they cannot complete is worse than telling them to call.
+    """
+    notifications = config.get("notifications", {}) or {}
+    if "password_reset_url" not in notifications:
+        return DEFAULT_PASSWORD_RESET_URL
+    return str(notifications.get("password_reset_url") or "").strip()
 
 _BOOL_PATHS = frozenset(
     {

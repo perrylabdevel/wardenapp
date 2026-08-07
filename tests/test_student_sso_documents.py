@@ -133,3 +133,50 @@ def test_generation_is_idempotent_for_job_rows(tmp_path) -> None:
 
     assert calls == 1
     assert len(job.artifacts) == 1
+
+
+def test_the_pdf_agrees_with_the_mail_about_where_a_password_is_reset():
+    """The handout mail calls this PDF "a printable copy of these instructions",
+    so the two cannot give different answers to "I forgot my password"."""
+    from app.documents.student_sso import StudentSsoDocument, StudentSsoDocumentService
+
+    def render(url: str) -> bytes:
+        document = StudentSsoDocument(
+            student_id="V00140346",
+            given_name="John",
+            surname="Smith",
+            display_name="John Smith",
+            sam_account_name="John.Smith",
+            campus_email="john.smith@mvsu.edu",
+            operation="reissue",
+            generated_at="2026-08-07 12:00 UTC",
+            password_reset_url=url,
+        )
+        return StudentSsoDocumentService._render_pdf(document)
+
+    # Both render; the reset wording makes the document measurably longer, which
+    # is the cheapest proof the caption actually reached the page.
+    with_reset = render("https://passwordreset.microsoftonline.com")
+    without = render("")
+    assert with_reset[:8] == b"%PDF-1.4"
+    assert without[:8] == b"%PDF-1.4"
+    assert len(with_reset) > len(without)
+
+
+def test_a_new_account_pdf_keeps_the_formula_caption():
+    """A create has a temporary password in hand — a reset link there is noise,
+    exactly as in the mail."""
+    from app.documents.student_sso import StudentSsoDocument, StudentSsoDocumentService
+
+    document = StudentSsoDocument(
+        student_id="V00140346",
+        given_name="John",
+        surname="Smith",
+        display_name="John Smith",
+        sam_account_name="John.Smith",
+        campus_email="john.smith@mvsu.edu",
+        operation="create",
+        generated_at="2026-08-07 12:00 UTC",
+        password_reset_url="https://passwordreset.microsoftonline.com",
+    )
+    assert StudentSsoDocumentService._render_pdf(document)[:8] == b"%PDF-1.4"

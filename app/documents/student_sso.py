@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.audit.logger import AuditLogger, ImportJob
+from app.config_store import password_reset_url
 from app.audit.student_identity import campus_email, first_value, is_student_identity, student_number
 
 _STATUS_OPERATIONS = {
@@ -21,6 +22,17 @@ _STATUS_OPERATIONS = {
     "MIGRATED": "migrate",
     "RENAMED": "rename",
 }
+
+
+def reset_label(reset_url: str) -> str:
+    """A reset URL as it should be printed: no scheme, no trailing slash.
+
+    Deliberately duplicated from `app.notifications.message` rather than
+    imported. That module already imports from this package, and a document
+    importing back out of it to shorten a string would tie the PDF renderer to
+    the mail composer for no benefit.
+    """
+    return reset_url.split("://", 1)[-1].rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -33,6 +45,9 @@ class StudentSsoDocument:
     campus_email: str
     operation: str
     generated_at: str
+    #: Empty means "no self-service reset here" — the PDF then says only that
+    #: the password is unchanged, matching what the mail says in that case.
+    password_reset_url: str = ""
 
     @property
     def is_create(self) -> bool:
@@ -70,7 +85,12 @@ def document_operation(
     return operation if operation and operations.get(operation, True) else ""
 
 
-def document_from_row(row: dict[str, Any], *, operation: str) -> StudentSsoDocument | None:
+def document_from_row(
+    row: dict[str, Any],
+    *,
+    operation: str,
+    password_reset_url: str = "",
+) -> StudentSsoDocument | None:
     student_id = student_number(row)
     email = campus_email(row)
     sam = first_value(row, ("sam_account_name",))
@@ -90,6 +110,7 @@ def document_from_row(row: dict[str, Any], *, operation: str) -> StudentSsoDocum
         campus_email=email,
         operation=operation,
         generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        password_reset_url=password_reset_url,
     )
 
 
@@ -396,9 +417,15 @@ class StudentSsoDocumentService:
 
         username = document.sam_account_name
         left_caption = f"Your username is just {username} — the part before the @ sign."
+        # The handout mail calls this PDF "a printable copy of these
+        # instructions", so the two have to agree about where a forgotten
+        # password gets reset. The label is the bare host: this is a page
+        # someone types from paper.
         right_caption = (
             "Use capital letters for your initials."
             if document.is_create
+            else f"Forgotten it? Reset it at {reset_label(document.password_reset_url)}."
+            if document.password_reset_url
             else "Keep using your current password."
         )
 
@@ -747,7 +774,11 @@ class StudentSsoDocumentService:
             )
             if not operation:
                 continue
-            document = document_from_row(row, operation=operation)
+            document = document_from_row(
+                row,
+                operation=operation,
+                password_reset_url=password_reset_url(self.config),
+            )
             if document is None:
                 failed += 1
                 self.audit.append_issue(

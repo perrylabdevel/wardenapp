@@ -697,3 +697,52 @@ def test_history_is_read_once_for_a_whole_run(tmp_path) -> None:
             dry_run=True,
         )
     assert len(calls) == 1
+
+
+def test_the_reissue_offers_self_service_reset_by_default(tmp_path) -> None:
+    """A reissue is a forgotten-password errand more often than anything else,
+    and the tenant already lets people do that themselves."""
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            dry_run=False,
+        )
+    body = sender.sent[0].body_text
+    assert "passwordreset.microsoftonline.com" in body
+    assert "Reset it yourself" in body
+
+
+def test_a_configured_reset_url_reaches_the_sent_message(tmp_path) -> None:
+    """The whole point of the setting is that an institution can front the
+    portal with its own page — so it has to survive the trip to the mail."""
+    config = _config()
+    config["notifications"]["password_reset_url"] = "https://password.mvsu.edu"
+    sender = RecordingSender()
+    service = _service(tmp_path, config=config, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            dry_run=False,
+        )
+    body = sender.sent[0].body_html
+    assert 'href="https://password.mvsu.edu"' in body
+    assert "passwordreset.microsoftonline.com" not in body
+
+
+def test_disabling_self_service_reset_falls_back_to_the_help_desk(tmp_path) -> None:
+    """A tenant without SSPR enabled must not send people to a page they cannot
+    complete."""
+    config = _config()
+    config["notifications"]["password_reset_url"] = ""
+    sender = RecordingSender()
+    service = _service(tmp_path, config=config, sender=sender)
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            dry_run=False,
+        )
+    body = " ".join(sender.sent[0].body_text.split())
+    assert "passwordreset" not in body
+    assert "we will reset it" in body
