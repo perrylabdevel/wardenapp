@@ -41,6 +41,19 @@ export async function restartServer({ confirm = "" } = {}) {
   return parseJson(response);
 }
 
+export async function fetchUpdateStatus() {
+  const response = await fetch("/api/server/update", { cache: "no-store" });
+  return parseJson(response);
+}
+
+export async function applyServerUpdate({ confirm = "" } = {}) {
+  const response = await fetch("/api/server/update", {
+    method: "POST",
+    headers: confirmHeaders(confirm),
+  });
+  return parseJson(response);
+}
+
 export async function readBootId() {
   const response = await fetch("/api/livez", { cache: "no-store" });
   const data = await parseJson(response);

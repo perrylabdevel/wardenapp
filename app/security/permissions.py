@@ -86,6 +86,13 @@ LICENSE_MANAGE = "license.manage"
 SETTINGS_MANAGE = "settings.manage"
 ROLE_MANAGE = "role.manage"
 SERVER_RESTART = "server.restart"
+# Pulling new code from the remote and restarting into it. Deliberately not
+# SERVER_RESTART: a restart re-runs the code that is already on disk, and this
+# decides *which code that is*. It is the one endpoint in the app that can change
+# what every other endpoint does, so it gets its own permission, sits behind a
+# typed confirmation, and is Admin-only — the difference between "turn it off and
+# on again" and "deploy".
+SERVER_UPDATE = "server.update"
 JOB_DELETE = "job.delete"
 
 ALL_PERMISSIONS: frozenset[str] = frozenset(
@@ -122,6 +129,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         SETTINGS_MANAGE,
         ROLE_MANAGE,
         SERVER_RESTART,
+        SERVER_UPDATE,
         JOB_DELETE,
     }
 )
@@ -296,6 +304,8 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/health/dependencies"): SERVER_VIEW,
     ("GET", "/api/server/status"): SERVER_VIEW,
     ("POST", "/api/server/restart"): SERVER_RESTART,
+    ("GET", "/api/server/update"): SERVER_VIEW,
+    ("POST", "/api/server/update"): SERVER_UPDATE,
     ("GET", "/api/server/supervision"): SERVER_VIEW,
     ("GET", "/api/config"): SETTINGS_VIEW,
     # Reader-tier, and therefore readable by every pilot account: the whole
@@ -400,6 +410,7 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/notifications/sso-document"): "SEND",
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
     ("POST", "/api/server/restart"): "RESTART",
+    ("POST", "/api/server/update"): "UPDATE",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",
 }
 
@@ -417,6 +428,7 @@ COMMITTING_ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/jobs/{job_id}"): "Destroys audit history",
     ("PUT", "/api/config/settings"): "Rewrites config.yaml for everyone",
     ("POST", "/api/server/restart"): "Signs every session out",
+    ("POST", "/api/server/update"): "Replaces the running code; no preview exists",
     ("POST", "/api/auth/sessions/revoke-all"): "Signs every session out",
     ("GET", "/api/jobs/export"): "Walks audit history out of the building",
     ("GET", "/api/jobs/{job_id}/export"): "Walks audit history out of the building",

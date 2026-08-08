@@ -31,6 +31,7 @@ from app.preferences.store import (
     load_preferences,
     save_preferences,
 )
+from app import server_update
 from app.security import runtime
 from app.security.identity import current_operator
 from app.security.dry_run import DryRunnable
@@ -422,6 +423,73 @@ def get_server_status() -> dict[str, Any]:
     status = server_status(config)
     status["process_pid"] = os.getpid()
     return status
+
+
+@router.get("/server/update")
+def server_update_status() -> dict[str, Any]:
+    """What an update would do. Fetches, but changes nothing else."""
+    try:
+        return server_update.update_status().to_dict()
+    except server_update.UpdateError as exc:
+        # A status call that cannot reach the remote is information, not a
+        # failure — the panel should say so rather than render an error.
+        return {**server_update.UpdateStatus().to_dict(), "blocked_reason": str(exc)}
+
+
+@router.post("/server/update")
+def server_update_apply(request: Request) -> dict[str, Any]:
+    """Pull the latest code and restart into it.
+
+    The two are one endpoint because doing the first without the second leaves
+    the process running code that is no longer on disk — which reads as "the
+    update did nothing" and invites a second click.
+    """
+    supervision = detect_supervision()
+    if not supervision.can_restart:
+        # Refuse before touching the working tree: updating code we cannot then
+        # restart into is worse than not updating at all.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{supervision.detail} Code was not changed — an update that "
+                "cannot be restarted into would leave this process running "
+                "something other than what is on disk."
+            ),
+        )
+
+    try:
+        result = server_update.apply_update()
+    except server_update.UpdateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if not result.get("updated"):
+        return {**result, "restarting": False, "supervision": supervision.to_dict()}
+
+    config = load_yaml_config(project_root() / "config.yaml")
+    try:
+        if supervision.mode == MODE_BARE:
+            restart = schedule_server_restart(config)
+        else:
+            restart = request_supervisor_restart(supervision)
+    except (OSError, ValueError) as exc:
+        # The code is already updated; say so plainly rather than implying the
+        # whole operation failed and inviting a retry that would find nothing
+        # left to do.
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Code updated to {result.get('current_sha')}, but the restart "
+                f"could not be scheduled: {exc}. Restart the service on the host."
+            ),
+        ) from exc
+
+    return {
+        **result,
+        "restarting": True,
+        "previous_boot_id": str(getattr(request.app.state, "boot_id", "")),
+        "supervision": supervision.to_dict(),
+        "restart": restart,
+    }
 
 
 @router.post("/server/restart")

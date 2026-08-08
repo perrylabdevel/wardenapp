@@ -1,0 +1,275 @@
+"""Pull the latest code, so a restart lands on it.
+
+This is the only place in Warden that changes what the rest of Warden *is*, so
+it is deliberately narrow and refuses far more often than it acts. Everything
+here answers one of two questions: is this working tree in a state where a
+fast-forward is safe, and what exactly would change.
+
+The hazard that shapes the whole module: ``config.yaml`` is tracked in git *and*
+written by the Settings screen (``PUT /api/config/settings`` calls
+``save_yaml_config``). So on any install where somebody has saved a setting, the
+working tree is dirty on a tracked file and a plain pull refuses. Stashing and
+reapplying handles the common case; a conflict means the update and the operator
+changed the same file, which is a real conflict and not something to guess at —
+so it is reported rather than resolved.
+
+What is never touched: ``.env`` and ``data/`` are untracked, so they are outside
+everything below. The OIDC secret, job history, snapshots and per-operator
+preferences all survive an update.
+
+Deploying from the browser is a convenience, not the supported path. The
+PowerShell script at ``deploy/windows/Update-Warden.ps1`` does the same work with
+better failure output, can install prerequisites, and — the part that matters —
+still works when this endpoint is exactly what is broken.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.config import project_root
+
+#: Long enough for a slow fetch over a corporate proxy, short enough that a
+#: hung git does not hold a request open indefinitely.
+_TIMEOUT_SECONDS = 120
+
+#: Ceiling on how much log we hand back to the browser.
+_MAX_COMMITS = 25
+
+
+class UpdateError(RuntimeError):
+    """The update cannot proceed. The message is written to be shown verbatim."""
+
+
+@dataclass
+class UpdateStatus:
+    """What an update would do, without doing any of it."""
+
+    is_repo: bool = False
+    branch: str = ""
+    upstream: str = ""
+    current_sha: str = ""
+    target_sha: str = ""
+    behind: int = 0
+    ahead: int = 0
+    dirty_files: list[str] = field(default_factory=list)
+    incoming: list[str] = field(default_factory=list)
+    requirements_changed: bool = False
+    config_changed: bool = False
+    blocked_reason: str = ""
+
+    @property
+    def can_update(self) -> bool:
+        return self.is_repo and not self.blocked_reason and self.behind > 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "is_repo": self.is_repo,
+            "branch": self.branch,
+            "upstream": self.upstream,
+            "current_sha": self.current_sha,
+            "target_sha": self.target_sha,
+            "behind": self.behind,
+            "ahead": self.ahead,
+            "dirty_files": self.dirty_files,
+            "incoming": self.incoming,
+            "requirements_changed": self.requirements_changed,
+            "config_changed": self.config_changed,
+            "can_update": self.can_update,
+            "blocked_reason": self.blocked_reason,
+        }
+
+
+def _git(*args: str, check: bool = True) -> str:
+    """Run git in the app root and return stdout.
+
+    `check=False` for the several places where a non-zero exit is a legitimate
+    answer ("no upstream", "unrelated histories") rather than a failure.
+    """
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=str(project_root()),
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as exc:
+        raise UpdateError(
+            "git is not installed on this host, so Warden cannot update itself. "
+            "Install Git for Windows, or use deploy/windows/Update-Warden.ps1 "
+            "which installs it."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise UpdateError(
+            f"git {' '.join(args)} did not finish within {_TIMEOUT_SECONDS}s. "
+            "The remote may be unreachable from this host."
+        ) from exc
+    if check and result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        raise UpdateError(f"git {' '.join(args)} failed: {detail[-1] if detail else 'unknown error'}")
+    return result.stdout.strip()
+
+
+def _returncode(*args: str) -> int:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(project_root()),
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_SECONDS,
+        ).returncode
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return 1
+
+
+def update_status(*, fetch: bool = True) -> UpdateStatus:
+    """Inspect the working tree. Changes nothing except the remote-tracking refs.
+
+    ``fetch`` is the one side effect, and it is the safe kind — it moves
+    ``origin/*`` and never the working tree. It is skippable so the UI can poll
+    cheaply without hammering the remote.
+    """
+    status = UpdateStatus()
+
+    if _returncode("rev-parse", "--git-dir") != 0:
+        status.blocked_reason = (
+            "This install is not a git repository, so there is nothing to pull. "
+            "It was deployed by copying files rather than cloning."
+        )
+        return status
+    status.is_repo = True
+
+    status.branch = _git("rev-parse", "--abbrev-ref", "HEAD")
+    if status.branch == "HEAD":
+        status.blocked_reason = (
+            "This install is on a detached HEAD rather than a branch, so there is "
+            "no upstream to pull from. Check out a branch first."
+        )
+        return status
+
+    if fetch:
+        try:
+            _git("fetch", "--prune", "origin")
+        except UpdateError as exc:
+            status.blocked_reason = str(exc)
+            return status
+
+    upstream = _git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)
+    if not upstream:
+        status.blocked_reason = (
+            f"Branch '{status.branch}' has no upstream, so Warden cannot tell what "
+            "to update to. Set one with: git branch --set-upstream-to=origin/"
+            f"{status.branch}"
+        )
+        return status
+    status.upstream = upstream
+
+    status.current_sha = _git("rev-parse", "--short", "HEAD")
+
+    # Unrelated histories: this repo's history was rebuilt from a fresh root, so
+    # a clone predating that has no merge base and cannot fast-forward. Saying so
+    # beats letting `git merge --ff-only` fail with something less specific.
+    if _returncode("merge-base", "HEAD", upstream) != 0:
+        status.blocked_reason = (
+            f"This clone shares no history with {upstream}, so it cannot be "
+            "fast-forwarded. Repoint it on the server with: "
+            f"git checkout -B {status.branch} {upstream}"
+        )
+        return status
+
+    status.target_sha = _git("rev-parse", "--short", upstream)
+    counts = _git("rev-list", "--left-right", "--count", f"HEAD...{upstream}")
+    ahead_behind = counts.split()
+    if len(ahead_behind) == 2:
+        status.ahead = int(ahead_behind[0])
+        status.behind = int(ahead_behind[1])
+
+    if status.ahead:
+        status.blocked_reason = (
+            f"This install has {status.ahead} commit(s) that are not on {upstream}, "
+            "so it cannot be fast-forwarded. Someone committed on the server; "
+            "resolve it there before updating from the browser."
+        )
+        return status
+
+    if status.behind:
+        log = _git("log", "--oneline", "--no-decorate", f"HEAD..{upstream}")
+        status.incoming = log.splitlines()[:_MAX_COMMITS]
+        changed = _git("diff", "--name-only", "HEAD", upstream).splitlines()
+        status.requirements_changed = "requirements.txt" in changed
+        status.config_changed = "config.yaml" in changed
+
+    status.dirty_files = [
+        line[3:] for line in _git("status", "--porcelain", "--untracked-files=no").splitlines() if line
+    ]
+
+    # A dependency change needs pip, which needs the virtualenv this process is
+    # not necessarily allowed to write to, and a restart alone will not install
+    # anything. Refuse rather than restart into an ImportError.
+    if status.requirements_changed:
+        status.blocked_reason = (
+            "This update changes requirements.txt, so it needs dependencies "
+            "installed before the restart. Run deploy/windows/Update-Warden.ps1 "
+            "on the server instead — it handles that."
+        )
+
+    return status
+
+
+def apply_update() -> dict[str, Any]:
+    """Fast-forward the working tree. Does **not** restart — the caller does that.
+
+    Kept separate from the restart on purpose: an update that lands badly should
+    be visible before the process that could report it is replaced.
+    """
+    status = update_status(fetch=True)
+    if not status.is_repo or status.blocked_reason:
+        raise UpdateError(status.blocked_reason or "This install cannot be updated.")
+    if status.behind == 0:
+        return {"updated": False, "detail": "Already up to date.", **status.to_dict()}
+
+    stashed = False
+    if status.dirty_files:
+        # `--quiet` still returns non-zero on failure, which _git turns into an
+        # UpdateError before anything has moved.
+        _git("stash", "push", "--message", "warden-self-update")
+        stashed = True
+
+    try:
+        _git("merge", "--ff-only", status.upstream)
+    except UpdateError:
+        if stashed:
+            _git("stash", "pop", check=False)
+        raise
+
+    stash_conflict = False
+    if stashed:
+        # A conflicting pop leaves the merge in the tree and *keeps* the stash.
+        # Discard the half-merged state: the update stays applied and the
+        # operator's version is still recoverable from the stash.
+        if _returncode("stash", "pop") != 0:
+            _git("reset", "--hard", "HEAD", check=False)
+            stash_conflict = True
+
+    after = update_status(fetch=False)
+    return {
+        "updated": True,
+        "previous_sha": status.current_sha,
+        "current_sha": after.current_sha,
+        "applied": len(status.incoming),
+        "incoming": status.incoming,
+        "stash_conflict": stash_conflict,
+        "detail": (
+            "Code updated, but local changes to tracked files could not be "
+            "reapplied — almost always config.yaml, because the Settings screen "
+            "writes it and it is tracked. Your version is still in the git stash "
+            "on the server (`git stash list`). Warden is now running the "
+            "repository's config.yaml, not yours."
+            if stash_conflict
+            else f"Updated {status.current_sha} to {after.current_sha}."
+        ),
+    }

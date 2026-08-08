@@ -19,8 +19,10 @@
  */
 
 import {
+  applyServerUpdate,
   fetchServerStatus,
   fetchSnapshotStatus,
+  fetchUpdateStatus,
   readBootId,
   refreshSnapshot,
   restartServer,
@@ -246,6 +248,93 @@ export async function handleServerRestart(button) {
   );
 }
 
+/**
+ * Pull the latest code and restart into it.
+ *
+ * Deploying from the browser is a convenience, never the supported path. The
+ * PowerShell script on the host does the same work with better failure output,
+ * can install prerequisites, and — the part that matters — still works when
+ * this button is exactly what is broken. So this refuses in every situation it
+ * is not confident about and names the script instead of guessing.
+ */
+export async function handleServerUpdate(button) {
+  let status;
+  try {
+    status = await fetchUpdateStatus();
+  } catch (err) {
+    showToast(`Could not check for updates: ${err.message || err}`, "error");
+    return;
+  }
+
+  if (status.blocked_reason) {
+    showToast(status.blocked_reason, "error");
+    return;
+  }
+  if (!status.behind) {
+    showToast(`Already up to date (${status.current_sha}).`, "info");
+    return;
+  }
+
+  // Show what is actually coming. "Update the server" with no list is a request
+  // to trust a remote branch sight unseen, which is the one thing this dialog
+  // exists to prevent.
+  const notes = [
+    `${status.behind} commit(s) from ${status.upstream}:`,
+    ...status.incoming.slice(0, 8).map((line) => `  ${line}`),
+  ];
+  if (status.incoming.length > 8) {
+    notes.push(`  …and ${status.incoming.length - 8} more`);
+  }
+  if (status.dirty_files.length) {
+    notes.push(
+      `Locally modified and will be stashed then reapplied: ${status.dirty_files.join(", ")}.`,
+    );
+  }
+  if (status.config_changed && status.dirty_files.some((f) => f.includes("config.yaml"))) {
+    notes.push(
+      "This update also changes config.yaml, which you have edited — the reapply "
+      + "may conflict. Your version stays recoverable from the git stash on the host.",
+    );
+  }
+  notes.push("Every signed-in operator, including you, is signed out by the restart.");
+
+  const choice = await confirmAction({
+    title: "Update Warden and restart",
+    tier: "high",
+    intent: `Replaces the running code with ${status.upstream} at ${status.target_sha}.`,
+    notes,
+    phrase: "UPDATE",
+    confirmLabel: "Update and restart",
+  });
+  if (choice !== CONFIRMED) return;
+
+  await withLoading(
+    button,
+    async () => {
+      let previousBootId = "";
+      try {
+        previousBootId = await readBootId();
+      } catch {
+        // Non-fatal — waitForServerRestart falls back to "went away and came back".
+      }
+      const result = await applyServerUpdate({ confirm: "UPDATE" });
+      if (!result.updated) {
+        showToast(result.detail || "Already up to date.", "info");
+        return;
+      }
+      if (result.stash_conflict) {
+        // Not a failure, but the operator has to know before the page reloads
+        // and the message is gone.
+        showToast(result.detail, "warning");
+      }
+      showToast(`Updated to ${result.current_sha} — restarting…`, "info");
+      await waitForServerRestart(previousBootId);
+      window.location.reload();
+    },
+    { loadingLabel: "Updating…" },
+  );
+}
+
 // -------------------------------------------------------------------- wiring
 
 export function initSystemRail() {
@@ -253,6 +342,12 @@ export function initSystemRail() {
     withLoading(event.currentTarget, () => refreshGlobalSnapshot(), {
       loadingLabel: "Refreshing…",
     }).catch((err) => showToast(String(err.message || err), "error"));
+  });
+
+  $("rail-server-update")?.addEventListener("click", (event) => {
+    handleServerUpdate(event.currentTarget).catch((err) => (
+      showToast(String(err.message || err), "error")
+    ));
   });
 
   $("rail-server-restart")?.addEventListener("click", (event) => {

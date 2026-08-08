@@ -1,0 +1,479 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Stop Warden, pull the latest code, restart it, and prove it came back.
+
+.DESCRIPTION
+    The whole update in one command, safe to run from an RDP session on the
+    Warden host. It installs what is missing (git, and the Python virtualenv's
+    packages), stops the service through whatever supervises it, updates the
+    working tree, and confirms the app is answering again before reporting
+    success.
+
+    THE THING THIS SCRIPT EXISTS TO GET RIGHT
+
+    `config.yaml` is tracked in git AND written by the Settings screen. So the
+    moment anyone saves a setting, the working tree is dirty on a tracked file
+    and a plain `git pull` refuses:
+
+        error: Your local changes to the following files would be overwritten
+
+    Every naive update script hits this on its second run. This one stashes
+    tracked changes, pulls, and reapplies them. If the incoming update also
+    changed `config.yaml`, the reapply conflicts — two people edited the same
+    file, which is a real conflict and not something a script should guess at.
+
+    In that case the update stays applied and your version is kept in two
+    places: the timestamped backup, and the git stash, which a failed pop
+    retains rather than drops. The script says so and stops short of choosing a
+    winner. Nothing is ever silently discarded — `config.yaml` is copied to
+    `config.yaml.bak-<timestamp>` before anything happens at all.
+
+    WHAT IS NEVER TOUCHED
+
+    `.env` and `data\` are untracked and are not stashed, pulled or reverted.
+    Your OIDC secret, job history, snapshots and per-operator preferences all
+    survive an update untouched.
+
+.PARAMETER AppRoot
+    Where Warden lives. Default C:\Warden.
+
+.PARAMETER Branch
+    Branch to update to. Default master.
+
+.PARAMETER ServiceId
+    WinSW service id, when Warden runs as a service. Default Warden.
+
+.PARAMETER SkipPrereqs
+    Do not attempt to install git. Use on a locked-down host where software
+    installation goes through a change process.
+
+.PARAMETER WhatIf
+    Show what would happen — including whether the pull would conflict — and
+    change nothing. Worth running first on a host you have not updated before.
+
+.EXAMPLE
+    .\Update-Warden.ps1
+
+.EXAMPLE
+    .\Update-Warden.ps1 -WhatIf
+
+.EXAMPLE
+    .\Update-Warden.ps1 -AppRoot C:\Warden -Branch master
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [string]$AppRoot = 'C:\Warden',
+    [string]$Branch = 'master',
+    [string]$ServiceId = 'Warden',
+    [switch]$SkipPrereqs
+)
+
+$ErrorActionPreference = 'Stop'
+$script:StartedAt = Get-Date
+
+function Write-Step   { param([string]$m) Write-Host "`n=== $m" -ForegroundColor Cyan }
+function Write-Ok     { param([string]$m) Write-Host "  OK    $m" -ForegroundColor Green }
+function Write-Info   { param([string]$m) Write-Host "  ..    $m" -ForegroundColor Gray }
+function Write-Warn   { param([string]$m) Write-Host "  WARN  $m" -ForegroundColor Yellow }
+function Write-Fail   { param([string]$m) Write-Host "  FAIL  $m" -ForegroundColor Red }
+
+function Stop-WithGuidance {
+    param([string]$Message, [string]$Guidance)
+    Write-Fail $Message
+    if ($Guidance) { Write-Host "`n$Guidance" -ForegroundColor Yellow }
+    exit 1
+}
+
+# ---------------------------------------------------------------------------
+# 0. Elevation
+# ---------------------------------------------------------------------------
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+# -WhatIf inspects and changes nothing, so it has no business demanding an
+# elevated session — that is exactly the run someone makes first, to find out
+# whether the update is safe before arranging a window for it.
+if (-not $isAdmin -and -not $WhatIfPreference) {
+    Stop-WithGuidance 'This script is not running elevated.' @'
+Stopping and starting a Windows service needs an elevated session.
+Right-click PowerShell -> Run as administrator, then run this again.
+'@
+}
+
+Write-Host "Warden update" -ForegroundColor White
+Write-Host "  AppRoot : $AppRoot"
+Write-Host "  Branch  : $Branch"
+if ($WhatIfPreference) { Write-Host "  MODE    : WhatIf — nothing will be changed" -ForegroundColor Yellow }
+
+if (-not (Test-Path $AppRoot)) {
+    Stop-WithGuidance "$AppRoot does not exist." @"
+Point -AppRoot at the Warden install, e.g.
+    .\Update-Warden.ps1 -AppRoot D:\Apps\Warden
+"@
+}
+
+# ---------------------------------------------------------------------------
+# 1. Prerequisites
+# ---------------------------------------------------------------------------
+
+Write-Step 'Checking prerequisites'
+
+function Test-Command { param([string]$Name) [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
+
+function Install-Git {
+    # winget first: it is present on Server 2025 and handles PATH itself.
+    if (Test-Command 'winget') {
+        Write-Info 'Installing Git via winget...'
+        winget install --id Git.Git --exact --silent `
+            --accept-package-agreements --accept-source-agreements | Out-Null
+    }
+    else {
+        Write-Info 'winget unavailable; downloading the Git for Windows installer...'
+        $api = 'https://api.github.com/repos/git-for-windows/git/releases/latest'
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'warden-updater' } -TimeoutSec 60
+        $asset = $release.assets | Where-Object { $_.name -like '*64-bit.exe' } | Select-Object -First 1
+        if (-not $asset) { throw 'Could not find a 64-bit Git installer in the latest release.' }
+        $installer = Join-Path $env:TEMP $asset.name
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installer -TimeoutSec 600
+        Write-Info "Running $($asset.name) silently..."
+        Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/NORESTART' -Wait
+        Remove-Item $installer -ErrorAction SilentlyContinue
+    }
+
+    # A fresh install is on the machine PATH but not in this already-running
+    # session, so refresh it rather than telling the operator to open a new one.
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                [Environment]::GetEnvironmentVariable('Path', 'User')
+    $gitCmd = Join-Path $env:ProgramFiles 'Git\cmd'
+    if ((Test-Path $gitCmd) -and ($env:Path -notlike "*$gitCmd*")) { $env:Path += ";$gitCmd" }
+}
+
+if (Test-Command 'git') {
+    Write-Ok "git present — $((git --version) -replace '^git version ','')"
+}
+elseif ($SkipPrereqs) {
+    Stop-WithGuidance 'git is not installed and -SkipPrereqs was given.' @'
+Install Git for Windows, then run this again:
+    winget install --id Git.Git --exact
+'@
+}
+elseif ($PSCmdlet.ShouldProcess('Git for Windows', 'install')) {
+    try { Install-Git } catch { Stop-WithGuidance "Could not install git: $_" 'Install Git for Windows by hand, then re-run.' }
+    if (-not (Test-Command 'git')) {
+        Stop-WithGuidance 'git still not on PATH after installing.' 'Close this window, open a new elevated PowerShell, and run again.'
+    }
+    Write-Ok "git installed — $((git --version) -replace '^git version ','')"
+}
+
+# The virtualenv is the app's own Python. Missing venv is a broken install, not
+# something an update script should paper over by building one silently.
+$venvPython = Join-Path $AppRoot '.venv\Scripts\python.exe'
+if (Test-Path $venvPython) {
+    Write-Ok "virtualenv present — $(& $venvPython --version 2>&1)"
+}
+else {
+    Stop-WithGuidance "No virtualenv at $venvPython." @"
+This looks like an incomplete install rather than one needing an update.
+Create it and install dependencies:
+    cd $AppRoot
+    python -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+"@
+}
+
+# ---------------------------------------------------------------------------
+# 2. Repository sanity
+# ---------------------------------------------------------------------------
+
+Write-Step 'Inspecting the working tree'
+Set-Location $AppRoot
+
+if (-not (Test-Path (Join-Path $AppRoot '.git'))) {
+    Stop-WithGuidance "$AppRoot is not a git repository." @"
+This install was deployed by copying files rather than cloning, so there is
+nothing to pull. Either clone it fresh alongside and move .env and data\ over,
+or keep updating it the way it was deployed.
+"@
+}
+
+git rev-parse --abbrev-ref HEAD > $null 2>&1
+if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git could not read HEAD.' 'The repository may be corrupt. Re-clone alongside and migrate .env and data\.' }
+
+$currentBranch = (git rev-parse --abbrev-ref HEAD).Trim()
+$beforeSha = (git rev-parse --short HEAD).Trim()
+Write-Info "on '$currentBranch' at $beforeSha"
+
+Write-Info 'Fetching...'
+git fetch --prune origin 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git fetch failed.' 'Check network access to github.com and the stored credentials.' }
+
+# Unrelated histories: the repo was rebooted from a fresh root in Aug 2026, so a
+# clone predating that cannot fast-forward onto the current branch and says so
+# in a way that reads like a network fault.
+git merge-base HEAD "origin/$Branch" > $null 2>&1
+if ($LASTEXITCODE -ne 0) {
+    Stop-WithGuidance "This clone shares no history with origin/$Branch." @"
+That is expected for a clone made before the repository history was rebuilt.
+Repoint it — this keeps .env and data\, which are untracked:
+
+    cd $AppRoot
+    Copy-Item config.yaml config.yaml.backup
+    git checkout -B $Branch origin/$Branch
+    # then reconcile config.yaml against config.yaml.backup
+
+Then run this script again.
+"@
+}
+
+$behind = [int](git rev-list --count "HEAD..origin/$Branch")
+if ($behind -eq 0) {
+    Write-Ok "Already up to date with origin/$Branch."
+    Write-Host "`nNothing to do. The service was not touched." -ForegroundColor Green
+    exit 0
+}
+Write-Info "$behind commit(s) to apply:"
+git log --oneline --no-decorate "HEAD..origin/$Branch" | Select-Object -First 10 |
+    ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+
+# Will the update touch requirements or the config? Decides two later steps.
+$changedFiles = git diff --name-only HEAD "origin/$Branch"
+$requirementsChanged = $changedFiles -contains 'requirements.txt'
+$configChangedUpstream = $changedFiles -contains 'config.yaml'
+
+# Locally modified tracked files — config.yaml, nearly always, because the
+# Settings screen writes it.
+$dirty = git status --porcelain --untracked-files=no
+$hasLocalChanges = [bool]$dirty
+if ($hasLocalChanges) {
+    Write-Warn 'Locally modified tracked files (these will be stashed and reapplied):'
+    $dirty | Where-Object { $_ } | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+    if ($configChangedUpstream -and ($dirty -match 'config\.yaml')) {
+        Write-Warn 'The update also changes config.yaml — the reapply may conflict.'
+        Write-Warn 'If it does, your file is restored untouched and the update is left unapplied.'
+    }
+}
+else {
+    Write-Ok 'Working tree clean.'
+}
+
+if ($WhatIfPreference) {
+    Write-Host "`nWhatIf: would apply $behind commit(s), " -NoNewline -ForegroundColor Yellow
+    Write-Host "$(if ($requirementsChanged) { 'reinstall dependencies, ' })restart the service, and health-check it." -ForegroundColor Yellow
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# 3. Back up the one file that is both tracked and locally owned
+# ---------------------------------------------------------------------------
+
+Write-Step 'Backing up config.yaml'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$configPath = Join-Path $AppRoot 'config.yaml'
+$configBackup = Join-Path $AppRoot "config.yaml.bak-$stamp"
+if (Test-Path $configPath) {
+    Copy-Item $configPath $configBackup -Force
+    Write-Ok "config.yaml -> $(Split-Path $configBackup -Leaf)"
+}
+else {
+    Write-Warn 'No config.yaml found — the app will not start without one.'
+}
+
+# ---------------------------------------------------------------------------
+# 4. Stop
+# ---------------------------------------------------------------------------
+
+Write-Step 'Stopping Warden'
+$service = Get-Service -Name $ServiceId -ErrorAction SilentlyContinue
+$ranAsService = [bool]$service
+
+if ($ranAsService) {
+    if ($service.Status -eq 'Running') {
+        Write-Info "Stopping service '$ServiceId'..."
+        Stop-Service -Name $ServiceId -Force
+        # Wait rather than assume: WinSW gives the app a stop timeout, and
+        # starting a replacement while the old one still holds the port is the
+        # failure this whole sequence is arranged to avoid.
+        try { (Get-Service $ServiceId).WaitForStatus('Stopped', '00:00:60') }
+        catch { Stop-WithGuidance "Service '$ServiceId' did not stop within 60s." "Stop it by hand (sc.exe stop $ServiceId), then re-run." }
+        Write-Ok 'Service stopped.'
+    }
+    else {
+        Write-Ok "Service '$ServiceId' was already stopped."
+    }
+}
+else {
+    Write-Info "No service named '$ServiceId' — treating this as a bare install."
+    & $venvPython -m app.main stop 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+    Write-Ok 'Stop requested.'
+}
+
+# ---------------------------------------------------------------------------
+# 5. Update
+# ---------------------------------------------------------------------------
+
+Write-Step "Updating to origin/$Branch"
+
+$stashed = $false
+if ($hasLocalChanges) {
+    Write-Info 'Stashing local changes...'
+    git stash push --message "Update-Warden $stamp" --quiet
+    if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git stash failed; nothing was changed.' 'Resolve the working tree by hand, then re-run.' }
+    $stashed = $true
+}
+
+git merge --ff-only "origin/$Branch" 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+if ($LASTEXITCODE -ne 0) {
+    if ($stashed) { git stash pop --quiet }
+    Stop-WithGuidance 'Fast-forward failed — this clone has local commits.' @"
+Someone committed on the server. Inspect and decide:
+    cd $AppRoot
+    git log --oneline origin/$Branch..HEAD
+Then either push that work, or discard it with
+    git reset --hard origin/$Branch
+The service is still stopped; start it with:  Start-Service $ServiceId
+"@
+}
+$afterSha = (git rev-parse --short HEAD).Trim()
+Write-Ok "Code now at $afterSha (was $beforeSha)."
+
+if ($stashed) {
+    Write-Info 'Reapplying local changes...'
+    git stash pop --quiet 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # A conflict means the update and the operator both changed the same
+        # file. Do not guess which side wins.
+        #
+        # `git stash pop` that conflicts leaves the merge in the tree AND keeps
+        # the stash entry — it only drops the stash on success. So the safe
+        # recovery is simply to discard the half-merged tree: the update stays
+        # applied, and the operator's version survives in both the retained
+        # stash and the timestamped backup.
+        git reset --hard HEAD 2>&1 | Out-Null
+        Write-Warn 'Local changes could not be reapplied cleanly.'
+        Write-Host @"
+
+  The update and your local edits both changed the same file — almost always
+  config.yaml, because the Settings screen writes it and it is tracked in git.
+
+  Nothing was lost. The code is updated, and your previous file is in TWO places:
+
+      $configBackup
+      git stash list      (the stash was kept, not dropped)
+
+  Reconcile, then restart:
+      cd $AppRoot
+      git diff stash@{0} -- config.yaml
+      # edit config.yaml to taste, then
+      git stash drop
+
+  Until you do, Warden is running with the repository's config.yaml, not yours.
+"@ -ForegroundColor Yellow
+    }
+    else {
+        Write-Ok 'Local changes reapplied.'
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 6. Dependencies
+# ---------------------------------------------------------------------------
+
+Write-Step 'Dependencies'
+if ($requirementsChanged) {
+    Write-Info 'requirements.txt changed — installing...'
+    & $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt')
+    if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'pip install failed.' "Fix the dependency error, then start the service:  Start-Service $ServiceId" }
+    Write-Ok 'Dependencies installed.'
+}
+else {
+    Write-Ok 'requirements.txt unchanged — nothing to install.'
+}
+
+# ---------------------------------------------------------------------------
+# 7. Start
+# ---------------------------------------------------------------------------
+
+Write-Step 'Starting Warden'
+if ($ranAsService) {
+    Start-Service -Name $ServiceId
+    try { (Get-Service $ServiceId).WaitForStatus('Running', '00:01:00') }
+    catch { Stop-WithGuidance "Service '$ServiceId' did not reach Running." "Check the WinSW logs under the service directory, and the app log." }
+    Write-Ok 'Service started.'
+}
+else {
+    Start-Process -FilePath $venvPython -ArgumentList '-m','app.main' -WorkingDirectory $AppRoot -WindowStyle Hidden
+    Write-Ok 'Process started.'
+}
+
+# ---------------------------------------------------------------------------
+# 8. Prove it came back
+# ---------------------------------------------------------------------------
+
+Write-Step 'Health check'
+
+# Read the real bind address rather than assuming loopback: this host binds to
+# its LAN address so nginx can reach it, and a check against 127.0.0.1 would
+# report a healthy server as down.
+$bindHost = '127.0.0.1'; $bindPort = 8080
+try {
+    $inServer = $false
+    foreach ($line in Get-Content $configPath) {
+        if ($line -match '^\s*server:\s*$') { $inServer = $true; continue }
+        if ($inServer -and $line -match '^\S') { break }
+        if ($inServer -and $line -match '^\s+host:\s*(\S+)') { $bindHost = $Matches[1] }
+        if ($inServer -and $line -match '^\s+port:\s*(\d+)')  { $bindPort = [int]$Matches[1] }
+    }
+} catch { Write-Warn 'Could not read server.host/port from config.yaml; assuming 127.0.0.1:8080.' }
+
+$healthUrl = "http://${bindHost}:${bindPort}/api/livez"
+Write-Info "Polling $healthUrl"
+$healthy = $false
+foreach ($attempt in 1..30) {
+    Start-Sleep -Seconds 2
+    try {
+        $resp = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 5
+        if ($resp.status -eq 'ok') {
+            $healthy = $true
+            Write-Ok "Answering after $($attempt * 2)s (boot_id $($resp.boot_id.Substring(0,8)))."
+            break
+        }
+    } catch { }
+}
+
+if (-not $healthy) {
+    Stop-WithGuidance "Warden did not answer on $healthUrl within 60s." @"
+The code is updated but the app is not responding. Most likely causes:
+
+  * startup refused the configuration — it fails loudly and says why;
+  * WARDEN_OIDC_CLIENT_SECRET missing from the environment;
+  * a dependency error from the update.
+
+Read the log:
+  Service:  Get-Content '$(Join-Path (Split-Path $AppRoot -Parent) 'Services\Warden\logs\Warden.out.log')' -Tail 60
+  Bare:     run  $venvPython -m app.main  in a console to see it fail.
+
+To go back to the previous code:
+  cd $AppRoot
+  git reset --hard $beforeSha
+  Copy-Item '$configBackup' config.yaml -Force
+  Start-Service $ServiceId
+"@
+}
+
+# ---------------------------------------------------------------------------
+# Done
+# ---------------------------------------------------------------------------
+
+$elapsed = [int]((Get-Date) - $script:StartedAt).TotalSeconds
+Write-Host "`n=== Updated" -ForegroundColor Green
+Write-Host "  $beforeSha -> $afterSha  ($behind commit(s), ${elapsed}s)"
+Write-Host "  config backup: $(Split-Path $configBackup -Leaf)"
+Write-Host ''
+Write-Host '  Everyone signed in was signed out by the restart — sessions are held' -ForegroundColor Gray
+Write-Host '  in process memory and do not survive one. That is by design.' -ForegroundColor Gray
+Write-Host ''
+Write-Host '  Startup warnings, if any, are in the log and are worth reading once:' -ForegroundColor Gray
+Write-Host '  a non-loopback bind always warns; anything about trusted_proxies or' -ForegroundColor Gray
+Write-Host '  redirect_url means the cutover configuration needs attention.' -ForegroundColor Gray

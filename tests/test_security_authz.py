@@ -215,3 +215,36 @@ def test_unknown_paths_are_denied_not_dispatched(client: TestClient) -> None:
 def test_wrong_method_on_a_known_path_is_refused(client: TestClient) -> None:
     sign_in(client, ROLE_ADMIN)
     assert client.post("/api/jobs/stats").status_code == 405
+
+
+def test_every_classified_route_actually_exists() -> None:
+    """The mirror of test_every_registered_route_is_classified, and it was missing.
+
+    That test catches an endpoint nobody classified. Nothing caught the reverse:
+    a classification for a route that does not exist. It is not a security hole
+    — an absent route is a 404 — but it is a silent one. A `server.update` entry
+    sat in the table, granted to Admin, described in the docs and gated in the UI
+    for an endpoint that had never been registered, and every existing test
+    passed.
+
+    Mounts and the non-schema routes are excluded because they are classified by
+    hand rather than appearing in the OpenAPI schema.
+    """
+    registered = set(registered_api_routes(app))
+    hand_classified = {
+        ("GET", "/favicon.ico"),
+        ("GET", "/static"),
+        ("GET", "/docs"),
+        ("GET", "/"),
+        ("GET", "/auth/login"),
+        ("GET", "/auth/callback"),
+        ("GET", "/auth/logout"),
+        ("POST", "/auth/logout"),
+    }
+    phantom = sorted(
+        route for route in ROUTE_PERMISSIONS if route not in registered and route not in hand_classified
+    )
+    assert phantom == [], (
+        "These routes are classified in ROUTE_PERMISSIONS but no handler is "
+        f"registered for them, so they 404: {phantom}"
+    )

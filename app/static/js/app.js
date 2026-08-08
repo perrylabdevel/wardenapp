@@ -46,6 +46,7 @@ import {
 import {
   $,
   applyAuditFilters,
+  applyPermissionGate,
   applyBulkAction,
   applyFilters,
   applySuggestedOusToSettingsForm,
@@ -1777,6 +1778,24 @@ function wireSignOut() {
   });
 }
 
+/**
+ * Controls in the system rail that carry a permission.
+ *
+ * Gated here rather than in the rail's own wiring because the rail is built
+ * before `/api/auth/me` answers, and a control that renders enabled and then
+ * collects a 403 is the pattern the commit gate exists to avoid everywhere else.
+ */
+function applyRailGates() {
+  applyPermissionGate($("rail-server-update"), "server.update", {
+    enabledTitle: "Pull the latest code from git and restart into it",
+    roleHint: "Warden.Admin",
+  });
+  applyPermissionGate($("rail-server-restart"), "server.restart", {
+    enabledTitle: "Stop this instance and start a fresh process — signs out every operator",
+    roleHint: "Warden.Admin",
+  });
+}
+
 async function showSignedInOperator() {
   const target = $("operator-identity");
   try {
@@ -1784,6 +1803,7 @@ async function showSignedInOperator() {
     if (!identity) return;
     // Permission-gated buttons read this, so record it before touching chrome.
     configureIdentity(identity);
+    applyRailGates();
     if (!target) return;
     const roles = (identity.roles || []).map((role) => role.replace("Warden.", "")).join(", ");
     if (identity.auth_enabled) {
