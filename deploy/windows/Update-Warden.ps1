@@ -4,6 +4,18 @@
     Stop Warden, pull the latest code, restart it, and prove it came back.
 
 .DESCRIPTION
+    HOW TO RUN IT — save this file and run it, do NOT paste it into a prompt:
+
+        powershell -ExecutionPolicy Bypass -File C:\Warden\deploy\windows\Update-Warden.ps1
+
+    Pasting the contents into an interactive PowerShell console executes each
+    line as a separate statement, so `else` and `elseif` arrive with nothing to
+    attach to and fail with "The term 'else' is not recognized". That is the
+    console, not the script.
+
+    If C:\Warden is not a git clone — it was deployed by copying files — run
+    Initialize-WardenGit.ps1 in this directory once first.
+
     The whole update in one command, safe to run from an RDP session on the
     Warden host. It installs what is missing (git, and the Python virtualenv's
     packages), stops the service through whatever supervises it, updates the
