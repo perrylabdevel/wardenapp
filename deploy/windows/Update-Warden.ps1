@@ -98,6 +98,79 @@ function Stop-WithGuidance {
 }
 
 # ---------------------------------------------------------------------------
+# Calling git from PowerShell
+# ---------------------------------------------------------------------------
+
+$script:LastGitExit = 0
+
+function Invoke-Git {
+    <#
+    .SYNOPSIS
+        Run git and report failure by exit code, not by whether it wrote to stderr.
+
+    .DESCRIPTION
+        git writes plenty of ordinary, non-error output to stderr: fetch
+        progress, checkout advice, "No such remote". With
+        $ErrorActionPreference = 'Stop', PowerShell 5.1 turns *any* native
+        stderr output into a terminating NativeCommandError — so a perfectly
+        normal `git fetch` kills the script, and `git remote remove origin` on a
+        repository that has no origin yet does the same.
+
+        That is what happened on the first run of this script in production. The
+        fix is not to silence stderr — the output is worth showing — but to stop
+        treating it as an error. Drop to 'Continue' for the duration of the
+        call, merge stderr into stdout, and judge the outcome by $LASTEXITCODE,
+        which is the only signal from a native command that actually means
+        failure.
+    #>
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & git @Arguments 2>&1 | ForEach-Object { [string]$_ }
+        $script:LastGitExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return $output
+}
+
+function Write-GitOutput {
+    param($Lines)
+    foreach ($line in @($Lines)) {
+        if ($line) { Write-Host "        $line" -ForegroundColor DarkGray }
+    }
+}
+
+$script:LastNativeExit = 0
+
+function Invoke-Native {
+    <#
+        The same problem as Invoke-Git, for everything else that is not a
+        cmdlet. pip writes upgrade notices to stderr, python writes warnings
+        there, winget writes progress there — none of which are failures, and
+        all of which terminate the script under $ErrorActionPreference = 'Stop'.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments
+    )
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $FilePath @Arguments 2>&1 | ForEach-Object { [string]$_ }
+        $script:LastNativeExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return $output
+}
+
+# ---------------------------------------------------------------------------
 # 0. Elevation
 # ---------------------------------------------------------------------------
 
@@ -138,7 +211,7 @@ function Install-Git {
     # winget first: it is present on Server 2025 and handles PATH itself.
     if (Test-Command 'winget') {
         Write-Info 'Installing Git via winget...'
-        winget install --id Git.Git --exact --silent `
+        Invoke-Native winget install --id Git.Git --exact --silent `
             --accept-package-agreements --accept-source-agreements | Out-Null
     }
     else {
@@ -163,7 +236,7 @@ function Install-Git {
 }
 
 if (Test-Command 'git') {
-    Write-Ok "git present — $((git --version) -replace '^git version ','')"
+    Write-Ok "git present — $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
 }
 elseif ($SkipPrereqs) {
     Stop-WithGuidance 'git is not installed and -SkipPrereqs was given.' @'
@@ -176,14 +249,14 @@ elseif ($PSCmdlet.ShouldProcess('Git for Windows', 'install')) {
     if (-not (Test-Command 'git')) {
         Stop-WithGuidance 'git still not on PATH after installing.' 'Close this window, open a new elevated PowerShell, and run again.'
     }
-    Write-Ok "git installed — $((git --version) -replace '^git version ','')"
+    Write-Ok "git installed — $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
 }
 
 # The virtualenv is the app's own Python. Missing venv is a broken install, not
 # something an update script should paper over by building one silently.
 $venvPython = Join-Path $AppRoot '.venv\Scripts\python.exe'
 if (Test-Path $venvPython) {
-    Write-Ok "virtualenv present — $(& $venvPython --version 2>&1)"
+    Write-Ok "virtualenv present — $((Invoke-Native $venvPython --version) -join ' ')"
 }
 else {
     Stop-WithGuidance "No virtualenv at $venvPython." @"
@@ -210,22 +283,22 @@ or keep updating it the way it was deployed.
 "@
 }
 
-git rev-parse --abbrev-ref HEAD > $null 2>&1
-if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git could not read HEAD.' 'The repository may be corrupt. Re-clone alongside and migrate .env and data\.' }
+Invoke-Git rev-parse --abbrev-ref HEAD | Out-Null
+if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git could not read HEAD.' 'The repository may be corrupt. Re-clone alongside and migrate .env and data\.' }
 
-$currentBranch = (git rev-parse --abbrev-ref HEAD).Trim()
-$beforeSha = (git rev-parse --short HEAD).Trim()
+$currentBranch = ((Invoke-Git rev-parse --abbrev-ref HEAD) -join '').Trim()
+$beforeSha = ((Invoke-Git rev-parse --short HEAD) -join '').Trim()
 Write-Info "on '$currentBranch' at $beforeSha"
 
 Write-Info 'Fetching...'
-git fetch --prune origin 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
-if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git fetch failed.' 'Check network access to github.com and the stored credentials.' }
+Write-GitOutput (Invoke-Git fetch --prune origin)
+if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git fetch failed.' 'Check network access to github.com and the stored credentials.' }
 
 # Unrelated histories: the repo was rebooted from a fresh root in Aug 2026, so a
 # clone predating that cannot fast-forward onto the current branch and says so
 # in a way that reads like a network fault.
-git merge-base HEAD "origin/$Branch" > $null 2>&1
-if ($LASTEXITCODE -ne 0) {
+Invoke-Git merge-base HEAD "origin/$Branch" | Out-Null
+if ($script:LastGitExit -ne 0) {
     Stop-WithGuidance "This clone shares no history with origin/$Branch." @"
 That is expected for a clone made before the repository history was rebuilt.
 Repoint it — this keeps .env and data\, which are untracked:
@@ -239,24 +312,23 @@ Then run this script again.
 "@
 }
 
-$behind = [int](git rev-list --count "HEAD..origin/$Branch")
+$behind = [int](((Invoke-Git rev-list --count "HEAD..origin/$Branch") -join '').Trim())
 if ($behind -eq 0) {
     Write-Ok "Already up to date with origin/$Branch."
     Write-Host "`nNothing to do. The service was not touched." -ForegroundColor Green
     exit 0
 }
 Write-Info "$behind commit(s) to apply:"
-git log --oneline --no-decorate "HEAD..origin/$Branch" | Select-Object -First 10 |
-    ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+Write-GitOutput ((Invoke-Git log --oneline --no-decorate "HEAD..origin/$Branch") | Select-Object -First 10)
 
 # Will the update touch requirements or the config? Decides two later steps.
-$changedFiles = git diff --name-only HEAD "origin/$Branch"
+$changedFiles = @(Invoke-Git diff --name-only HEAD "origin/$Branch")
 $requirementsChanged = $changedFiles -contains 'requirements.txt'
 $configChangedUpstream = $changedFiles -contains 'config.yaml'
 
 # Locally modified tracked files — config.yaml, nearly always, because the
 # Settings screen writes it.
-$dirty = git status --porcelain --untracked-files=no
+$dirty = @(Invoke-Git status --porcelain --untracked-files=no | Where-Object { $_ })
 $hasLocalChanges = [bool]$dirty
 if ($hasLocalChanges) {
     Write-Warn 'Locally modified tracked files (these will be stashed and reapplied):'
@@ -317,7 +389,7 @@ if ($ranAsService) {
 }
 else {
     Write-Info "No service named '$ServiceId' — treating this as a bare install."
-    & $venvPython -m app.main stop 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+    Write-GitOutput (Invoke-Native $venvPython -m app.main stop)
     Write-Ok 'Stop requested.'
 }
 
@@ -330,14 +402,14 @@ Write-Step "Updating to origin/$Branch"
 $stashed = $false
 if ($hasLocalChanges) {
     Write-Info 'Stashing local changes...'
-    git stash push --message "Update-Warden $stamp" --quiet
-    if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git stash failed; nothing was changed.' 'Resolve the working tree by hand, then re-run.' }
+    Invoke-Git stash push --message "Update-Warden $stamp" --quiet | Out-Null
+    if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git stash failed; nothing was changed.' 'Resolve the working tree by hand, then re-run.' }
     $stashed = $true
 }
 
-git merge --ff-only "origin/$Branch" 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
-if ($LASTEXITCODE -ne 0) {
-    if ($stashed) { git stash pop --quiet }
+Write-GitOutput (Invoke-Git merge --ff-only "origin/$Branch")
+if ($script:LastGitExit -ne 0) {
+    if ($stashed) { Invoke-Git stash pop --quiet | Out-Null }
     Stop-WithGuidance 'Fast-forward failed — this clone has local commits.' @"
 Someone committed on the server. Inspect and decide:
     cd $AppRoot
@@ -347,13 +419,13 @@ Then either push that work, or discard it with
 The service is still stopped; start it with:  Start-Service $ServiceId
 "@
 }
-$afterSha = (git rev-parse --short HEAD).Trim()
+$afterSha = ((Invoke-Git rev-parse --short HEAD) -join '').Trim()
 Write-Ok "Code now at $afterSha (was $beforeSha)."
 
 if ($stashed) {
     Write-Info 'Reapplying local changes...'
-    git stash pop --quiet 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    Invoke-Git stash pop --quiet | Out-Null
+    if ($script:LastGitExit -ne 0) {
         # A conflict means the update and the operator both changed the same
         # file. Do not guess which side wins.
         #
@@ -362,7 +434,7 @@ if ($stashed) {
         # recovery is simply to discard the half-merged tree: the update stays
         # applied, and the operator's version survives in both the retained
         # stash and the timestamped backup.
-        git reset --hard HEAD 2>&1 | Out-Null
+        Invoke-Git reset --hard HEAD | Out-Null
         Write-Warn 'Local changes could not be reapplied cleanly.'
         Write-Host @"
 
@@ -395,8 +467,8 @@ if ($stashed) {
 Write-Step 'Dependencies'
 if ($requirementsChanged) {
     Write-Info 'requirements.txt changed — installing...'
-    & $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt')
-    if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'pip install failed.' "Fix the dependency error, then start the service:  Start-Service $ServiceId" }
+    Write-GitOutput (Invoke-Native $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt'))
+    if ($script:LastNativeExit -ne 0) { Stop-WithGuidance 'pip install failed.' "Fix the dependency error, then start the service:  Start-Service $ServiceId" }
     Write-Ok 'Dependencies installed.'
 }
 else {

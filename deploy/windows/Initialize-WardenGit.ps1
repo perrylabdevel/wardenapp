@@ -84,6 +84,79 @@ function Test-Command {
 }
 
 # ---------------------------------------------------------------------------
+# Calling git from PowerShell
+# ---------------------------------------------------------------------------
+
+$script:LastGitExit = 0
+
+function Invoke-Git {
+    <#
+    .SYNOPSIS
+        Run git and report failure by exit code, not by whether it wrote to stderr.
+
+    .DESCRIPTION
+        git writes plenty of ordinary, non-error output to stderr: fetch
+        progress, checkout advice, "No such remote". With
+        $ErrorActionPreference = 'Stop', PowerShell 5.1 turns *any* native
+        stderr output into a terminating NativeCommandError — so a perfectly
+        normal `git fetch` kills the script, and `git remote remove origin` on a
+        repository that has no origin yet does the same.
+
+        That is what happened on the first run of this script in production. The
+        fix is not to silence stderr — the output is worth showing — but to stop
+        treating it as an error. Drop to 'Continue' for the duration of the
+        call, merge stderr into stdout, and judge the outcome by $LASTEXITCODE,
+        which is the only signal from a native command that actually means
+        failure.
+    #>
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & git @Arguments 2>&1 | ForEach-Object { [string]$_ }
+        $script:LastGitExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return $output
+}
+
+function Write-GitOutput {
+    param($Lines)
+    foreach ($line in @($Lines)) {
+        if ($line) { Write-Host "        $line" -ForegroundColor DarkGray }
+    }
+}
+
+$script:LastNativeExit = 0
+
+function Invoke-Native {
+    <#
+        The same problem as Invoke-Git, for everything else that is not a
+        cmdlet. pip writes upgrade notices to stderr, python writes warnings
+        there, winget writes progress there — none of which are failures, and
+        all of which terminate the script under $ErrorActionPreference = 'Stop'.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments
+    )
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $FilePath @Arguments 2>&1 | ForEach-Object { [string]$_ }
+        $script:LastNativeExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return $output
+}
+
+# ---------------------------------------------------------------------------
 # 0. Elevation and sanity
 # ---------------------------------------------------------------------------
 
@@ -122,7 +195,7 @@ This does not look like a Warden install. Check -AppRoot before continuing —
 this script replaces tracked files in whatever directory it is pointed at.
 "@
 }
-Write-Ok "Found the install ($(& $venvPython --version 2>&1))."
+Write-Ok "Found the install ($((Invoke-Native $venvPython --version) -join ' '))."
 
 # ---------------------------------------------------------------------------
 # 1. git
@@ -134,7 +207,7 @@ if (-not (Test-Command 'git')) {
     Write-Info 'git is not installed.'
     if (Test-Command 'winget') {
         Write-Info 'Installing via winget (this takes a minute)...'
-        winget install --id Git.Git --exact --silent `
+        Invoke-Native winget install --id Git.Git --exact --silent `
             --accept-package-agreements --accept-source-agreements | Out-Null
     }
     else {
@@ -160,7 +233,8 @@ if (-not (Test-Command 'git')) {
         Stop-WithGuidance 'git still not on PATH.' 'Close this window, open a new elevated PowerShell, and run again.'
     }
 }
-Write-Ok "git present — $((git --version) -replace '^git version ','')"
+$gitVersion = (Invoke-Git --version) -join ' '
+Write-Ok "git present — $($gitVersion -replace '^git version ','')"
 
 # ---------------------------------------------------------------------------
 # 2. Back up the files that are yours
@@ -191,16 +265,24 @@ Write-Info 'data\ and .venv\ are untracked and are not touched by any of this.'
 
 Write-Step "Attaching $RepoUrl"
 
-git init --quiet
-if ($LASTEXITCODE -ne 0) { Stop-WithGuidance 'git init failed.' 'Check write permissions on the directory.' }
+Invoke-Git init --quiet | Out-Null
+if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git init failed.' 'Check write permissions on the directory.' }
 
-git remote remove origin 2>&1 | Out-Null
-git remote add origin $RepoUrl
+# Only remove an origin that exists. Removing one that does not is not an error
+# worth stopping for, but git reports it on stderr, which under 'Stop' would
+# terminate the script — which is exactly how this failed the first time.
+Invoke-Git remote get-url origin | Out-Null
+if ($script:LastGitExit -eq 0) {
+    Invoke-Git remote remove origin | Out-Null
+    Write-Info 'Replaced the existing origin.'
+}
+Invoke-Git remote add origin $RepoUrl | Out-Null
+if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'Could not add the remote.' "Check the URL: $RepoUrl" }
 Write-Ok 'Remote added.'
 
 Write-Info 'Fetching (a private repo will prompt for credentials)...'
-git fetch --prune origin 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
-if ($LASTEXITCODE -ne 0) {
+Write-GitOutput (Invoke-Git fetch --prune origin)
+if ($script:LastGitExit -ne 0) {
     Stop-WithGuidance 'git fetch failed.' @"
 For a private repository this is nearly always authentication.
 
@@ -216,8 +298,11 @@ Nothing was changed except adding a remote. The backups are in:
 "@
 }
 
-git rev-parse --verify "origin/$Branch" 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { Stop-WithGuidance "origin/$Branch does not exist." "Check -Branch. Available: $(git branch -r)" }
+Invoke-Git rev-parse --verify "origin/$Branch" | Out-Null
+if ($script:LastGitExit -ne 0) {
+    $available = (Invoke-Git branch -r) -join ', '
+    Stop-WithGuidance "origin/$Branch does not exist." "Check -Branch. Available: $available"
+}
 Write-Ok "Fetched origin/$Branch."
 
 # ---------------------------------------------------------------------------
@@ -231,15 +316,15 @@ Write-Info "Untracked files (.env, .venv\, data\) are left exactly as they are."
 
 # -f is required and is the whole point: the working tree currently holds copies
 # that git has never seen, and without it every one of them is an obstruction.
-git checkout -f -B $Branch "origin/$Branch"
-if ($LASTEXITCODE -ne 0) {
+Write-GitOutput (Invoke-Git checkout -f -B $Branch "origin/$Branch")
+if ($script:LastGitExit -ne 0) {
     Stop-WithGuidance 'Checkout failed.' @"
 The repository is attached but the working tree was not replaced.
 Your backups are in:
     $backupDir
 "@
 }
-$sha = (git rev-parse --short HEAD).Trim()
+$sha = ((Invoke-Git rev-parse --short HEAD) -join '').Trim()
 Write-Ok "Now on $Branch at $sha."
 
 # ---------------------------------------------------------------------------
@@ -272,8 +357,8 @@ else {
 
 Write-Step 'Dependencies'
 Write-Info 'Installing from the repository requirements.txt...'
-& $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt')
-if ($LASTEXITCODE -ne 0) {
+Write-GitOutput (Invoke-Native $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt'))
+if ($script:LastNativeExit -ne 0) {
     Write-Warn 'pip install reported an error — review it before starting the service.'
 }
 else {
