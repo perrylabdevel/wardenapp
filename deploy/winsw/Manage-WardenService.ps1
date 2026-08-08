@@ -114,7 +114,7 @@ switch ($Action) {
             Start-Sleep -Seconds 5
             # Verify the port this instance actually listens on, not the default.
             $backendPort = 8080
-            $configText = Get-Content (Join-Path $AppRoot 'config.yaml') -Raw
+            $configText = Get-Content (Join-Path $AppRoot 'config.yaml') -Raw -Encoding UTF8
             if ($configText -match '(?m)^\s*port:\s*(\d+)') { $backendPort = [int]$Matches[1] }
             & (Join-Path $PSScriptRoot '..\tailscale\Test-WardenDeployment.ps1') -BackendPort $backendPort
         }

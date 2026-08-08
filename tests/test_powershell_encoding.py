@@ -19,6 +19,7 @@ Windows host runs it, and nothing else in the suite executes PowerShell.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,55 @@ def test_the_two_scripts_operators_run_are_ascii_only() -> None:
         path = REPO_ROOT / "deploy" / "windows" / name
         body = path.read_bytes().removeprefix(UTF8_BOM)
         assert all(byte < 128 for byte in body), f"{name} is no longer ASCII-only"
+
+
+# ---------------------------------------------------------------------------
+# reading files, not just being one
+# ---------------------------------------------------------------------------
+
+GET_CONTENT_RAW = re.compile(r"Get-Content\s+(?!.*-Encoding)[^\r\n|]*-Raw(?![\w-])")
+
+
+@pytest.mark.parametrize("script", _scripts(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix())
+def test_reading_a_file_states_its_encoding(script: Path) -> None:
+    """`Get-Content -Raw` without -Encoding decodes with the locale code page.
+
+    Read a UTF-8 file that way, edit it, and write it back with
+    `Set-Content -Encoding UTF8` and every non-ASCII character is double-encoded
+    *in the file* - permanently, and invisibly until somebody reads the value.
+
+    That happened. `notifications.sso_document.subject` on the pilot host became
+    "Your MVSU SSO account a-hat-euro-dash login instructions" because a cutover
+    script round-tripped config.yaml through the locale encoding. Warden itself
+    was never at fault - it opens config.yaml as UTF-8 both ways.
+    """
+    body = script.read_text(encoding="utf-8-sig")
+    offenders = [
+        line.strip()
+        for line in body.splitlines()
+        if GET_CONTENT_RAW.search(line) and not line.lstrip().startswith("#")
+    ]
+    assert not offenders, (
+        f"{script.relative_to(REPO_ROOT)} reads a file without stating its "
+        f"encoding: {offenders}. Add -Encoding UTF8, or the locale code page "
+        "silently corrupts every non-ASCII character it round-trips."
+    )
+
+
+def test_set_content_is_not_used_to_rewrite_config_yaml() -> None:
+    """PS 5.1's `Set-Content -Encoding UTF8` writes a BOM.
+
+    PyYAML tolerates one, so this is not the corruption above - but a BOM in a
+    file that other tools also read is a needless difference, and the .NET call
+    that avoids it is no harder to write.
+    """
+    offenders = []
+    for script in _scripts():
+        body = script.read_text(encoding="utf-8-sig")
+        for line in body.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if "Set-Content" in stripped and "config" in stripped.lower():
+                offenders.append(f"{script.relative_to(REPO_ROOT)}: {stripped}")
+    assert not offenders, offenders

@@ -38,6 +38,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Read and write config.yaml as UTF-8 explicitly.
+#
+# Windows PowerShell 5.1's `Get-Content -Raw` decodes using the *locale* code
+# page, not UTF-8. Reading a UTF-8 file that way and writing it back with
+# `Set-Content -Encoding UTF8` double-encodes every non-ASCII character: an
+# em-dash becomes a literal "a-hat-euro-dash" in the file, permanently. That is
+# how the SSO document subject line got mangled on the pilot host.
+#
+# `-Encoding UTF8` on the *read* is the fix. On the write, .NET's UTF8Encoding
+# with $false suppresses the BOM that Set-Content would otherwise add.
+
+
 if (-not $ServiceRoot) { $ServiceRoot = "C:\Services\$ServiceId" }
 
 if (-not (Test-Path $WinSwExe)) { throw "WinSW executable not found: $WinSwExe" }
@@ -52,7 +64,7 @@ if (-not (Test-Path (Join-Path $AppRoot '.venv\Scripts\python.exe'))) {
 }
 
 # The service must never publish the backend beyond loopback.
-$configText = Get-Content $configPath -Raw
+$configText = Get-Content $configPath -Raw -Encoding UTF8
 if ($configText -match '(?m)^\s*host:\s*0\.0\.0\.0') {
     Write-Warning 'config.yaml binds server.host to 0.0.0.0. Warden will refuse to start unless the exposure is explicitly acknowledged in security.binding.'
 }
@@ -87,7 +99,7 @@ if ($PSCmdlet.ShouldProcess($ServiceId, 'install WinSW service')) {
     Copy-Item -Path $WinSwExe -Destination $targetExe -Force
 
     # Render the template so the id, paths, and log directory match this instance.
-    $template = Get-Content (Join-Path $PSScriptRoot 'Warden.xml') -Raw
+    $template = Get-Content (Join-Path $PSScriptRoot 'Warden.xml') -Raw -Encoding UTF8
     $rendered = $template.
         Replace('{{SERVICE_ID}}', $ServiceId).
         Replace('{{DISPLAY_NAME}}', $DisplayName).
@@ -96,7 +108,7 @@ if ($PSCmdlet.ShouldProcess($ServiceId, 'install WinSW service')) {
     if ($rendered -match '{{\w+}}') {
         throw "Unsubstituted token in the rendered service definition: $($Matches[0])"
     }
-    Set-Content -Path $targetXml -Value $rendered -Encoding UTF8
+    [System.IO.File]::WriteAllText($targetXml, $rendered, (New-Object System.Text.UTF8Encoding $false))
 
     & $targetExe install
     if ($LASTEXITCODE -ne 0) { throw "WinSW install failed with exit code $LASTEXITCODE" }
