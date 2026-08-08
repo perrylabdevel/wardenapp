@@ -1,14 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#38bdf8" />
       <stop offset="1" stop-color="#0ea5e9" />
     </linearGradient>
   </defs>
-  <rect width="24" height="24" rx="5.5" fill="url(#bg)" />
-  <g fill="none" stroke="#04222f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(12 12) scale(0.72) translate(-12 -12)">
-    <path d="M4 7V5a2 2 0 0 1 2-2h2" /><path d="M4 17v2a2 2 0 0 0 2 2h2" />
-    <path d="M16 3h2a2 2 0 0 1 2 2v2" /><path d="M16 21h2a2 2 0 0 0 2-2v-2" />
-    <circle cx="12" cy="10" r="2.4" /><path d="M8 17c.6-2 2.2-3 4-3s3.4 1 4 3" />
+  <!-- Ward: guardianship of a named hierarchy. The shield is the tile — at 16px a
+       rounded-square container plus a shield outline inside it read as two nested
+       borders and the tree between them silts up, so the silhouette carries the
+       shape and the organisational-unit branch is knocked out of it. -->
+  <path d="M32 2 L60 11 V33 C60 48 48 58.5 32 63 C16 58.5 4 48 4 33 V11 Z" fill="url(#bg)" />
+  <g transform="translate(32 32) scale(1.217) translate(-32 -32)" fill="#04222f">
+    <path d="M25 19 V39 M25 27 H36 M25 39 H36"
+          fill="none" stroke="#04222f" stroke-width="3.4"
+          stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="25" cy="19" r="3.4" />
+    <circle cx="38" cy="27" r="3.4" />
+    <circle cx="38" cy="39" r="3.4" />
   </g>
 </svg>

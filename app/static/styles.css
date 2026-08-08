@@ -163,7 +163,10 @@ body::before {
   box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent), inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
   flex-shrink: 0;
 }
-.brand-mark svg { width: 1.05rem; height: 1.05rem; }
+/* The Ward shield is a narrower silhouette than the square glyph it replaced, so
+   it needs more of the tile to carry the same weight and to keep the OU branch
+   inside it legible at this size. */
+.brand-mark svg { width: 1.25rem; height: 1.25rem; }
 
 /* ---------- Panels / cards ---------- */
 .panel {
