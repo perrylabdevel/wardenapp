@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Turn a copied Warden install into a git clone, in place, without losing data.
@@ -34,7 +34,7 @@
 
     WHAT IS REPLACED
 
-    Tracked files — the application code, the docs, and `config.yaml`. Your
+    Tracked files - the application code, the docs, and `config.yaml`. Your
     config.yaml is backed up first and then restored over the repository's, so
     the host keeps running with the settings it has now. Git will show it as
     modified from that point on, which is the normal steady state on a server:
@@ -98,12 +98,12 @@ function Invoke-Git {
         git writes plenty of ordinary, non-error output to stderr: fetch
         progress, checkout advice, "No such remote". With
         $ErrorActionPreference = 'Stop', PowerShell 5.1 turns *any* native
-        stderr output into a terminating NativeCommandError — so a perfectly
+        stderr output into a terminating NativeCommandError - so a perfectly
         normal `git fetch` kills the script, and `git remote remove origin` on a
         repository that has no origin yet does the same.
 
         That is what happened on the first run of this script in production. The
-        fix is not to silence stderr — the output is worth showing — but to stop
+        fix is not to silence stderr - the output is worth showing - but to stop
         treating it as an error. Drop to 'Continue' for the duration of the
         call, merge stderr into stdout, and judge the outcome by $LASTEXITCODE,
         which is the only signal from a native command that actually means
@@ -136,7 +136,7 @@ function Invoke-Native {
     <#
         The same problem as Invoke-Git, for everything else that is not a
         cmdlet. pip writes upgrade notices to stderr, python writes warnings
-        there, winget writes progress there — none of which are failures, and
+        there, winget writes progress there - none of which are failures, and
         all of which terminate the script under $ErrorActionPreference = 'Stop'.
     #>
     param(
@@ -171,7 +171,7 @@ Right-click PowerShell -> Run as administrator, then:
 '@
 }
 
-Write-Host 'Warden — convert a copied install into a git clone' -ForegroundColor White
+Write-Host 'Warden - convert a copied install into a git clone' -ForegroundColor White
 Write-Host "  AppRoot : $AppRoot"
 Write-Host "  Remote  : $RepoUrl"
 Write-Host "  Branch  : $Branch"
@@ -181,7 +181,7 @@ if (-not (Test-Path $AppRoot)) {
 }
 
 if (Test-Path (Join-Path $AppRoot '.git')) {
-    Write-Ok 'Already a git repository — nothing to do.'
+    Write-Ok 'Already a git repository - nothing to do.'
     Write-Host "`nUse Update-Warden.ps1 from now on." -ForegroundColor Green
     exit 0
 }
@@ -191,7 +191,7 @@ if (Test-Path (Join-Path $AppRoot '.git')) {
 $venvPython = Join-Path $AppRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path $venvPython)) {
     Stop-WithGuidance "No virtualenv at $venvPython." @"
-This does not look like a Warden install. Check -AppRoot before continuing —
+This does not look like a Warden install. Check -AppRoot before continuing -
 this script replaces tracked files in whatever directory it is pointed at.
 "@
 }
@@ -234,7 +234,7 @@ if (-not (Test-Command 'git')) {
     }
 }
 $gitVersion = (Invoke-Git --version) -join ' '
-Write-Ok "git present — $($gitVersion -replace '^git version ','')"
+Write-Ok "git present - $($gitVersion -replace '^git version ','')"
 
 # ---------------------------------------------------------------------------
 # 2. Back up the files that are yours
@@ -270,7 +270,7 @@ if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git init failed.' 'Check wri
 
 # Only remove an origin that exists. Removing one that does not is not an error
 # worth stopping for, but git reports it on stderr, which under 'Stop' would
-# terminate the script — which is exactly how this failed the first time.
+# terminate the script - which is exactly how this failed the first time.
 Invoke-Git remote get-url origin | Out-Null
 if ($script:LastGitExit -eq 0) {
     Invoke-Git remote remove origin | Out-Null
@@ -344,7 +344,7 @@ elseif (Test-Path $savedConfig) {
     Write-Ok "Restored the server's config.yaml."
     Write-Info 'git will now report it as modified. That is the normal steady state:'
     Write-Info 'the Settings screen writes that file and it is tracked in git.'
-    Write-Info "The repository's version is at $backupDir\config.yaml.from-repo — worth"
+    Write-Info "The repository's version is at $backupDir\config.yaml.from-repo - worth"
     Write-Info 'diffing once, because the committed one carries the cutover values.'
 }
 else {
@@ -359,7 +359,7 @@ Write-Step 'Dependencies'
 Write-Info 'Installing from the repository requirements.txt...'
 Write-GitOutput (Invoke-Native $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt'))
 if ($script:LastNativeExit -ne 0) {
-    Write-Warn 'pip install reported an error — review it before starting the service.'
+    Write-Warn 'pip install reported an error - review it before starting the service.'
 }
 else {
     Write-Ok 'Dependencies installed.'
@@ -382,5 +382,5 @@ Write-Host '    3. From now on, update with:'
 Write-Host "         powershell -ExecutionPolicy Bypass -File $AppRoot\deploy\windows\Update-Warden.ps1"
 Write-Host '       or the Update & restart button in the console (Admin only).'
 Write-Host ''
-Write-Host '  The service was NOT restarted by this script — the code changed under a' -ForegroundColor Gray
+Write-Host '  The service was NOT restarted by this script - the code changed under a' -ForegroundColor Gray
 Write-Host '  running process, so restart it deliberately once the config is settled.' -ForegroundColor Gray

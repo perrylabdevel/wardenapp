@@ -1,10 +1,10 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Stop Warden, pull the latest code, restart it, and prove it came back.
 
 .DESCRIPTION
-    HOW TO RUN IT — save this file and run it, do NOT paste it into a prompt:
+    HOW TO RUN IT - save this file and run it, do NOT paste it into a prompt:
 
         powershell -ExecutionPolicy Bypass -File C:\Warden\deploy\windows\Update-Warden.ps1
 
@@ -13,7 +13,7 @@
     attach to and fail with "The term 'else' is not recognized". That is the
     console, not the script.
 
-    If C:\Warden is not a git clone — it was deployed by copying files — run
+    If C:\Warden is not a git clone - it was deployed by copying files - run
     Initialize-WardenGit.ps1 in this directory once first.
 
     The whole update in one command, safe to run from an RDP session on the
@@ -32,13 +32,13 @@
 
     Every naive update script hits this on its second run. This one stashes
     tracked changes, pulls, and reapplies them. If the incoming update also
-    changed `config.yaml`, the reapply conflicts — two people edited the same
+    changed `config.yaml`, the reapply conflicts - two people edited the same
     file, which is a real conflict and not something a script should guess at.
 
     In that case the update stays applied and your version is kept in two
     places: the timestamped backup, and the git stash, which a failed pop
     retains rather than drops. The script says so and stops short of choosing a
-    winner. Nothing is ever silently discarded — `config.yaml` is copied to
+    winner. Nothing is ever silently discarded - `config.yaml` is copied to
     `config.yaml.bak-<timestamp>` before anything happens at all.
 
     WHAT IS NEVER TOUCHED
@@ -61,7 +61,7 @@
     installation goes through a change process.
 
 .PARAMETER WhatIf
-    Show what would happen — including whether the pull would conflict — and
+    Show what would happen - including whether the pull would conflict - and
     change nothing. Worth running first on a host you have not updated before.
 
 .EXAMPLE
@@ -112,12 +112,12 @@ function Invoke-Git {
         git writes plenty of ordinary, non-error output to stderr: fetch
         progress, checkout advice, "No such remote". With
         $ErrorActionPreference = 'Stop', PowerShell 5.1 turns *any* native
-        stderr output into a terminating NativeCommandError — so a perfectly
+        stderr output into a terminating NativeCommandError - so a perfectly
         normal `git fetch` kills the script, and `git remote remove origin` on a
         repository that has no origin yet does the same.
 
         That is what happened on the first run of this script in production. The
-        fix is not to silence stderr — the output is worth showing — but to stop
+        fix is not to silence stderr - the output is worth showing - but to stop
         treating it as an error. Drop to 'Continue' for the duration of the
         call, merge stderr into stdout, and judge the outcome by $LASTEXITCODE,
         which is the only signal from a native command that actually means
@@ -150,7 +150,7 @@ function Invoke-Native {
     <#
         The same problem as Invoke-Git, for everything else that is not a
         cmdlet. pip writes upgrade notices to stderr, python writes warnings
-        there, winget writes progress there — none of which are failures, and
+        there, winget writes progress there - none of which are failures, and
         all of which terminate the script under $ErrorActionPreference = 'Stop'.
     #>
     param(
@@ -178,7 +178,7 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 # -WhatIf inspects and changes nothing, so it has no business demanding an
-# elevated session — that is exactly the run someone makes first, to find out
+# elevated session - that is exactly the run someone makes first, to find out
 # whether the update is safe before arranging a window for it.
 if (-not $isAdmin -and -not $WhatIfPreference) {
     Stop-WithGuidance 'This script is not running elevated.' @'
@@ -190,7 +190,7 @@ Right-click PowerShell -> Run as administrator, then run this again.
 Write-Host "Warden update" -ForegroundColor White
 Write-Host "  AppRoot : $AppRoot"
 Write-Host "  Branch  : $Branch"
-if ($WhatIfPreference) { Write-Host "  MODE    : WhatIf — nothing will be changed" -ForegroundColor Yellow }
+if ($WhatIfPreference) { Write-Host "  MODE    : WhatIf - nothing will be changed" -ForegroundColor Yellow }
 
 if (-not (Test-Path $AppRoot)) {
     Stop-WithGuidance "$AppRoot does not exist." @"
@@ -236,7 +236,7 @@ function Install-Git {
 }
 
 if (Test-Command 'git') {
-    Write-Ok "git present — $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
+    Write-Ok "git present - $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
 }
 elseif ($SkipPrereqs) {
     Stop-WithGuidance 'git is not installed and -SkipPrereqs was given.' @'
@@ -249,14 +249,14 @@ elseif ($PSCmdlet.ShouldProcess('Git for Windows', 'install')) {
     if (-not (Test-Command 'git')) {
         Stop-WithGuidance 'git still not on PATH after installing.' 'Close this window, open a new elevated PowerShell, and run again.'
     }
-    Write-Ok "git installed — $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
+    Write-Ok "git installed - $(((Invoke-Git --version) -join ' ') -replace '^git version ','')"
 }
 
 # The virtualenv is the app's own Python. Missing venv is a broken install, not
 # something an update script should paper over by building one silently.
 $venvPython = Join-Path $AppRoot '.venv\Scripts\python.exe'
 if (Test-Path $venvPython) {
-    Write-Ok "virtualenv present — $((Invoke-Native $venvPython --version) -join ' ')"
+    Write-Ok "virtualenv present - $((Invoke-Native $venvPython --version) -join ' ')"
 }
 else {
     Stop-WithGuidance "No virtualenv at $venvPython." @"
@@ -301,7 +301,7 @@ Invoke-Git merge-base HEAD "origin/$Branch" | Out-Null
 if ($script:LastGitExit -ne 0) {
     Stop-WithGuidance "This clone shares no history with origin/$Branch." @"
 That is expected for a clone made before the repository history was rebuilt.
-Repoint it — this keeps .env and data\, which are untracked:
+Repoint it - this keeps .env and data\, which are untracked:
 
     cd $AppRoot
     Copy-Item config.yaml config.yaml.backup
@@ -326,7 +326,7 @@ $changedFiles = @(Invoke-Git diff --name-only HEAD "origin/$Branch")
 $requirementsChanged = $changedFiles -contains 'requirements.txt'
 $configChangedUpstream = $changedFiles -contains 'config.yaml'
 
-# Locally modified tracked files — config.yaml, nearly always, because the
+# Locally modified tracked files - config.yaml, nearly always, because the
 # Settings screen writes it.
 $dirty = @(Invoke-Git status --porcelain --untracked-files=no | Where-Object { $_ })
 $hasLocalChanges = [bool]$dirty
@@ -334,7 +334,7 @@ if ($hasLocalChanges) {
     Write-Warn 'Locally modified tracked files (these will be stashed and reapplied):'
     $dirty | Where-Object { $_ } | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
     if ($configChangedUpstream -and ($dirty -match 'config\.yaml')) {
-        Write-Warn 'The update also changes config.yaml — the reapply may conflict.'
+        Write-Warn 'The update also changes config.yaml - the reapply may conflict.'
         Write-Warn 'If it does, your file is restored untouched and the update is left unapplied.'
     }
 }
@@ -361,7 +361,7 @@ if (Test-Path $configPath) {
     Write-Ok "config.yaml -> $(Split-Path $configBackup -Leaf)"
 }
 else {
-    Write-Warn 'No config.yaml found — the app will not start without one.'
+    Write-Warn 'No config.yaml found - the app will not start without one.'
 }
 
 # ---------------------------------------------------------------------------
@@ -388,7 +388,7 @@ if ($ranAsService) {
     }
 }
 else {
-    Write-Info "No service named '$ServiceId' — treating this as a bare install."
+    Write-Info "No service named '$ServiceId' - treating this as a bare install."
     Write-GitOutput (Invoke-Native $venvPython -m app.main stop)
     Write-Ok 'Stop requested.'
 }
@@ -410,7 +410,7 @@ if ($hasLocalChanges) {
 Write-GitOutput (Invoke-Git merge --ff-only "origin/$Branch")
 if ($script:LastGitExit -ne 0) {
     if ($stashed) { Invoke-Git stash pop --quiet | Out-Null }
-    Stop-WithGuidance 'Fast-forward failed — this clone has local commits.' @"
+    Stop-WithGuidance 'Fast-forward failed - this clone has local commits.' @"
 Someone committed on the server. Inspect and decide:
     cd $AppRoot
     git log --oneline origin/$Branch..HEAD
@@ -430,7 +430,7 @@ if ($stashed) {
         # file. Do not guess which side wins.
         #
         # `git stash pop` that conflicts leaves the merge in the tree AND keeps
-        # the stash entry — it only drops the stash on success. So the safe
+        # the stash entry - it only drops the stash on success. So the safe
         # recovery is simply to discard the half-merged tree: the update stays
         # applied, and the operator's version survives in both the retained
         # stash and the timestamped backup.
@@ -438,7 +438,7 @@ if ($stashed) {
         Write-Warn 'Local changes could not be reapplied cleanly.'
         Write-Host @"
 
-  The update and your local edits both changed the same file — almost always
+  The update and your local edits both changed the same file - almost always
   config.yaml, because the Settings screen writes it and it is tracked in git.
 
   Nothing was lost. The code is updated, and your previous file is in TWO places:
@@ -466,13 +466,13 @@ if ($stashed) {
 
 Write-Step 'Dependencies'
 if ($requirementsChanged) {
-    Write-Info 'requirements.txt changed — installing...'
+    Write-Info 'requirements.txt changed - installing...'
     Write-GitOutput (Invoke-Native $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $AppRoot 'requirements.txt'))
     if ($script:LastNativeExit -ne 0) { Stop-WithGuidance 'pip install failed.' "Fix the dependency error, then start the service:  Start-Service $ServiceId" }
     Write-Ok 'Dependencies installed.'
 }
 else {
-    Write-Ok 'requirements.txt unchanged — nothing to install.'
+    Write-Ok 'requirements.txt unchanged - nothing to install.'
 }
 
 # ---------------------------------------------------------------------------
@@ -530,7 +530,7 @@ if (-not $healthy) {
     Stop-WithGuidance "Warden did not answer on $healthUrl within 60s." @"
 The code is updated but the app is not responding. Most likely causes:
 
-  * startup refused the configuration — it fails loudly and says why;
+  * startup refused the configuration - it fails loudly and says why;
   * WARDEN_OIDC_CLIENT_SECRET missing from the environment;
   * a dependency error from the update.
 
@@ -555,7 +555,7 @@ Write-Host "`n=== Updated" -ForegroundColor Green
 Write-Host "  $beforeSha -> $afterSha  ($behind commit(s), ${elapsed}s)"
 Write-Host "  config backup: $(Split-Path $configBackup -Leaf)"
 Write-Host ''
-Write-Host '  Everyone signed in was signed out by the restart — sessions are held' -ForegroundColor Gray
+Write-Host '  Everyone signed in was signed out by the restart - sessions are held' -ForegroundColor Gray
 Write-Host '  in process memory and do not survive one. That is by design.' -ForegroundColor Gray
 Write-Host ''
 Write-Host '  Startup warnings, if any, are in the log and are worth reading once:' -ForegroundColor Gray
