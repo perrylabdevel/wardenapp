@@ -211,3 +211,95 @@ def test_the_status_payload_carries_what_the_dialog_needs() -> None:
         "blocked_reason",
     ):
         assert key in payload, key
+
+
+# ---------------------------------------------------------------------------
+# running as a service account
+# ---------------------------------------------------------------------------
+
+
+def test_git_is_never_allowed_to_prompt_for_credentials() -> None:
+    """The 502 this fixes, and why it was invisible.
+
+    Warden runs as a Windows service. A service account has no interactive
+    desktop and none of the git credentials stored for whoever set the host up,
+    so `git fetch` against a private repository reaches for Git Credential
+    Manager, which tries to prompt — and blocks. The request never returns,
+    nginx gives up, and the operator sees a 502 with nothing in Warden's log to
+    explain it, because from Warden's side nothing failed.
+
+    These make git fail instead of ask. A failure is recoverable and explains
+    itself; a hang costs a gateway timeout and tells nobody anything.
+    """
+    assert server_update._GIT_ENV["GIT_TERMINAL_PROMPT"] == "0"
+    assert server_update._GIT_ENV["GCM_INTERACTIVE"] == "never"
+    assert server_update._GIT_ENV["GIT_ASKPASS"] == ""
+
+
+def test_every_git_call_carries_the_hardened_environment(monkeypatch) -> None:
+    """Set on the call, not on the process — Warden must not alter its own env."""
+    seen = {}
+
+    def _capture(cmd, **kwargs):
+        seen.update(kwargs)
+
+        class _R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _R()
+
+    monkeypatch.setattr(subprocess, "run", _capture)
+    server_update._git("status")
+    assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    # The rest of the environment has to survive, or git loses PATH and HOME.
+    assert "PATH" in seen["env"]
+
+
+def test_the_network_call_is_bounded_well_under_a_gateway_timeout() -> None:
+    """Exceeding a reverse proxy's read timeout produces a 502 that this code
+    cannot annotate — the operator gets nginx's error page, not Warden's."""
+    assert server_update._FETCH_TIMEOUT_SECONDS <= 30
+    assert server_update._TIMEOUT_SECONDS <= 30
+
+
+def test_a_fetch_gets_the_longer_timeout(monkeypatch) -> None:
+    seen = {}
+
+    def _capture(cmd, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+
+        class _R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _R()
+
+    monkeypatch.setattr(subprocess, "run", _capture)
+    server_update._git("fetch", "--prune", "origin")
+    assert seen["timeout"] == server_update._FETCH_TIMEOUT_SECONDS
+    server_update._git("status")
+    assert seen["timeout"] == server_update._TIMEOUT_SECONDS
+
+
+def test_an_authentication_failure_says_what_to_do_about_it(monkeypatch) -> None:
+    """git's own wording ("could not read Username") names neither the cause nor
+    the fix when the caller is a service account."""
+
+    def _auth_failure(cmd, **kwargs):
+        class _R:
+            returncode = 128
+            stdout = ""
+            stderr = "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+
+        return _R()
+
+    monkeypatch.setattr(subprocess, "run", _auth_failure)
+    with pytest.raises(server_update.UpdateError) as excinfo:
+        server_update._git("fetch", "origin")
+    message = str(excinfo.value)
+    assert "service" in message
+    assert "Update-Warden.ps1" in message
+    assert "remote set-url" in message
