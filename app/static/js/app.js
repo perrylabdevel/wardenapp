@@ -988,7 +988,7 @@ async function handlePreview(button) {
     if (getImportMode() === "paste") {
       const namesText = $("paste-list")?.value || "";
       if (!namesText.trim()) {
-        throw new Error("Paste at least one line (Name-ID).");
+        throw new Error("Paste at least one line, e.g. 'Tyler Crowell V00191090'.");
       }
       getTargetOu(userType);
       data = await previewPasteList({

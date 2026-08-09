@@ -5,7 +5,18 @@ from dataclasses import dataclass, field
 
 from app.transform.source_parser import SourceRow, CsvFormat
 
-_ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)-(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
+#: A pasted line is a display name followed by a campus ID.
+#:
+#: The separator is a hyphen *or* whitespace, because both turn up in practice:
+#: "Tyler Crowell-V00191090" is what this was written for, and
+#: "Abdul-Rashid Zaman V00196905" is what the roster exports people actually
+#: paste. Requiring one of them would mean a find-and-replace before every
+#: import, which is friction with nothing on the other side of it.
+#:
+#: `.+` stays greedy on purpose. It anchors to the *last* separator that leaves a
+#: valid ID, so a hyphenated surname survives: "Te'Lana Lee-Ross-V00196073"
+#: splits after "Lee-Ross", not after "Te'Lana".
+_ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)[\s-]+(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
 
 
 @dataclass
@@ -45,7 +56,11 @@ def parse_paste_list_line(line_number: int, raw_line: str) -> PasteListLine:
         return PasteListLine(
             line_number=line_number,
             raw_line=raw_line,
-            error="Line must end with -{ID} (V digits or 9-digit numeric ID)",
+            error=(
+                "Line must end with a campus ID - either V followed by digits, "
+                "or a 9-digit number. A space or a hyphen may separate it from "
+                "the name, e.g. 'Tyler Crowell V00191090'."
+            ),
         )
 
     display_name = match.group("name").strip()
