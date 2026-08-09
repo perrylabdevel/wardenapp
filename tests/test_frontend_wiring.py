@@ -403,3 +403,42 @@ def test_commit_gate_list_names_real_buttons() -> None:
     assert listed, "COMMIT_BUTTON_IDS did not parse — the regex or the list moved"
     unknown = sorted(button for button in listed if f'id="{button}"' not in html)
     assert unknown == [], f"COMMIT_BUTTON_IDS names buttons not in index.html: {unknown}"
+
+
+def test_every_screen_that_reads_the_sso_controls_also_clears_them() -> None:
+    """A dispatch form that is read but never reset carries an address forward.
+
+    The three screens that offer "Send SSO document" share one set of controls
+    per screen, and each one names its ids twice: to `readSsoOptions` when it
+    builds a send, and to `resetSsoControls` when its subject changes. Only the
+    first was ever required, which is how an address typed against one student
+    survived into the next account's send — the form was read from and never
+    written back.
+
+    Checked at the level of the individual id rather than the call, because the
+    failure that actually happened was a *partial* reset: the mode cleared and
+    the address box, the one carrying a person's inbox, did not.
+    """
+    ID_RE = re.compile(r"""^\s*(?:selectId|addressId|newAccountId|attachPdfId):\s*["']([\w-]+)["']""", re.M)
+
+    def ids_in(source: str, call: str) -> set[str]:
+        found: set[str] = set()
+        for start in (m.end() for m in re.finditer(re.escape(call) + r"\(\{", source)):
+            end = source.find("})", start)
+            found.update(ID_RE.findall(source[start:end]))
+        return found
+
+    unreset: dict[str, list[str]] = {}
+    for path in _modules():
+        source = path.read_text(encoding="utf-8")
+        if "readSsoOptions(" not in source:
+            continue
+        missing = sorted(ids_in(source, "readSsoOptions") - ids_in(source, "resetSsoControls"))
+        if missing:
+            unreset[_key(path)] = missing
+
+    assert unreset == {}, (
+        "these SSO dispatch controls are read when a send is built but never "
+        "cleared, so their value outlives the account or job it was typed "
+        f"against: {unreset}"
+    )

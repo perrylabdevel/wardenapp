@@ -50,7 +50,12 @@ import {
 } from "./ui.js";
 import { onDirectoryShown, wireDirectory } from "./directory.js";
 import { registerRestoreOuSelect } from "./restore-ou.js";
-import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
+import {
+  readSsoOptions,
+  resetSsoControls,
+  runSsoDispatch,
+  wireSsoAddressMode,
+} from "./sso-dispatch.js";
 import { onSnapshotRefreshed, publishSnapshot } from "./system-rail.js";
 import { escapeHtml, formatRelativeAge } from "./format.js";
 
@@ -160,6 +165,9 @@ async function confirmLeaveEdits() {
       tier: "low",
       intent: `Edits typed against ${who} have not been applied to Active Directory.`,
       confirmLabel: "Discard changes",
+      // Not an action confirmation, so the admin suppression toggle leaves it
+      // alone: confirming here destroys typed work with no job and no undo.
+      suppressible: false,
     });
     if (choice !== CONFIRMED) return false;
     revertEditForm();
@@ -171,6 +179,7 @@ async function confirmLeaveEdits() {
       tier: "low",
       intent: "The details typed into the create form have not been submitted.",
       confirmLabel: "Discard details",
+      suppressible: false,
     });
     if (choice !== CONFIRMED) return false;
     clearCreateForm();
@@ -341,6 +350,7 @@ function populateForm(user) {
 
   renderProxyDiff(user.proxy_diff);
   resetPilotPanel(user);
+  resetAccountActionInputs();
   renderLifecyclePanel(user);
   resetCloudCheck();
 
@@ -352,6 +362,51 @@ function populateForm(user) {
   // the account, and a cloud-only record has no on-prem panels to put in them.
   renderUserTabs();
   resetUserDirtyBaseline();
+}
+
+/**
+ * Empty every action input in the inspector, because the account changed.
+ *
+ * The account card is one pane that different people flow through, and the
+ * fields in it split cleanly in two. The attribute fields are *about* the
+ * record and are rewritten from it on every load — `[data-user-field]`, above.
+ * These are the other kind: nothing reads them off the account, so nothing put
+ * them back, and they sat there holding the last person's answers.
+ *
+ * That is a correctness problem rather than an untidiness one. Each of these
+ * arms an action against whoever is on screen now:
+ *
+ * * the SSO address — the reported case: a handout addressed to the student
+ *   before this one;
+ * * the MFA phone — a number typed for someone else, one click from being
+ *   written onto this account's Entra record, and anyone holding that number
+ *   can then complete this person's MFA;
+ * * the restore OU — the previous account's destination, applied to this one;
+ * * keep-stale-aliases — a per-account judgement about that account's proxies.
+ *
+ * Everything here therefore resets to its *inert* value: no address, no phone,
+ * "leave in current OU", nothing kept. `ue-sync-after-heal` is deliberately not
+ * in this list — it says how the operator likes to run a heal, which is about
+ * them and not about the account, and it is the same answer for the next one.
+ */
+function resetAccountActionInputs() {
+  resetSsoControls({
+    selectId: "ue-sso-mode",
+    addressId: "ue-sso-address",
+    addressWrapId: "ue-sso-address-wrap",
+    newAccountId: "ue-sso-new-account",
+    attachPdfId: "ue-sso-attach-pdf",
+  });
+  // Cleared here rather than in `renderAuthPhone`, which runs later and only on
+  // the path where the Graph lookup answered — a lookup that fails must not
+  // leave the previous account's number in an armed box.
+  const phone = $("ue-auth-phone-input");
+  if (phone) phone.value = "";
+  const enableOu = $("ue-enable-ou");
+  // "" is the "Leave in current OU" option every restore select carries.
+  if (enableOu) enableOu.value = "";
+  const keepStale = $("ue-keep-stale-aliases");
+  if (keepStale) keepStale.checked = false;
 }
 
 function resetPilotPanel(user) {
@@ -506,6 +561,11 @@ function openJobReport(jobId) {
  * The gates are re-applied per record rather than once at wiring time, because
  * `populateForm` is what puts the panels on screen and a disabled control with
  * a stale reason is worse than none.
+ *
+ * The same argument applies to the values in these panels, and used not to be
+ * made: every control here describes an action aimed at *this* account, so a
+ * value left over from the last one is a value aimed at the wrong person. See
+ * `resetAccountActionInputs`.
  */
 function renderLifecyclePanel(user) {
   const state = $("ue-status-state");
@@ -1353,7 +1413,10 @@ async function handleRemoveDeleted(item, button) {
     return;
   }
   await withLoading(button, async () => {
-    const job = await removeDeletedObject({ objectId: item.id, dryRun: false, confirm: typed });
+    // `typed` was the local the old window.prompt() flow held the phrase in;
+    // the dialog gates on it instead, so the header is the phrase the route
+    // declares. As it was, this threw a ReferenceError before the fetch.
+    const job = await removeDeletedObject({ objectId: item.id, dryRun: false, confirm: "PURGE" });
     const row = job.rows?.[0] || {};
     showToast(`${row.status || "?"} — ${(row.messages || []).join(" ")}`, row.status === "REMOVED" ? "success" : "error");
     if (row.status === "REMOVED") await handleCloudCheck($("ue-cloud-check-btn"));

@@ -1893,6 +1893,36 @@
                   <p class="mt-1 text-[11px] text-slate-500">Strict rejects mixed uploads at preview; mixed requires the toggle above.</p>
                 </div>
               </fieldset>
+
+              <!--
+                Last on the form on purpose. It is the one setting here that
+                removes a guard rail rather than describing the directory, and it
+                should be found by someone who went looking for it.
+              -->
+              <fieldset class="settings-group lg:col-span-2">
+                <legend class="settings-legend">Confirmation dialogs</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Every destructive action stops on a dialog that names the accounts it is about to
+                  affect and asks for a typed phrase. Turning this on skips that dialog — the action
+                  runs immediately on the first click — but <strong class="text-slate-300">only for
+                  accounts holding <code class="text-sky-400/90">settings.manage</code></strong>
+                  (Warden.Admin). Everyone else keeps the dialog whatever this says.
+                </p>
+                <label class="flex items-start gap-2 text-sm text-slate-300">
+                  <input id="setting-suppress-confirmations" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800" data-setting="confirmations.suppress_for_admins" data-setting-type="bool" />
+                  <span>
+                    Skip confirmation dialogs for administrators
+                    <span class="mt-0.5 block text-[11px] text-slate-500">
+                      The dialog is the last place Warden shows you <em>which</em> accounts a batch names
+                      before it runs, and there is no undo behind a live disable, delete or mail send. A
+                      toast still reports each skipped confirmation. Server-side permissions, the typed
+                      confirmation the API requires, and the dry-run gate are all unaffected — this
+                      changes what the browser asks, not what the server allows. The unsaved-changes
+                      prompts in the user editor are never skipped.
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
             </form>
           </section>
           </div>

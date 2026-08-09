@@ -89,6 +89,7 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "notifications.sso_document.max_per_run",
         "notifications.sso_document.stop_after_failures",
         "notifications.password_reset_url",
+        "confirmations.suppress_for_admins",
     }
 )
 
@@ -157,6 +158,14 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "notifications.sso_document.max_per_run": 250,
     "notifications.sso_document.stop_after_failures": 5,
     "notifications.password_reset_url": DEFAULT_PASSWORD_RESET_URL,
+    # Off, and the only honest default. The consent dialog is where an operator
+    # reads *which* accounts a batch names before it runs, and turning it off
+    # trades that reading for a click. An install that has decided the trade is
+    # worth it for its admins can say so here; nothing else may say it, which is
+    # why this is not a per-operator preference — see app/preferences/store.py,
+    # where the rule is that a preference may narrow what you may do and never
+    # widen it.
+    "confirmations.suppress_for_admins": False,
 }
 
 
@@ -203,6 +212,7 @@ _BOOL_PATHS = frozenset(
         "notifications.account_created.attach_sso_pdf",
         "notifications.account_created.allow_work1",
         "notifications.sso_document.enabled",
+        "confirmations.suppress_for_admins",
     }
 )
 

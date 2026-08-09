@@ -31,7 +31,12 @@ import {
   withLoading,
 } from "./ui.js";
 import { registerRestoreOuSelect } from "./restore-ou.js";
-import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
+import {
+  readSsoOptions,
+  resetSsoControls,
+  runSsoDispatch,
+  wireSsoAddressMode,
+} from "./sso-dispatch.js";
 import {
   applySavedColumnOrder as applyGridColumnOrder,
   cellText,
@@ -750,10 +755,27 @@ async function loadRows() {
   renderSheet();
 }
 
+/**
+ * The action bar's SSO options belong to the open report, not to the screen.
+ *
+ * Opening a different job replaces every row the bar acts on, so an address
+ * typed against the previous run has nothing left to mean — and left in the
+ * box it would silently address this run's handouts to the last run's
+ * recipient.
+ */
+function resetJobSsoControls() {
+  resetSsoControls({
+    selectId: "jobs-action-sso-mode",
+    addressId: "jobs-action-sso-address",
+    addressWrapId: "jobs-action-sso-address-wrap",
+  });
+}
+
 async function openJob(jobId) {
   if (compareMode) setCompareMode(false);
   selectedJobId = jobId;
   selectedKeys = new Set();
+  resetJobSsoControls();
   pageOffset = 0;
   sortKey = "";
   sortOrder = "asc";
@@ -797,6 +819,7 @@ function closeJobDetail() {
   pageRows = [];
   pageTotal = 0;
   selectedKeys = new Set();
+  resetJobSsoControls();
   sessionStorage.removeItem("jobs.selectedJobId");
   const detail = $("jobs-detail");
   detail?.classList.add("hidden");

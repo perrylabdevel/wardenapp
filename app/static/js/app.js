@@ -56,6 +56,7 @@ import {
   initImportShell,
   setAuditTray,
   configureAuditPanel,
+  configureConfirmations,
   configureIdentity,
   configureNotifications,
   configureRemediation,
@@ -228,6 +229,7 @@ async function loadConfig() {
   configureAuditPanel(data);
   configureRemediation(data);
   configureNotifications(data);
+  configureConfirmations(data);
   configureRestoreOus(data);
   configureNameLookupPanel(data);
   updateTargetOuDisplay();
@@ -279,6 +281,15 @@ function applyConfigSummary(summary) {
   appConfig = summary;
   configuredOus = summary.ous || configuredOus;
   configureAuditPanel(summary);
+  // The three switches whose value the rest of the UI caches. Saving Settings
+  // returns a freshly reloaded summary, and until these were called from here
+  // the browser went on believing whatever /api/config said at startup — so a
+  // setting an admin had just saved did not take effect for the person who
+  // saved it. Same class of staleness as the account-scoped inputs, one screen
+  // up: state kept after the thing it described was replaced.
+  configureRemediation(summary);
+  configureNotifications(summary);
+  configureConfirmations(summary);
   configureNameLookupPanel(summary);
   updateTargetOuDisplay();
   applyAdSyncAvailability(summary);

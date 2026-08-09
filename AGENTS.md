@@ -294,6 +294,31 @@ host. Host-specific keys when the Tailscale name or port differs:
   their own. If you add a screen that reads the snapshot, subscribe — do not add another refresh
   button. The AD Audit "Fresh pull" checkbox is the one legitimate exception: it also bypasses the
   Graph audit cache and the AD scan cache, which the rail does not own.
+- **Consent dialog (`confirm-dialog.js`):** one `<dialog>` for every destructive action — a row
+  manifest naming the accounts, an optional attribute diff, the typed phrase inline, and the dry run
+  offered *inside* it. There are no `window.confirm` / `window.prompt` call sites left and
+  `test_frontend_wiring.py` fails on a new one. `confirmAction` resolves to three values, not two:
+  `CONFIRMED`, `DRY_RUN`, `CANCELLED` — branch on `!== CONFIRMED` so Escape and a dry run both land
+  on the safe side. **`confirmations.suppress_for_admins`** (Settings → Confirmation dialogs) skips
+  the dialog for accounts holding `settings.manage`, and both halves are required: the install
+  switch *and* the permission, so an admin at an install that has not asked keeps the dialog and an
+  operator at an install that has keeps it too. An unanswered `/api/auth/me` never suppresses —
+  unlike every other gate in `ui.js`, "we never got an answer" is not "allowed" here. It is
+  deliberately **not** a per-operator preference: preferences may only narrow (`preferences/store.py`),
+  and this widens, so it stays in `config.yaml` under `settings.manage`. Suppression is UI-only —
+  the typed-confirmation header (`DESTRUCTIVE_ROUTES`), the route permission and the `write.execute`
+  dry-run gate are all untouched — and a skipped confirmation still raises a toast naming the action.
+  Pass `suppressible: false` for a dialog the toggle must never skip; the two unsaved-changes guards
+  in `user-editor.js` are the only ones, because confirming them destroys typed work with no job, no
+  report and no undo.
+- **Per-account inputs are cleared when the account changes.** The inspector's action controls — the
+  SSO address and mode, the MFA phone, the restore OU, keep-stale-aliases — are *not* written from
+  the record the way `[data-user-field]` is, so nothing used to put them back and they held the last
+  person's answers. `resetAccountActionInputs()` in `user-editor.js` runs from `populateForm`;
+  `resetSsoControls()` in `sso-dispatch.js` does the same for the Directory bulk bar (on
+  `clearSelection`) and the Jobs action bar (on `openJob` / `closeJobDetail`). Anything read by
+  `readSsoOptions` must also be named to `resetSsoControls` in the same module — `test_frontend_wiring.py`
+  checks that id by id, because the failure that happened was a partial reset that left the address.
 - **Static assets are not versioned by hand.** There are no `?v=` query strings; `main.py` serves
   editable JS/CSS with `Cache-Control: no-cache` (ETag revalidation) and reserves `immutable` for
   `static/vendor/` and fonts. Do not reintroduce version literals.

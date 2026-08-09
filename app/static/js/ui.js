@@ -35,8 +35,19 @@ let operatorPermissions = null;
 // it has the same shape of hazard: it cannot be taken back once it has run.
 let notificationConfig = { sso_document: { enabled: false, from_address: "" } };
 
+// Set from the same config summary. Whether this install lets its admins run
+// destructive actions without the consent dialog stopping to show them what the
+// action names. Off unless config.yaml says otherwise.
+let confirmationConfig = { suppress_for_admins: false };
+
 const AD_DELETE = "ad.delete";
 const NOTIFICATION_SEND = "notification.send";
+// The permission that decides who "the admin" is for the suppression toggle.
+// Chosen because it is the permission that could turn the toggle *on* in the
+// first place: whoever may rewrite config.yaml for everyone is exactly the
+// person who may decide the dialog is not for them. Any other choice would let
+// an account opt out of a guard rail it could not have set.
+const SETTINGS_MANAGE = "settings.manage";
 // The permission that turns a plan into a change. It gates no endpoint of its
 // own — the API checks it where a request asks for dry_run: false — so nothing
 // here is the enforcement. It is the courtesy: a person who clicks a live
@@ -49,6 +60,38 @@ export function configureRemediation(config) {
 
 export function configureNotifications(config) {
   notificationConfig = config?.notifications || { sso_document: { enabled: false } };
+}
+
+export function configureConfirmations(config) {
+  confirmationConfig = config?.confirmations || { suppress_for_admins: false };
+}
+
+/**
+ * Whether this operator's consent dialogs are turned off.
+ *
+ * Two gates, both required, and they are different kinds of thing on purpose.
+ * The config switch is the *install's* decision and lives in config.yaml behind
+ * `settings.manage`; the permission is *this account's* standing. So an admin at
+ * an install that has not turned it on still gets the dialog, and an operator at
+ * an install that has still gets it too. Only the person who could have written
+ * the switch is the person it applies to.
+ *
+ * Note what it does not touch. The dialog is the UI half of every one of these
+ * controls and never the whole of it: the API still refuses a destructive route
+ * without the typed-confirmation header, still checks the route's permission,
+ * and still refuses `dry_run: false` without `write.execute`. Suppression skips
+ * a reading step for someone who has decided they no longer need it — it cannot
+ * reach anything the server enforces.
+ *
+ * `operatorPermissions === null` means `/api/auth/me` never answered — with
+ * sign-in disabled for local development that is every request. `hasPermission`
+ * reads it as "allowed", which is right for the gates it was written for, and
+ * wrong here: a failed identity lookup must not be the thing that takes the
+ * dialogs away. So this asks for the permission explicitly.
+ */
+export function confirmationsSuppressed() {
+  if (!confirmationConfig?.suppress_for_admins) return false;
+  return operatorPermissions !== null && operatorPermissions.has(SETTINGS_MANAGE);
 }
 
 /** The Help Desk mailbox a dispatch would send from, for the UI to name. */

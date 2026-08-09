@@ -34,7 +34,7 @@
  * This is the UI half of a control, never the whole of it.
  */
 
-import { $, showToast } from "./ui.js";
+import { $, confirmationsSuppressed, showToast } from "./ui.js";
 import { escapeHtml } from "./format.js";
 
 export const CONFIRMED = "confirm";
@@ -202,6 +202,8 @@ function settle(result) {
  * @param {string} [options.phrase]   Typed phrase; defaults to "CONFIRM" at tier "high".
  * @param {string} [options.confirmLabel]
  * @param {string} [options.dryRunLabel]  When set, offers the dry-run escape hatch.
+ * @param {boolean} [options.suppressible]  False for a dialog the admin toggle
+ *   must never skip — see below.
  * @returns {Promise<string>} CONFIRMED, DRY_RUN, or CANCELLED.
  */
 export function confirmAction({
@@ -214,7 +216,29 @@ export function confirmAction({
   phrase = "",
   confirmLabel = "Confirm",
   dryRunLabel = "",
+  suppressible = true,
 } = {}) {
+  // The admin opt-out. It answers CONFIRMED without rendering anything, which is
+  // the whole of what it does — the caller then runs exactly the request it was
+  // always going to run, typed-confirmation header and all, and the server
+  // applies every check it applied before.
+  //
+  // The toast is not decoration. Suppressing the dialog removes the only place
+  // the app said out loud what an action was about to do, and an admin who has
+  // mis-clicked deserves to find that out from something other than the job
+  // report. It names the action and stays on screen; it does not ask.
+  //
+  // `suppressible: false` is for the dialogs that are not action confirmations
+  // at all. The two discard guards in the user editor are the case: their
+  // "confirm" throws away edits the operator typed and cannot get back, and it
+  // does so with no job, no report and no undo. Skipping those would not be
+  // trusting an admin with a dangerous button, it would be deleting their work
+  // for them because they navigated.
+  if (suppressible && confirmationsSuppressed()) {
+    showToast(`${title || "Action"} — confirmed automatically`, "warning");
+    return Promise.resolve(CONFIRMED);
+  }
+
   const dialog = dialogEl();
 
   // No dialog in the DOM should never silently mean "yes". Refusing is the safe

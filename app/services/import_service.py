@@ -136,6 +136,17 @@ class ImportService(ConfigBackedService):
                 # is in the way instead of hiding the button.
                 "sso_document": sso_dispatch_status(self.config),
             },
+            "confirmations": {
+                # An install decision the browser needs in order to know whether
+                # to skip the consent dialog for an admin. It is *only* about the
+                # dialog: the API's typed-confirmation header, its permission
+                # table and its dry-run gate are all untouched by it, so an
+                # install that turns this on has removed a reading step, not a
+                # control.
+                "suppress_for_admins": bool(
+                    (self.config.get("confirmations") or {}).get("suppress_for_admins", False)
+                ),
+            },
             "student_identity_pilot": StudentPilotConfig.from_config(self.config).__dict__,
         }
 

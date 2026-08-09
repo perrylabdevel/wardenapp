@@ -61,3 +61,17 @@ def test_auto_sync_can_be_off_while_sync_is_available() -> None:
     summary = summary_for({**BASE, "adsync": {"enabled": True, "auto_sync_after_import": False}})
     assert summary["adsync"]["enabled"] is True
     assert summary["adsync"]["auto_sync_after_import"] is False
+
+
+def test_summary_publishes_the_confirmation_suppression_switch() -> None:
+    """The browser cannot read config.yaml, so this field is the only way it
+    learns whether an admin's consent dialogs are turned off."""
+    summary = summary_for({**BASE, "confirmations": {"suppress_for_admins": True}})
+    assert summary["confirmations"]["suppress_for_admins"] is True
+
+
+def test_summary_defaults_confirmation_suppression_to_off() -> None:
+    """An install with no `confirmations` block keeps its dialogs. This is the
+    field's safe pole and the one worth pinning: a missing key that published as
+    truthy would silently disarm every consent dialog in the app."""
+    assert summary_for(BASE)["confirmations"]["suppress_for_admins"] is False

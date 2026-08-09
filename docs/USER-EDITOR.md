@@ -247,6 +247,11 @@ iOS Mail to invent. The plain-text part carries the same content for clients tha
   PDF. It stays available while sending is switched off — seeing who would receive one is how you
   decide whether to ask for the grant.
 
+**These options do not follow you to the next account.** Send-to, the typed address, "this account
+is new" and the PDF checkbox all reset when a different account is loaded into the inspector — and
+on the bulk paths, when the Directory selection is cleared or a different job report is opened. They
+describe *this* mailing, so an address typed for one student is not one the next send should inherit.
+
 **Students and staff alike.** The handout needs a campus ID (`extensionAttribute3` — an employee ID
 for staff, a student ID for students), a username, a display name, and a campus email; the document
 itself says "University ID" throughout, so it reads correctly for either. A row missing any of the
@@ -361,7 +366,9 @@ Works for hybrid accounts (load by DN — the app resolves the Entra object by U
 
 1. Load a user in **Users**.
 2. The **Authentication phone** panel shows the current mobile MFA number and SMS sign-in state.
-3. Enter the new number as `6625551212` or `+1 6625551212`.
+3. Enter the new number as `6625551212` or `+1 6625551212`. The box empties whenever a different
+   account is loaded — a number typed for one person is one click from being written onto another's
+   Entra record, and whoever holds that number can then complete their MFA.
 4. **Dry-run update** shows the planned create/update without writing.
 5. **Update auth phone** applies the change in Entra.
 

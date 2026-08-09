@@ -149,6 +149,52 @@ export function wireSsoAddressMode({ selectId, addressWrapId }) {
   sync();
 }
 
+/**
+ * Put the dispatch controls back to their defaults.
+ *
+ * These controls describe *this* mailing — who it goes to, whether the account
+ * is new — and none of that survives the subject changing. An address typed for
+ * one student stayed in the box when the next account was loaded into the
+ * inspector, so the next send offered to mail that person's handout to the
+ * previous person's inbox, with nothing on screen saying so. The confirmation
+ * does name the address, which is the only reason this was survivable; it is
+ * still the wrong default, and the fix is that switching subject clears the
+ * form rather than that the operator reads harder.
+ *
+ * Call it wherever the subject changes: a new account in the inspector, a
+ * different job report, a cleared directory selection. The mode goes back to
+ * campus because that is the one destination that is always correct for
+ * whoever is now on screen — it is read off the account itself.
+ */
+export function resetSsoControls({
+  selectId,
+  addressId,
+  addressWrapId,
+  newAccountId,
+  attachPdfId,
+} = {}) {
+  const select = selectId ? $(selectId) : null;
+  if (select) select.value = ADDRESS_CAMPUS;
+  const address = addressId ? $(addressId) : null;
+  if (address) address.value = "";
+  const newAccount = newAccountId ? $(newAccountId) : null;
+  if (newAccount) newAccount.checked = false;
+  // The one control whose default is on: the printable copy is what someone
+  // asking for the handout a second time usually wants.
+  const attachPdf = attachPdfId ? $(attachPdfId) : null;
+  if (attachPdf) attachPdf.checked = true;
+  // The wrap follows the select, and `change` does not fire on a programmatic
+  // assignment — dispatch it so the box hides itself rather than sitting there
+  // empty under a mode that no longer uses it.
+  const wrap = addressWrapId ? $(addressWrapId) : null;
+  if (wrap) {
+    wrap.classList.add("hidden");
+    wrap.classList.remove("flex");
+  } else if (select) {
+    select.dispatchEvent(new Event("change"));
+  }
+}
+
 export function readSsoOptions({ selectId, addressId, newAccountId, attachPdfId } = {}) {
   const attach = attachPdfId ? $(attachPdfId) : null;
   return {

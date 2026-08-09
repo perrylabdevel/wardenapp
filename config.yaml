@@ -60,6 +60,10 @@ import:
   default_batch_mode: strict
 remediation:
   allow_account_delete: true
+confirmations:
+  # Skip the consent dialog for accounts holding settings.manage (Warden.Admin).
+  # Off. Editable from Settings. See config.example.yaml for what it costs.
+  suppress_for_admins: false
 adsync:
   enabled: true
   host: MVSU-AZURE

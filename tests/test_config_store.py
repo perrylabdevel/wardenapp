@@ -103,3 +103,43 @@ def test_a_configured_password_reset_url_is_trimmed():
 
     config = {"notifications": {"password_reset_url": "  https://password.mvsu.edu  "}}
     assert password_reset_url(config) == "https://password.mvsu.edu"
+
+
+# ---------------------------------------------------------------------------
+# the admin confirmation-suppression toggle
+# ---------------------------------------------------------------------------
+
+
+def test_confirmation_suppression_is_off_when_the_config_says_nothing() -> None:
+    """The default has to be the safe pole. An install that has never heard of
+    this setting must keep its consent dialogs."""
+    assert get_editable_settings({})["confirmations.suppress_for_admins"] is False
+
+
+def test_confirmation_suppression_round_trips_through_the_settings_form() -> None:
+    merged, changed = apply_editable_updates(
+        {"confirmations": {"suppress_for_admins": False}},
+        {"confirmations.suppress_for_admins": True},
+    )
+    assert merged["confirmations"]["suppress_for_admins"] is True
+    assert "confirmations.suppress_for_admins" in changed
+
+
+def test_confirmation_suppression_can_be_turned_back_off() -> None:
+    """The direction that matters. `apply_editable_updates` skips empty values,
+    and a False that read as empty would make this a one-way switch."""
+    merged, changed = apply_editable_updates(
+        {"confirmations": {"suppress_for_admins": True}},
+        {"confirmations.suppress_for_admins": False},
+    )
+    assert merged["confirmations"]["suppress_for_admins"] is False
+    assert "confirmations.suppress_for_admins" in changed
+
+
+def test_confirmation_suppression_is_not_a_per_operator_preference() -> None:
+    """It widens what an operator may do without stopping to read, and the
+    preference store's whole rule is that a preference may only narrow. It
+    belongs in config.yaml behind settings.manage, and nowhere else."""
+    from app.preferences.store import PREFERENCE_PATHS
+
+    assert "confirmations.suppress_for_admins" not in PREFERENCE_PATHS

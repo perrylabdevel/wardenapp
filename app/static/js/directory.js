@@ -22,7 +22,12 @@ import {
   showToast,
   withLoading,
 } from "./ui.js";
-import { readSsoOptions, runSsoDispatch, wireSsoAddressMode } from "./sso-dispatch.js";
+import {
+  readSsoOptions,
+  resetSsoControls,
+  runSsoDispatch,
+  wireSsoAddressMode,
+} from "./sso-dispatch.js";
 import { onSnapshotRefreshed } from "./system-rail.js";
 import { escapeHtml, formatRelativeAge } from "./format.js";
 import { registerRestoreOuSelect, setDiscoveredOus } from "./restore-ou.js";
@@ -337,6 +342,14 @@ function selectedRows() {
 
 function clearSelection() {
   selected.clear();
+  // The bulk bar's options describe the batch that was selected, so they go
+  // with it. Keeping a typed address across a cleared selection is how the
+  // *next* batch inherits the last one's destination.
+  resetSsoControls({
+    selectId: "ue-dir-sso-mode",
+    addressId: "ue-dir-sso-address",
+    addressWrapId: "ue-dir-sso-address-wrap",
+  });
   render();
 }
 

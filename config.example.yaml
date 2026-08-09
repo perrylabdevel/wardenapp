@@ -64,6 +64,24 @@ remediation:
   # on the next cycle. Requires the ad.delete permission (Admin) and a typed
   # confirmation regardless of this setting.
   allow_account_delete: false
+confirmations:
+  # Skip the in-app consent dialog — the one that names the accounts a batch is
+  # about to affect and asks for a typed phrase — for accounts holding
+  # settings.manage (Warden.Admin). Everyone else keeps the dialog regardless.
+  #
+  # Off, and worth leaving off unless someone has asked for it. The dialog is
+  # not the enforcement and never was: the API refuses a destructive route
+  # without the typed-confirmation header, checks the route's permission, and
+  # refuses dry_run: false without write.execute, all of which stay in force.
+  # What it is, is the last point at which an operator reads *which* accounts
+  # they selected, and behind a live disable, delete or mail send there is
+  # nothing that undoes a wrong one. A toast still names each skipped
+  # confirmation so a mis-click is visible without opening the job report.
+  #
+  # This is deliberately not a per-operator preference. Preferences may only
+  # narrow what an operator can do (see app/preferences/store.py); this widens,
+  # so it stays an install decision under settings.manage.
+  suppress_for_admins: false
 adsync:
   enabled: true
   host: MVSU-AZURE
