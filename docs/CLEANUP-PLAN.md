@@ -22,8 +22,13 @@ cold by a session with no conversation history.
 **The gate — every commit must pass:**
 
 ```bash
-python -m pytest -q          # 713 passed, 1 skipped expected
+python -m pytest -q          # 1349 passed, 1 skipped expected (see below)
 ```
+
+That count assumes **Playwright is installed**. Without it, six browser modules
+skip as one line each and 132 checks never run — including the consent-dialog
+suite, which exists to catch a dialog that resolves as consent when the operator
+pressed Escape. `pip install playwright` locally; W6-5 is the CI half.
 
 For UI tasks, additionally load `http://127.0.0.1:8080`, switch **both** palettes
 (Warden Midnight, MVSU Valley) and **both** modes (light, dark), and confirm the
@@ -39,6 +44,24 @@ workstream ahead of them is clean, because they touch a lot of lines.
 without user approval") are off limits. Nothing in this plan changes AD write
 behaviour, the reconcile decision table, or the import defaults. If a task looks
 like it does, stop and ask.
+
+**Enforcement rule — added 2026-08-09, and the most important line in this
+section.** Every de-duplication task must answer *"what stops this coming back?"*
+before its box is ticked. The evidence is in this plan's own record: the W4/W5
+fixes that stayed fixed all shipped with a check — `build_themes.py --check` for
+the palettes, the `?v=` literal test for cache-busting, `COMMIT_BUTTON_IDS`
+versus the `-dry-btn` naming convention, the arbitrary-Tailwind-class test. The
+ones that shipped on discipline alone came back: W4 closed on 2026-07-31 and
+`ui.js` had a fourth copy of the gate-paint body within a month (W4-9), written
+by copying a neighbour, which is the correct instinct and still leaves a fourth
+copy.
+
+A cleanup workstream is a snapshot. New features re-introduce duplication in
+exactly the shape you just cleaned, because the neighbour is the best available
+example of how this codebase does things. So an acceptable answer is a test, a
+generator, or a naming convention a test can read. "We'll remember" is not one,
+and a task whose only answer is "we'll remember" should say so out loud rather
+than be ticked silently.
 
 ---
 
@@ -317,6 +340,44 @@ under light mode. Check all four before ticking.
       `boot.js` from the JSON, and have the test assert the generated file is
       up to date instead of asserting hand-sync.
 
+**Found after W4 closed** *(added 2026-08-09 — see the Enforcement rule above;
+these are the workstream's own best evidence for it)*
+
+- [ ] **W4-9** **The gate-paint body is written four times in `ui.js`**, plus a
+      fifth variant inline. `applySsoSendGate` (:126), `applyCommitGate` (:261),
+      `applyPermissionGate` (:295) and `applyAccountDeleteGate` (:320) all end in
+      the identical four lines — `disabled`, `opacity-50`, `cursor-not-allowed`,
+      `title` — and `applyCommitGates` (:205, plural) repeats the same idea in its
+      loop. **Only the computation of `reason` differs; the painting is
+      copy-paste.** Extract `paintGate(button, reason, enabledTitle)` and have all
+      five call it.
+
+      Low risk and quick, but note *when* it appeared: `applySsoSendGate` arrived
+      with the SSO dispatch feature, after W4 was closed, written by copying a
+      neighbour. Ticking this without a guard buys a month. The guard is cheap —
+      a test asserting that `cursor-not-allowed` appears exactly once in `ui.js`
+      says "there is one painter" in a form that CI can read.
+- [x] **W4-10** Checked — **not collapsing, and the reasoning is the point.**
+      Fifteen handlers across `user-editor.js` and `app.js` share one
+      choreography: build the payload → `confirmAction` → recurse on `DRY_RUN` →
+      `withLoading` → `runJobActivity` → open the job report. `directory.js` and
+      `jobs.js` carry their own variants. It is the largest repeated shape in the
+      frontend and it should stay repeated.
+
+      What varies between the fifteen is not boilerplate — it is the typed
+      phrase, the tier, the notes, and the `after` behaviour, which are precisely
+      the safety-relevant parts. A generic `runConfirmedAction()` taking a dozen
+      options would move that variation into a config object where it reads
+      worse, and the comments explaining *why* delete warns about the AD Recycle
+      Bin while enable warns about the DISABLED OU would have nowhere to live.
+      The duplication buys locality on the paths where a mistake disables 400
+      accounts or mails 400 students.
+
+      The test for whether a shape *should* collapse is `sso-dispatch.js`: it
+      earned its extraction because three screens were doing the **identical**
+      thing, down to the confirmation text. Where the thing genuinely differs,
+      three readable copies beat one parameterised one. Same judgement as W4-4.
+
 ---
 
 ## Workstream W5 — Structural / maintainability
@@ -380,6 +441,52 @@ under light mode. Check all four before ticking.
       actually exists in `index.html` would be ~30 lines of Python in the existing
       pytest suite, and would have caught the class of bug W1 and W3 are about to
       risk. Worth it.
+- [ ] **W6-5** **The browser tests do not run in CI.** `tests.yml` installs
+      `requirements.txt pytest pyflakes` — no Playwright — so all six
+      `importorskip("playwright.sync_api")` modules skip. Because the skip is at
+      module level it costs *one* line of output each, which is why this has gone
+      unnoticed: the run looks like "1217 passed, 7 skipped" rather than
+      "132 checks did not run".
+
+      What is dark: `test_consent_dialog_browser.py` (the consent layer, whose
+      docstring is explicitly about catching a dialog that resolves as **consent**
+      when the operator pressed Escape), plus the preferences, quick-search,
+      shell, theme and theme-editor suites. These are the only tests in the repo
+      that evaluate the module graph in a real browser — W6-4's static check
+      catches a bad import or a dead element id, and cannot catch an undefined
+      local, a promise that never settles, or a dialog that resolves wrongly.
+
+      Fix: add Playwright to the workflow. Chromium is the only browser needed.
+
+      ```yaml
+      - name: Install Playwright
+        run: pip install playwright && python -m playwright install --with-deps chromium
+      ```
+
+      Keep `importorskip` so a local run without Playwright still works — the
+      point is that CI stops being the place where it silently doesn't.
+- [ ] **W6-6** **There is no JavaScript linter.** CI runs `pyflakes` over `app/`
+      and `scripts/`, which is Python only, leaving ~7,000 lines of browser code
+      with no static checking beyond W6-4's hand-rolled checks.
+
+      This is not hypothetical. `user-editor.js:1356` read
+      `removeDeletedObject({… confirm: typed})` where `typed` was a local left
+      behind by the `window.prompt` → consent-dialog migration. Every Entra purge
+      threw `ReferenceError` before the request was sent. It survived the full
+      suite, `pyflakes`, and W6-4's id check, and `eslint --rule no-undef` would
+      have found it in milliseconds. (Fixed 2026-08-09; the bug is the argument
+      for the tool, not the other way round.)
+
+      Add ESLint with a deliberately small rule set — `no-undef`,
+      `no-unused-vars`, `no-unreachable`, `no-dupe-keys` — as a CI step beside
+      `pyflakes`. `no-unused-vars` also mechanises the dead-symbol hunt W2 is
+      doing by hand.
+
+      **This does not violate the "no build step" rule.** ESLint is a dev and CI
+      dependency; nothing is compiled, bundled or emitted, and the app still
+      serves hand-written ES modules with no Node at runtime. The existing
+      `package.json` already carries a dev-only Tailwind dependency on exactly
+      that basis.
 
 ---
 
@@ -420,6 +527,54 @@ Not in the original sweep. Recorded because each was verified, not guessed.
       `.status-EMAIL_SUFFIXED` in `styles.css` is dead with it. **Not touched:**
       `planner.py` holds approval-gated business rules. Raise it with the user
       before removing either.
+- [ ] **W8-6** **`config.yaml` is tracked, and every install edits it, so any
+      commit that touches it collides on every host.** Hit for real on 2026-08-09:
+      a commit added a four-line `confirmations:` block, and pulling it on the
+      MVSU host aborted with *"Your local changes to the following files would be
+      overwritten by merge"* — that host carries live values (`adsync.host`,
+      `server.host: 10.0.0.10`, the nginx-era `server:` edits) that must not be
+      committed and must not be lost. Resolving it took a stash, a merge, a
+      `checkout stash@{0} -- config.yaml`, and an unstage.
+
+      The file is the live per-install configuration *and* a tracked artifact,
+      which are incompatible jobs. `config.example.yaml` is the documentation
+      surface and already carries the full commentary; nothing new needs to reach
+      `config.yaml` at all, because absent keys resolve through `_PATH_DEFAULTS`
+      (verified: with no `confirmations:` block the setting reads `False` and the
+      Settings toggle renders unchecked).
+
+      Two options, in preference order:
+
+      1. **Stop committing changes to it.** Cheapest, no migration: treat
+         `config.yaml` as append-only-by-operators, put every new key in
+         `config.example.yaml` only, and rely on `_PATH_DEFAULTS`. Guard it with
+         a test that fails if a commit's diff touches `config.yaml` — or simply
+         a line in `AGENTS.md` under the approval-gated rules.
+      2. **Untrack it** (`git rm --cached`, add to `.gitignore`, ship
+         `config.example.yaml` as the template the installer copies). Correct, but
+         it is a deployment-process change for every existing host, so it needs
+         the user's sign-off rather than a cleanup session's.
+
+      Related, and the reason the repo root is noisy on that host: `git status`
+      there shows `config.yaml.mojibake-backup`, two `pre-git-backup-*/`
+      directories, `deploy/winsw/WinSW-x64.exe`, and `data/*.txt` probes, all
+      untracked and all permanently in the way of reading a real diff. A
+      `.gitignore` pass belongs with whichever option is chosen.
+- [ ] **W8-7** **Saving from the Settings UI strips every comment in
+      `config.yaml`.** `save_yaml_config` (`config_store.py`) round-trips the
+      whole document through `yaml.safe_dump`, which does not preserve comments —
+      so one save from Settings silently deletes the commentary that explains the
+      binding acknowledgement, the three-places-must-match note on `server.port`,
+      the OU scope rules, and everything else a future operator would read before
+      touching that file.
+
+      Pre-existing, not caused by any recent change, and it interacts with W8-6:
+      the more an install hand-comments `config.yaml`, the more a single UI save
+      costs. Fix by writing with `ruamel.yaml` in round-trip mode (preserves
+      comments and key order), or — if the dependency is unwelcome — by narrowing
+      the write to the changed keys instead of re-emitting the document. Until
+      then it is worth a line in `docs/` telling operators that hand-comments in
+      `config.yaml` do not survive Settings → Save.
 
 ---
 
@@ -477,7 +632,37 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 
 ## Changelog
 
-Append one line per session. Newest at the bottom.
+Append one entry per session. **Newest at the top** — this line used to say
+"bottom", but every entry since the plan was written has gone on top, so the
+instruction was corrected to match the file rather than the other way round.
+
+- `2026-08-09` — **Plan updated from a feature session, no cleanup items closed.**
+  Work done was the SSO dispatch state-clearing fix and the admin
+  confirmation-suppression toggle (`dcf8096`); these findings came out of it and
+  are recorded rather than acted on, except where noted.
+
+  New: **W4-9** (the gate-paint body written four times in `ui.js`, plus a fifth
+  inline — post-W4 drift, and the evidence behind the new Enforcement rule),
+  **W4-10** (the fifteen-site confirm choreography — checked and *deliberately
+  left duplicated*, reasoning recorded, same call as W4-4), **W6-5** (Playwright
+  absent from CI, so six browser modules and 132 checks never run there),
+  **W6-6** (no JS linter; a real `ReferenceError` on the Entra purge path
+  survived the full suite and `pyflakes`, and `no-undef` would have caught it),
+  **W8-6** (`config.yaml` is tracked *and* per-install, so any commit touching it
+  collides on every host — hit for real pulling `dcf8096` onto MVSU), **W8-7**
+  (Settings → Save strips every comment in `config.yaml` via `yaml.safe_dump`).
+
+  Also new, in *How to use this plan*: the **Enforcement rule** — a
+  de-duplication task must say what stops the duplication returning before its
+  box is ticked. Drawn from this plan's own record: every W4/W5 fix that stayed
+  fixed shipped with a check, and the one that shipped on discipline was
+  duplicated again within the month.
+
+  The gate command was corrected to **1349 passed, 1 skipped**, with the caveat
+  that the number only holds when Playwright is installed. Fixed in passing while
+  in the code: the `confirm: typed` ReferenceError above, and `applyConfigSummary`
+  dropping the reloaded summary so a just-saved setting did not take effect for
+  the person who saved it.
 
 - `2026-07-31` — **W8-5.** Running the suite repeatedly after wiring CI exposed a
   flake in `test_boot_id_reveals_nothing_about_the_host` (~1 in 3,000).
