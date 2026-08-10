@@ -97,8 +97,17 @@ Two guards worth knowing:
 
 * **One value per run.** A selection needing two different writes is refused — two license
   outcomes under one confirmation is not a batch, it is two batches.
-* **Attributes Warden owns.** Only `extensionAttribute1/2/3/9`. A rule reading `department`
-  or `accountEnabled` is refused by name: those belong to HR and to the account lifecycle.
+* **Attributes Warden owns, minus the ones that mean something else.** Only
+  `extensionAttribute2` is writable for a licence move. `extensionAttribute1` (user type),
+  `extensionAttribute3` (campus ID) and `extensionAttribute9` (UCID) are refused **by name and
+  with the reason** — a licence decision is not allowed to rewrite an identity fact. A rule
+  reading `department` or `accountEnabled` is refused too: those belong to HR and to the
+  account lifecycle.
+
+  This is not hypothetical. MVSU's *Office 365 A1 for students* group keys on
+  `(user.extensionAttribute1 -eq "Student")`, and dropping a student out of it by changing that
+  field would tell import, reconcile, the audits and the non-person filter that they are no
+  longer a student. **A licence group should key on a field that only means licensing.**
 
 The two rules also have to be **mutually exclusive**. If the old rule still matches after the
 attribute changes, the account keeps the old license and the new one goes on being refused —

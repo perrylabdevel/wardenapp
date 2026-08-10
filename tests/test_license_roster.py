@@ -704,3 +704,39 @@ def test_when_no_group_carries_the_target_the_blocker_is_still_named() -> None:
     blocker = plan["held_groups"][0]
     assert blocker["writable"] is True
     assert blocker["attribute"] == "extensionAttribute2"
+
+
+def test_warden_refuses_to_write_the_user_type_attribute_for_a_licence() -> None:
+    """MVSU's A1 group keys on extensionAttribute1 -eq "Student".
+
+    That field is the account's user type, and import, reconcile, the audits,
+    the non-person filter and user-type inference all read it. Dropping somebody
+    out of the A1 group by changing it would tell the rest of the application
+    they are no longer a student — a licence decision rewriting an identity fact.
+    """
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "group-a3",
+                "displayName": "Lic-A3",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute1 -eq "A3Student")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            }
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(target_sku_id="aaaa-1111", held_group_ids=[], groups=groups)
+    assert plan["actionable"] is False
+    assert "user type" in plan["reason"]
+
+
+def test_the_campus_id_and_ucid_are_protected_too() -> None:
+    from app.transform.license_roster import GROUP_RULE_PROTECTED_ATTRIBUTES
+
+    # Neither is a licensing field: one is the dedup key, the other comes from
+    # the source system.
+    assert "extensionattribute3" in GROUP_RULE_PROTECTED_ATTRIBUTES
+    assert "extensionattribute9" in GROUP_RULE_PROTECTED_ATTRIBUTES

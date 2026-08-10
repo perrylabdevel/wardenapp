@@ -513,10 +513,28 @@ def describe_dynamic_groups(
 #: licensing one. A rule reading one of those is reported and refused rather
 #: than satisfied by a write nobody asked for.
 GROUP_RULE_WRITABLE_ATTRIBUTES: dict[str, str] = {
-    "extensionattribute1": "extension_attribute1",
     "extensionattribute2": "extension_attribute2",
-    "extensionattribute3": "extension_attribute3",
-    "extensionattribute9": "extension_attribute9",
+}
+
+#: Attributes a licence rule may legitimately read and Warden must still refuse
+#: to write, with the reason. These are not "not implemented" — they are fields
+#: that mean something else, and a licence decision is not allowed to change
+#: what they say.
+GROUP_RULE_PROTECTED_ATTRIBUTES: dict[str, str] = {
+    "extensionattribute1": (
+        "extensionAttribute1 is the account's user type (Student or Staff). Import, reconcile, "
+        "the audits, the non-person filter and user-type inference all read it, so changing it "
+        "to move somebody between licences would tell the rest of the application they are no "
+        "longer a student. Key the licence rule on a field that only means licensing."
+    ),
+    "extensionattribute3": (
+        "extensionAttribute3 is the campus ID — this app's primary dedup key. Rewriting it would "
+        "detach the account from its person."
+    ),
+    "extensionattribute9": (
+        "extensionAttribute9 is the UCID, which comes from the source system rather than from a "
+        "licensing decision."
+    ),
 }
 
 
@@ -548,7 +566,13 @@ def plan_group_move(
         parts = []
         for group in held:
             writable = GROUP_RULE_WRITABLE_ATTRIBUTES.get(group["attribute"].lower())
-            if group["simple"] and writable:
+            protected = GROUP_RULE_PROTECTED_ATTRIBUTES.get(group["attribute"].lower())
+            if group["simple"] and protected:
+                parts.append(
+                    f"'{group['name']}' grants {', '.join(group['licenses'])} to anyone with "
+                    f"{group['attribute']} = '{group['value']}'. {protected}"
+                )
+            elif group["simple"] and writable:
                 parts.append(
                     f"'{group['name']}' grants {', '.join(group['licenses'])} to anyone with "
                     f"{group['attribute']} = '{group['value']}'; changing that attribute to "
@@ -578,6 +602,7 @@ def plan_group_move(
                     "value": group["value"],
                     "licenses": group["licenses"],
                     "writable": bool(GROUP_RULE_WRITABLE_ATTRIBUTES.get(group["attribute"].lower())),
+                    "protected": bool(GROUP_RULE_PROTECTED_ATTRIBUTES.get(group["attribute"].lower())),
                     "simple": group["simple"],
                 }
                 for group in held
@@ -610,6 +635,13 @@ def plan_group_move(
             target_group=target["name"],
         )
 
+    protected = GROUP_RULE_PROTECTED_ATTRIBUTES.get(target["attribute"].lower())
+    if protected:
+        return _fail(
+            f"'{target['name']}' keys on {target['attribute']}, which Warden will not write for "
+            f"a licence change. {protected}",
+            target_group=target["name"],
+        )
     ldap_attribute = GROUP_RULE_WRITABLE_ATTRIBUTES.get(target["attribute"].lower())
     if not ldap_attribute:
         return _fail(
