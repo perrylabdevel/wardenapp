@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.services.license_service import LicenseService
+from app.transform.license_roster import (
+    describe_skus,
+    find_sku,
+    parse_license_roster,
+    summarize_license_rows,
+)
+
+# The roster as it actually arrives: a spreadsheet export, tab-separated, with
+# name columns nobody licensing anything needs and a Type column that is a
+# department's word rather than Warden's.
+ROSTER_TSV = """ID\tFull Name\tFirst Name\tMiddle Name\tLast Name\tType
+202145017\tZander Boyden\tZander\t\tBoyden\tMCIS Major
+202146400\tTemitope  Oladipupo\tTemitope\t\tOladipupo\tMCIS Major
+202244961\tTyler  Patterson\tTyler\t\tPatterson\tMCIS Major
+"""
+
+SUBSCRIBED = [
+    {
+        "skuId": "aaaa-1111",
+        "skuPartNumber": "ENTERPRISEPACKPLUS_STUUSEBNFT",
+        "consumedUnits": 40,
+        "prepaidUnits": {"enabled": 100, "warning": 0, "suspended": 0},
+    },
+    {
+        "skuId": "bbbb-2222",
+        "skuPartNumber": "STANDARDWOFFPACK_STUDENT",
+        "consumedUnits": 6000,
+        "prepaidUnits": {"enabled": 6000, "warning": 0, "suspended": 0},
+    },
+]
+
+
+# --------------------------------------------------------------- parsing
+
+
+def test_a_tab_separated_export_is_read_without_being_converted_first() -> None:
+    parsed = parse_license_roster(ROSTER_TSV)
+    ids = [row["extension_attribute3"] for row in parsed["rows"]]
+    assert ids == ["202145017", "202146400", "202244961"]
+    assert parsed["delimiter"] == "tab"
+    assert parsed["id_column"] == "id"
+    # The name comes along for the ride: it is what the operator recognises when
+    # an ID turns out to belong to somebody else.
+    assert parsed["rows"][0]["display_name"] == "Zander Boyden"
+    assert parsed["rows"][0]["roster_type"] == "MCIS Major"
+
+
+def test_the_same_export_saved_as_csv_reads_identically() -> None:
+    csv_text = ROSTER_TSV.replace("\t", ",")
+    assert [row["extension_attribute3"] for row in parse_license_roster(csv_text)["rows"]] == [
+        "202145017",
+        "202146400",
+        "202244961",
+    ]
+
+
+def test_a_bare_column_of_ids_needs_no_header() -> None:
+    parsed = parse_license_roster("202145017\n202146400\n")
+    assert parsed["unique_ids"] == 2
+    assert all(row["status"] == "PENDING" for row in parsed["rows"])
+
+
+def test_a_spreadsheet_without_an_id_column_is_refused_by_name() -> None:
+    with pytest.raises(ValueError, match="No ID column found"):
+        parse_license_roster("Full Name,Type\nZander Boyden,MCIS Major\n")
+
+
+def test_ucid_is_not_mistaken_for_the_campus_id() -> None:
+    # UCID is extensionAttribute9 - a different number for the same person.
+    # Licensing the wrong column would resolve nobody and look like a bad roster.
+    parsed = parse_license_roster("UCID,ID\n900001,202145017\n")
+    assert parsed["id_column"] == "id"
+    assert parsed["rows"][0]["extension_attribute3"] == "202145017"
+
+
+def test_unusable_lines_are_reported_rather_than_dropped() -> None:
+    parsed = parse_license_roster(
+        "ID,Full Name\n202145017,Zander Boyden\n,Missing Id\nnot-an-id,Bad Id\n202145017,Repeat\n"
+    )
+    statuses = [row["status"] for row in parsed["rows"]]
+    # A line silently dropped is a person who never gets a license and never
+    # appears in a report.
+    assert statuses == ["PENDING", "NO_ID", "INVALID_ID", "DUPLICATE"]
+    assert {issue["code"] for issue in parsed["issues"]} == {
+        "ROSTER_DUPLICATE_IDS",
+        "ROSTER_UNUSABLE_LINES",
+    }
+
+
+def test_the_roster_cap_is_enforced_before_any_lookup() -> None:
+    many = "ID\n" + "\n".join(str(202100000 + index) for index in range(30))
+    with pytest.raises(ValueError, match="cap is 10"):
+        parse_license_roster(many, max_rows=10)
+
+
+# ------------------------------------------------------------------ SKUs
+
+
+def test_skus_are_described_with_the_name_a_licensing_page_uses() -> None:
+    described = describe_skus(SUBSCRIBED)
+    a3 = next(sku for sku in described if sku["part_number"] == "ENTERPRISEPACKPLUS_STUUSEBNFT")
+    # "ENTERPRISEPACKPLUS_STUUSEBNFT" is not what the request for it says.
+    assert a3["name"] == "Office 365 A3 for students use benefit"
+    assert a3["available_units"] == 60
+
+
+def test_a_sku_can_be_chosen_by_id_part_number_or_name() -> None:
+    described = describe_skus(SUBSCRIBED)
+    for wanted in (
+        "aaaa-1111",
+        "ENTERPRISEPACKPLUS_STUUSEBNFT",
+        "Office 365 A3 for students use benefit",
+    ):
+        assert find_sku(described, wanted)["sku_id"] == "aaaa-1111"
+    assert find_sku(described, "Office 365 A9") is None
+
+
+def test_an_exhausted_subscription_reports_no_seats_rather_than_hiding_it() -> None:
+    described = describe_skus(SUBSCRIBED)
+    a1 = next(sku for sku in described if sku["part_number"] == "STANDARDWOFFPACK_STUDENT")
+    assert a1["available_units"] == 0
+
+
+# --------------------------------------------------------------- service
+
+
+def _service() -> LicenseService:
+    service = LicenseService()
+    service.license_cfg = {"enabled": True, "usage_location": "US", "roster_max": 2000, "assign_max": 500}
+    return service
+
+
+def _graph(*, cloud_user=None, licenses=None):
+    graph = MagicMock()
+    graph.list_subscribed_skus.return_value = SUBSCRIBED
+    graph.get_user_by_identity.return_value = cloud_user
+    graph.get_license_details.return_value = licenses or []
+    return graph
+
+
+def _ad_match(**overrides):
+    base = dict(
+        dn="CN=Zander Boyden,OU=process,DC=mvsu,DC=edu",
+        sam_account_name="zander.boyden",
+        user_principal_name="zander.boyden@mvsu.edu",
+        mail="zander.boyden@mvsu.edu",
+        extension_attribute3="202145017",
+        display_name="Zander Boyden",
+    )
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def _preview(service, graph, matches):
+    client = MagicMock()
+    client.__enter__ = lambda self: client
+    client.__exit__ = lambda self, *args: None
+    client.find_users_by_student_id.side_effect = lambda campus_id: matches.get(campus_id, [])
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch.object(
+        LicenseService, "_ad_client", return_value=client
+    ):
+        return service.preview("ID\n202145017\n", sku="aaaa-1111")
+
+
+def test_preview_marks_a_resolved_unlicensed_account_ready() -> None:
+    job = _preview(
+        _service(),
+        _graph(cloud_user={"id": "cloud-1", "usageLocation": "US"}),
+        {"202145017": [_ad_match()]},
+    )
+    row = job.rows[0]
+    assert row["status"] == "READY"
+    assert row["distinguished_name"].startswith("CN=Zander")
+    assert row["license_name"] == "Office 365 A3 for students use benefit"
+
+
+def test_preview_never_guesses_between_two_accounts_sharing_an_id() -> None:
+    job = _preview(
+        _service(),
+        _graph(cloud_user={"id": "cloud-1"}),
+        {"202145017": [_ad_match(), _ad_match(sam_account_name="z.boyden2")]},
+    )
+    # Picking one would license whichever happened to rank first.
+    assert job.rows[0]["status"] == "AMBIGUOUS"
+    assert "Resolve the duplicate" in job.rows[0]["details"]
+
+
+def test_preview_separates_not_in_ad_from_not_yet_in_entra() -> None:
+    missing = _preview(_service(), _graph(cloud_user=None), {})
+    assert missing.rows[0]["status"] == "NOT_FOUND"
+
+    unsynced = _preview(_service(), _graph(cloud_user=None), {"202145017": [_ad_match()]})
+    # Different problem, different fix: this one is waiting on a sync cycle.
+    assert unsynced.rows[0]["status"] == "NO_CLOUD_USER"
+    assert "AD Connect sync" in unsynced.rows[0]["details"]
+
+
+def test_preview_reports_an_account_that_already_holds_the_license() -> None:
+    job = _preview(
+        _service(),
+        _graph(cloud_user={"id": "cloud-1", "usageLocation": "US"}, licenses=[{"skuId": "aaaa-1111"}]),
+        {"202145017": [_ad_match()]},
+    )
+    assert job.rows[0]["status"] == "ALREADY_ASSIGNED"
+
+
+def test_preview_warns_when_the_roster_is_larger_than_the_subscription() -> None:
+    service = _service()
+    graph = _graph(cloud_user={"id": "cloud-1", "usageLocation": "US"})
+    graph.list_subscribed_skus.return_value = [
+        {**SUBSCRIBED[0], "consumedUnits": 100, "prepaidUnits": {"enabled": 100}}
+    ]
+    job = _preview(service, graph, {"202145017": [_ad_match()]})
+    codes = {issue["code"] for issue in job.issues}
+    # Seats are a decision made before the run, not a failure discovered during it.
+    assert "LICENSE_SEATS_SHORT" in codes
+
+
+def test_assign_refuses_rows_the_preview_did_not_resolve() -> None:
+    service = _service()
+    with patch.object(LicenseService, "_graph_client", return_value=_graph()):
+        with pytest.raises(ValueError, match="only rows the preview marked"):
+            service.assign(
+                [{"status": "NOT_FOUND", "extension_attribute3": "202145017"}],
+                sku="aaaa-1111",
+                dry_run=True,
+            )
+
+
+def test_a_dry_run_assigns_nothing_and_still_reports_every_row() -> None:
+    service = _service()
+    graph = _graph()
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch(
+        "app.services.license_service.assign_license_for_user"
+    ) as writer:
+        job = service.assign(
+            [
+                {"status": "READY", "user_principal_name": "zander.boyden@mvsu.edu"},
+                {"status": "NOT_FOUND", "display_name": "Nobody"},
+            ],
+            sku="aaaa-1111",
+            dry_run=True,
+        )
+    writer.assert_not_called()
+    statuses = [row["status"] for row in job.rows]
+    assert statuses == ["DRY_ASSIGN", "SKIPPED"]
+    assert job.summary["LICENSE_NAME"] == "Office 365 A3 for students use benefit"
+
+
+def test_a_live_assign_delegates_to_the_shared_licensing_write() -> None:
+    service = _service()
+    graph = _graph()
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch(
+        "app.services.license_service.assign_license_for_user",
+        return_value={"status": "ASSIGNED", "message": "Assigned Office 365 A3"},
+    ) as writer:
+        job = service.assign(
+            [{"status": "READY", "user_principal_name": "zander.boyden@mvsu.edu"}],
+            sku="aaaa-1111",
+            dry_run=False,
+        )
+    # The import path's writer, not a second copy: it sets usage location,
+    # refuses to double-assign and retries the settle race.
+    assert writer.call_count == 1
+    chosen = writer.call_args.kwargs["license_cfg"]["_roster"]
+    assert chosen["sku_id"] == "aaaa-1111"
+    assert job.rows[0]["status"] == "ASSIGNED"
+
+
+def test_summary_counts_every_verdict_plus_the_seats_left() -> None:
+    rows = [{"status": "READY"}, {"status": "READY"}, {"status": "NOT_FOUND"}]
+    summary = summarize_license_rows(rows, sku=describe_skus(SUBSCRIBED)[0])
+    assert summary["READY"] == 2
+    assert summary["NOT_FOUND"] == 1
+    assert summary["ROSTER_ROWS"] == 3
+    assert "SEATS_AVAILABLE" in summary

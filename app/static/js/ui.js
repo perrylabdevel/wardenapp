@@ -1733,6 +1733,7 @@ const AUDIT_MODE_HINTS = {
   cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
   sync: "AD Connect health — why sync is failing, and the repair that clears it",
+  license: "Bulk licensing — resolve a roster of campus IDs, then assign one license",
   compare: "source CSV vs AD — missing accounts and ID/mail mismatches",
 };
 
@@ -1765,6 +1766,9 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
   "DUPLICATE_UPN",
   "NON_PERSON",
 ]);
+
+/** Preview verdicts a licence run may act on. Mirrors ASSIGNABLE_STATUSES. */
+const LICENSE_ASSIGNABLE = new Set(["READY", "ALREADY_ASSIGNED"]);
 
 const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
   "MISSPELLING",
@@ -1826,7 +1830,7 @@ function auditCategoriesForMode(mode = auditRemediationMode) {
   // The sync vocabulary is open: `sync_errors.py` names a category per failure
   // and Entra can report one Warden has no specific reading for. Filtering the
   // select to a fixed list here would hide exactly the finding nobody expected.
-  if (mode === "sync") return null;
+  if (mode === "sync" || mode === "license") return null;
   return AUDIT_CATEGORIES_AD;
 }
 
@@ -1837,6 +1841,7 @@ function auditSummaryBadgesForRunType(runType = "") {
   }
   if (runType === "ad_compare") return AUDIT_CATEGORIES_COMPARE;
   if (runType === "sync_health" || runType === "sync_heal") return null;
+  if (runType === "license_roster" || runType === "license_assign") return null;
   if (
     runType === "ad_remediate"
     || runType === "ad_delete"
@@ -1867,6 +1872,13 @@ function isAuditRowSelectable(row) {
   // in `sync_errors.py` and this list would be the copy that goes stale.
   if (auditRemediationMode === "sync") {
     return Boolean((row.heal_actions || []).length);
+  }
+
+  // Licensing acts on what the preview resolved, and on nothing else: a row it
+  // could not match to one account has no cloud object to license, and ticking
+  // it would only produce a failure with the operator's name on it.
+  if (auditRemediationMode === "license") {
+    return LICENSE_ASSIGNABLE.has(category);
   }
 
   if (auditRemediationMode === "cloud") {
@@ -1926,6 +1938,12 @@ export function getSelectedAuditRowsForCloudAliasRemediation() {
   return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
 }
 
+/** Roster rows the preview resolved to a licensable account. */
+export function getSelectedAuditRowsForLicensing() {
+  if (auditRemediationMode !== "license") return [];
+  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
 /** Sync findings that offer at least one repair. */
 export function getSelectedAuditRowsForSyncHeal() {
   if (auditRemediationMode !== "sync") return [];
@@ -1933,7 +1951,7 @@ export function getSelectedAuditRowsForSyncHeal() {
 }
 
 export function setAuditUiMode(mode) {
-  if (!["ad", "cloud", "cloud_alias", "sync", "compare"].includes(mode)) return;
+  if (!["ad", "cloud", "cloud_alias", "sync", "license", "compare"].includes(mode)) return;
   auditUiMode = mode;
   if (mode !== "compare") {
     auditRemediationMode = mode;
@@ -1956,15 +1974,19 @@ function updateAuditToolbar() {
 
   const scan = $("audit-controls-scan");
   const compare = $("audit-controls-compare");
+  const license = $("audit-controls-license");
   const isCompare = auditUiMode === "compare";
-  scan?.classList.toggle("hidden", isCompare);
+  const isLicense = auditUiMode === "license";
+  scan?.classList.toggle("hidden", isCompare || isLicense);
   compare?.classList.toggle("hidden", !isCompare);
   if (compare) compare.classList.toggle("flex", isCompare);
+  license?.classList.toggle("hidden", !isLicense);
+  if (license) license.classList.toggle("flex", isLicense);
 
   const staleWrap = $("audit-stale-wrap");
   staleWrap?.classList.toggle(
     "hidden",
-    auditUiMode === "cloud_alias" || auditUiMode === "sync" || isCompare,
+    auditUiMode === "cloud_alias" || auditUiMode === "sync" || isCompare || isLicense,
   );
 
   $("audit-run-btn")?.classList.toggle("hidden", auditUiMode !== "ad");
@@ -2762,6 +2784,9 @@ export function renderAuditResults(data) {
   } else if (data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
     auditRemediationMode = "cloud_alias";
     auditUiMode = "cloud_alias";
+  } else if (data.run_type === "license_roster" || data.run_type === "license_assign") {
+    auditRemediationMode = "license";
+    auditUiMode = "license";
   } else if (data.run_type === "sync_health" || data.run_type === "sync_heal") {
     auditRemediationMode = "sync";
     auditUiMode = "sync";

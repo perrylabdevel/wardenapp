@@ -294,6 +294,10 @@ licensing:
   cloud_user_poll_seconds: 15
   assign_max_attempts: 0
   usage_location_settle_seconds: 3
+  # Bulk licensing from a roster of campus IDs (AD Audit -> Licenses).
+  # roster_max caps what one upload may resolve; assign_max caps one write.
+  roster_max: 2000
+  assign_max: 500
   student:
     sku_name: Office A1 Students
     sku_id: ''

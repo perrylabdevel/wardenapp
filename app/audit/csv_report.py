@@ -127,6 +127,30 @@ SYNC_HEALTH_COLUMNS = [
 ]
 
 
+#: A licence report answers "who got what, and why not" - so it carries the
+#: roster's line number and both names, which is how a mismatch is spotted after
+#: the fact.
+LICENSE_ROSTER_COLUMNS = [
+    "line_number",
+    "status",
+    "license_status",
+    "extension_attribute3",
+    "display_name",
+    "ad_display_name",
+    "name_mismatch",
+    "roster_type",
+    "sam_account_name",
+    "user_principal_name",
+    "mail",
+    "distinguished_name",
+    "cloud_id",
+    "usage_location",
+    "license_name",
+    "sku_id",
+    "details",
+]
+
+
 NAME_LOOKUP_COLUMNS = [
     "line_number",
     "raw_line",
@@ -242,6 +266,14 @@ def write_sync_health_results_csv(path: Path, rows: list[dict[str, Any]]) -> Non
                     for column in SYNC_HEALTH_COLUMNS
                 }
             )
+
+
+def write_license_roster_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=LICENSE_ROSTER_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({column: str(row.get(column, "")) for column in LICENSE_ROSTER_COLUMNS})
 
 
 def _format_lookup_candidate(candidate: dict[str, Any]) -> str:

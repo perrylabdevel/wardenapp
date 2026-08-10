@@ -1,0 +1,299 @@
+"""Turn a roster of campus IDs into rows a license batch can act on.
+
+The list that arrives is whatever a department exported: a spreadsheet saved as
+CSV, the same thing saved as tab-separated, or an ID per line pasted out of an
+email. All three name the same thing — `extensionAttribute3`, the campus ID that
+is already this app's primary dedup key — so the parsing here is deliberately
+forgiving about everything except that column.
+
+Nothing in this module talks to a directory. It decides which IDs were asked
+for; `app.services.license_service` decides who they are and what they hold.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from typing import Any
+
+#: Header names that mean "the campus ID" in the exports seen so far.
+#:
+#: Ordered: the first hit wins, so an export carrying both `ID` and `UCID` is
+#: read as the former. That distinction matters — UCID is extensionAttribute9,
+#: a different number for the same person, and licensing the wrong column would
+#: silently license nobody.
+_ID_HEADERS = (
+    "id",
+    "student id",
+    "student_id",
+    "studentid",
+    "campus id",
+    "campus_id",
+    "id number",
+    "id_number",
+    "employee id",
+    "employee_id",
+    "emplid",
+    "extensionattribute3",
+)
+
+_NAME_HEADERS = ("full name", "fullname", "name", "display name", "displayname")
+_FIRST_HEADERS = ("first name", "first_name", "firstname", "given name", "givenname")
+_LAST_HEADERS = ("last name", "last_name", "lastname", "surname")
+_TYPE_HEADERS = ("type", "user type", "user_type", "category", "program")
+
+#: A campus ID is digits. Kept loose on length — student and employee IDs differ
+#: — but strict on shape, so a stray "Total: 3" row is not read as an ID.
+_ID_PATTERN = re.compile(r"^\d{4,15}$")
+
+
+def _normalize_header(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().strip("﻿").casefold())
+
+
+def _sniff_delimiter(text: str) -> str:
+    """Comma or tab, decided by the header line rather than by guessing.
+
+    A spreadsheet pasted into a text box arrives tab-separated and saved from
+    the same spreadsheet arrives comma-separated; both are "a CSV" to the person
+    sending it. `csv.Sniffer` throws on a single-column file, which a bare list
+    of IDs is, so this stays simple and never raises.
+    """
+    first_line = (text.splitlines() or [""])[0]
+    if first_line.count("\t") > first_line.count(","):
+        return "\t"
+    if "," in first_line:
+        return ","
+    if ";" in first_line:
+        return ";"
+    return ","
+
+
+def _column_index(headers: list[str], candidates: tuple[str, ...]) -> int:
+    for candidate in candidates:
+        for index, header in enumerate(headers):
+            if header == candidate:
+                return index
+    return -1
+
+
+def parse_license_roster(text: str, *, max_rows: int = 2000) -> dict[str, Any]:
+    """Read a roster into `{rows, issues, id_column, delimiter}`.
+
+    Every input line comes back as a row — including the ones that carry no
+    usable ID. A line silently dropped here is a person who never gets a
+    license and never appears in a report, which is the failure mode this whole
+    feature is supposed to remove rather than introduce.
+    """
+    raw = (text or "").strip("﻿")
+    if not raw.strip():
+        raise ValueError("The roster is empty.")
+
+    delimiter = _sniff_delimiter(raw)
+    reader = csv.reader(io.StringIO(raw), delimiter=delimiter)
+    records = [row for row in reader if any(str(cell).strip() for cell in row)]
+    if not records:
+        raise ValueError("The roster has no usable lines.")
+
+    headers = [_normalize_header(cell) for cell in records[0]]
+    id_index = _column_index(headers, _ID_HEADERS)
+    has_header = id_index >= 0
+    if not has_header:
+        # No header row Warden recognises. A single column of digits is a list
+        # of IDs and is accepted as one; anything else is refused by name, so
+        # the operator knows which column to label rather than guessing why
+        # nothing matched.
+        first_cells = [str(row[0]).strip() for row in records if row]
+        if all(_ID_PATTERN.match(cell) for cell in first_cells):
+            id_index = 0
+            headers = []
+        else:
+            raise ValueError(
+                "No ID column found. Add a header row with a column named 'ID' "
+                "(or Student ID / Campus ID / extensionAttribute3), or paste one campus ID "
+                "per line."
+            )
+
+    name_index = _column_index(headers, _NAME_HEADERS) if headers else -1
+    first_index = _column_index(headers, _FIRST_HEADERS) if headers else -1
+    last_index = _column_index(headers, _LAST_HEADERS) if headers else -1
+    type_index = _column_index(headers, _TYPE_HEADERS) if headers else -1
+
+    body = records[1:] if headers else records
+    rows: list[dict[str, Any]] = []
+    issues: list[dict[str, str]] = []
+    seen: dict[str, int] = {}
+
+    def cell(record: list[str], index: int) -> str:
+        if index < 0 or index >= len(record):
+            return ""
+        return str(record[index]).strip()
+
+    for line_number, record in enumerate(body, start=2 if headers else 1):
+        campus_id = cell(record, id_index)
+        given = cell(record, first_index)
+        surname = cell(record, last_index)
+        display = cell(record, name_index) or " ".join(part for part in (given, surname) if part)
+        row: dict[str, Any] = {
+            "line_number": line_number,
+            "extension_attribute3": campus_id,
+            "display_name": display,
+            "given_name": given,
+            "surname": surname,
+            "roster_type": cell(record, type_index),
+        }
+
+        if not campus_id:
+            row.update(status="NO_ID", details="This line carries no campus ID.")
+            rows.append(row)
+            continue
+        if not _ID_PATTERN.match(campus_id):
+            row.update(
+                status="INVALID_ID",
+                details=f"'{campus_id}' is not a campus ID — expected 4 to 15 digits.",
+            )
+            rows.append(row)
+            continue
+        if campus_id in seen:
+            # Reported rather than dropped: a roster with the same ID twice is
+            # usually two source lists merged, and the operator should see that
+            # rather than a silently shorter batch.
+            row.update(
+                status="DUPLICATE",
+                details=f"Already listed on line {seen[campus_id]}.",
+            )
+            rows.append(row)
+            continue
+
+        seen[campus_id] = line_number
+        row.update(status="PENDING", details="")
+        rows.append(row)
+
+    resolvable = [row for row in rows if row["status"] == "PENDING"]
+    if not resolvable:
+        raise ValueError("No usable campus IDs were found in the roster.")
+    if len(resolvable) > max_rows:
+        raise ValueError(
+            f"The roster holds {len(resolvable)} IDs and the cap is {max_rows} "
+            "(licensing.roster_max). Split it and run the parts."
+        )
+
+    duplicates = sum(1 for row in rows if row["status"] == "DUPLICATE")
+    if duplicates:
+        issues.append(
+            {
+                "code": "ROSTER_DUPLICATE_IDS",
+                "message": f"{duplicates} line(s) repeat an ID already in the list.",
+            }
+        )
+    unusable = sum(1 for row in rows if row["status"] in {"NO_ID", "INVALID_ID"})
+    if unusable:
+        issues.append(
+            {
+                "code": "ROSTER_UNUSABLE_LINES",
+                "message": f"{unusable} line(s) carry no usable campus ID.",
+            }
+        )
+
+    return {
+        "rows": rows,
+        "issues": issues,
+        "id_column": (headers[id_index] if headers else "(single column)"),
+        "delimiter": "tab" if delimiter == "\t" else delimiter,
+        "unique_ids": len(seen),
+    }
+
+
+#: Friendly names for the education SKUs, keyed by part number.
+#:
+#: Convenience only — the tenant's own subscription list is authoritative, and a
+#: part number missing from here is shown as itself rather than hidden. Graph
+#: returns `skuPartNumber`, which is what a licensing page never calls it:
+#: "ENTERPRISEPACKPLUS_STUUSEBNFT" and "Office 365 A3 for students use benefit"
+#: are the same product, and only one of them appears in the email asking for it.
+SKU_FRIENDLY_NAMES: dict[str, str] = {
+    "STANDARDWOFFPACK_STUDENT": "Office 365 A1 for students",
+    "STANDARDWOFFPACK_FACULTY": "Office 365 A1 for faculty",
+    "STANDARDWOFFPACK_IW_STUDENT": "Office 365 A1 Plus for students",
+    "STANDARDWOFFPACK_IW_FACULTY": "Office 365 A1 Plus for faculty",
+    "ENTERPRISEPACKPLUS_STUDENT": "Office 365 A3 for students",
+    "ENTERPRISEPACKPLUS_STUUSEBNFT": "Office 365 A3 for students use benefit",
+    "ENTERPRISEPACKPLUS_FACULTY": "Office 365 A3 for faculty",
+    "ENTERPRISEPREMIUM_STUDENT": "Office 365 A5 for students",
+    "ENTERPRISEPREMIUM_STUUSEBNFT": "Office 365 A5 for students use benefit",
+    "ENTERPRISEPREMIUM_FACULTY": "Office 365 A5 for faculty",
+    "M365EDU_A1_STUDENT": "Microsoft 365 A1 for students",
+    "M365EDU_A1_FACULTY": "Microsoft 365 A1 for faculty",
+    "M365EDU_A3_STUDENT": "Microsoft 365 A3 for students",
+    "M365EDU_A3_STUUSEBNFT": "Microsoft 365 A3 for students use benefit",
+    "M365EDU_A3_FACULTY": "Microsoft 365 A3 for faculty",
+    "M365EDU_A5_STUDENT": "Microsoft 365 A5 for students",
+    "M365EDU_A5_STUUSEBNFT": "Microsoft 365 A5 for students use benefit",
+    "M365EDU_A5_FACULTY": "Microsoft 365 A5 for faculty",
+    "TEAMS_EXPLORATORY": "Microsoft Teams Exploratory",
+    "POWER_BI_STANDARD": "Power BI (free)",
+}
+
+
+def describe_skus(subscribed_skus: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tenant's subscriptions, as something an operator can choose from.
+
+    Seat counts are part of the answer, not decoration: assigning a license the
+    tenant has no seats left for fails per user, and seeing "0 available" before
+    the run is the difference between a decision and a batch of failures.
+    """
+    described: list[dict[str, Any]] = []
+    for sku in subscribed_skus:
+        part = str(sku.get("skuPartNumber") or "").strip()
+        prepaid = sku.get("prepaidUnits") or {}
+        enabled = int(prepaid.get("enabled") or 0)
+        consumed = int(sku.get("consumedUnits") or 0)
+        described.append(
+            {
+                "sku_id": str(sku.get("skuId") or ""),
+                "part_number": part,
+                "name": SKU_FRIENDLY_NAMES.get(part.upper(), part),
+                "enabled_units": enabled,
+                "consumed_units": consumed,
+                "available_units": enabled - consumed,
+                "warning_units": int(prepaid.get("warning") or 0),
+                "suspended_units": int(prepaid.get("suspended") or 0),
+                "capability_status": str(sku.get("capabilityStatus") or ""),
+            }
+        )
+    described.sort(key=lambda item: (item["name"].casefold(), item["part_number"]))
+    return described
+
+
+def find_sku(described: list[dict[str, Any]], wanted: str) -> dict[str, Any] | None:
+    """Match a SKU by id, part number, or friendly name — whichever was sent.
+
+    The UI sends an id. A script, or an operator typing what the licensing page
+    calls it, sends one of the other two, and refusing those would be pedantry.
+    """
+    text = str(wanted or "").strip()
+    if not text:
+        return None
+    lowered = text.casefold()
+    for sku in described:
+        if sku["sku_id"].casefold() == lowered:
+            return sku
+    for sku in described:
+        if sku["part_number"].casefold() == lowered:
+            return sku
+    for sku in described:
+        if sku["name"].casefold() == lowered:
+            return sku
+    return None
+
+
+def summarize_license_rows(rows: list[dict[str, Any]], *, sku: dict[str, Any] | None = None) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for row in rows:
+        key = str(row.get("status") or "UNKNOWN")
+        summary[key] = summary.get(key, 0) + 1
+    summary["ROSTER_ROWS"] = len(rows)
+    if sku:
+        summary["SEATS_AVAILABLE"] = sku["available_units"]
+    return summary

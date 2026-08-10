@@ -413,6 +413,7 @@
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud">Cloud</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud_alias">Aliases</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="sync">Sync health</button>
+              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="license">Licenses</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="compare">Compare</button>
               <p id="audit-mode-hint" class="ml-1 text-[11px] text-slate-500">On-prem hygiene scan</p>
             </div>
@@ -438,6 +439,32 @@
                   <input id="audit-search-base" type="text" class="field-input font-mono text-xs" readonly />
                 </div>
               </details>
+            </div>
+
+            <div id="audit-controls-license" class="hidden flex-col items-stretch gap-2">
+              <div class="min-w-0">
+                <label class="field-label" for="license-sku">License</label>
+                <select id="license-sku" class="field-input field-input-compact">
+                  <option value="">Loading subscriptions…</option>
+                </select>
+                <p id="license-sku-seats" class="mt-0.5 text-[11px] text-slate-500"></p>
+              </div>
+              <div class="min-w-0">
+                <label class="field-label" for="license-roster-file">Roster (CSV or TSV)</label>
+                <div id="license-drop-zone" class="drop-zone py-3">
+                  <input id="license-roster-file" type="file" accept=".csv,.tsv,.txt" class="sr-only" />
+                  <p class="text-xs text-slate-300">
+                    <span class="font-medium text-sky-400">Browse</span> or drop the roster
+                  </p>
+                  <p id="license-file-name" class="mt-0.5 max-w-full truncate text-[11px] text-slate-500">No file selected</p>
+                </div>
+              </div>
+              <div class="min-w-0">
+                <label class="field-label" for="license-roster-text">or paste campus IDs</label>
+                <textarea id="license-roster-text" rows="4" class="field-input font-mono text-xs" placeholder="202145017&#10;202146400"></textarea>
+              </div>
+              <button type="button" id="license-preview-btn" class="btn btn-primary" data-action="license-preview">Preview roster</button>
+              <p class="text-[11px] text-slate-500">Read-only. Resolves each ID to an account and reports what a license run would do.</p>
             </div>
 
             <div id="audit-controls-compare" class="hidden flex-col items-stretch gap-2">

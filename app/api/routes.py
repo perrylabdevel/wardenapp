@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -44,6 +44,7 @@ from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
 from app.services.directory_service import DirectoryService, build_filters as build_directory_filters
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
+from app.services.license_service import LicenseService
 from app.services.remediation_service import RemediationService
 from app.services.snapshot_service import SnapshotService
 from app.services.sso_dispatch_service import ADDRESS_CAMPUS, SsoDispatchService
@@ -96,6 +97,10 @@ def get_cloud_audit_service() -> CloudAuditService:
 
 def get_sync_health_service() -> SyncHealthService:
     return SyncHealthService()
+
+
+def get_license_service() -> LicenseService:
+    return LicenseService()
 
 
 def get_cloud_remediation_service() -> CloudRemediationService:
@@ -291,6 +296,18 @@ class UserAuthPhoneRequest(DryRunnable):
 
 class CloudAliasRemediationRequest(DryRunnable):
     rows: list[dict[str, Any]]
+
+
+class LicenseAssignRequest(DryRunnable):
+    """The rows the operator kept from a preview, and the license to give them.
+
+    Rows travel back rather than ids because the assignment is validated against
+    what the preview decided: only rows it marked READY (or already assigned) are
+    eligible, and the service refuses the rest by name.
+    """
+
+    rows: list[dict[str, Any]]
+    sku: str
 
 
 class SyncHealRequest(DryRunnable):
@@ -1086,6 +1103,65 @@ def adsync_run(
         return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/licensing/skus")
+async def list_licensing_skus() -> dict[str, Any]:
+    """The tenant's subscriptions, with seats left, for the roster picker."""
+    try:
+        return await asyncio.to_thread(get_license_service().list_skus)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/licensing/roster/preview")
+async def preview_license_roster(
+    sku: str = Query(..., description="SKU id, part number, or friendly name"),
+    file: UploadFile | None = File(default=None),
+    roster_text: str = Form(default=""),
+) -> dict[str, Any]:
+    """Resolve a roster of campus IDs and say what licensing them would do.
+
+    Takes a file or pasted text, because the same list arrives both ways: a
+    spreadsheet export from a department, or a column copied out of one.
+    """
+    text = roster_text
+    if file is not None:
+        raw = await file.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # Excel on Windows still writes cp1252 for a plain "Save as CSV",
+            # and a name with an accent in it would otherwise fail the upload.
+            text = raw.decode("cp1252", errors="replace")
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="Upload a roster file or paste the IDs.")
+
+    try:
+        job = await asyncio.to_thread(get_license_service().preview, text, sku=sku)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/licensing/assign")
+async def assign_roster_licenses(request: LicenseAssignRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_license_service().assign,
+            request.rows,
+            sku=request.sku,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.get("/ad/sync/heal-actions")

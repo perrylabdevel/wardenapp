@@ -76,6 +76,8 @@ const COLUMN_PRESETS = {
   // explanation, and truncating it here would send the reader back to the app.
   sync_health: ["category", "severity", "scope", "object_type", "details", "reason", "recommended_action", "connector", "display_name", "mail", "distinguished_name", "manual_steps"],
   sync_heal: ["status", "action", "display_name", "connector", "schema_attribute", "details", "messages"],
+  license_roster: ["status", "extension_attribute3", "display_name", "ad_display_name", "sam_account_name", "user_principal_name", "roster_type", "license_name", "details", "line_number"],
+  license_assign: ["status", "license_status", "extension_attribute3", "display_name", "user_principal_name", "license_name", "details"],
   adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };
 
@@ -174,6 +176,8 @@ function runTypeLabel(job) {
   if (type === "preview") return "Preview";
   if (type === "adsync") return "AD sync";
   if (type === "sync_health") return "Sync health";
+  if (type === "license_roster") return "License roster";
+  if (type === "license_assign") return job.dry_run ? "License assign (dry run)" : "License assign";
   if (type === "sync_heal") return job.dry_run ? "Sync heal (dry run)" : "Sync heal";
   if (type === "import") return job.dry_run ? "Dry-run import" : "Live import";
   return type || "Job";

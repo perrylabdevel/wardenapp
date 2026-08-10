@@ -109,6 +109,21 @@ const TAG_TONES = new Map(Object.entries({
   DRY_HEAL: INFO,
   APPLIED: OK,
 
+  // Roster licensing. Only the values this map does not already carry: READY,
+  // NOT_FOUND and AMBIGUOUS are here from the import and lookup vocabularies,
+  // and re-declaring them would silently retone those grids — a later key wins
+  // in an object literal, so a duplicate is not a duplicate, it is an override.
+  ALREADY_ASSIGNED: OK,
+  ASSIGNED: OK,
+  DRY_ASSIGN: INFO,
+  NO_CLOUD_USER: WARN,
+  NO_UPN: WARN,
+  LOOKUP_FAILED: DANGER,
+  INVALID_ID: WARN,
+  NO_ID: WARN,
+  DUPLICATE: NEUTRAL,
+  PENDING: NEUTRAL,
+
   // Name lookup
   FOUND: OK,
   NOT_FOUND: DANGER,

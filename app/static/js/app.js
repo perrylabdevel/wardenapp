@@ -20,6 +20,9 @@ import {
   runCloudAliasAudit,
   runCloudAudit,
   fetchSyncHealActions,
+  fetchLicensingSkus,
+  previewLicenseRoster,
+  assignRosterLicenses,
   scanSyncHealth,
   healSyncErrors,
   runAdAudit,
@@ -74,6 +77,7 @@ import {
   getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
   getSelectedAuditRowsForSyncHeal,
+  getSelectedAuditRowsForLicensing,
   setSyncHealCatalog,
   syncHealAction,
   appendActivityLog,
@@ -573,6 +577,144 @@ async function handleCloudAudit(button) {
   }, {
     loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud audit…",
   });
+}
+
+/**
+ * The tenant's subscriptions, in the roster picker.
+ *
+ * Seats are shown beside the name because a licence with none left is a batch
+ * of failures waiting to happen, and that is worth knowing before the upload
+ * rather than after it.
+ */
+let licenseSkus = [];
+
+async function loadLicensingSkus() {
+  const select = $("license-sku");
+  if (!select) return;
+  try {
+    const data = await fetchLicensingSkus();
+    licenseSkus = data.skus || [];
+    select.innerHTML = licenseSkus.length
+      ? '<option value="">Choose a license…</option>'
+      : '<option value="">No subscriptions found</option>';
+    for (const sku of licenseSkus) {
+      const option = document.createElement("option");
+      option.value = sku.sku_id;
+      option.textContent = `${sku.name} — ${sku.available_units} of ${sku.enabled_units} free`;
+      select.appendChild(option);
+    }
+  } catch (err) {
+    // Reader-tier accounts land here; the mode still renders and says why.
+    select.innerHTML = `<option value="">${String(err.message || err)}</option>`;
+  }
+  updateLicenseSeatHint();
+}
+
+function updateLicenseSeatHint() {
+  const hint = $("license-sku-seats");
+  const chosen = licenseSkus.find((sku) => sku.sku_id === $("license-sku")?.value);
+  if (!hint) return;
+  hint.textContent = chosen
+    ? `${chosen.part_number} · ${chosen.available_units} seat(s) available of ${chosen.enabled_units}`
+    : "";
+}
+
+async function handleLicensePreview(button) {
+  const sku = $("license-sku")?.value || "";
+  if (!sku) throw new Error("Choose the license to assign first.");
+  const file = $("license-roster-file")?.files?.[0] || null;
+  const rosterText = $("license-roster-text")?.value || "";
+  if (!file && !rosterText.trim()) throw new Error("Upload a roster file or paste campus IDs.");
+
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      "License roster preview",
+      [
+        { id: "resolve", label: "Resolve campus IDs" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        setPhase("resolve", "active", "Matching IDs to accounts…");
+        startTimer("resolve", "Roster");
+        const result = await previewLicenseRoster({ sku, file, rosterText });
+        stopTimer();
+        const ready = result.summary?.READY || 0;
+        const missing = (result.summary?.NOT_FOUND || 0) + (result.summary?.AMBIGUOUS || 0);
+        setPhase("resolve", missing ? "warn" : "done", `${ready} ready, ${missing} unresolved`);
+        for (const issue of result.issues || []) {
+          if (issue.code !== "LICENSE_ROSTER_PREVIEW") log(issue.message);
+        }
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+  }, { loadingLabel: "Resolving roster…" });
+}
+
+async function handleLicenseAssign(dryRun, button) {
+  const selected = getSelectedAuditRowsForLicensing();
+  if (!selected.length) throw new Error("Select at least one resolved roster row.");
+  const sku = $("license-sku")?.value || selected[0]?.sku_id || "";
+  if (!sku) throw new Error("Choose the license to assign first.");
+  const label = licenseSkus.find((item) => item.sku_id === sku)?.name || "the chosen license";
+  const chosen = licenseSkus.find((item) => item.sku_id === sku);
+  const phrase = "ASSIGN";
+
+  if (!dryRun) {
+    const notes = [];
+    // Seats are the one thing that cannot be undone by re-running: the batch
+    // assigns until the subscription is exhausted, then fails the rest.
+    if (chosen && selected.length > chosen.available_units) {
+      notes.push(
+        `${selected.length} selected but only ${chosen.available_units} seat(s) are available.`,
+      );
+    }
+    const choice = await confirmAction({
+      title: `Assign ${label} to ${selected.length} account${selected.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent: "Each account receives the license and, where it is missing, a usage location.",
+      rows: accountRows(selected, { tone: "warn" }),
+      notes,
+      phrase,
+      confirmLabel: `Assign ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleLicenseAssign(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      dryRun ? "License assign dry-run" : "Assign licenses",
+      [
+        { id: "assign", label: dryRun ? "Plan assignments" : "Assign licenses" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("assign", "active", dryRun ? "Planning…" : "Assigning…");
+        const result = await assignRosterLicenses({
+          rows: selected,
+          sku,
+          dryRun,
+          confirmation: phrase,
+        });
+        const assigned = (result.summary?.ASSIGNED || 0) + (result.summary?.DRY_ASSIGN || 0);
+        const failed = result.summary?.FAILED || 0;
+        setPhase("assign", failed ? "warn" : "done", `${assigned} done, ${failed} failed`);
+        if (result.job_id) log(`Job ${result.job_id}`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+    // Seats moved; the picker would otherwise keep showing the old count.
+    loadLicensingSkus().catch(() => {});
+  }, { loadingLabel: dryRun ? "Planning…" : "Assigning…" });
 }
 
 async function handleSyncHealthScan(button) {
@@ -1903,6 +2045,14 @@ function wireEvents() {
       run: (dry, btn) => handleCloudDelete(dry, btn).catch(toastError),
     },
     {
+      id: "license-assign",
+      label: "Assign license",
+      tone: "danger",
+      modes: ["license"],
+      title: "Assign the license chosen above to the selected roster rows",
+      run: (dry, btn) => handleLicenseAssign(dry, btn).catch(toastError),
+    },
+    {
       id: "alias-fix",
       label: "Fix aliases",
       tone: "danger",
@@ -1941,6 +2091,15 @@ function wireEvents() {
       /* Reader-tier accounts and an offline server both land here; the tray
          falls back to the action id, which is still true. */
     });
+
+  $("license-sku")?.addEventListener("change", updateLicenseSeatHint);
+  $("license-preview-btn")?.addEventListener("click", (e) => {
+    handleLicensePreview(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+  loadLicensingSkus().catch(() => {});
 
   $("sync-health-btn")?.addEventListener("click", (e) => {
     handleSyncHealthScan(e.currentTarget).catch((err) => {
@@ -2041,6 +2200,10 @@ async function init() {
   wireSignOut();
   setupDropZone("drop-zone", "csv-files", "file-list", "No files selected", autoDetectUserType);
   setupDropZone("compare-drop-zone", "compare-csv-files", "compare-file-list", "No file selected", autoDetectUserType);
+  // No type auto-detect here: a licence roster is a list of IDs, and which
+  // licence it gets is the operator's choice above rather than something to
+  // infer from the file.
+  setupDropZone("license-drop-zone", "license-roster-file", "license-file-name", "No file selected");
   wireEvents();
   wireUserEditor();
   wireNameLookup({

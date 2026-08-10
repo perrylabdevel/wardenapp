@@ -883,6 +883,31 @@ export async function setAuthPhone({
   return parseJson(response);
 }
 
+export async function fetchLicensingSkus() {
+  const response = await fetch("/api/licensing/skus");
+  return parseJson(response);
+}
+
+export async function previewLicenseRoster({ sku, file = null, rosterText = "" }) {
+  const form = new FormData();
+  if (file) form.append("file", file);
+  form.append("roster_text", rosterText);
+  const response = await fetch(`/api/licensing/roster/preview?sku=${encodeURIComponent(sku)}`, {
+    method: "POST",
+    body: form,
+  });
+  return parseJson(response);
+}
+
+export async function assignRosterLicenses({ rows, sku, dryRun, confirmation = "" }) {
+  const response = await fetch("/api/licensing/assign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirmation) },
+    body: JSON.stringify({ rows, sku, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchSyncHealActions() {
   const response = await fetch("/api/ad/sync/heal-actions");
   return parseJson(response);

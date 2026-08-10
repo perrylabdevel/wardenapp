@@ -171,6 +171,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
 - `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
+- `GET /api/licensing/skus` (tenant subscriptions with seats left), `POST /api/licensing/roster/preview` (multipart roster or pasted IDs + `?sku=`; resolves campus IDs to accounts, read-only), `POST /api/licensing/assign` (`license.manage` + typed `ASSIGN`). Bulk licensing from a roster — see [docs/BULK-LICENSING.md](docs/BULK-LICENSING.md)
 - `POST /api/ad/sync/health` (tenant-wide sync error scan — Entra's `onPremisesProvisioningErrors` plus AD Connect's scheduler, connector runs, unconfirmed exports and event log; `sync.view`, read-only, `?refresh=true` bypasses the Graph cache), `GET /api/ad/sync/heal-actions` (what each repair runs; `sync.view`), `POST /api/ad/sync/heal` (apply one whitelisted repair; `sync.heal` + typed `HEAL`). See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/link-sync-anchor` (hard-match an unlinked Entra user to its AD object by writing `onPremisesImmutableId`; `entra.link`, admin-only, refuses accounts Entra already syncs), `POST /api/ad/users/diagnose-sync` (read-only connector-space query on the sync host — staging mode, OU scope, `cloudFiltered`, unjoined objects, export errors; `sync.view`),  `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
@@ -243,6 +244,18 @@ host. Host-specific keys when the Tailscale name or port differs:
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
+- **Bulk licensing (`transform/license_roster.py`, `services/license_service.py`):** a department
+  sends a spreadsheet of campus IDs and one license to give them. AD Audit → **Licenses** reads the
+  ID column only (`extensionAttribute3`), in CSV, TSV or a bare pasted list, and previews before it
+  writes: every ID resolves to `READY` / `ALREADY_ASSIGNED` / `NOT_FOUND` / `AMBIGUOUS` /
+  `NO_CLOUD_USER`, and only the first two can be selected for a run. **Unusable lines are reported,
+  not dropped** — a silently skipped line is a person who never gets a license and never appears in
+  a report — and two accounts sharing an ID are never guessed between. The license is chosen from
+  the tenant's own subscriptions by the name a licensing page uses (`Office 365 A3 for students use
+  benefit`, not `ENTERPRISEPACKPLUS_STUUSEBNFT`), with seats shown, and a roster larger than the
+  subscription raises `LICENSE_SEATS_SHORT` before the run rather than failures during it. The write
+  delegates to `azure/licensing.assign_license_for_user`, the same one the import path uses.
+  See [docs/BULK-LICENSING.md](docs/BULK-LICENSING.md).
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
 - **Sync health (`transform/sync_errors.py`, `services/sync_health_service.py`):** the tenant's
   "Sync errors detected" alert, turned into an answer. Entra counts **per-object** export failures

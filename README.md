@@ -12,6 +12,7 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Outstanding / unimplemented work |
 | [docs/USER-EDITOR.md](docs/USER-EDITOR.md) | Directory browse, single-user edit, proxy heal, cloud alias fix |
 | [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md) | Sync error scan, per-error reasons, and the repairs that clear them |
+| [docs/BULK-LICENSING.md](docs/BULK-LICENSING.md) | Assign one M365 license to a roster of campus IDs |
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Source CSV → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
@@ -42,6 +43,16 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
   restore from the recycle bin, and **enable** accounts that are disabled rather than deleted
 - **Cloud alias audit** — batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix
 - Optional M365 sign-in enrichment (Graph)
+
+### Bulk licensing
+
+- **Upload a roster of campus IDs** (CSV, TSV, or a pasted column) and assign one license
+  chosen from the tenant's own subscriptions — by the name the licensing page uses, with
+  seats left shown beside it
+- **Preview first** — every ID resolves to an account and a verdict: ready, already
+  licensed, not in AD, not yet in Entra, or shared by two accounts (never guessed between)
+- Unusable and duplicate roster lines are reported rather than dropped
+- Dry run, typed confirmation, one job per run, CSV export to send back to whoever asked
 
 ### Sync health
 

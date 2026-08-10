@@ -414,6 +414,16 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/jobs/{job_id}/artifacts/{artifact_id}"): ARTIFACT_DOWNLOAD,
     ("DELETE", "/api/jobs/{job_id}"): JOB_DELETE,
     ("POST", "/api/jobs/{job_id}/assign-licenses"): LICENSE_MANAGE,
+    # --- roster licensing ---
+    # Reading the tenant's subscriptions exposes what the institution buys and
+    # how many seats are left, which is licensing information rather than
+    # directory information — so it sits with the permission that spends them.
+    ("GET", "/api/licensing/skus"): LICENSE_MANAGE,
+    # The preview writes nothing, but it resolves a roster of campus IDs to
+    # named accounts and reads their current licenses. That is the same
+    # disclosure the assignment makes, minus the seats.
+    ("POST", "/api/licensing/roster/preview"): LICENSE_MANAGE,
+    ("POST", "/api/licensing/assign"): LICENSE_MANAGE,
 }
 
 #: Routes that additionally require a typed confirmation from the operator.
@@ -432,6 +442,9 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # dry run too: the rehearsal is what the operator reads before agreeing to
     # the real one, and it must name the same action.
     ("POST", "/api/ad/sync/heal"): "HEAL",
+    # Not destructive to an account, but it spends seats the institution pays
+    # for, across a list nobody reads twice. Same gate as every other batch.
+    ("POST", "/api/licensing/assign"): "ASSIGN",
     ("POST", "/api/ad/sync/remediation/execute"): "HEAL",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/server/update"): "UPDATE",

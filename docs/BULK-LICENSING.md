@@ -1,0 +1,88 @@
+# Bulk licensing — a roster of campus IDs, one license
+
+**Where:** AD Audit workspace → **Licenses** mode
+**Endpoints:** `GET /api/licensing/skus`, `POST /api/licensing/roster/preview`, `POST /api/licensing/assign`
+**Jobs:** `license_roster` (the preview), `license_assign` (the write)
+**Permission:** `license.manage` throughout; a live assign also needs `write.execute` and a typed `ASSIGN`
+
+## What it is for
+
+Warden could already license accounts it had just created, as the last step of an import.
+This is the other half: a list of people who already exist, sent by a department as a
+spreadsheet, who need one specific license.
+
+```
+ID          Full Name              First Name   Middle Name   Last Name      Type
+202145017   Zander Boyden         Zander                    Boyden         MCIS Major
+202146400   Temitope Oladipupo   Temitope                    Oladipupo   MCIS Major
+202244961   Tyler Patterson        Tyler                      Patterson      MCIS Major
+```
+
+Only the **ID** column is read — `extensionAttribute3`, this app's primary dedup key. The
+names come along so a mismatch is visible; `Type` is the department's word and Warden does
+not act on it.
+
+## Using it
+
+1. **Pick the license.** The dropdown is the tenant's own subscription list, by the name a
+   licensing page uses — *Office 365 A3 for students use benefit*, not
+   `ENTERPRISEPACKPLUS_STUUSEBNFT` — with seats shown: `60 of 100 free`.
+2. **Upload the roster**, or paste a column of IDs. CSV, TSV and a bare list all work; the
+   delimiter is read from the header line and a UTF-8 BOM or a cp1252 export is handled.
+3. **Preview.** Read-only. Every ID is resolved to an account and given a verdict.
+4. **Tick the rows** you want and use the action bar. Dry run is the tray's mode; a live run
+   needs the typed `ASSIGN`.
+
+## What the preview can say
+
+| Verdict | Meaning |
+|---|---|
+| `READY` | One AD account, present in Entra, without this license. The row a run acts on |
+| `ALREADY_ASSIGNED` | Nothing to do; kept in the report so the roster is fully accounted for |
+| `NOT_FOUND` | No AD account carries that campus ID |
+| `AMBIGUOUS` | **Two or more accounts share the ID.** Never guessed — that is a `DUPLICATE_EXT3` finding for the AD audit, and picking one here would license whichever sorted first |
+| `NO_CLOUD_USER` | The AD account exists but has not reached Entra. Run a sync and preview again |
+| `NO_UPN` | The AD account has no UPN or mail to match on |
+| `LOOKUP_FAILED` | AD or Graph refused the read; the row carries the error |
+| `INVALID_ID` / `NO_ID` / `DUPLICATE` | Roster lines that carry no usable ID, or repeat one |
+
+Unusable lines are **reported, not dropped**. A line silently skipped is a person who never
+gets a license and never appears in a report.
+
+Only `READY` and `ALREADY_ASSIGNED` rows can be selected for an assignment; the endpoint
+refuses the others by name even if the request is made directly.
+
+## Seats
+
+The preview compares what is ready against what the subscription has left and raises
+`LICENSE_SEATS_SHORT` when the roster is bigger. That is a decision to make before the run,
+not a failure to discover during it — a batch that exhausts a subscription assigns until it
+runs out and fails the rest. The confirmation dialog repeats the shortfall, and the picker
+re-reads seat counts after every live run.
+
+## What actually writes
+
+`app.azure.licensing.assign_license_for_user` — the same function the import path uses. It
+sets `usageLocation` when the account lacks it, refuses to double-assign, and retries the
+race where a freshly-set location has not settled. There is deliberately no second
+implementation here: one write path per operation is the rule that keeps this correct.
+
+## Configuration
+
+```yaml
+licensing:
+  enabled: true          # the whole feature is off without this
+  usage_location: US     # set on accounts that lack one
+  roster_max: 2000       # IDs one upload may resolve
+  assign_max: 500        # accounts one write may license
+```
+
+The `licensing.student` / `licensing.staff` SKUs are unrelated — those are the defaults the
+**import** path assigns. Roster licensing always uses the license chosen on screen.
+
+## Reports
+
+Both jobs land in Jobs with their own columns: roster line number, both names (the
+department's and AD's, with `name_mismatch` when they disagree), the resolved account, the
+license, and the verdict. The CSV export carries the same, so a report can go back to
+whoever sent the list.

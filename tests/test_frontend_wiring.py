@@ -442,3 +442,21 @@ def test_every_screen_that_reads_the_sso_controls_also_clears_them() -> None:
         "cleared, so their value outlives the account or job it was typed "
         f"against: {unreset}"
     )
+
+
+def test_the_tag_tone_map_has_no_duplicate_keys() -> None:
+    """A repeated key is not a duplicate — it is a silent override.
+
+    `TAG_TONES` is one map shared by every grid, which is the point of it: a
+    value reads the same everywhere. In an object literal the last key wins, so
+    re-declaring READY while adding a licensing vocabulary would retone the
+    import grid from across the file, with nothing to show for it in either
+    place.
+    """
+    import re
+
+    source = (Path(__file__).resolve().parents[1] / "app/static/js/tags.js").read_text(encoding="utf-8")
+    body = source.split("const TAG_TONES", 1)[1].split("}));", 1)[0]
+    keys = re.findall(r"^\s{2}([A-Z][A-Z0-9_]*):", body, flags=re.M)
+    duplicates = sorted({key for key in keys if keys.count(key) > 1})
+    assert not duplicates, f"TAG_TONES declares these keys twice: {duplicates}"
