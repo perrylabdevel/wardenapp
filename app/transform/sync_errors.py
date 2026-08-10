@@ -651,18 +651,30 @@ def _pipe_endpoint_steps(payload: dict[str, Any]) -> tuple[str, list[str]]:
                 "answers for this session.",
             ],
         )
+    # Elevated and still refused. Elevation was the obvious explanation and the
+    # session's own token has ruled it out, so what is left between "answers on
+    # the host" and "fails from here" is the *kind* of logon: WinRM authenticates
+    # as a network logon, and this endpoint wants a full one.
     return (
-        f"The sync database answered on {host} but the ADSyncManagement named pipe did not, so "
-        "the engine is reachable and only this endpoint is refusing the call. Membership in "
-        "ADSyncAdmins does not govern it — those cmdlets read the sync database, this one does "
-        "not. A pending AD Connect upgrade leaves the endpoint down until the service restarts.",
+        f"The sync database answered on {host} and this session ({run_as}) is elevated, so "
+        "neither the account nor its rights are the problem — only the ADSyncManagement pipe "
+        "refused the call. What is left is the kind of logon: WinRM authenticates as a network "
+        "logon and this endpoint wants a full one, which is why the same cmdlet answers when it "
+        "is run on the host by hand. ADSyncAdmins does not govern it either — those cmdlets read "
+        "the sync database, and they are the ones that did answer.",
         [
-            f"On {host}, restart the 'Microsoft Azure AD Sync' service, then run "
-            "Get-ADSyncRunProfileResult locally in an elevated PowerShell to confirm the "
-            "endpoint is back.",
-            f"If it answers locally but not from Warden, the difference is the session: over "
-            "WinRM the token is elevated only when the connecting account is a local "
-            f"administrator on {host}.",
+            f"Run Warden on {host} with adsync.execution: local. Nothing crosses WinRM then, and "
+            "it is the only option here with no trade-off.",
+            "Or set adsync.winrm_authentication: CredSSP, which gives the target a full logon "
+            "rather than a network one. It has to be enabled on both ends (Enable-WSManCredSSP "
+            f"-Role Client -DelegateComputer {host} on this machine, -Role Server on {host}) and "
+            "it delegates reusable credentials to the sync host — weigh that before enabling it.",
+            f"If Get-ADSyncRunProfileResult also fails locally on {host} in an elevated "
+            "PowerShell, the session is not the cause at all: restart the 'Microsoft Azure AD "
+            "Sync' service, which a pending AD Connect upgrade leaves the endpoint down until.",
+            "Until one of those, the repairs that drive the sync engine — run profiles, sync "
+            "cycles, schema refresh — go through this same endpoint and will fail the same way. "
+            "Synchronization Service Manager on the host runs them in the meantime.",
         ],
     )
 

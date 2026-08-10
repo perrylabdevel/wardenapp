@@ -283,6 +283,22 @@ def test_the_named_pipe_failure_is_not_answered_with_adsyncadmins() -> None:
     assert any("restart" in step.lower() for step in row["manual_steps"])
 
 
+def test_an_elevated_session_that_is_still_refused_stops_blaming_the_account() -> None:
+    row = connector_rows(_pipe_payload(Elevated=True))[0]
+    # Elevation was the obvious explanation and the token has ruled it out.
+    # Repeating "make the account a local administrator" here would send an
+    # operator back at something they have already done.
+    assert "neither the account nor its rights are the problem" in row["reason"]
+    assert "network logon" in row["reason"]
+    steps = row["manual_steps"]
+    # Local execution leads: it is the only one of the three with no trade-off.
+    assert "adsync.execution: local" in steps[0]
+    assert "CredSSP" in steps[1] and "delegates reusable credentials" in steps[1]
+    # And it says what else this blocks, rather than leaving the operator to
+    # discover it by clicking a heal that cannot work yet.
+    assert any("will fail the same way" in step for step in steps)
+
+
 def test_an_unelevated_session_is_named_as_the_cause_when_it_is_one() -> None:
     row = connector_rows(_pipe_payload(Elevated=False))[0]
     assert "is not elevated" in row["reason"]
