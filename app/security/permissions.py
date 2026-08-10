@@ -419,6 +419,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # how many seats are left, which is licensing information rather than
     # directory information — so it sits with the permission that spends them.
     ("GET", "/api/licensing/skus"): LICENSE_MANAGE,
+    # Reads group membership rules, which is how a licence is actually granted
+    # in a group-licensed tenant - the same disclosure class as the SKU list.
+    ("GET", "/api/licensing/dynamic-groups"): LICENSE_MANAGE,
     # The preview writes nothing, but it resolves a roster of campus IDs to
     # named accounts and reads their current licenses. That is the same
     # disclosure the assignment makes, minus the seats.

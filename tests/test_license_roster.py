@@ -403,3 +403,79 @@ def test_the_preview_records_what_the_account_already_holds_and_from_where() -> 
     # Visible before the run, so a conflict is not discovered by causing one.
     assert "Office 365 A1 for students (group group-guid-1)" in row["current_licenses"]
     assert row["group_assigned_licenses"]
+
+
+# --- dynamic group membership rules ----------------------------------------
+#
+# Membership of a dynamic group cannot be changed through any API — Graph
+# refuses an add or remove, because the rule owns it. So the only lever is the
+# attribute the rule reads, and reading the rule is what makes that a fact
+# rather than a guess.
+
+DYNAMIC_GROUPS = [
+    {
+        "id": "group-a3",
+        "displayName": "Lic-A3-Students",
+        "groupTypes": ["DynamicMembership"],
+        "membershipRule": '(user.extensionAttribute2 -eq "A3Student")',
+        "membershipRuleProcessingState": "On",
+        "assignedLicenses": [{"skuId": "aaaa-1111"}],
+    },
+    {
+        "id": "group-a1",
+        "displayName": "Lic-A1-Students",
+        "groupTypes": ["DynamicMembership"],
+        "membershipRule": '(user.department -eq "Students") -and (user.accountEnabled -eq true)',
+        "membershipRuleProcessingState": "On",
+        "assignedLicenses": [{"skuId": "bbbb-2222"}],
+    },
+    {
+        "id": "group-other",
+        "displayName": "All staff (no licence)",
+        "groupTypes": ["DynamicMembership"],
+        "membershipRule": '(user.extensionAttribute1 -eq "Staff")',
+        "assignedLicenses": [],
+    },
+]
+
+
+def test_a_single_equality_rule_is_readable_as_one_attribute_and_value() -> None:
+    from app.transform.license_roster import parse_membership_rule
+
+    parsed = parse_membership_rule('(user.extensionAttribute2 -eq "A3Student")')
+    assert parsed["simple"] is True
+    assert parsed["attribute"] == "extensionAttribute2"
+    assert parsed["value"] == "A3Student"
+
+
+def test_a_compound_rule_is_reported_but_never_treated_as_actionable() -> None:
+    from app.transform.license_roster import parse_membership_rule
+
+    parsed = parse_membership_rule('(user.department -eq "Students") -and (user.accountEnabled -eq true)')
+    # Writing one attribute cannot satisfy a compound rule with any confidence,
+    # and a wrong write moves somebody into the wrong licence.
+    assert parsed["simple"] is False
+    assert parsed["rule"]
+
+
+def test_only_licence_carrying_dynamic_groups_are_described() -> None:
+    from app.transform.license_roster import describe_dynamic_groups
+
+    described = describe_dynamic_groups(DYNAMIC_GROUPS, SUBSCRIBED)
+    names = [group["name"] for group in described]
+    # Most dynamic groups in a tenant are about something else entirely.
+    assert names == ["Lic-A1-Students", "Lic-A3-Students"]
+    a3 = next(group for group in described if group["group_id"] == "group-a3")
+    assert a3["licenses"] == ["Office 365 A3 for students use benefit"]
+    assert a3["simple"] is True
+
+
+def test_the_service_separates_actionable_rules_from_unreadable_ones() -> None:
+    service = _service()
+    graph = MagicMock()
+    graph.iter_dynamic_groups.return_value = DYNAMIC_GROUPS
+    graph.list_subscribed_skus.return_value = SUBSCRIBED
+    with patch.object(LicenseService, "_graph_client", return_value=graph):
+        result = service.list_dynamic_groups()
+    assert [group["name"] for group in result["actionable"]] == ["Lic-A3-Students"]
+    assert [group["name"] for group in result["unreadable"]] == ["Lic-A1-Students"]

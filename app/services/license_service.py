@@ -26,6 +26,7 @@ from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user
 from app.services.base import ConfigBackedService
 from app.transform.license_roster import (
+    describe_dynamic_groups,
     describe_skus,
     explain_license_conflict,
     find_sku,
@@ -70,6 +71,31 @@ class LicenseService(ConfigBackedService):
         return {
             "skus": describe_skus(graph.list_subscribed_skus()),
             "usage_location": str(self.license_cfg.get("usage_location") or "US").upper(),
+        }
+
+    def list_dynamic_groups(self) -> dict[str, Any]:
+        """The licence-carrying dynamic groups, and what each rule reads.
+
+        Membership of a dynamic group is owned by its rule — Graph refuses an
+        add or remove — so moving somebody between two of them means writing the
+        attribute the rule reads. This is how that attribute stops being a guess:
+        it comes from the tenant's own rules.
+        """
+        self.reload_config()
+        self._require_enabled()
+        graph = self._graph_client()
+        described = describe_dynamic_groups(
+            graph.iter_dynamic_groups(),
+            graph.list_subscribed_skus(),
+        )
+        return {
+            "groups": described,
+            # A rule Warden cannot read as one attribute and one value is not
+            # one it will write for: the wrong attribute moves somebody into the
+            # wrong licence, and a compound rule cannot be satisfied by a single
+            # write with any confidence.
+            "actionable": [group for group in described if group["simple"]],
+            "unreadable": [group for group in described if not group["simple"]],
         }
 
     def _sku_names(self) -> dict[str, str]:

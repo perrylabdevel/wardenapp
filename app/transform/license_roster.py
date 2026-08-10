@@ -416,3 +416,90 @@ def explain_license_conflict(
     elif blocking:
         detail += " Re-run with Replace conflicting license to swap them in one call."
     return f"{detail} Original error: {text}"
+
+
+# ---------------------------------------------------------------------------
+# Dynamic group membership rules
+# ---------------------------------------------------------------------------
+
+#: The shape of rule this can read: one attribute compared to one literal.
+#:
+#: Deliberately not a rule engine. Membership of a dynamic group cannot be
+#: changed through any API, so the only lever is the attribute the rule reads —
+#: and for that to be actionable Warden has to be *certain* which attribute and
+#: which value. A compound rule is reported unparsed rather than guessed at,
+#: because writing the wrong attribute moves somebody into the wrong licence.
+_RULE_CLAUSE = re.compile(
+    r"""\(?\s*user\.(?P<attribute>[A-Za-z0-9_]+)\s+
+        -(?P<operator>eq|ne|contains|startsWith|match)\s+
+        "(?P<value>[^"]*)"\s*\)?""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def parse_membership_rule(rule: str) -> dict[str, Any]:
+    """What a dynamic group's rule reads, when it reads one thing.
+
+    Returns `{simple: bool, attribute, operator, value, clauses}`. `simple` is
+    the only field a caller should act on: it means the rule is a single
+    equality on one attribute, so setting that attribute to that value is
+    exactly what puts an account in the group — and nothing else in the rule
+    can contradict it.
+    """
+    text = str(rule or "").strip()
+    clauses = [match.groupdict() for match in _RULE_CLAUSE.finditer(text)]
+    joined = re.sub(r"\s+", " ", text)
+    simple = (
+        len(clauses) == 1
+        and clauses[0]["operator"].lower() == "eq"
+        and " -or " not in joined.lower()
+        and " -and " not in joined.lower()
+        and " -not " not in joined.lower()
+    )
+    return {
+        "rule": text,
+        "simple": simple,
+        "attribute": clauses[0]["attribute"] if clauses else "",
+        "operator": clauses[0]["operator"] if clauses else "",
+        "value": clauses[0]["value"] if clauses else "",
+        "clauses": clauses,
+    }
+
+
+def describe_dynamic_groups(
+    groups: list[dict[str, Any]],
+    subscribed_skus: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Dynamic groups, with the licences they carry and the rule that fills them.
+
+    Only groups that actually assign a licence are worth listing here: the rest
+    are dynamic groups about something else, and they are the majority in any
+    tenant.
+    """
+    names = {
+        str(sku.get("skuId") or "").lower(): SKU_FRIENDLY_NAMES.get(
+            str(sku.get("skuPartNumber") or "").upper(),
+            str(sku.get("skuPartNumber") or ""),
+        )
+        for sku in subscribed_skus
+    }
+    described: list[dict[str, Any]] = []
+    for group in groups:
+        licences = [
+            names.get(str(item.get("skuId") or "").lower(), str(item.get("skuId") or ""))
+            for item in (group.get("assignedLicenses") or [])
+        ]
+        if not licences:
+            continue
+        parsed = parse_membership_rule(str(group.get("membershipRule") or ""))
+        described.append(
+            {
+                "group_id": str(group.get("id") or ""),
+                "name": str(group.get("displayName") or ""),
+                "licenses": licences,
+                "processing_state": str(group.get("membershipRuleProcessingState") or ""),
+                **parsed,
+            }
+        )
+    described.sort(key=lambda item: item["name"].casefold())
+    return described

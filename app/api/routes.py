@@ -1116,6 +1116,17 @@ async def list_licensing_skus() -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.get("/licensing/dynamic-groups")
+async def list_licensing_dynamic_groups() -> dict[str, Any]:
+    """Licence-carrying dynamic groups and the attribute each rule reads."""
+    try:
+        return await asyncio.to_thread(get_license_service().list_dynamic_groups)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/licensing/roster/preview")
 async def preview_license_roster(
     sku: str = Query(..., description="SKU id, part number, or friendly name"),

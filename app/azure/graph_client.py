@@ -406,6 +406,30 @@ class GraphDirectoryClient:
     def iter_all_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
 
+    def iter_dynamic_groups(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Dynamic groups with their membership rules and licence assignments.
+
+        Membership of a dynamic group cannot be changed through any API — Graph
+        refuses an add or remove outright, because the rule owns it. So the only
+        way to move somebody between two of them is to change the attribute the
+        rule reads, and the rule is the only place that says which attribute
+        that is. Reading them here is what turns "change their group" into a
+        specific attribute and a specific value.
+        """
+        groups = self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/groups",
+            initial_params={
+                "$select": "id,displayName,description,groupTypes,membershipRule,"
+                "membershipRuleProcessingState,assignedLicenses",
+                "$top": str(page_size),
+            },
+        )
+        return [
+            group
+            for group in groups
+            if "DynamicMembership" in (group.get("groupTypes") or [])
+        ]
+
     def iter_groups_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         """Groups carrying on-prem provisioning errors.
 
