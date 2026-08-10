@@ -500,3 +500,174 @@ def test_an_account_licensed_by_a_group_is_not_offered_a_direct_assignment() -> 
     from app.services.license_service import ASSIGNABLE_STATUSES
 
     assert "GROUP_LICENSED" not in ASSIGNABLE_STATUSES
+
+
+# --- moving between dynamic licence groups ---------------------------------
+
+
+def _groups():
+    from app.transform.license_roster import describe_dynamic_groups
+
+    return describe_dynamic_groups(
+        [
+            {
+                "id": "group-a3",
+                "displayName": "Lic-A3-Students",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute2 -eq "A3Student")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            },
+            {
+                "id": "group-a1",
+                "displayName": "Lic-A1-Students",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute2 -eq "A1Student")',
+                "assignedLicenses": [{"skuId": "bbbb-2222"}],
+            },
+        ],
+        SUBSCRIBED,
+    )
+
+
+def test_a_plan_names_the_attribute_write_and_what_it_releases() -> None:
+    from app.transform.license_roster import plan_group_move
+
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["group-a1"],
+        groups=_groups(),
+        current_values={"extension_attribute2": "A1Student"},
+    )
+    assert plan["actionable"] is True
+    assert (plan["ldap_attribute"], plan["value"]) == ("extension_attribute2", "A3Student")
+    assert plan["from_value"] == "A1Student"
+    # The old licence only frees up if the old rule stops matching.
+    assert plan["releases"] == ["Lic-A1-Students"]
+    assert plan["blocking_groups"] == []
+
+
+def test_a_rule_reading_an_attribute_warden_does_not_own_is_refused() -> None:
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "group-a3",
+                "displayName": "Lic-A3",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.department -eq "Students")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            }
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(target_sku_id="aaaa-1111", held_group_ids=[], groups=groups)
+    # department is HR's field, not Warden's.
+    assert plan["actionable"] is False
+    assert "does not write" in plan["reason"]
+
+
+def test_an_old_group_on_a_different_attribute_is_named_as_still_matching() -> None:
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "group-a3",
+                "displayName": "Lic-A3",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute2 -eq "A3Student")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            },
+            {
+                "id": "group-a1",
+                "displayName": "Lic-A1",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.department -eq "Students") -and (user.accountEnabled -eq true)',
+                "assignedLicenses": [{"skuId": "bbbb-2222"}],
+            },
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(target_sku_id="aaaa-1111", held_group_ids=["group-a1"], groups=groups)
+    # The write works and still does not solve the problem: A1 keeps matching,
+    # so the exclusive-plan refusal comes straight back.
+    assert plan["actionable"] is True
+    assert plan["releases"] == []
+    assert plan["blocking_groups"][0]["name"] == "Lic-A1"
+
+
+def test_a_group_move_reports_queued_rather_than_assigned() -> None:
+    service = _service()
+    editor = MagicMock()
+    editor.edit_user.return_value = SimpleNamespace(job_id="edit-1", rows=[{"status": "UPDATED"}])
+    row = {
+        "status": "NEEDS_GROUP_MOVE",
+        "distinguished_name": "CN=Zander Boyden,OU=DirsyncTesting OU,DC=mvsu,DC=edu",
+        "group_move": {
+            "actionable": True,
+            "attribute": "extensionAttribute2",
+            "ldap_attribute": "extension_attribute2",
+            "value": "A3Student",
+            "from_value": "A1Student",
+            "target_group": "Lic-A3-Students",
+            "releases": ["Lic-A1-Students"],
+            "blocking_groups": [],
+        },
+    }
+    with patch("app.services.user_editor_service.UserEditorService", return_value=editor):
+        job = service.move_groups([row], dry_run=False)
+
+    editor.edit_user.assert_called_once()
+    assert editor.edit_user.call_args[0][1] == {"extension_attribute2": "A3Student"}
+    # Three systems act after Warden does, so claiming ASSIGNED would be a lie.
+    assert job.rows[0]["status"] == "QUEUED"
+    assert "preview again" in job.rows[0]["details"]
+
+
+def test_a_group_move_dry_run_writes_nothing() -> None:
+    service = _service()
+    editor = MagicMock()
+    editor.edit_user.return_value = SimpleNamespace(job_id="edit-1", rows=[{"status": "DRY_UPDATE"}])
+    row = {
+        "status": "NEEDS_GROUP_MOVE",
+        "distinguished_name": "CN=X,DC=mvsu,DC=edu",
+        "group_move": {
+            "actionable": True,
+            "attribute": "extensionAttribute2",
+            "ldap_attribute": "extension_attribute2",
+            "value": "A3Student",
+            "from_value": "",
+            "target_group": "Lic-A3",
+            "releases": [],
+            "blocking_groups": [],
+        },
+    }
+    with patch("app.services.user_editor_service.UserEditorService", return_value=editor):
+        job = service.move_groups([row], dry_run=True)
+    assert editor.edit_user.call_args.kwargs["dry_run"] is True
+    assert job.rows[0]["status"] == "DRY_GROUP_MOVE"
+
+
+def test_one_run_never_writes_two_different_values() -> None:
+    service = _service()
+    rows = [
+        {
+            "status": "NEEDS_GROUP_MOVE",
+            "distinguished_name": f"CN=User{index},DC=mvsu,DC=edu",
+            "group_move": {
+                "actionable": True,
+                "attribute": "extensionAttribute2",
+                "ldap_attribute": "extension_attribute2",
+                "value": value,
+                "from_value": "",
+                "target_group": value,
+                "releases": [],
+                "blocking_groups": [],
+            },
+        }
+        for index, value in enumerate(("A3Student", "A5Student"))
+    ]
+    # Two writes under one confirmation would be two different licence outcomes.
+    with pytest.raises(ValueError, match="more than one write"):
+        service.move_groups(rows, dry_run=True)

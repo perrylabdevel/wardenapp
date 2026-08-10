@@ -908,6 +908,15 @@ export async function assignRosterLicenses({ rows, sku, dryRun, confirmation = "
   return parseJson(response);
 }
 
+export async function moveLicenseGroups({ rows, dryRun, confirmation = "" }) {
+  const response = await fetch("/api/licensing/group-move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirmation) },
+    body: JSON.stringify({ rows, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchSyncHealActions() {
   const response = await fetch("/api/ad/sync/heal-actions");
   return parseJson(response);

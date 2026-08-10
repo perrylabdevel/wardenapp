@@ -47,6 +47,8 @@ case-folded, so `V00196533` and `v00196533` are one person and one row rather th
 | `AMBIGUOUS` | **Two or more accounts share the ID.** Never guessed — that is a `DUPLICATE_EXT3` finding for the AD audit, and picking one here would license whichever sorted first |
 | `NO_CLOUD_USER` | The AD account exists but has not reached Entra. Run a sync and preview again |
 | `NO_UPN` | The AD account has no UPN or mail to match on |
+| `NEEDS_GROUP_MOVE` | The license is carried by a dynamic group and Warden can read its rule. The row names the attribute and value that move the account — see **Move licence group** below |
+| `GROUP_MOVE_PENDING` | The attribute is already right; the license has not followed yet. A sync cycle and a rule evaluation are still owed |
 | `GROUP_LICENSED` | **The account already holds a license from a group.** A direct assignment cannot win here: if the two SKUs' service plans are mutually exclusive Graph refuses the add, and no user-level call can remove a group-inherited license. The account has to move between groups |
 | `LOOKUP_FAILED` | AD or Graph refused the read; the row carries the error |
 | `INVALID_ID` / `NO_ID` / `DUPLICATE` | Roster lines that carry no usable ID, or repeat one |
@@ -73,8 +75,34 @@ the rule that fills it, split into rules Warden can read as one attribute and on
 rules it cannot. A compound rule is reported unparsed and never acted on: one attribute write
 cannot satisfy it with confidence, and a wrong write moves somebody into the wrong license.
 
+### Move licence group
+
+When the chosen license is carried by a dynamic group with a readable rule, the preview turns
+`GROUP_LICENSED` into **`NEEDS_GROUP_MOVE`** and states the write:
+
+> Set extensionAttribute2 to 'A3Student' (currently 'A1Student') — that is what puts this
+> account in Lic-A3-Students and takes it out of Lic-A1-Students.
+
+The **Move licence group** action then writes that attribute, through the user editor's own
+edit path (validated, logged, dry-runnable). It is a separate action from Assign because it
+is a different write with a different ending.
+
+Three things follow it, none of them Warden's: AD Connect syncs the attribute, the group
+re-evaluates its rule, and group-based licensing acts. So a live run reports **`QUEUED`**, not
+assigned, and the way to confirm is to preview the roster again later. A row whose attribute
+is already correct but whose license has not arrived reads `GROUP_MOVE_PENDING` — that is the
+pipeline being behind, not something another write fixes.
+
+Two guards worth knowing:
+
+* **One value per run.** A selection needing two different writes is refused — two license
+  outcomes under one confirmation is not a batch, it is two batches.
+* **Attributes Warden owns.** Only `extensionAttribute1/2/3/9`. A rule reading `department`
+  or `accountEnabled` is refused by name: those belong to HR and to the account lifecycle.
+
 The two rules also have to be **mutually exclusive**. If the old rule still matches after the
-attribute changes, the account keeps the old license and the new one goes on being refused.
+attribute changes, the account keeps the old license and the new one goes on being refused —
+the preview names the groups that will still match, so that is visible before the run.
 
 ## Seats
 

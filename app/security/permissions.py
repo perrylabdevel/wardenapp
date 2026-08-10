@@ -427,6 +427,11 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # disclosure the assignment makes, minus the seats.
     ("POST", "/api/licensing/roster/preview"): LICENSE_MANAGE,
     ("POST", "/api/licensing/assign"): LICENSE_MANAGE,
+    # Writes an on-prem attribute rather than a licence, but what it changes is
+    # which licence group an account falls into - so it carries the licensing
+    # permission rather than USER_UPDATE, which would let anyone who may edit an
+    # account move it between subscriptions.
+    ("POST", "/api/licensing/group-move"): LICENSE_MANAGE,
 }
 
 #: Routes that additionally require a typed confirmation from the operator.
@@ -448,6 +453,7 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # Not destructive to an account, but it spends seats the institution pays
     # for, across a list nobody reads twice. Same gate as every other batch.
     ("POST", "/api/licensing/assign"): "ASSIGN",
+    ("POST", "/api/licensing/group-move"): "ASSIGN",
     ("POST", "/api/ad/sync/remediation/execute"): "HEAL",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/server/update"): "UPDATE",

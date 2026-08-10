@@ -310,6 +310,16 @@ class LicenseAssignRequest(DryRunnable):
     sku: str
 
 
+class LicenseGroupMoveRequest(DryRunnable):
+    """Preview rows whose licence is delivered by a dynamic group.
+
+    No licence is named: the write is the attribute the group's membership rule
+    reads, and the preview already resolved which attribute and value that is.
+    """
+
+    rows: list[dict[str, Any]]
+
+
 class SyncHealRequest(DryRunnable):
     """One repair, and the scan rows it was chosen from.
 
@@ -1166,6 +1176,21 @@ async def assign_roster_licenses(request: LicenseAssignRequest) -> dict[str, Any
             get_license_service().assign,
             request.rows,
             sku=request.sku,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/licensing/group-move")
+async def move_license_groups(request: LicenseGroupMoveRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_license_service().move_groups,
+            request.rows,
             dry_run=request.dry_run,
         )
     except ValueError as exc:

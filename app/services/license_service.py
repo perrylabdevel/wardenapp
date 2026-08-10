@@ -28,6 +28,7 @@ from app.services.base import ConfigBackedService
 from app.transform.license_roster import (
     describe_dynamic_groups,
     describe_skus,
+    plan_group_move,
     explain_license_conflict,
     find_sku,
     parse_license_roster,
@@ -40,6 +41,12 @@ from app.transform.license_roster import (
 #: reports it rather than writing, so keeping such a row costs one Graph read
 #: and keeps the report a complete account of the roster.
 ASSIGNABLE_STATUSES = frozenset({"READY", "ALREADY_ASSIGNED"})
+
+#: Rows whose licence is delivered by a dynamic group, and which therefore need
+#: an attribute written rather than a licence assigned. A different write with a
+#: different outcome, so it is a different action rather than a flag on the
+#: existing one.
+GROUP_MOVE_STATUSES = frozenset({"NEEDS_GROUP_MOVE"})
 
 
 def _state_label(state: dict[str, Any], names: dict[str, str]) -> str:
@@ -143,9 +150,22 @@ class LicenseService(ConfigBackedService):
         pending = [row for row in parsed["rows"] if row.get("status") == "PENDING"]
         unusable = [row for row in parsed["rows"] if row.get("status") != "PENDING"]
 
+        # Read once, for the whole roster: which dynamic groups carry which
+        # licence, and what each rule reads. Without it a group-held licence can
+        # only be reported; with it the row carries the attribute and value that
+        # actually move the account.
+        try:
+            groups = describe_dynamic_groups(
+                graph.iter_dynamic_groups(), graph.list_subscribed_skus()
+            )
+        except Exception:
+            groups = []
+
         with self._ad_client() as client:
             for row in pending:
                 self._resolve_one(client, graph, row, resolved_sku)
+                if row.get("status") == "GROUP_LICENSED" and groups:
+                    self._plan_group_move(client, row, resolved_sku, groups)
 
         for row in [*parsed["rows"]]:
             row["sku_id"] = resolved_sku["sku_id"]
@@ -266,6 +286,15 @@ class LicenseService(ConfigBackedService):
         row["current_licenses"] = "; ".join(
             sorted(_state_label(state, self._sku_names()) for state in states)
         )
+        row["group_ids"] = "; ".join(
+            sorted(
+                {
+                    str(state.get("assignedByGroup") or "").strip()
+                    for state in states
+                    if str(state.get("assignedByGroup") or "").strip()
+                }
+            )
+        )
         row["group_assigned_licenses"] = "; ".join(
             sorted(
                 _state_label(state, self._sku_names())
@@ -320,7 +349,181 @@ class LicenseService(ConfigBackedService):
             ),
         )
 
+    def _plan_group_move(
+        self,
+        client: Any,
+        row: dict[str, Any],
+        sku: dict[str, Any],
+        groups: list[dict[str, Any]],
+    ) -> None:
+        """Turn "held from a group" into the one attribute write that fixes it."""
+        try:
+            detail = client.get_user_detail(str(row.get("distinguished_name") or ""))
+        except Exception:
+            detail = {}
+
+        plan = plan_group_move(
+            target_sku_id=sku["sku_id"],
+            held_group_ids=[
+                str(state).strip()
+                for state in str(row.get("group_ids") or "").split(";")
+                if str(state).strip()
+            ],
+            groups=groups,
+            current_values=detail,
+        )
+        row["group_move"] = plan
+        if not plan["actionable"]:
+            row["details"] = f"{row['details']} {plan['reason']}"
+            return
+
+        if plan["already_set"]:
+            # The attribute is right and the licence has not followed. That is
+            # the rule, the sync or the group processing being behind - not
+            # something another write fixes.
+            row.update(
+                status="GROUP_MOVE_PENDING",
+                details=(
+                    f"{plan['attribute']} is already '{plan['value']}', which puts this account "
+                    f"in {plan['target_group']}. The licence has not followed yet: a sync cycle "
+                    "and the group's rule evaluation both have to run. Re-run the preview later."
+                ),
+            )
+            return
+
+        warning = ""
+        if plan["blocking_groups"]:
+            names = ", ".join(group["name"] for group in plan["blocking_groups"])
+            warning = (
+                f" Warning: {names} will still match after this write, so the account keeps that "
+                "licence and the new one may still be refused. Those rules read something else."
+            )
+        row.update(
+            status="NEEDS_GROUP_MOVE",
+            details=(
+                f"Set {plan['attribute']} to '{plan['value']}'"
+                + (f" (currently '{plan['from_value']}')" if plan["from_value"] else " (currently empty)")
+                + f" — that is what puts this account in {plan['target_group']}"
+                + (f" and takes it out of {', '.join(plan['releases'])}" if plan["releases"] else "")
+                + "." + warning
+            ),
+        )
+
     # -------------------------------------------------------------- assign
+
+    def move_groups(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        dry_run: bool,
+    ) -> ImportJob:
+        """Write the attribute that moves each account between licence groups.
+
+        This is not an assignment and does not pretend to be one. Warden writes
+        one attribute on the on-prem object; AD Connect has to sync it, the
+        group's rule has to re-evaluate, and group-based licensing has to act —
+        three systems, none of them Warden. So a live run reports QUEUED rather
+        than ASSIGNED, and the way to know it worked is to preview again.
+        """
+        self.reload_config()
+        self._require_enabled()
+
+        planned = [
+            row
+            for row in rows
+            if str(row.get("status")) in GROUP_MOVE_STATUSES
+            and (row.get("group_move") or {}).get("actionable")
+        ]
+        if not planned:
+            raise ValueError(
+                "None of the selected rows have a group move to make — only rows the preview "
+                "marked NEEDS_GROUP_MOVE carry one."
+            )
+        batch_max = int(self.license_cfg.get("assign_max", 500))
+        if len(planned) > batch_max:
+            raise ValueError(
+                f"{len(planned)} rows selected but the batch cap is {batch_max} "
+                "(licensing.assign_max). Run it in slices."
+            )
+
+        # One attribute, one value, for the whole batch. Two different writes in
+        # one run would be two different licence outcomes under one confirmation.
+        attributes = {
+            (plan["ldap_attribute"], plan["value"])
+            for plan in (row["group_move"] for row in planned)
+        }
+        if len(attributes) > 1:
+            described = ", ".join(f"{attr}={value}" for attr, value in sorted(attributes))
+            raise ValueError(
+                f"The selection needs more than one write ({described}). Filter to one licence "
+                "and run them separately."
+            )
+
+        from app.services.user_editor_service import UserEditorService
+
+        editor = UserEditorService()
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="license_group_move",
+            target_ou=next(iter(planned))["group_move"]["target_group"],
+        )
+
+        for row in planned:
+            plan = row["group_move"]
+            outcome = {
+                **row,
+                "action": "GROUP_MOVE",
+                "group_attribute": plan["attribute"],
+                "group_value": plan["value"],
+                "group_from_value": plan["from_value"],
+                "target_group": plan["target_group"],
+            }
+            try:
+                # The user editor owns attribute writes: it validates, logs the
+                # before/after and honours dry run. A second write path here
+                # would be a second thing to keep correct.
+                edit = editor.edit_user(
+                    str(row.get("distinguished_name") or ""),
+                    {plan["ldap_attribute"]: plan["value"]},
+                    dry_run=dry_run,
+                )
+                edited = edit.rows[0] if edit.rows else {}
+                failed = str(edited.get("status", "")).upper() in {"FAILED", "ERROR"}
+                outcome["status"] = "DRY_GROUP_MOVE" if dry_run else ("FAILED" if failed else "QUEUED")
+                outcome["details"] = (
+                    f"Would set {plan['attribute']} to '{plan['value']}'."
+                    if dry_run
+                    else (
+                        "; ".join(str(item) for item in (edited.get("messages") or []))
+                        if failed
+                        else (
+                            f"{plan['attribute']} set to '{plan['value']}'. The licence follows "
+                            f"once AD Connect syncs the change and {plan['target_group']} "
+                            "re-evaluates its rule — preview again to confirm it landed."
+                        )
+                    )
+                )
+                outcome["edit_job_id"] = edit.job_id
+            except Exception as exc:
+                outcome["status"] = "FAILED"
+                outcome["details"] = str(exc)
+            self.audit.append_event(job, outcome)
+
+        self.audit.summarize(job)
+        job.issues = [
+            {
+                "code": "LICENSE_GROUP_MOVE",
+                "message": (
+                    f"{'Planned' if dry_run else 'Wrote'} "
+                    f"{next(iter(planned))['group_move']['attribute']} for {len(planned)} "
+                    "account(s). Group-based licensing applies after a sync cycle and a rule "
+                    "evaluation, so nothing here is licensed yet."
+                ),
+            }
+        ]
+        self.audit.save_job(job)
+        return job
 
     def assign(
         self,

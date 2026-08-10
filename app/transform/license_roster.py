@@ -485,10 +485,8 @@ def describe_dynamic_groups(
     }
     described: list[dict[str, Any]] = []
     for group in groups:
-        licences = [
-            names.get(str(item.get("skuId") or "").lower(), str(item.get("skuId") or ""))
-            for item in (group.get("assignedLicenses") or [])
-        ]
+        license_ids = [str(item.get("skuId") or "") for item in (group.get("assignedLicenses") or [])]
+        licences = [names.get(sku_id.lower(), sku_id) for sku_id in license_ids]
         if not licences:
             continue
         parsed = parse_membership_rule(str(group.get("membershipRule") or ""))
@@ -497,9 +495,112 @@ def describe_dynamic_groups(
                 "group_id": str(group.get("id") or ""),
                 "name": str(group.get("displayName") or ""),
                 "licenses": licences,
+                "license_ids": license_ids,
                 "processing_state": str(group.get("membershipRuleProcessingState") or ""),
                 **parsed,
             }
         )
     described.sort(key=lambda item: item["name"].casefold())
     return described
+
+
+#: On-prem attributes Warden will write to move an account between licence
+#: groups, keyed by the Entra attribute a membership rule names.
+#:
+#: Short on purpose. A rule may read anything Entra holds, but Warden writes
+#: on-prem and only these carry a value that is Warden's to set — `department`
+#: and `jobTitle` are HR's, and `accountEnabled` is a lifecycle decision, not a
+#: licensing one. A rule reading one of those is reported and refused rather
+#: than satisfied by a write nobody asked for.
+GROUP_RULE_WRITABLE_ATTRIBUTES: dict[str, str] = {
+    "extensionattribute1": "extension_attribute1",
+    "extensionattribute2": "extension_attribute2",
+    "extensionattribute3": "extension_attribute3",
+    "extensionattribute9": "extension_attribute9",
+}
+
+
+def plan_group_move(
+    *,
+    target_sku_id: str,
+    held_group_ids: list[str],
+    groups: list[dict[str, Any]],
+    current_values: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """What to write so the rules move an account onto the target licence.
+
+    Returns `{actionable, attribute, ldap_attribute, value, from_value, …}` and,
+    when it cannot be done, `reason` saying which of the four things was missing.
+    Membership itself is never touched — it cannot be — so the whole plan is one
+    attribute and one value.
+    """
+    def _fail(reason: str, **extra: Any) -> dict[str, Any]:
+        return {"actionable": False, "reason": reason, **extra}
+
+    carriers = [
+        group
+        for group in groups
+        if target_sku_id.lower() in {str(item).lower() for item in group.get("license_ids", [])}
+    ]
+    if not carriers:
+        return _fail(
+            "No dynamic group in this tenant carries that licence, so there is no membership "
+            "rule to satisfy — assign it directly instead."
+        )
+    if len(carriers) > 1:
+        names = ", ".join(group["name"] for group in carriers)
+        return _fail(
+            f"{len(carriers)} dynamic groups carry that licence ({names}). Warden will not "
+            "choose between them."
+        )
+
+    target = carriers[0]
+    if not target["simple"]:
+        return _fail(
+            f"'{target['name']}' has a membership rule Warden cannot read as one attribute and "
+            f"one value ({target['rule']}). Satisfying it with a single write would be a guess.",
+            target_group=target["name"],
+        )
+
+    ldap_attribute = GROUP_RULE_WRITABLE_ATTRIBUTES.get(target["attribute"].lower())
+    if not ldap_attribute:
+        return _fail(
+            f"'{target['name']}' keys on {target['attribute']}, which Warden does not write — "
+            "it is not an attribute this app owns.",
+            target_group=target["name"],
+        )
+
+    # The licence only frees up if the *old* group stops matching, and that is
+    # only true when its rule reads the same attribute. Naming the ones that do
+    # not is the difference between "this will work" and "this will add a licence
+    # the tenant then refuses".
+    held = [group for group in groups if group["group_id"] in set(held_group_ids)]
+    blocking = [
+        group
+        for group in held
+        if group["group_id"] != target["group_id"]
+        and (not group["simple"] or group["attribute"].lower() != target["attribute"].lower())
+    ]
+
+    current = (current_values or {}).get(ldap_attribute, "")
+    return {
+        "actionable": True,
+        "reason": "",
+        "target_group": target["name"],
+        "target_group_id": target["group_id"],
+        "attribute": target["attribute"],
+        "ldap_attribute": ldap_attribute,
+        "value": target["value"],
+        "from_value": current,
+        "already_set": current == target["value"],
+        "releases": [
+            group["name"]
+            for group in held
+            if group["group_id"] != target["group_id"]
+            and group["simple"]
+            and group["attribute"].lower() == target["attribute"].lower()
+        ],
+        "blocking_groups": [
+            {"name": group["name"], "rule": group["rule"]} for group in blocking
+        ],
+    }

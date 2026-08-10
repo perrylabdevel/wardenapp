@@ -23,6 +23,7 @@ import {
   fetchLicensingSkus,
   previewLicenseRoster,
   assignRosterLicenses,
+  moveLicenseGroups,
   scanSyncHealth,
   healSyncErrors,
   runAdAudit,
@@ -78,6 +79,7 @@ import {
   getSelectedAuditRowsForCloudAliasRemediation,
   getSelectedAuditRowsForSyncHeal,
   getSelectedAuditRowsForLicensing,
+  getSelectedAuditRowsForGroupMove,
   setSyncHealCatalog,
   syncHealAction,
   appendActivityLog,
@@ -715,6 +717,66 @@ async function handleLicenseAssign(dryRun, button) {
     // Seats moved; the picker would otherwise keep showing the old count.
     loadLicensingSkus().catch(() => {});
   }, { loadingLabel: dryRun ? "Planning…" : "Assigning…" });
+}
+
+/**
+ * Move accounts between licence groups by writing the attribute their rules read.
+ *
+ * Deliberately a separate action from Assign: it writes an attribute rather
+ * than a licence, and it finishes somewhere else — a sync cycle and a rule
+ * evaluation after Warden is done. Sharing a button would put two different
+ * outcomes behind one confirmation.
+ */
+async function handleLicenseGroupMove(dryRun, button) {
+  const selected = getSelectedAuditRowsForGroupMove();
+  if (!selected.length) throw new Error("Select roster rows the preview marked NEEDS GROUP MOVE.");
+  const plan = selected[0]?.group_move || {};
+  const phrase = "ASSIGN";
+
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Set ${plan.attribute || "the group attribute"} on ${selected.length} account${selected.length === 1 ? "" : "s"}`,
+      tier: "high",
+      intent:
+        `Writes ${plan.attribute} = "${plan.value}" on each on-prem account, which is what puts `
+        + `them in ${plan.target_group || "the licence group"}. The licence itself follows only `
+        + "after AD Connect syncs and the group re-evaluates its rule.",
+      rows: accountRows(selected, { tone: "warn" }),
+      notes: [
+        "Nothing is licensed by this run. Preview again later to confirm it landed.",
+        ...(plan.blocking_groups?.length
+          ? [`${plan.blocking_groups.map((group) => group.name).join(", ")} will still match afterwards.`]
+          : []),
+      ],
+      phrase,
+      confirmLabel: `Move ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleLicenseGroupMove(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      dryRun ? "Group move dry-run" : "Move licence groups",
+      [
+        { id: "write", label: dryRun ? "Plan attribute writes" : "Write the group attribute" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("write", "active", dryRun ? "Planning…" : "Writing…");
+        const result = await moveLicenseGroups({ rows: selected, dryRun, confirmation: phrase });
+        const failed = result.summary?.FAILED || 0;
+        setPhase("write", failed ? "warn" : "done", failed ? `${failed} failed` : "Written");
+        if (!dryRun) log("Licensing follows a sync cycle and a rule evaluation — preview again to confirm.");
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+  }, { loadingLabel: dryRun ? "Planning…" : "Writing…" });
 }
 
 async function handleSyncHealthScan(button) {
@@ -2043,6 +2105,14 @@ function wireEvents() {
       modes: ["cloud"],
       title: "Soft-delete — recoverable from the recycle bin for about 30 days",
       run: (dry, btn) => handleCloudDelete(dry, btn).catch(toastError),
+    },
+    {
+      id: "license-group-move",
+      label: "Move licence group",
+      tone: "danger",
+      modes: ["license"],
+      title: "Write the attribute the membership rule reads, for rows the preview planned",
+      run: (dry, btn) => handleLicenseGroupMove(dry, btn).catch(toastError),
     },
     {
       id: "license-assign",

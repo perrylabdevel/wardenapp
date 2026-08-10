@@ -1770,6 +1770,9 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
 /** Preview verdicts a licence run may act on. Mirrors ASSIGNABLE_STATUSES. */
 const LICENSE_ASSIGNABLE = new Set(["READY", "ALREADY_ASSIGNED"]);
 
+/** Rows whose licence comes from a dynamic group: a different write entirely. */
+const LICENSE_GROUP_MOVE = new Set(["NEEDS_GROUP_MOVE"]);
+
 const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
   "MISSPELLING",
   "NAME_ORDER",
@@ -1878,7 +1881,7 @@ function isAuditRowSelectable(row) {
   // could not match to one account has no cloud object to license, and ticking
   // it would only produce a failure with the operator's name on it.
   if (auditRemediationMode === "license") {
-    return LICENSE_ASSIGNABLE.has(category);
+    return LICENSE_ASSIGNABLE.has(category) || LICENSE_GROUP_MOVE.has(category);
   }
 
   if (auditRemediationMode === "cloud") {
@@ -1936,6 +1939,14 @@ export function getSelectedAuditRowsForCloudEnable() {
 export function getSelectedAuditRowsForCloudAliasRemediation() {
   if (auditRemediationMode !== "cloud_alias") return [];
   return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
+/** Roster rows that need an attribute written to change their licence group. */
+export function getSelectedAuditRowsForGroupMove() {
+  if (auditRemediationMode !== "license") return [];
+  return getSelectedAuditRows().filter((row) =>
+    LICENSE_GROUP_MOVE.has(row.status || row.category || ""),
+  );
 }
 
 /** Roster rows the preview resolved to a licensable account. */
