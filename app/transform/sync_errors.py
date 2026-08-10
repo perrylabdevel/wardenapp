@@ -25,6 +25,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+# The one piece of shared knowledge between the per-account diagnostic and this
+# tenant-wide scan: which errors mean "the ADSyncManagement pipe did not answer".
+# Both hit that endpoint, and both used to answer it differently.
+from app.transform.sync_diagnose import PIPE_ENDPOINT_MARKERS
+
 SEVERITY_BLOCKER = "blocker"
 SEVERITY_WARNING = "warning"
 SEVERITY_INFO = "info"
@@ -169,8 +174,8 @@ _READ_SECTIONS = {
         "Connector run results are how a failing export is seen at all. Without them the "
         "scan cannot tell a healthy connector from one ending every cycle in "
         "completed-export-errors, and it will report the engine as clean.",
-        "Confirm the account Warden binds with is in ADSyncAdmins on the sync host and that "
-        "its session is elevated, then re-run the scan.",
+        "Run Get-ADSyncRunProfileResult locally in an elevated PowerShell on the sync host to "
+        "see the error in full.",
     ),
     "ConnectorStatistics": (
         "connector statistics",
@@ -554,6 +559,63 @@ def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return findings
 
 
+def _pipe_endpoint_steps(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Why the ADSyncManagement pipe refused *this* session, and what fixes it.
+
+    Several ADSync cmdlets — `Get-ADSyncRunProfileResult` and
+    `Get-ADSyncCSObject` among them — reach the sync engine through a local WCF
+    named pipe, while `Get-ADSyncScheduler` and `Get-ADSyncConnector` read the
+    sync database directly. So the scan can list connectors and still be refused
+    their run history, and the difference is the endpoint, not permissions.
+
+    ADSyncAdmins membership does not fix it, which `sync_diagnose` has said since
+    it was written and this module said the opposite of on its first outing. The
+    causes are: the service is not running, the session is not elevated, or a
+    pending AD Connect upgrade has left the endpoint down until a restart.
+    """
+    elevated = payload.get("Elevated")
+    service = str(payload.get("AdSyncServiceStatus") or "").strip()
+    run_as = str(payload.get("RunAs") or "the bind account")
+    host = str(payload.get("RunHost") or "the sync host")
+
+    if service and service.lower() not in {"running", ""}:
+        return (
+            f"The ADSync service on {host} reports '{service}', so the management endpoint it "
+            "hosts is not listening.",
+            [f"Start the 'Microsoft Azure AD Sync' service on {host}, then re-run the scan."],
+        )
+    if elevated is False:
+        return (
+            f"This session ({run_as} on {host}) is not elevated, and the endpoint refuses an "
+            "unelevated caller. Over WinRM a session is elevated only when the connecting "
+            "account is a local administrator on the sync host — which is why the same cmdlet "
+            "works when you run it there by hand and fails from here. This is not an "
+            "ADSyncAdmins problem: that group governs the cmdlets reading the sync database, "
+            "which are the ones that did answer.",
+            [
+                f"Make Warden's bind account a local administrator on {host}, or run Warden on "
+                "the sync host with adsync.execution: local.",
+                "Repairs that drive the sync engine (run profiles, sync cycles, schema refresh) "
+                "go through this same endpoint, so expect them to fail the same way until it "
+                "answers for this session.",
+            ],
+        )
+    return (
+        f"The sync database answered on {host} but the ADSyncManagement named pipe did not, so "
+        "the engine is reachable and only this endpoint is refusing the call. Membership in "
+        "ADSyncAdmins does not govern it — those cmdlets read the sync database, this one does "
+        "not. A pending AD Connect upgrade leaves the endpoint down until the service restarts.",
+        [
+            f"On {host}, restart the 'Microsoft Azure AD Sync' service, then run "
+            "Get-ADSyncRunProfileResult locally in an elevated PowerShell to confirm the "
+            "endpoint is back.",
+            f"If it answers locally but not from Warden, the difference is the session: over "
+            "WinRM the token is elevated only when the connecting account is a local "
+            f"administrator on {host}.",
+        ],
+    )
+
+
 def _read_error_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Checks that did not run, reported as findings rather than as silence.
 
@@ -565,17 +627,21 @@ def _read_error_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     difference has to be on screen.
     """
     findings: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    # Grouped by (section, error) rather than deduplicated by it: two connectors
+    # refused by the same endpoint are one problem, but a row that named only
+    # whichever failed first read as though the other one had been checked.
+    grouped: dict[tuple[str, str], list[str]] = {}
     for item in payload.get("ReadErrors") or []:
         if not isinstance(item, dict):
             continue
-        section = str(item.get("Section") or "").strip()
+        key = (str(item.get("Section") or "").strip(), str(item.get("Error") or "").strip())
         connector = str(item.get("Connector") or "").strip()
-        error = str(item.get("Error") or "").strip()
-        key = (section, error)
-        if key in seen:
-            continue
-        seen.add(key)
+        names = grouped.setdefault(key, [])
+        if connector and connector not in names:
+            names.append(connector)
+
+    for (section, error), connectors in grouped.items():
+        connector = connectors[0] if connectors else ""
         label, why, action = _READ_SECTIONS.get(
             section,
             (
@@ -586,7 +652,21 @@ def _read_error_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "see the error in full.",
             ),
         )
-        where = f" on '{connector}'" if connector else ""
+        if len(connectors) > 1:
+            where = " on " + ", ".join(f"'{item}'" for item in connectors)
+        elif connector:
+            where = f" on '{connector}'"
+        else:
+            where = ""
+
+        # The named-pipe failure has three causes with three different fixes, and
+        # "check ADSyncAdmins" is none of them — the generic advice above was
+        # wrong for exactly the error this install hit.
+        steps = [action]
+        cause = ""
+        if any(marker in error.lower() for marker in PIPE_ENDPOINT_MARKERS):
+            cause, steps = _pipe_endpoint_steps(payload)
+
         findings.append(
             _row(
                 category=CATEGORY_READ_ERROR,
@@ -594,13 +674,13 @@ def _read_error_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 severity=SEVERITY_WARNING,
                 details=f"Could not read {label}{where}",
                 reason=(
-                    f"Reading {label}{where} failed: {error}. {why} Treat the findings below as "
-                    "incomplete — this is not a clean result."
+                    f"Reading {label}{where} failed: {error} {cause} {why} Treat the findings "
+                    "below as incomplete — this is not a clean result."
                 ),
                 heal_actions=[],
-                manual_steps=[action],
-                audit_row_key=f"{CATEGORY_READ_ERROR}:{section}:{connector}",
-                connector=connector,
+                manual_steps=steps,
+                audit_row_key=f"{CATEGORY_READ_ERROR}:{section}:{'|'.join(connectors)}",
+                connector=", ".join(connectors),
                 display_name=f"Check skipped: {label}",
             )
         )

@@ -223,6 +223,63 @@ def test_a_check_that_could_not_run_is_a_finding_not_an_empty_list() -> None:
     assert summarize_sync_errors(rows)["CHECKS_SKIPPED"] == 1
 
 
+PIPE_ERROR = (
+    "There was no endpoint listening at net.pipe://localhost/ADSyncManagement that could "
+    "accept the message. This is often caused by an incorrect address or SOAP action."
+)
+
+
+def _pipe_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        **LIVE_EXPORT_ERRORS,
+        "RunAs": "MVSU\\svc-warden",
+        "Connectors": [
+            {"Name": "mvsu.edu", "PendingExports": 10, "Runs": []},
+            {"Name": "mvsu.onmicrosoft.com - AAD", "PendingExports": 5, "Runs": []},
+        ],
+        "ReadErrors": [
+            {"Section": "RunHistory", "Connector": "mvsu.edu", "Error": PIPE_ERROR},
+            {"Section": "RunHistory", "Connector": "mvsu.onmicrosoft.com - AAD", "Error": PIPE_ERROR},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_the_named_pipe_failure_is_not_answered_with_adsyncadmins() -> None:
+    row = connector_rows(_pipe_payload(Elevated=True))[0]
+    # sync_diagnose has said since it was written that ADSyncAdmins governs the
+    # cmdlets reading the sync database and never this endpoint. The first
+    # version of this scan told operators the opposite.
+    assert "ADSyncAdmins" not in " ".join(row["manual_steps"])
+    assert "ADSyncAdmins does not govern it" in row["reason"]
+    assert any("restart" in step.lower() for step in row["manual_steps"])
+
+
+def test_an_unelevated_session_is_named_as_the_cause_when_it_is_one() -> None:
+    row = connector_rows(_pipe_payload(Elevated=False))[0]
+    assert "is not elevated" in row["reason"]
+    assert "local administrator" in row["manual_steps"][0]
+    # And it says what else will fail, because every repair goes through the
+    # same endpoint.
+    assert "same endpoint" in row["manual_steps"][1]
+
+
+def test_a_stopped_service_wins_over_the_elevation_reading() -> None:
+    row = connector_rows(_pipe_payload(Elevated=False, AdSyncServiceStatus="Stopped"))[0]
+    assert "reports 'Stopped'" in row["reason"]
+
+
+def test_one_row_names_every_connector_the_same_failure_hit() -> None:
+    rows = connector_rows(_pipe_payload(Elevated=False))
+    skipped = [row for row in rows if row["category"] == "CHECK_DID_NOT_RUN"]
+    # One endpoint, one problem — but a row naming only the connector that
+    # failed first read as though the other had been checked.
+    assert len(skipped) == 1
+    assert "mvsu.edu" in skipped[0]["details"]
+    assert "mvsu.onmicrosoft.com - AAD" in skipped[0]["details"]
+
+
 # ----------------------------------------------------------------- accounts
 
 

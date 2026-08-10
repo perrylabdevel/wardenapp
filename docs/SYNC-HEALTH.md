@@ -54,6 +54,26 @@ Two things make that state impossible to mistake for health now:
   groups and contacts actually read — plus an **"N check(s) did not run — results incomplete"**
   badge on the summary strip.
 
+### The endpoint some checks need
+
+`Get-ADSyncScheduler` and `Get-ADSyncConnector` read the sync database. **Run history and
+connector-space lookups do not** — they reach the engine through a local WCF named pipe
+(`net.pipe://localhost/ADSyncManagement`) hosted by the ADSync service. So a scan can list
+your connectors and still be refused their run history, which is exactly the shape of the
+false-clean above.
+
+That endpoint refuses an **unelevated** caller, and over WinRM a session is elevated only when
+the connecting account is a **local administrator on the sync host**. That is why the same
+cmdlet works when you run it there by hand and fails from Warden. Membership in **ADSyncAdmins
+does not fix it** — that group governs the sync-database cmdlets, which are the ones that did
+answer. The finding names which of the three causes applies (service stopped, session not
+elevated, endpoint down pending a restart) using the session state the scan collects.
+
+Two ways out, and the repairs need the same one: make Warden's bind account a local
+administrator on the sync host, or run Warden on the sync host with `adsync.execution: local`.
+Every engine-driving repair — run profiles, sync cycles, schema refresh — goes through this
+same endpoint.
+
 A related version trap is fixed with it: `Get-ADSyncConnectorStatistics` reports staged counts
 as `ExportAdds`/`ExportUpdates`/`ExportDeletes` on AD Connect 2.x and `PendingExportAdd`/… on
 older builds. Reading only the `Pending*` names cast a real backlog to `[int]$null = 0`, so the

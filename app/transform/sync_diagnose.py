@@ -40,12 +40,17 @@ _CONNECTOR_DOWN_RESULTS = {
     "stopped-connection-failure",
 }
 
+#: Public because the tenant-wide scan hits the same endpoint and needs the same
+#: reading: `Get-ADSyncRunProfileResult` goes through this pipe too, so a health
+#: scan can lose its run history to the exact error a per-account diagnostic
+#: loses its connector-space lookup to — and must not answer it with the same
+#: wrong advice.
 # Get-ADSyncCSObject talks to a *local named pipe* the ADSync service hosts,
 # while Get-ADSyncScheduler and Get-ADSyncConnector read the sync database. So
 # the scheduler answering while the object query fails is not a permission
 # problem — it means the management endpoint itself is not listening for this
 # session. Membership in ADSyncAdmins never fixes that.
-_PIPE_ENDPOINT_MARKERS = (
+PIPE_ENDPOINT_MARKERS = (
     "net.pipe://localhost/adsyncmanagement",
     "no endpoint listening",
 )
@@ -381,7 +386,7 @@ def _explain_object_error(object_error: str, payload: dict[str, Any]) -> dict[st
     service = str(payload.get("AdSyncServiceStatus") or "").strip()
     elevated = payload.get("Elevated")
 
-    if not any(marker in text for marker in _PIPE_ENDPOINT_MARKERS):
+    if not any(marker in text for marker in PIPE_ENDPOINT_MARKERS):
         return _finding(
             SEVERITY_INFO,
             "Connector-space lookup failed",
@@ -463,7 +468,7 @@ def interpret_diagnostics(
     # object is not there" — for an object that was sitting in the connector
     # space the whole time.
     lowered = object_error.lower()
-    unreachable = any(marker in lowered for marker in _PIPE_ENDPOINT_MARKERS)
+    unreachable = any(marker in lowered for marker in PIPE_ENDPOINT_MARKERS)
     object_absent = (
         bool(object_error)
         and not unreachable
