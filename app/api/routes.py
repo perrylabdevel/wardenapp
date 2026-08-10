@@ -308,6 +308,10 @@ class LicenseAssignRequest(DryRunnable):
 
     rows: list[dict[str, Any]]
     sku: str
+    #: Remove a directly-assigned licence that Graph names as conflicting, in
+    #: the same call. Never removes one inherited from a group - no user-level
+    #: call can - and never one Graph did not name.
+    replace_conflicting: bool = False
 
 
 class LicenseGroupMoveRequest(DryRunnable):
@@ -1177,6 +1181,7 @@ async def assign_roster_licenses(request: LicenseAssignRequest) -> dict[str, Any
             request.rows,
             sku=request.sku,
             dry_run=request.dry_run,
+            replace_conflicting=request.replace_conflicting,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -921,3 +921,98 @@ def test_a_licence_group_without_the_exclusion_is_named_as_still_matching() -> N
     assert plan["actionable"] is True
     assert plan["releases"] == []
     assert plan["blocking_groups"][0]["name"] == "Office 365 A1 for faculty"
+
+
+# --- static licence groups -------------------------------------------------
+
+
+STATIC_FACULTY = {
+    "id": "g-a1f",
+    "displayName": "Office 365 A1 for faculty",
+    "groupTypes": [],
+    "assignedLicenses": [{"skuId": "bbbb-2222"}],
+}
+DYNAMIC_A3 = {
+    "id": "g-a3",
+    "displayName": "Office 365 A3",
+    "groupTypes": ["DynamicMembership"],
+    "membershipRule": '(user.extensionAttribute4 -eq "A3")',
+    "assignedLicenses": [{"skuId": "aaaa-1111"}],
+}
+
+
+def test_a_static_licence_group_is_read_rather_than_filtered_away() -> None:
+    """Filtering the group list to dynamic ones hid a real blocker.
+
+    A static group assigning a licence blocks exactly as hard as a dynamic one.
+    Leaving it out of the plan's view did not make it absent from the tenant, it
+    made the plan wrong.
+    """
+    from app.transform.license_roster import describe_dynamic_groups
+
+    described = describe_dynamic_groups([STATIC_FACULTY, DYNAMIC_A3], SUBSCRIBED)
+    assert {group["name"]: group["dynamic"] for group in described} == {
+        "Office 365 A1 for faculty": False,
+        "Office 365 A3": True,
+    }
+
+
+def test_a_static_group_blocks_and_says_its_members_can_be_removed() -> None:
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups([STATIC_FACULTY, DYNAMIC_A3], SUBSCRIBED)
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["g-a1f"],
+        groups=groups,
+        current_values={"extension_attribute1": "Staff", "extension_attribute4": ""},
+    )
+    # The write still applies - it is what joins the A3 group - but nothing
+    # about it releases a static membership.
+    assert plan["actionable"] is True
+    blocker = plan["blocking_groups"][0]
+    assert blocker["name"] == "Office 365 A1 for faculty"
+    assert blocker["dynamic"] is False
+
+
+def test_a_static_blocker_is_described_with_the_remedy_that_fits_it() -> None:
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    # No group carries the target, so the plan fails - and the description of
+    # what is holding the old licence has to distinguish the two group kinds,
+    # because "change the attribute" is wrong for a static one.
+    groups = describe_dynamic_groups([STATIC_FACULTY], SUBSCRIBED)
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111", held_group_ids=["g-a1f"], groups=groups
+    )
+    assert plan["actionable"] is False
+    assert "static group" in plan["reason"]
+    assert "removed from it directly" in plan["reason"]
+
+
+def test_only_a_directly_held_licence_graph_named_is_ever_removed() -> None:
+    """The swap, for the case a group is not involved at all."""
+    from app.transform.license_roster import conflicting_direct_skus
+
+    message = (
+        "License assignment failed because service plans "
+        "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5,63038b2c-28d0-45f6-bc36-33062963b498 "
+        "are mutually exclusive"
+    )
+    subscribed = [
+        {**SUBSCRIBED[0], "servicePlans": [{"servicePlanId": "63038b2c-28d0-45f6-bc36-33062963b498"}]},
+        {**SUBSCRIBED[1], "servicePlans": [{"servicePlanId": "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5"}]},
+    ]
+    direct = conflicting_direct_skus(
+        message, subscribed_skus=subscribed, held=[{"skuId": "bbbb-2222"}]
+    )
+    assert [item["name"] for item in direct] == ["Office 365 A1 for students"]
+
+    # The same licence held through a group is never offered for removal: no
+    # user-level call can remove it, however clearly Graph named it.
+    inherited = conflicting_direct_skus(
+        message,
+        subscribed_skus=subscribed,
+        held=[{"skuId": "bbbb-2222", "assignedByGroup": "group-1"}],
+    )
+    assert inherited == []

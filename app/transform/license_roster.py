@@ -513,13 +513,20 @@ def describe_dynamic_groups(
         licences = [names.get(sku_id.lower(), sku_id) for sku_id in license_ids]
         if not licences:
             continue
+        dynamic = "DynamicMembership" in (group.get("groupTypes") or [])
         parsed = parse_membership_rule(str(group.get("membershipRule") or ""))
+        if not dynamic:
+            # A static group has no rule to read, and no attribute write can
+            # move anybody in or out of it. Its members are explicit - which
+            # also means they can be removed, unlike a dynamic group's.
+            parsed.update(simple=False, conjunction=False, analyzable=False)
         described.append(
             {
                 "group_id": str(group.get("id") or ""),
                 "name": str(group.get("displayName") or ""),
                 "licenses": licences,
                 "license_ids": license_ids,
+                "dynamic": dynamic,
                 "processing_state": str(group.get("membershipRuleProcessingState") or ""),
                 **parsed,
             }
@@ -602,7 +609,13 @@ def _classify_held(
         if group["group_id"] == target["group_id"]:
             continue
         if not group.get("analyzable"):
-            blocking.append({"name": group["name"], "rule": group["rule"]})
+            blocking.append(
+                {
+                    "name": group["name"],
+                    "rule": group["rule"],
+                    "dynamic": bool(group.get("dynamic", True)),
+                }
+            )
             continue
         released = False
         for item in group["clauses"]:
@@ -737,6 +750,13 @@ def plan_group_move(
             return ""
         parts = []
         for group in held:
+            if not group.get("dynamic", True):
+                parts.append(
+                    f"'{group['name']}' grants {', '.join(group['licenses'])} and is a static "
+                    "group — no attribute changes its membership, but its members are explicit, "
+                    "so the account can be removed from it directly."
+                )
+                continue
             writable = GROUP_RULE_WRITABLE_ATTRIBUTES.get(group["attribute"].lower())
             protected = GROUP_RULE_PROTECTED_ATTRIBUTES.get(group["attribute"].lower())
             if group["simple"] and protected:
@@ -847,3 +867,40 @@ def plan_group_move(
         "releases": releases,
         "blocking_groups": blocking_groups,
     }
+
+
+def conflicting_direct_skus(
+    message: str,
+    *,
+    subscribed_skus: list[dict[str, Any]],
+    held: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """The licences Graph itself named as conflicting, minus the untouchable ones.
+
+    Evidence-based rather than predictive: Microsoft does not publish the
+    exclusivity table, so the only trustworthy statement about which licence is
+    in the way is the refusal Graph just returned. This reads the service plan
+    GUIDs out of it, maps them back to subscriptions, and keeps only the ones
+    the account holds **directly** — a group-assigned licence cannot be removed
+    on the user however clearly it is named.
+    """
+    match = _EXCLUSIVE_PLANS_PATTERN.search(str(message or ""))
+    if not match:
+        return []
+
+    owners = service_plan_owners([plan.strip() for plan in match.group(1).split(",")], subscribed_skus)
+    named = {name for names in owners.values() for name in names}
+    direct = {
+        str(state.get("skuId") or "").lower()
+        for state in held
+        if not str(state.get("assignedByGroup") or "").strip()
+    }
+
+    removable: list[dict[str, str]] = []
+    for sku in subscribed_skus:
+        part = str(sku.get("skuPartNumber") or "")
+        name = SKU_FRIENDLY_NAMES.get(part.upper(), part)
+        sku_id = str(sku.get("skuId") or "")
+        if name in named and sku_id.lower() in direct:
+            removable.append({"sku_id": sku_id, "name": name})
+    return removable

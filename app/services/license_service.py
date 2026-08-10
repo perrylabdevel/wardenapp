@@ -26,6 +26,7 @@ from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user
 from app.services.base import ConfigBackedService
 from app.transform.license_roster import (
+    conflicting_direct_skus,
     describe_dynamic_groups,
     describe_skus,
     plan_group_move,
@@ -411,6 +412,47 @@ class LicenseService(ConfigBackedService):
 
     # -------------------------------------------------------------- assign
 
+    def _retry_with_replacement(
+        self,
+        graph: Any,
+        row: dict[str, Any],
+        outcome: dict[str, Any],
+        sku: dict[str, Any],
+        subscribed: list[dict[str, Any]],
+        message: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Swap a directly-held conflicting licence for the target, in one call."""
+        user_id = str(row.get("cloud_id") or "").strip()
+        if not user_id:
+            return message, outcome
+        try:
+            states = graph.get_license_assignment_states(user_id)
+        except Exception:
+            return message, outcome
+
+        removable = conflicting_direct_skus(
+            message, subscribed_skus=subscribed, held=states
+        )
+        if not removable:
+            # Either nothing was named, or what was named came from a group -
+            # which no user-level call can remove, so there is nothing to retry.
+            return message, outcome
+
+        names = ", ".join(item["name"] for item in removable)
+        try:
+            graph.assign_license(
+                user_id,
+                add_sku_ids=[sku["sku_id"]],
+                remove_sku_ids=[item["sku_id"] for item in removable],
+            )
+        except Exception as exc:
+            return f"{message} Replacing {names} also failed: {exc}", outcome
+
+        outcome["status"] = "REPLACED"
+        outcome["license_status"] = "REPLACED"
+        outcome["removed_licenses"] = names
+        return f"Removed {names} and assigned {sku['name']} in one call.", outcome
+
     def move_groups(
         self,
         rows: list[dict[str, Any]],
@@ -531,6 +573,7 @@ class LicenseService(ConfigBackedService):
         *,
         sku: str,
         dry_run: bool,
+        replace_conflicting: bool = False,
     ) -> ImportJob:
         """Assign the chosen license to the rows the operator kept."""
         self.reload_config()
@@ -580,7 +623,15 @@ class LicenseService(ConfigBackedService):
             if dry_run:
                 outcome["status"] = "DRY_ASSIGN"
                 outcome["license_status"] = "DRY_ASSIGN"
-                outcome["details"] = f"Would assign {resolved_sku['name']} to {upn}."
+                outcome["details"] = (
+                    f"Would assign {resolved_sku['name']} to {upn}."
+                    + (
+                        " Any directly-assigned licence Graph names as conflicting would be "
+                        "removed in the same call."
+                        if replace_conflicting
+                        else ""
+                    )
+                )
                 self.audit.append_event(job, outcome)
                 continue
 
@@ -597,6 +648,14 @@ class LicenseService(ConfigBackedService):
             outcome["status"] = result.get("status", "FAILED")
             outcome["license_status"] = result.get("status", "FAILED")
             message = result.get("message", "")
+            if outcome["status"] == "FAILED" and replace_conflicting:
+                # Retry once, removing only what Graph itself named. The first
+                # attempt is what identifies the conflict - Microsoft publishes
+                # no exclusivity table - so this can never remove a licence on a
+                # guess, and never one the account holds through a group.
+                message, outcome = self._retry_with_replacement(
+                    graph, row, outcome, resolved_sku, subscribed, message
+                )
             if outcome["status"] == "FAILED":
                 # "service plans <guid>,<guid> are mutually exclusive" is true and
                 # unusable. Turn the GUIDs back into the licenses they belong to,

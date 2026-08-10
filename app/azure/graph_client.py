@@ -407,7 +407,14 @@ class GraphDirectoryClient:
         return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
 
     def iter_dynamic_groups(self, *, page_size: int = 999) -> list[dict[str, Any]]:
-        """Dynamic groups with their membership rules and licence assignments.
+        """Every group, with its membership rule and licence assignments.
+
+        Not filtered to dynamic ones, despite the name it kept: a **static**
+        group assigning a licence blocks exactly as hard, and filtering it out
+        here made it invisible to a move plan rather than absent from the
+        tenant. The distinction is reported per group instead — a static group
+        can have members removed, a dynamic one cannot.
+
 
         Membership of a dynamic group cannot be changed through any API — Graph
         refuses an add or remove outright, because the rule owns it. So the only
@@ -416,7 +423,7 @@ class GraphDirectoryClient:
         that is. Reading them here is what turns "change their group" into a
         specific attribute and a specific value.
         """
-        groups = self._paginate_graph_collection(
+        return self._paginate_graph_collection(
             f"{GRAPH_ROOT}/groups",
             initial_params={
                 "$select": "id,displayName,description,groupTypes,membershipRule,"
@@ -424,11 +431,6 @@ class GraphDirectoryClient:
                 "$top": str(page_size),
             },
         )
-        return [
-            group
-            for group in groups
-            if "DynamicMembership" in (group.get("groupTypes") or [])
-        ]
 
     def iter_groups_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         """Groups carrying on-prem provisioning errors.
