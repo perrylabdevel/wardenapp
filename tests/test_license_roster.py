@@ -1016,3 +1016,97 @@ def test_only_a_directly_held_licence_graph_named_is_ever_removed() -> None:
         held=[{"skuId": "bbbb-2222", "assignedByGroup": "group-1"}],
     )
     assert inherited == []
+
+
+def test_a_pending_move_says_which_of_the_two_waits_it_is_in() -> None:
+    """"Not synced yet" and "rule not evaluated" are different problems.
+
+    One is owed by AD Connect and one by Entra, and at an install whose exports
+    are failing the first can last forever — so a single "wait and re-run" hides
+    the thing worth acting on.
+    """
+    groups_payload = [
+        {
+            "id": "g-a3",
+            "displayName": "Office 365 A3 Benefit",
+            "groupTypes": ["DynamicMembership"],
+            "membershipRule": '(user.extensionAttribute4 -eq "A3")',
+            "assignedLicenses": [{"skuId": "aaaa-1111"}],
+        }
+    ]
+    graph = _graph(
+        cloud_user={
+            "id": "cloud-1",
+            "usageLocation": "US",
+            "onPremisesExtensionAttributes": {"extensionAttribute4": "A3"},
+        },
+        states=[],
+    )
+    graph.iter_dynamic_groups.return_value = groups_payload
+    client = MagicMock()
+    client.__enter__ = lambda self: client
+    client.__exit__ = lambda self, *args: None
+    client.find_users_by_student_id.side_effect = lambda campus_id: [_ad_match()]
+    client.get_user_detail.return_value = {"extension_attribute4": "A3"}
+
+    service = _service()
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch.object(
+        LicenseService, "_ad_client", return_value=client
+    ):
+        job = service.preview("ID\n202145017\n", sku="aaaa-1111")
+
+    # Graph returns extensionAttribute4 with a lower-case first letter and the
+    # rule names it the same way; re-casing either turned a match into a miss.
+    assert job.rows[0]["status"] == "GROUP_MOVE_PENDING"
+    assert "on-prem and in Entra" in job.rows[0]["details"]
+
+    graph.get_user_by_identity.return_value = {
+        "id": "cloud-1",
+        "usageLocation": "US",
+        "onPremisesExtensionAttributes": {},
+        "onPremisesLastSyncDateTime": "2026-08-10T04:55:00Z",
+    }
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch.object(
+        LicenseService, "_ad_client", return_value=client
+    ):
+        job = service.preview("ID\n202145017\n", sku="aaaa-1111")
+    assert "has not synced yet" in job.rows[0]["details"]
+    assert "Sync health" in job.rows[0]["details"]
+
+
+def test_a_group_carried_licence_is_never_offered_as_a_direct_assignment() -> None:
+    """The row that looked READY and was not.
+
+    An account with no conflicting licence, for a licence a dynamic group
+    grants, resolved to READY — and a direct assignment there hands out a
+    licence the group is about to hand out too, leaving the account holding it
+    from two sources.
+    """
+    graph = _graph(cloud_user={"id": "cloud-1", "usageLocation": "US"}, states=[])
+    graph.iter_dynamic_groups.return_value = [
+        {
+            "id": "g-a3",
+            "displayName": "Office 365 A3 Benefit",
+            "groupTypes": ["DynamicMembership"],
+            "membershipRule": '(user.extensionAttribute4 -eq "A3")',
+            "assignedLicenses": [{"skuId": "aaaa-1111"}],
+        }
+    ]
+    client = MagicMock()
+    client.__enter__ = lambda self: client
+    client.__exit__ = lambda self, *args: None
+    client.find_users_by_student_id.side_effect = lambda campus_id: [_ad_match()]
+    client.get_user_detail.return_value = {"extension_attribute4": ""}
+
+    service = _service()
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch.object(
+        LicenseService, "_ad_client", return_value=client
+    ):
+        job = service.preview("ID\n202145017\n", sku="aaaa-1111")
+
+    row = job.rows[0]
+    assert row["status"] == "NEEDS_GROUP_MOVE"
+    assert "extensionAttribute4" in row["details"]
+    from app.services.license_service import ASSIGNABLE_STATUSES
+
+    assert row["status"] not in ASSIGNABLE_STATUSES

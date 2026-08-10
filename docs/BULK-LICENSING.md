@@ -90,8 +90,18 @@ is a different write with a different ending.
 Three things follow it, none of them Warden's: AD Connect syncs the attribute, the group
 re-evaluates its rule, and group-based licensing acts. So a live run reports **`QUEUED`**, not
 assigned, and the way to confirm is to preview the roster again later. A row whose attribute
-is already correct but whose license has not arrived reads `GROUP_MOVE_PENDING` — that is the
-pipeline being behind, not something another write fixes.
+is already correct but whose license has not arrived reads `GROUP_MOVE_PENDING`, and says
+**which of the two waits it is in** by comparing the on-prem value with Entra's copy:
+
+* *"…is 'A3' on-prem but Entra still reads nothing, so the change has not synced yet"* — owed
+  by AD Connect. If it persists, the export is failing rather than slow; check
+  **AD Audit → Sync health**.
+* *"…is 'A3' on-prem and in Entra, so AD Connect has carried it"* — owed by the group's rule
+  evaluation and group licensing. Nothing left to write.
+
+**When a group carries the license, no row is offered a direct assignment** — not even one
+that looks otherwise ready. Assigning directly there hands out a license the group is about to
+hand out too, leaving the account holding it from two sources.
 
 Two guards worth knowing:
 

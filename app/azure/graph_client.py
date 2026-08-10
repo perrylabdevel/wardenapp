@@ -94,7 +94,11 @@ class GraphSignInClient:
 
 CLOUD_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
-    "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation,lastPasswordChangeDateTime"
+    "onPremisesSyncEnabled,onPremisesImmutableId,usageLocation,lastPasswordChangeDateTime,"
+    # What a dynamic membership rule reading `user.extensionAttributeN` actually
+    # evaluates. Carrying it means "waiting for AD Connect" and "waiting for the
+    # rule" can be told apart, which are different problems with different fixes.
+    "onPremisesExtensionAttributes,onPremisesLastSyncDateTime"
 )
 CLOUD_AUDIT_USER_SELECT = (
     "id,displayName,givenName,surname,userPrincipalName,mail,proxyAddresses,accountEnabled,"

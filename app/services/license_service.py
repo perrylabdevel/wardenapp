@@ -162,10 +162,24 @@ class LicenseService(ConfigBackedService):
         except Exception:
             groups = []
 
+        # If a group grants this licence, the group is how it is granted - for
+        # every row, not only the ones currently blocked. A READY row here would
+        # otherwise be offered a direct assignment of a licence the group is
+        # about to hand out, leaving the account holding it twice from two
+        # sources.
+        group_carried = any(
+            resolved_sku["sku_id"].lower() in {str(item).lower() for item in group.get("license_ids", [])}
+            for group in groups
+        )
+
         with self._ad_client() as client:
             for row in pending:
                 self._resolve_one(client, graph, row, resolved_sku)
-                if row.get("status") == "GROUP_LICENSED" and groups:
+                if not groups:
+                    continue
+                if row.get("status") == "GROUP_LICENSED" or (
+                    group_carried and row.get("status") == "READY"
+                ):
                     self._plan_group_move(client, row, resolved_sku, groups)
 
         for row in [*parsed["rows"]]:
@@ -273,6 +287,18 @@ class LicenseService(ConfigBackedService):
 
         row["cloud_id"] = str(cloud_user.get("id") or "")
         row["usage_location"] = str(cloud_user.get("usageLocation") or "")
+        # Entra's copy of the on-prem extension attributes: what a dynamic
+        # membership rule actually reads.
+        # Kept exactly as Graph returns them and matched case-insensitively
+        # below: a rule says `user.extensionAttribute4` and Graph answers
+        # `extensionAttribute4`, and re-casing either one turns a match into a
+        # miss that reads as "not synced yet" forever.
+        row["cloud_extension_attributes"] = {
+            str(key): str(value)
+            for key, value in (cloud_user.get("onPremisesExtensionAttributes") or {}).items()
+            if value
+        }
+        row["cloud_last_sync"] = str(cloud_user.get("onPremisesLastSyncDateTime") or "")
         try:
             # licenseAssignmentStates rather than licenseDetails: it answers
             # "do they already hold this" *and* "where did it come from", and
@@ -379,17 +405,32 @@ class LicenseService(ConfigBackedService):
             return
 
         if plan["already_set"]:
-            # The attribute is right and the licence has not followed. That is
-            # the rule, the sync or the group processing being behind - not
-            # something another write fixes.
-            row.update(
-                status="GROUP_MOVE_PENDING",
-                details=(
-                    f"{plan['attribute']} is already '{plan['value']}', which puts this account "
-                    f"in {plan['target_group']}. The licence has not followed yet: a sync cycle "
-                    "and the group's rule evaluation both have to run. Re-run the preview later."
-                ),
-            )
+            # The attribute is right on-prem and the licence has not followed.
+            # Two different waits hide behind that, with different owners: the
+            # attribute may not have reached Entra at all, or it may be there and
+            # the rule not yet re-evaluated. The cloud object says which.
+            cloud_attributes = {
+                str(key).casefold(): str(value)
+                for key, value in (row.get("cloud_extension_attributes") or {}).items()
+            }
+            cloud_value = cloud_attributes.get(plan["attribute"].casefold(), "").strip()
+            if cloud_value == plan["value"]:
+                detail = (
+                    f"{plan['attribute']} is '{plan['value']}' on-prem and in Entra, so AD "
+                    f"Connect has carried it. What is outstanding is {plan['target_group']} "
+                    "re-evaluating its rule and group licensing acting on the result. Nothing "
+                    "else to write — re-run the preview later."
+                )
+            else:
+                synced = str(row.get("cloud_last_sync") or "").strip()
+                detail = (
+                    f"{plan['attribute']} is '{plan['value']}' on the AD object but Entra still "
+                    f"reads '{cloud_value or 'nothing'}', so the change has not synced yet"
+                    + (f" (last sync {synced})" if synced else "")
+                    + ". The group cannot evaluate a value it cannot see. If this persists, the "
+                    "export is failing rather than merely slow — check AD Audit → Sync health."
+                )
+            row.update(status="GROUP_MOVE_PENDING", details=detail)
             return
 
         warning = ""
