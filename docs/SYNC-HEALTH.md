@@ -19,8 +19,13 @@ question. Sync health does:
 
 | Source | What it contributes |
 |--------|---------------------|
-| Entra (Graph) | `onPremisesProvisioningErrors` on every user — the errors the alert counts |
-| Sync host (PowerShell/WinRM) | scheduler, service state, staging mode, per-connector run history, unconfirmed exports, and the ADSync Application event log |
+| Entra (Graph) | `onPremisesProvisioningErrors` on every **user, group and contact** — the errors the alert counts |
+| Sync host (PowerShell/WinRM) | scheduler, service state, staging mode, per-connector run history and step counters, unconfirmed exports, and the ADSync Application event log |
+
+Groups and contacts are in that list because the tenant's report counts them. A scan that
+walked `/users` alone answered "no errors" to an alert counting a mail-enabled group's
+duplicate address — a group's error is reported here, but the on-prem heals are not offered
+for it, since proxy heal reads and writes a *user* object.
 
 Findings are one list, **connector-wide first**. That order is the triage order:
 while an import cannot run, the account errors are a snapshot of the last cycle
@@ -31,6 +36,29 @@ still leaves the account errors worth reading — and whatever was not read is n
 in the job's issues (`SYNC_HOST_UNREADABLE`, `ENTRA_UNREADABLE`) and in the Activity
 pane. Only a scan where *neither* side answered is refused, because an empty
 findings list would otherwise read as a clean bill of health.
+
+## A check that could not run is not a check that passed
+
+This is the rule the first version of the feature broke, so it is worth stating plainly.
+
+Every section of the sync-host read — run history, connector statistics, the event log —
+records its own failure and reports it as a `CHECK_DID_NOT_RUN` finding. It used to catch
+the error and move on, which produced an empty list, no finding, and a green
+**"0 engine finding(s)"** at an install whose every Export was ending
+`completed-export-errors` every 30 minutes. The run-history call had failed; nothing said so.
+
+Two things make that state impossible to mistake for health now:
+
+* a warning row per skipped check, naming the section, the error and what it would have found;
+* a `SYNC_HEALTH_COVERAGE` line on every scan — connectors, run results, event entries, users,
+  groups and contacts actually read — plus an **"N check(s) did not run — results incomplete"**
+  badge on the summary strip.
+
+A related version trap is fixed with it: `Get-ADSyncConnectorStatistics` reports staged counts
+as `ExportAdds`/`ExportUpdates`/`ExportDeletes` on AD Connect 2.x and `PendingExportAdd`/… on
+older builds. Reading only the `Pending*` names cast a real backlog to `[int]$null = 0`, so the
+unconfirmed-export finding never fired on a 2.x host — the exact state it exists to catch. Both
+naming schemes are read now, here and in the per-account diagnostic that had the same bug.
 
 ## Reading a finding
 

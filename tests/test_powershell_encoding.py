@@ -55,6 +55,50 @@ def test_script_survives_being_read_as_ansi(script: Path) -> None:
     )
 
 
+def test_generated_scripts_are_ascii_only() -> None:
+    """The same trap, for the scripts Python builds at runtime.
+
+    These never exist as a checked-in `.ps1`, so the glob above cannot see them
+    — and `_run_powershell` writes the large ones to a temp file, where 5.1
+    applies exactly the ANSI rule that broke the updater. The comments in these
+    scripts are prose, and prose here attracts em-dashes.
+    """
+    from app.ad import sync
+
+    generated = {
+        "_sync_health_script": sync._sync_health_script(event_hours=24, runs_per_connector=10),
+        "_object_diagnostic_script": sync._object_diagnostic_script("CN=Test,DC=mvsu,DC=edu"),
+        "_status_script": sync._status_script(),
+        "_adsync_script": sync._adsync_script("Delta"),
+    }
+    for action in sorted(sync.HEAL_ACTION_SCRIPTS):
+        generated[action] = sync._heal_script(action, connector="AAD", attribute="reasonFiltered")
+
+    offenders = {
+        name: sorted({char for char in script if ord(char) > 127})
+        for name, script in generated.items()
+    }
+    assert not any(offenders.values()), (
+        "generated PowerShell contains non-ASCII characters: "
+        f"{ {name: chars for name, chars in offenders.items() if chars} }. "
+        "Windows PowerShell 5.1 reads a temp .ps1 as Windows-1252 unless it has a "
+        "BOM, and an em-dash decodes to a curly quote that closes the string it "
+        "sits in. Keep these scripts ASCII."
+    )
+
+
+def test_temp_scripts_are_written_with_a_bom() -> None:
+    """Belt to the ASCII braces, for the scripts built from operator data.
+
+    An EXO batch carries mailbox names, and a name with an accent in it is not
+    something a source-code rule can prevent.
+    """
+    import inspect
+
+    source = inspect.getsource(__import__("app.ad.sync", fromlist=["_run_powershell"])._run_powershell)
+    assert 'encoding="utf-8-sig"' in source
+
+
 def test_the_two_scripts_operators_run_are_ascii_only() -> None:
     """Belt and braces for the ones a human runs during an outage.
 

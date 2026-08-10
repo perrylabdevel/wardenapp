@@ -258,8 +258,22 @@ host. Host-specific keys when the Tailscale name or port differs:
   copy of the directory), duplicate UPN (which of two people keeps it is not an attribute decision),
   and every "correct this value on-prem" error. A scan where only one source answered still reports,
   naming what it could not read (`SYNC_HOST_UNREADABLE` / `ENTRA_UNREADABLE`); a scan where neither
-  did is refused, because an empty list would read as healthy. The `reasonFiltered` outage of August
-  2026 is the fixture in `tests/test_sync_errors.py`. See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md).
+  did is refused, because an empty list would read as healthy. **The same rule applies per check,
+  and learning that cost a shipped bug:** each section of the sync-host script used to catch its own
+  failure and move on, so a run-history call the bind account could not make produced an empty list
+  and a green "0 engine finding(s)" at an install whose every Export was ending
+  `completed-export-errors`. Sections now record their errors as `CHECK_DID_NOT_RUN` findings, and
+  every scan reports a `SYNC_HEALTH_COVERAGE` line (connectors, runs, events, users, groups,
+  contacts read) so a zero can be checked rather than trusted. Two traps fixed alongside it, both
+  worth remembering when touching PowerShell here: `Get-ADSyncConnectorStatistics` names the staged
+  counts `ExportAdds`/`ExportUpdates`/`ExportDeletes` on 2.x and `PendingExportAdd`/… on older
+  builds, and reading only the `Pending*` names casts a real backlog to `[int]$null = 0` (the
+  per-account diagnostic had the same bug); and **generated PowerShell must stay ASCII** — an em-dash
+  in a comment reaches a temp `.ps1`, which 5.1 reads as Windows-1252, where it ends in a curly quote
+  that closes the enclosing string (`tests/test_powershell_encoding.py` now covers the generated
+  scripts, and temp scripts are written with a BOM). The `reasonFiltered` outage of August 2026 and
+  the repeating export errors of 10 August are both fixtures in `tests/test_sync_errors.py`.
+  See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md).
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the

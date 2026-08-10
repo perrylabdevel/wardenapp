@@ -1798,6 +1798,16 @@ const AUDIT_SUMMARY_META = new Set([
   "PROGRESS_STATUS",
   "PROGRESS_DONE",
   "PROGRESS_TOTAL",
+  // Sync health coverage counts. Rendered as their own badges below rather than
+  // as clickable category counts, because none of them opens a set of rows.
+  "GROUPS_SCANNED",
+  "CONTACTS_SCANNED",
+  "ACCOUNT_ERRORS",
+  "CONNECTOR_FINDINGS",
+  "BLOCKERS",
+  "HEALABLE",
+  "CONNECTOR_NOT_READ",
+  "CHECKS_SKIPPED",
 ]);
 
 const AUDIT_CATEGORIES_COMPARE = new Set([
@@ -2283,6 +2293,32 @@ export function renderAuditSummary(summary, { runType = "" } = {}) {
     const badge = document.createElement("span");
     badge.className = "summary-badge text-slate-400";
     badge.textContent = `${m365Loaded} M365 sign-ins loaded`;
+    el.appendChild(badge);
+  }
+
+  // What a sync scan actually covered, beside its finding counts. "0 findings"
+  // is only meaningful next to how much was looked at — this scan once reported
+  // a clean engine because the run-history read had failed, and nothing on
+  // screen said so.
+  const groups = summary?.GROUPS_SCANNED;
+  const contacts = summary?.CONTACTS_SCANNED;
+  if (groups > 0 || contacts > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge text-slate-400";
+    badge.textContent = `${groups || 0} groups · ${contacts || 0} contacts scanned`;
+    el.appendChild(badge);
+  }
+
+  // Loud, and never quieter than a finding: a check that could not run leaves
+  // this report incomplete rather than clean.
+  const skipped = summary?.CHECKS_SKIPPED || summary?.CONNECTOR_NOT_READ;
+  if (skipped > 0) {
+    const badge = document.createElement("span");
+    badge.className = "summary-badge feedback-warning";
+    badge.textContent = summary?.CHECKS_SKIPPED
+      ? `${summary.CHECKS_SKIPPED} check(s) did not run — results incomplete`
+      : "Sync host not read — results incomplete";
+    badge.title = "Some checks could not run. Findings below are not a clean bill of health.";
     el.appendChild(badge);
   }
 

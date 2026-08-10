@@ -191,7 +191,13 @@ def _scan(page) -> None:
     page.click("#tab-audit")
     page.click('[data-audit-mode="sync"]')
     page.click("#sync-health-btn")
-    page.wait_for_selector("#audit-table tbody tr td")
+    # Wait for *both* rows, not for any cell. The grid renders in chunks, so a
+    # bare "a td exists" check races the second chunk — and the empty-state
+    # placeholder is a td too, which is how this passed alone and failed in a
+    # suite.
+    page.wait_for_function(
+        f"document.querySelectorAll('#audit-table tbody tr[data-audit-key]').length === {len(SCAN['rows'])}"
+    )
 
 
 def _tray_labels(page) -> list[str]:

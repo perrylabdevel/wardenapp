@@ -94,6 +94,9 @@ const TAG_TONES = new Map(Object.entries({
   CONNECTOR_DOWN: DANGER,
   SCHEMA_ATTRIBUTE_MISSING: DANGER,
   SCHEDULER_STALLED: WARN,
+  // Not an outcome at all: a check that could not run. It reads WARN because
+  // "we could not look" must never sit quieter than "we looked and it is fine".
+  CHECK_DID_NOT_RUN: WARN,
   RUN_ERRORS: WARN,
   PENDING_EXPORTS: WARN,
   DUPLICATE_PROXY_ADDRESS: DANGER,
