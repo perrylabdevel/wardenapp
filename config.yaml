@@ -60,13 +60,9 @@ import:
   default_batch_mode: strict
 remediation:
   allow_account_delete: true
-confirmations:
-  # Skip the consent dialog for accounts holding settings.manage (Warden.Admin).
-  # Off. Editable from Settings. See config.example.yaml for what it costs.
-  suppress_for_admins: false
 adsync:
   enabled: true
-  host: MVSU-AZURE
+  host: 10.0.0.10
   execution: winrm
   winrm_host: MVSU-AZURE.mvsu.edu
   winrm_use_ssl: false
@@ -79,20 +75,9 @@ adsync:
   wait_for_completion_seconds: 600
   wait_poll_seconds: 10
   wait_max_attempts: 0
-  # OUs the AD Connect connector actually exports, mirrored from the sync host's
-  # OU filter. Optional: leave empty and the cloud check stays silent about OU
-  # scope rather than guessing. When set, an unlinked account whose DN falls
-  # outside these OUs is reported as out of scope.
   sync_ou_scope: []
 server:
-  # This host's LAN address, not 0.0.0.0 and no longer 127.0.0.1: nginx
-  # terminates TLS on another machine and reaches the backend over the network.
-  # Naming the single interface is what keeps the listener off any other network
-  # this box is on; the Windows Firewall rule scoping it to the proxy is what
-  # keeps it off the campus network. Requires the binding acknowledgement below.
   host: 10.0.0.10
-  # Must match in three places: here, the nginx `upstream` block, and the
-  # firewall rule.
   port: 8081
   auto_stop_existing: true
   pid_file: data/server.pid
@@ -200,19 +185,6 @@ student_sso_documents:
     edit: false
     rename: false
 notifications:
-  # Where a person who has forgotten their password is sent. Both the
-  # create-time notice and the on-demand handout use this one value.
-  #
-  # Microsoft's portal is the default. Two things have to be true in the tenant
-  # before it works, and neither is Warden's to check: self-service password
-  # reset must be enabled for the group these people are in, and — because the
-  # same password signs them in to campus Wi-Fi and lab computers, which are
-  # AD-backed — password writeback must be on in Entra Connect. Without
-  # writeback a reset changes the cloud password only, and the person is locked
-  # out of everything on-premises while believing they just fixed it.
-  #
-  # Set to '' (empty) if SSPR is not enabled. The messages then tell people to
-  # email the Help Desk, which is the honest answer for that tenant.
   password_reset_url: https://passwordreset.microsoftonline.com
   account_created:
     enabled: true
@@ -224,17 +196,8 @@ notifications:
     max_per_run: 1000
     stop_after_failures: 5
   sso_document:
-    # On-demand dispatch of the student SSO handout, from the Users workspace or
-    # a Jobs report. Same Graph Mail.Send dependency as the notice above, and a
-    # separate switch: arming an automatic notice for new accounts is not the
-    # same decision as arming a button that mails an arbitrary selection.
-    #
-    # On: Mail.Send is granted for helpdesk@mvsu.edu. Every send is still an
-    # operator action behind the notification.send permission and a typed SEND,
-    # and a dry run remains the way to see who a selection would reach.
     enabled: true
-    subject: Your MVSU SSO account — login instructions
-    # from_address / reply_to default to the account_created mailbox above.
+    subject: "Your MVSU SSO account \u2014 login instructions"
     max_per_run: 250
     stop_after_failures: 5
 licensing:
@@ -254,10 +217,6 @@ licensing:
     sku_id: ''
 security:
   binding:
-    # Both required, and deliberately two switches rather than one: server.host
-    # is off loopback because nginx is on a different machine, and startup
-    # refuses to serve that configuration until someone has said so on purpose.
-    # The exposure is real and is contained by the firewall rule, not by these.
     allow_non_loopback: true
     acknowledge_insecure_binding: true
   auth:
@@ -265,10 +224,6 @@ security:
     tenant_id: 00000000-0000-0000-0000-000000000001
     client_id: 00000000-0000-0000-0000-000000000002
     client_secret_env: WARDEN_OIDC_CLIENT_SECRET
-    # The published name operators reach. This and trusted_hosts below change
-    # together, and the URI has to already exist in the Entra app registration —
-    # changing it here alone produces AADSTS50011 at sign-in and nothing else.
-    # Keep the tailnet URI registered in Entra until the old host is off.
     redirect_url: https://warden.mvsu.edu/auth/callback
     allowed_tenants: []
     allow_guests: false
@@ -284,30 +239,13 @@ security:
   web:
     trusted_hosts:
     - warden.mvsu.edu
-    # Kept through the cutover window so the tailnet host keeps answering while
-    # both are up. Remove it once the old host is off.
     - an1-it-tech.tailnet-name.ts.net
     - 127.0.0.1
     - localhost
-    # IP addresses and CIDR networks ONLY — this is compared against the
-    # connecting peer's socket address. A hostname is not resolved here and a URL
-    # is not an address; either one is silently skipped at match time, so it
-    # looks like a declaration and is not one. The nginx host goes in as its LAN
-    # IP, e.g. 10.1.2.9 (or 10.1.2.0/24).
-    #
-    # Loopback is correct while Tailscale Serve terminates TLS on this machine.
-    # It is wrong the moment nginx runs on a different one: the peer becomes the
-    # proxy's LAN address, X-Forwarded-For is ignored, and every operator shares
-    # one login rate-limit bucket keyed on the proxy's IP while audit records are
-    # attributed to the proxy rather than the person. Startup warns if server.host
-    # is off loopback while no usable non-loopback proxy is declared.
     trusted_proxies:
-    # The nginx host. Without this the peer is untrusted, X-Forwarded-For is
-    # ignored, and every operator shares one login rate-limit bucket keyed on
-    # this address while audit records name it instead of the person.
     - 10.0.0.98
     - 127.0.0.1
-    - ::1
+    - localhost
     trust_forwarded_headers: true
     max_body_bytes: 104857600
     hsts: true
@@ -319,3 +257,5 @@ security:
       destructive:
         limit: 30
         window_seconds: 60
+confirmations:
+  suppress_for_admins: true
