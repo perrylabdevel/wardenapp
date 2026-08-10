@@ -120,6 +120,15 @@ sync cycles, schema refresh) goes through this endpoint:
 `Connected to the sync host as MVSU-AZURE\wardensync (elevated).` If it still reads
 *NOT elevated*, the account is not a local administrator there. No password is ever echoed.
 
+**An empty answer counts too.** A connector that exists has run history — a scheduled cycle
+writes to it every 30 minutes — so an empty run list with no error behind it means the read was
+refused *silently*, not that nothing has run. A remote session can be handed nothing rather than
+a refusal, so that case is reported as its own `CHECK_DID_NOT_RUN` row. If it appears while the
+coverage line says *elevated*, the account is not the problem: the endpoint wants a full logon
+rather than a network one, and the two ways to give it one are `adsync.execution: local` (Warden
+on the sync host) or `adsync.winrm_authentication: CredSSP` — which must be enabled on both ends
+and delegates reusable credentials to the sync host, so weigh it before turning it on.
+
 A related version trap is fixed with it: `Get-ADSyncConnectorStatistics` reports staged counts
 as `ExportAdds`/`ExportUpdates`/`ExportDeletes` on AD Connect 2.x and `PendingExportAdd`/… on
 older builds. Reading only the `Pending*` names cast a real backlog to `[int]$null = 0`, so the
