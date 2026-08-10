@@ -12,6 +12,7 @@ import {
   renderGridHead,
 } from "./grid.js";
 import { initShell } from "./shell.js";
+import { mountSyncRemediation } from "./sync-remediation.js";
 import {
   filterIsActive,
   tagHtml,
@@ -2727,6 +2728,12 @@ function renderAuditInspector(row) {
   // both, written where the classification is.
   if (row.reason || (row.manual_steps || []).length || (row.heal_actions || []).length) {
     wrap.appendChild(renderSyncFindingDetail(row));
+  }
+
+  if (auditRemediationMode === "sync") {
+    const guide = document.createElement("div");
+    mountSyncRemediation(guide, row);
+    wrap.appendChild(guide);
   }
 
   // The handoff the audit grid never had: a finding names an account, and the

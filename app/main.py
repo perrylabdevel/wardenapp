@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
+from app.api.sync_remediation_routes import router as sync_remediation_router
 from app.config import ensure_data_dirs, load_yaml_config, project_root
 from app.security import runtime as security_runtime
 from app.security.middleware import SecurityMiddleware
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
 
     application = FastAPI(title="Warden", version="0.1.0", lifespan=lifespan)
     application.include_router(router)
+    application.include_router(sync_remediation_router, prefix="/api")
     application.include_router(auth_router)
     application.include_router(auth_api_router)
     application.add_middleware(

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import base64
 import os
 import platform
 import socket
 import subprocess
 import tempfile
+import uuid
 from enum import Enum
 from typing import Any
 
@@ -601,6 +603,16 @@ def _winrm_invoke_script(
             "WinRM sync requires AD_BIND_USER and AD_BIND_PASSWORD in .env "
             "(especially on non-domain-joined machines)."
         )
+    if adsync.get("winrm_scheduled_task"):
+        return _winrm_invoke_script_via_scheduled_task(
+            remote_host,
+            inner_script,
+            powershell_path=powershell_path,
+            timeout_seconds=timeout_seconds,
+            bind_user=bind_user,
+            bind_password=bind_password,
+            adsync=adsync,
+        )
 
     escaped_host = _escape_ps_single_quoted(remote_host)
     wrapper = f"""
@@ -629,6 +641,102 @@ Invoke-Command @params
         wrapper,
         powershell_path=powershell_path,
         timeout_seconds=timeout_seconds,
+        extra_env=_credential_env(bind_user, bind_password, adsync),
+    )
+
+
+def _winrm_invoke_script_via_scheduled_task(
+    remote_host: str,
+    inner_script: str,
+    *,
+    powershell_path: str,
+    timeout_seconds: int,
+    bind_user: str,
+    bind_password: str,
+    adsync: dict[str, Any],
+) -> subprocess.CompletedProcess[str]:
+    """Run a script on the sync host outside a WinRM runspace.
+
+    Several ADSync cmdlets reach the engine through a local named pipe that
+    refuses every WinRM session we have tried, including RunAs and CredSSP.
+    A one-shot scheduled task running as SYSTEM on the sync host does answer,
+    which is the only remote path that can read run history from here.
+    """
+    escaped_host = _escape_ps_single_quoted(remote_host)
+    task_id = uuid.uuid4().hex
+    script_b64 = base64.b64encode(inner_script.encode("utf-8-sig")).decode("ascii")
+    poll_seconds = max(1, min(5, timeout_seconds // 12 or 1))
+    bootstrap = f"""
+$ErrorActionPreference = 'Stop'
+if (-not $env:AD_BIND_USER -or -not $env:AD_BIND_PASSWORD) {{
+    throw 'AD_BIND_USER and AD_BIND_PASSWORD must be set in the environment.'
+}}
+$secure = [System.Net.NetworkCredential]::new('', $env:AD_BIND_PASSWORD).SecurePassword
+$cred = New-Object System.Management.Automation.PSCredential($env:AD_BIND_USER, $secure)
+$params = @{{
+    ComputerName = '{escaped_host}'
+    Credential = $cred
+    ScriptBlock = {{
+        $ErrorActionPreference = 'Stop'
+        $taskName = 'WardenAdSync_{task_id}'
+        $workDir = Join-Path $env:TEMP $taskName
+        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+        $scriptPath = Join-Path $workDir 'run.ps1'
+        $stdoutPath = Join-Path $workDir 'stdout.txt'
+        $stderrPath = Join-Path $workDir 'stderr.txt'
+        $exitPath = Join-Path $workDir 'exitcode.txt'
+        $launcherPath = Join-Path $workDir 'launch.ps1'
+        try {{
+            $bytes = [Convert]::FromBase64String('{script_b64}')
+            [System.IO.File]::WriteAllBytes($scriptPath, $bytes)
+            @"
+`$ErrorActionPreference = 'Stop'
+try {{
+    & '{powershell_path}' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$scriptPath' *>&1 |
+        Out-File -FilePath '$stdoutPath' -Encoding utf8
+    `$code = if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) {{ `$LASTEXITCODE }} else {{ 0 }}
+    if (`$?) {{ `$code = 0 }}
+}} catch {{
+    `$_ | Out-String | Out-File -FilePath '$stderrPath' -Encoding utf8 -Append
+    `$code = 1
+}}
+`$code | Out-File -FilePath '$exitPath' -Encoding ascii
+"@ | Set-Content -Path $launcherPath -Encoding UTF8
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            $action = New-ScheduledTaskAction -Execute '{powershell_path}' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$launcherPath`""
+            $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+            Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Force | Out-Null
+            Start-ScheduledTask -TaskName $taskName
+            $deadline = (Get-Date).AddSeconds({timeout_seconds})
+            do {{
+                Start-Sleep -Seconds {poll_seconds}
+                $state = (Get-ScheduledTask -TaskName $taskName).State
+            }} while ($state -eq 'Running' -and (Get-Date) -lt $deadline)
+            if ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {{
+                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                throw "Scheduled task timed out after {timeout_seconds} seconds."
+            }}
+            $stdout = if (Test-Path $stdoutPath) {{ Get-Content -Path $stdoutPath -Raw }} else {{ '' }}
+            $stderr = if (Test-Path $stderrPath) {{ Get-Content -Path $stderrPath -Raw }} else {{ '' }}
+            $exitCode = if (Test-Path $exitPath) {{ [int](Get-Content -Path $exitPath -Raw) }} else {{ 1 }}
+            if ($stderr) {{ Write-Error $stderr }}
+            if ($exitCode -ne 0) {{ exit $exitCode }}
+            $stdout
+        }} finally {{
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            Remove-Item -Path $workDir -Recurse -Force -ErrorAction SilentlyContinue
+        }}
+    }}
+}}
+if ($env:AD_SYNC_AUTH) {{ $params.Authentication = $env:AD_SYNC_AUTH }}
+if ($env:AD_SYNC_USE_SSL -eq 'true') {{ $params.UseSSL = $true }}
+if ($env:AD_SYNC_PORT) {{ $params.Port = [int]$env:AD_SYNC_PORT }}
+Invoke-Command @params
+"""
+    return _run_powershell(
+        bootstrap,
+        powershell_path=powershell_path,
+        timeout_seconds=timeout_seconds + 60,
         extra_env=_credential_env(bind_user, bind_password, adsync),
     )
 

@@ -164,6 +164,7 @@ CATEGORY_INVALID_VALUE = "INVALID_ATTRIBUTE_VALUE"
 CATEGORY_LARGE_OBJECT = "LARGE_ATTRIBUTE"
 CATEGORY_FEDERATED_DOMAIN = "FEDERATED_DOMAIN_CHANGE"
 CATEGORY_SOFT_MATCH = "INVALID_SOFT_MATCH"
+CATEGORY_DELETION_ACCESS_VIOLATION = "DELETION_ACCESS_VIOLATION"
 CATEGORY_OBJECT_ERROR = "OBJECT_SYNC_ERROR"
 CATEGORY_READ_ERROR = "CHECK_DID_NOT_RUN"
 
@@ -880,6 +881,38 @@ def classify_provisioning_error(error: dict[str, Any]) -> dict[str, Any]:
                 "Open the account in Users → Cloud and read the sync link state.",
                 "If the anchors disagree, use Link to AD to write the anchor AD Connect exports, "
                 "then run a full (Initial) cycle.",
+            ],
+        }
+
+    error_blob = " ".join(
+        str(error.get(key) or "")
+        for key in ("category", "propertyCausingError", "value", "errorDetail", "error_detail")
+    ).lower()
+    if any(
+        marker in error_blob
+        for marker in (
+            "deletion access violation",
+            "recovered from the recycle bin",
+            "recovered from recycle bin",
+            "object has been recovered",
+        )
+    ):
+        return {
+            "category": CATEGORY_DELETION_ACCESS_VIOLATION,
+            "severity": SEVERITY_BLOCKER,
+            "details": "Deletion access violation — Entra object recovered too early",
+            "reason": (
+                "AD Connect staged a deletion export, but the Entra object was restored from the "
+                "recycle bin before the export could confirm. Entra blocks the deletion until the "
+                "cloud object is removed again and sync completes — restoring from the recycle bin "
+                "a second time repeats the failure. Use Sync health → Guide repair to choose whether "
+                "the account should exist and whether on-prem should stay disabled for license "
+                "retention."
+            ),
+            "heal_actions": [],
+            "manual_steps": [
+                "Open Sync health, select this row, and use Guide repair.",
+                "Do not restore from the Entra recycle bin until AD Connect confirms the deletion.",
             ],
         }
 

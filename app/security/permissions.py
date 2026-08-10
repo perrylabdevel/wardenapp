@@ -379,6 +379,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # connector schema or writes proxyAddresses on real accounts, so it carries
     # the permission that already means "may act on the sync engine".
     ("POST", "/api/ad/sync/heal"): SYNC_HEAL,
+    ("POST", "/api/ad/sync/remediation/analyze"): SYNC_VIEW,
+    ("POST", "/api/ad/sync/remediation/plan"): SYNC_VIEW,
+    ("POST", "/api/ad/sync/remediation/execute"): SYNC_HEAL,
     # --- audits ---
     ("POST", "/api/ad/audit"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud"): AUDIT_RUN,
@@ -429,6 +432,7 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # dry run too: the rehearsal is what the operator reads before agreeing to
     # the real one, and it must name the same action.
     ("POST", "/api/ad/sync/heal"): "HEAL",
+    ("POST", "/api/ad/sync/remediation/execute"): "HEAL",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/server/update"): "UPDATE",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",
