@@ -625,6 +625,97 @@ Invoke-Command @params
     )
 
 
+#: WinRM failures whose message names the wrong thing.
+#:
+#: The transport's own advice is "add the server to TrustedHosts", which is the
+#: worst of the three available fixes and is offered for a problem that is
+#: usually the *account type* rather than the trust. Each entry is (marker,
+#: explanation, fixes).
+_WINRM_FAILURES: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...] = (
+    (
+        ("0x8009030e", "logon session does not exist"),
+        # Negotiate tries Kerberos first, and a *local* account on the target has
+        # no realm to be found in; the NTLM fallback then needs the client to
+        # have decided the host is trustworthy, which is what TrustedHosts is.
+        "Negotiate could not authenticate a local account to {host}. Kerberos cannot name a "
+        "local account, so the request falls back to NTLM, which an unconfigured client "
+        "refuses to send to a host it has not been told to trust. A domain account does not "
+        "hit this at all.",
+        (
+            "Preferred: use a DOMAIN account that is a member of the local Administrators "
+            "group on {host}. Kerberos then works, the server's identity is still verified, "
+            "and the session is genuinely elevated - a local account's WinRM token is "
+            "filtered to standard rights unless LocalAccountTokenFilterPolicy=1 is set on "
+            "the target, so a local admin can authenticate and still be refused the "
+            "ADSyncManagement pipe.",
+            "Or keep the local account and trust the host explicitly on this machine: "
+            "winrm set winrm/config/client '@{{TrustedHosts=\"{host}\"}}' - this turns off "
+            "server-identity verification for that name, which is a real cost for a "
+            "credential holding local administrator.",
+            "Or move the hop to HTTPS: set adsync.winrm_use_ssl: true (port 5986) with a "
+            "certificate on {host}, which verifies identity and accepts local accounts.",
+        ),
+    ),
+    (
+        ("0x80090311", "no authority could be contacted", "kerberos"),
+        "Kerberos could not reach a domain controller to authenticate to {host}.",
+        (
+            "Confirm this machine can resolve and reach a DC, and that adsync.winrm_host is "
+            "the host's FQDN rather than an IP - Kerberos cannot name a host by address.",
+        ),
+    ),
+    (
+        ("access is denied",),
+        "{host} accepted the credential and refused the session.",
+        (
+            "Add the account to the Remote Management Users group (or the local "
+            "Administrators group) on {host}.",
+            "If it is already a member and this is a local account, its remote token is "
+            "filtered: the sync-database cmdlets will answer while the ADSyncManagement pipe "
+            "refuses. A domain account in local Administrators avoids that.",
+        ),
+    ),
+    (
+        ("cannot find the computer", "winrm cannot complete the operation"),
+        "{host} could not be reached over WinRM.",
+        (
+            "Confirm the name resolves from this machine and that WinRM is listening "
+            "(Test-WSMan {host}), then check the firewall between the two.",
+        ),
+    ),
+)
+
+
+def explain_winrm_failure(message: str, *, host: str = "", account: str = "") -> str:
+    """Name what a WinRM refusal actually means, keeping the original text.
+
+    Every sync entry point funnels its failures through here, so the explanation
+    appears wherever the hop fails - the health scan, the per-account
+    diagnostic, a sync cycle - rather than only where somebody remembered to
+    add it. The raw message is kept: it is what a support case needs, and it
+    carries the error code this reading is derived from.
+    """
+    text = (message or "").strip()
+    if not text:
+        return text
+    lowered = text.lower()
+    where = host or "the sync host"
+    for markers, explanation, fixes in _WINRM_FAILURES:
+        if not any(marker in lowered for marker in markers):
+            continue
+        who = f" as {account}" if account else ""
+        lines = [
+            f"WinRM could not connect to {where}{who}.",
+            explanation.format(host=where),
+            "",
+            *(f"- {fix.format(host=where)}" for fix in fixes),
+            "",
+            f"Original error: {text}",
+        ]
+        return "\n".join(lines)
+    return text
+
+
 def _is_sync_already_running(output: str) -> bool:
     text = (output or "").lower()
     if not text:
@@ -661,7 +752,12 @@ def _parse_sync_result(
                 "message": "A synchronization cycle is already in progress. Waiting for it to finish.",
                 "detail": combined,
             }
-        raise AdSyncError(combined or f"AD sync failed with exit code {completed.returncode}.")
+        raise AdSyncError(
+            explain_winrm_failure(
+                combined or f"AD sync failed with exit code {completed.returncode}.",
+                host=target_host,
+            )
+        )
 
     return {
         "status": "started",
@@ -771,7 +867,13 @@ def get_adsync_status(
         target_host = host
 
     if completed.returncode != 0:
-        raise AdSyncError((completed.stderr or completed.stdout or "Unable to read AD sync status.").strip())
+        raise AdSyncError(
+            explain_winrm_failure(
+                (completed.stderr or completed.stdout or "Unable to read AD sync status.").strip(),
+                host=target_host,
+                account=bind_user,
+            )
+        )
 
     return {
         "host": current_host(),
@@ -830,7 +932,11 @@ def _run_on_sync_host(
 
     if completed.returncode != 0:
         raise AdSyncError(
-            (completed.stderr or completed.stdout or f"{purpose} failed.").strip()
+            explain_winrm_failure(
+                (completed.stderr or completed.stdout or f"{purpose} failed.").strip(),
+                host=target_host,
+                account=bind_user,
+            )
         )
     return (completed.stdout or "").strip(), target_host
 
@@ -973,7 +1079,11 @@ def diagnose_object_sync(
 
     if completed.returncode != 0:
         raise AdSyncError(
-            (completed.stderr or completed.stdout or "Unable to read AD Connect state.").strip()
+            explain_winrm_failure(
+                (completed.stderr or completed.stdout or "Unable to read AD Connect state.").strip(),
+                host=target_host,
+                account=bind_user,
+            )
         )
 
     return {
