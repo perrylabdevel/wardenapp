@@ -179,11 +179,16 @@ def _service() -> LicenseService:
     return service
 
 
-def _graph(*, cloud_user=None, licenses=None):
+def _graph(*, cloud_user=None, licenses=None, states=None):
     graph = MagicMock()
     graph.list_subscribed_skus.return_value = SUBSCRIBED
     graph.get_user_by_identity.return_value = cloud_user
     graph.get_license_details.return_value = licenses or []
+    # licenseAssignmentStates is what the preview reads: it carries the sku and
+    # where it came from, which licenseDetails does not.
+    graph.get_license_assignment_states.return_value = states or [
+        {"skuId": str(item.get("skuId"))} for item in (licenses or [])
+    ]
     return graph
 
 
@@ -323,3 +328,78 @@ def test_summary_counts_every_verdict_plus_the_seats_left() -> None:
     assert summary["NOT_FOUND"] == 1
     assert summary["ROSTER_ROWS"] == 3
     assert "SEATS_AVAILABLE" in summary
+
+
+# --- mutually exclusive service plans --------------------------------------
+
+CONFLICT_ERROR = (
+    "Request_BadRequest: License assignment failed because service plans "
+    "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5,63038b2c-28d0-45f6-bc36-33062963b498 "
+    "are mutually exclusive"
+)
+
+SUBSCRIBED_WITH_PLANS = [
+    {
+        **SUBSCRIBED[0],
+        "servicePlans": [{"servicePlanId": "63038b2c-28d0-45f6-bc36-33062963b498"}],
+    },
+    {
+        **SUBSCRIBED[1],
+        "servicePlans": [{"servicePlanId": "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5"}],
+    },
+]
+
+
+def test_the_conflict_error_names_the_license_rather_than_two_guids() -> None:
+    from app.transform.license_roster import explain_license_conflict
+
+    text = explain_license_conflict(
+        CONFLICT_ERROR,
+        subscribed_skus=SUBSCRIBED_WITH_PLANS,
+        held=[{"skuId": "bbbb-2222"}],
+        target_name="Office 365 A3 for students use benefit",
+    )
+    # "service plans <guid>,<guid> are mutually exclusive" is true and unusable.
+    assert "Office 365 A1 for students" in text
+    assert "assigned directly" in text
+    # The original stays: it is what a support case needs.
+    assert "0a4983bb" in text
+
+
+def test_a_group_assigned_conflict_says_the_user_object_cannot_clear_it() -> None:
+    from app.transform.license_roster import explain_license_conflict
+
+    text = explain_license_conflict(
+        CONFLICT_ERROR,
+        subscribed_skus=SUBSCRIBED_WITH_PLANS,
+        held=[{"skuId": "bbbb-2222", "assignedByGroup": "group-guid-1"}],
+        target_name="Office 365 A3 for students use benefit",
+    )
+    # No user-level call removes an inherited license; saying "clear it" would
+    # send an operator at something that cannot work.
+    assert "group group-guid-1" in text
+    assert "has to leave that group" in text
+
+
+def test_an_unrelated_failure_is_passed_through_untouched() -> None:
+    from app.transform.license_roster import explain_license_conflict
+
+    assert explain_license_conflict(
+        "Authorization_RequestDenied", subscribed_skus=SUBSCRIBED_WITH_PLANS
+    ) == "Authorization_RequestDenied"
+
+
+def test_the_preview_records_what_the_account_already_holds_and_from_where() -> None:
+    job = _preview(
+        _service(),
+        _graph(
+            cloud_user={"id": "cloud-1", "usageLocation": "US"},
+            states=[{"skuId": "bbbb-2222", "assignedByGroup": "group-guid-1"}],
+        ),
+        {"202145017": [_ad_match()]},
+    )
+    row = job.rows[0]
+    assert row["status"] == "READY"
+    # Visible before the run, so a conflict is not discovered by causing one.
+    assert "Office 365 A1 for students (group group-guid-1)" in row["current_licenses"]
+    assert row["group_assigned_licenses"]

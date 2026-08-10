@@ -319,3 +319,100 @@ def summarize_license_rows(rows: list[dict[str, Any]], *, sku: dict[str, Any] | 
     if sku:
         summary["SEATS_AVAILABLE"] = sku["available_units"]
     return summary
+
+
+# ---------------------------------------------------------------------------
+# Mutually exclusive service plans
+# ---------------------------------------------------------------------------
+
+#: Graph refuses a license whose service plans clash with one the user already
+#: holds, and names the plans by GUID:
+#:
+#:     Request_BadRequest: License assignment failed because service plans
+#:     0a4983bb-…,63038b2c-… are mutually exclusive
+#:
+#: Which is true and unusable. Microsoft does not publish the exclusivity table
+#: anywhere Graph can read, so Warden cannot predict the clash from the SKUs
+#: alone — but every subscription lists its own service plans, so the GUIDs in
+#: the message can be turned back into the licenses they belong to.
+_EXCLUSIVE_PLANS_PATTERN = re.compile(
+    r"service plans?\s+([0-9a-f-]{36}(?:\s*,\s*[0-9a-f-]{36})*)\s+are mutually exclusive",
+    re.IGNORECASE,
+)
+
+
+def service_plan_owners(
+    plan_ids: list[str],
+    subscribed_skus: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Map service plan GUIDs back to the subscriptions that contain them."""
+    wanted = {plan.strip().lower() for plan in plan_ids if plan.strip()}
+    owners: dict[str, list[str]] = {plan: [] for plan in wanted}
+    for sku in subscribed_skus:
+        part = str(sku.get("skuPartNumber") or "")
+        name = SKU_FRIENDLY_NAMES.get(part.upper(), part)
+        for plan in sku.get("servicePlans") or []:
+            plan_id = str((plan or {}).get("servicePlanId") or "").lower()
+            if plan_id in wanted and name not in owners[plan_id]:
+                owners[plan_id].append(name)
+    return owners
+
+
+def explain_license_conflict(
+    message: str,
+    *,
+    subscribed_skus: list[dict[str, Any]],
+    held: list[dict[str, Any]] | None = None,
+    target_name: str = "",
+) -> str:
+    """Name the license behind a mutually-exclusive-service-plans refusal.
+
+    `held` is the user's `licenseAssignmentStates`, which is what makes the
+    answer actionable rather than merely informative: a conflicting license
+    assigned by a group cannot be removed on the user at all, and saying so is
+    the difference between "clear this" and "change their group".
+    """
+    text = str(message or "")
+    match = _EXCLUSIVE_PLANS_PATTERN.search(text)
+    if not match:
+        return text
+
+    plan_ids = [plan.strip() for plan in match.group(1).split(",")]
+    owners = service_plan_owners(plan_ids, subscribed_skus)
+    names: list[str] = []
+    for plan_id in plan_ids:
+        for name in owners.get(plan_id.lower(), []):
+            if name not in names and name != target_name:
+                names.append(name)
+
+    by_sku = {
+        str(state.get("skuId") or "").lower(): state
+        for state in (held or [])
+    }
+    blocking: list[str] = []
+    for sku in subscribed_skus:
+        part = str(sku.get("skuPartNumber") or "")
+        name = SKU_FRIENDLY_NAMES.get(part.upper(), part)
+        if name not in names:
+            continue
+        state = by_sku.get(str(sku.get("skuId") or "").lower())
+        if state is None:
+            continue
+        group = str(state.get("assignedByGroup") or "").strip()
+        blocking.append(
+            f"{name} (assigned by group {group})" if group else f"{name} (assigned directly)"
+        )
+
+    detail = (
+        f"{target_name or 'This license'} cannot be added while the account holds "
+        + ", ".join(blocking or names or ["another license"])
+        + ": they contain service plans Microsoft treats as mutually exclusive."
+    )
+    if any("group" in item for item in blocking):
+        detail += (
+            " A license inherited from a group cannot be removed on the user — the account has "
+            "to leave that group, or stop matching its membership rule."
+        )
+    elif blocking:
+        detail += " Re-run with Replace conflicting license to swap them in one call."
+    return f"{detail} Original error: {text}"

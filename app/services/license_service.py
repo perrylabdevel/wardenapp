@@ -27,6 +27,7 @@ from app.azure.licensing import assign_license_for_user
 from app.services.base import ConfigBackedService
 from app.transform.license_roster import (
     describe_skus,
+    explain_license_conflict,
     find_sku,
     parse_license_roster,
     summarize_license_rows,
@@ -40,9 +41,20 @@ from app.transform.license_roster import (
 ASSIGNABLE_STATUSES = frozenset({"READY", "ALREADY_ASSIGNED"})
 
 
+def _state_label(state: dict[str, Any], names: dict[str, str]) -> str:
+    """One held license, named, with its source when that is a group."""
+    sku_id = str(state.get("skuId") or "").lower()
+    name = names.get(sku_id, sku_id or "unknown license")
+    group = str(state.get("assignedByGroup") or "").strip()
+    return f"{name} (group {group})" if group else name
+
+
 class LicenseService(ConfigBackedService):
+    _sku_name_cache: dict[str, str] | None = None
+
     def configure(self) -> None:
         self.license_cfg = self.config.get("licensing", {}) or {}
+        self._sku_name_cache = None
 
     def _require_enabled(self) -> None:
         if not self.license_cfg.get("enabled", False):
@@ -59,6 +71,15 @@ class LicenseService(ConfigBackedService):
             "skus": describe_skus(graph.list_subscribed_skus()),
             "usage_location": str(self.license_cfg.get("usage_location") or "US").upper(),
         }
+
+    def _sku_names(self) -> dict[str, str]:
+        """skuId → the name a licensing page uses, for reporting what is held."""
+        if getattr(self, "_sku_name_cache", None) is None:
+            self._sku_name_cache = {
+                sku["sku_id"].lower(): sku["name"]
+                for sku in describe_skus(self._graph_client().list_subscribed_skus())
+            }
+        return self._sku_name_cache
 
     def _resolve_sku(self, sku: str) -> dict[str, Any]:
         graph = self._graph_client()
@@ -206,10 +227,26 @@ class LicenseService(ConfigBackedService):
         row["cloud_id"] = str(cloud_user.get("id") or "")
         row["usage_location"] = str(cloud_user.get("usageLocation") or "")
         try:
-            assigned = {str(item.get("skuId")) for item in graph.get_license_details(row["cloud_id"])}
+            # licenseAssignmentStates rather than licenseDetails: it answers
+            # "do they already hold this" *and* "where did it come from", and
+            # the second half decides whether a conflicting license can be
+            # removed on the user at all.
+            states = graph.get_license_assignment_states(row["cloud_id"])
         except Exception as exc:
             row.update(status="LOOKUP_FAILED", details=f"Could not read current licenses: {exc}")
             return
+
+        assigned = {str(state.get("skuId") or "") for state in states}
+        row["current_licenses"] = "; ".join(
+            sorted(_state_label(state, self._sku_names()) for state in states)
+        )
+        row["group_assigned_licenses"] = "; ".join(
+            sorted(
+                _state_label(state, self._sku_names())
+                for state in states
+                if str(state.get("assignedByGroup") or "").strip()
+            )
+        )
 
         if sku["sku_id"] in assigned:
             row.update(
@@ -307,7 +344,22 @@ class LicenseService(ConfigBackedService):
             )
             outcome["status"] = result.get("status", "FAILED")
             outcome["license_status"] = result.get("status", "FAILED")
-            outcome["details"] = result.get("message", "")
+            message = result.get("message", "")
+            if outcome["status"] == "FAILED":
+                # "service plans <guid>,<guid> are mutually exclusive" is true and
+                # unusable. Turn the GUIDs back into the licenses they belong to,
+                # and say whether the blocking one can be removed here at all.
+                try:
+                    states = graph.get_license_assignment_states(str(row.get("cloud_id") or ""))
+                except Exception:
+                    states = []
+                message = explain_license_conflict(
+                    message,
+                    subscribed_skus=subscribed,
+                    held=states,
+                    target_name=resolved_sku["name"],
+                )
+            outcome["details"] = message
             self.audit.append_event(job, outcome)
 
         skipped = [row for row in rows if str(row.get("status")) not in ASSIGNABLE_STATUSES]

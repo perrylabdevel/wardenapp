@@ -147,6 +147,8 @@ LICENSE_ROSTER_COLUMNS = [
     "usage_location",
     "license_name",
     "sku_id",
+    "current_licenses",
+    "group_assigned_licenses",
     "details",
 ]
 

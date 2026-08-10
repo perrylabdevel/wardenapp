@@ -300,6 +300,18 @@ class GraphDirectoryClient:
         payload = self._request("GET", f"/users/{user_id.strip()}/licenseDetails")
         return list(payload.get("value", []))
 
+    def get_license_assignment_states(self, user_id: str) -> list[dict[str, Any]]:
+        """Where each of a user's licenses came from.
+
+        `get_license_details` says *what* they hold; this says *how*. The
+        `assignedByGroup` field is the difference between a license Warden can
+        swap on the user object and one inherited from a group, which no
+        user-level call can remove — a distinction that decides whether a
+        conflicting license can be cleared at all.
+        """
+        payload = self._get(f"/users/{user_id.strip()}", {"$select": "licenseAssignmentStates"})
+        return list(payload.get("licenseAssignmentStates") or [])
+
     def assign_license(self, user_id: str, *, add_sku_ids: list[str], remove_sku_ids: list[str] | None = None) -> dict[str, Any]:
         add_licenses = [{"skuId": sku_id, "disabledPlans": []} for sku_id in add_sku_ids]
         return self._request(
