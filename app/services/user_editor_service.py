@@ -26,6 +26,9 @@ FIELD_TO_LDAP: dict[str, str] = {
     "sam_account_name": "sAMAccountName",
     "extension_attribute1": "extensionAttribute1",
     "extension_attribute3": "extensionAttribute3",
+    # The licensing marker a dynamic group rule can key on without overloading
+    # a field that already means something else.
+    "extension_attribute4": "extensionAttribute4",
     "extension_attribute9": "extensionAttribute9",
     "country": "c",
     "ms_np_allow_dialin": "msNPAllowDialin",

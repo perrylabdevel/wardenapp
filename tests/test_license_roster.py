@@ -740,3 +740,106 @@ def test_the_campus_id_and_ucid_are_protected_too() -> None:
     # the source system.
     assert "extensionattribute3" in GROUP_RULE_PROTECTED_ATTRIBUTES
     assert "extensionattribute9" in GROUP_RULE_PROTECTED_ATTRIBUTES
+
+
+# --- the configuration this install is moving to ---------------------------
+#
+# A licensing marker that means nothing else, and an A1 rule that excludes it.
+# One write moves a student across and releases the old licence, and it says
+# nothing about who they are.
+
+PROPOSED_GROUPS = [
+    {
+        "id": "g-a1",
+        "displayName": "Office 365 A1 for students",
+        "groupTypes": ["DynamicMembership"],
+        "membershipRule": '(user.extensionAttribute1 -eq "Student") -and (user.extensionAttribute4 -ne "A3")',
+        "assignedLicenses": [{"skuId": "bbbb-2222"}],
+    },
+    {
+        "id": "g-a3",
+        "displayName": "Office 365 A3 for students",
+        "groupTypes": ["DynamicMembership"],
+        "membershipRule": '(user.extensionAttribute1 -eq "Student") -and (user.extensionAttribute4 -eq "A3")',
+        "assignedLicenses": [{"skuId": "aaaa-1111"}],
+    },
+]
+
+
+def _proposed():
+    from app.transform.license_roster import describe_dynamic_groups
+
+    return describe_dynamic_groups(PROPOSED_GROUPS, SUBSCRIBED)
+
+
+def test_an_and_of_equalities_is_satisfied_by_the_one_outstanding_clause() -> None:
+    from app.transform.license_roster import plan_group_move
+
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["g-a1"],
+        groups=_proposed(),
+        current_values={"extension_attribute1": "Student", "extension_attribute4": ""},
+    )
+    # "is a student" already holds and is not rewritten; only the licensing
+    # marker is outstanding, so that clause is the whole write.
+    assert plan["actionable"] is True
+    assert (plan["attribute"], plan["value"]) == ("extensionAttribute4", "A3")
+    assert plan["ldap_attribute"] == "extension_attribute4"
+
+
+def test_an_exclusion_clause_counts_as_a_release_not_a_blocker() -> None:
+    from app.transform.license_roster import plan_group_move
+
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["g-a1"],
+        groups=_proposed(),
+        current_values={"extension_attribute1": "Student", "extension_attribute4": ""},
+    )
+    # extensionAttribute4 -ne "A3" stops holding the moment it is set to "A3" -
+    # that is the whole point of the pattern. Reading only -eq clauses called
+    # the correct configuration broken.
+    assert plan["releases"] == ["Office 365 A1 for students"]
+    assert plan["blocking_groups"] == []
+
+
+def test_an_account_failing_two_clauses_is_refused_rather_than_half_fixed() -> None:
+    from app.transform.license_roster import plan_group_move
+
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=[],
+        groups=_proposed(),
+        current_values={"extension_attribute1": "Staff", "extension_attribute4": ""},
+    )
+    # The other clause is an identity fact. Writing the licensing marker alone
+    # would leave the account outside the group and the operator none the wiser.
+    assert plan["actionable"] is False
+    assert "fails 2 clauses" in plan["reason"]
+
+
+def test_a_rule_with_or_is_never_reasoned_about_clause_by_clause() -> None:
+    from app.transform.license_roster import parse_membership_rule
+
+    parsed = parse_membership_rule(
+        '(user.extensionAttribute4 -eq "A3") -or (user.department -eq "Honors")'
+    )
+    # Breaking one clause of an -or says nothing: the other may still carry it.
+    assert parsed["analyzable"] is False
+    assert parsed["conjunction"] is False
+    assert parsed["simple"] is False
+
+
+def test_extension_attribute_4_is_the_writable_licensing_field() -> None:
+    from app.transform.license_roster import (
+        GROUP_RULE_PROTECTED_ATTRIBUTES,
+        GROUP_RULE_WRITABLE_ATTRIBUTES,
+    )
+    from app.services.user_editor_service import FIELD_TO_LDAP
+
+    assert GROUP_RULE_WRITABLE_ATTRIBUTES["extensionattribute4"] == "extension_attribute4"
+    assert "extensionattribute4" not in GROUP_RULE_PROTECTED_ATTRIBUTES
+    # And the user editor can actually write it, or the plan would be a plan
+    # for a write that fails at validation.
+    assert FIELD_TO_LDAP["extension_attribute4"] == "extensionAttribute4"

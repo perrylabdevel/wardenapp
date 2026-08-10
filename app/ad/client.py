@@ -95,6 +95,7 @@ class ADUserSummary:
     display_name: str = ""
     extension_attribute1: str = ""
     extension_attribute2: str = ""
+    extension_attribute4: str = ""
     extension_attribute9: str = ""
     enabled: bool = True
     when_changed: str = ""
@@ -111,6 +112,11 @@ USER_LOOKUP_ATTRS = [
     # _entry_to_summary has always read extensionAttribute2, but it was missing
     # from this list, so the value was silently always "".
     "extensionAttribute2",
+    # Licensing marker. Deliberately not one of the four above: those already
+    # mean something (user type, staff mark, campus ID, UCID), and a licence
+    # decision must not rewrite an identity fact. See GROUP_RULE_* in
+    # app/transform/license_roster.py.
+    "extensionAttribute4",
     "givenName",
     "sn",
     "displayName",
@@ -310,6 +316,7 @@ class ADClient:
             display_name=entry.get("displayName", ""),
             extension_attribute1=entry.get("extensionAttribute1", ""),
             extension_attribute2=entry.get("extensionAttribute2", ""),
+            extension_attribute4=entry.get("extensionAttribute4", ""),
             extension_attribute9=entry.get("extensionAttribute9", ""),
             enabled=is_account_enabled(entry.get("userAccountControl", "")),
             when_changed=entry.get("whenChanged", ""),
@@ -503,7 +510,12 @@ class ADClient:
             "surname": self._scalar(raw_attrs.get("sn")),
             "display_name": self._scalar(raw_attrs.get("displayName")),
             "extension_attribute1": self._scalar(raw_attrs.get("extensionAttribute1")),
+            "extension_attribute2": self._scalar(raw_attrs.get("extensionAttribute2")),
             "extension_attribute3": self._scalar(raw_attrs.get("extensionAttribute3")),
+            # Read as well as written: a licence move plan compares the current
+            # value against the one the group rule wants, and without this the
+            # plan would report "currently empty" for every account.
+            "extension_attribute4": self._scalar(raw_attrs.get("extensionAttribute4")),
             "extension_attribute9": self._scalar(raw_attrs.get("extensionAttribute9")),
             "country": self._scalar(raw_attrs.get("c")),
             "ms_np_allow_dialin": bool(raw_attrs.get("msNPAllowDialin")),
@@ -582,6 +594,7 @@ class ADClient:
         "extensionAttribute1",
         "extensionAttribute2",
         "extensionAttribute3",
+        "extensionAttribute4",
         "extensionAttribute9",
         "givenName",
         "sn",

@@ -104,10 +104,30 @@ Two guards worth knowing:
   reading `department` or `accountEnabled` is refused too: those belong to HR and to the
   account lifecycle.
 
-  This is not hypothetical. MVSU's *Office 365 A1 for students* group keys on
+  This is not hypothetical. MVSU's *Office 365 A1 for students* group keyed on
   `(user.extensionAttribute1 -eq "Student")`, and dropping a student out of it by changing that
   field would tell import, reconcile, the audits and the non-person filter that they are no
   longer a student. **A licence group should key on a field that only means licensing.**
+
+### The rule pair to aim for
+
+`extensionAttribute4` exists for this and nothing else — AD ships fifteen, AD Connect syncs
+them all, and Warden used only 1, 2, 3 and 9:
+
+```
+A1:  (user.extensionAttribute1 -eq "Student") -and (user.extensionAttribute4 -ne "A3")
+A3:  (user.extensionAttribute1 -eq "Student") -and (user.extensionAttribute4 -eq "A3")
+```
+
+One write — `extensionAttribute4 = "A3"` — moves a student across. The A1 rule stops holding
+the moment it is set, so the old licence releases itself and the mutually-exclusive refusal
+never happens. Nothing about who the person is changes.
+
+Warden reads that shape directly. For an `-and` of equalities it checks the clauses it can
+read, and where exactly one is outstanding **that clause is the write** — "is a student"
+already holds and is left alone. Two outstanding clauses is refused rather than half-applied:
+the other one is usually an identity fact. An `-or` is never reasoned about clause by clause,
+because breaking one branch says nothing about the other.
 
 The two rules also have to be **mutually exclusive**. If the old rule still matches after the
 attribute changes, the account keeps the old license and the new one goes on being refused —

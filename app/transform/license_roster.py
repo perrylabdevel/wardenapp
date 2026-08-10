@@ -448,17 +448,41 @@ def parse_membership_rule(rule: str) -> dict[str, Any]:
     """
     text = str(rule or "").strip()
     clauses = [match.groupdict() for match in _RULE_CLAUSE.finditer(text)]
-    joined = re.sub(r"\s+", " ", text)
+    joined = re.sub(r"\s+", " ", text).lower()
+    has_or = " -or " in joined
+    has_not = " -not " in joined
     simple = (
         len(clauses) == 1
         and clauses[0]["operator"].lower() == "eq"
-        and " -or " not in joined.lower()
-        and " -and " not in joined.lower()
-        and " -not " not in joined.lower()
+        and not has_or
+        and " -and " not in joined
+        and not has_not
     )
+    # An -and of equalities is the rule shape a licence group actually wants:
+    # "is a student" *and* "is marked for this licence". Every clause has to
+    # hold, so the plan is decidable — check the ones already true of the
+    # account and write the one that is not. An -or is not: several different
+    # writes would satisfy it and choosing between them is a guess.
+    conjunction = (
+        len(clauses) > 1
+        and not has_or
+        and not has_not
+        and all(clause["operator"].lower() == "eq" for clause in clauses)
+        # Every literal in the text has to be a clause this parser understood,
+        # or something in the rule is doing work that is not being read.
+        and joined.count(" -eq ") == len(clauses)
+        and joined.count(" -and ") == len(clauses) - 1
+    )
+    # Safe to reason about clause by clause: every clause must hold, so a write
+    # that breaks one breaks the rule. An -or is not - breaking one clause says
+    # nothing, because another may still carry the membership.
+    analyzable = bool(clauses) and not has_or and not has_not
+
     return {
         "rule": text,
         "simple": simple,
+        "conjunction": conjunction,
+        "analyzable": analyzable,
         "attribute": clauses[0]["attribute"] if clauses else "",
         "operator": clauses[0]["operator"] if clauses else "",
         "value": clauses[0]["value"] if clauses else "",
@@ -513,6 +537,11 @@ def describe_dynamic_groups(
 #: licensing one. A rule reading one of those is reported and refused rather
 #: than satisfied by a write nobody asked for.
 GROUP_RULE_WRITABLE_ATTRIBUTES: dict[str, str] = {
+    # The one to key a licence rule on: nothing else in this app reads it.
+    "extensionattribute4": "extension_attribute4",
+    # Kept because an install may already use it this way. It carries a staff
+    # marker in the student-domain pilot, so a rule reading it is workable but
+    # not the one to reach for.
     "extensionattribute2": "extension_attribute2",
 }
 
@@ -536,6 +565,149 @@ GROUP_RULE_PROTECTED_ATTRIBUTES: dict[str, str] = {
         "licensing decision."
     ),
 }
+
+
+#: Entra attribute → the key `get_user_detail` returns it under, for the clauses
+#: a plan has to *check* rather than write. Wider than the writable set on
+#: purpose: "is this already true" is a read, and reading department to confirm
+#: a rule already holds is not the same as rewriting it.
+_RULE_READABLE_ATTRIBUTES: dict[str, str] = {
+    "extensionattribute1": "extension_attribute1",
+    "extensionattribute2": "extension_attribute2",
+    "extensionattribute3": "extension_attribute3",
+    "extensionattribute4": "extension_attribute4",
+    "extensionattribute9": "extension_attribute9",
+    "department": "department",
+    "jobtitle": "job_title",
+    "usertype": "user_type",
+    "country": "country",
+}
+
+
+def _classify_held(
+    held: list[dict[str, Any]],
+    target: dict[str, Any],
+    clause: dict[str, str],
+) -> tuple[list[str], list[dict[str, str]]]:
+    """Which held groups the write releases, and which will still match.
+
+    The exclusion clause is the whole point of the pattern: an A1 rule reading
+    `extensionAttribute4 -ne "A3"` stops holding the moment that attribute is
+    set to "A3", which is what frees the old licence. Reading only `-eq` clauses
+    called that group a blocker and made the correct configuration look broken.
+    """
+    releases: list[str] = []
+    blocking: list[dict[str, str]] = []
+    for group in held:
+        if group["group_id"] == target["group_id"]:
+            continue
+        if not group.get("analyzable"):
+            blocking.append({"name": group["name"], "rule": group["rule"]})
+            continue
+        released = False
+        for item in group["clauses"]:
+            if item["attribute"].lower() != clause["attribute"].lower():
+                continue
+            operator = item["operator"].lower()
+            same_value = item["value"].casefold() == clause["value"].casefold()
+            # -eq on another value stops holding; -ne on this value stops holding.
+            if (operator == "eq" and not same_value) or (operator == "ne" and same_value):
+                released = True
+                break
+        (releases.append(group["name"]) if released else blocking.append(
+            {"name": group["name"], "rule": group["rule"]}
+        ))
+    return releases, blocking
+
+
+def _plan_conjunction(
+    target: dict[str, Any],
+    held: list[dict[str, Any]],
+    current_values: dict[str, str],
+    fail: Any,
+) -> dict[str, Any]:
+    """Satisfy `A -and B` by writing the one clause that is not already true.
+
+    Every clause of an -and has to hold, so this is decidable rather than a
+    guess: read the ones Warden can read, and if exactly one is outstanding and
+    it is a licensing attribute, that clause is the write. Two outstanding
+    clauses is refused — the second may be an identity fact, and a rule the
+    account fails on two counts is not one account's problem to fix.
+    """
+    outstanding: list[dict[str, str]] = []
+    unreadable: list[str] = []
+    for clause in target["clauses"]:
+        readable = _RULE_READABLE_ATTRIBUTES.get(clause["attribute"].lower())
+        if not readable:
+            unreadable.append(clause["attribute"])
+            continue
+        if str(current_values.get(readable, "")).strip().casefold() != clause["value"].casefold():
+            outstanding.append(clause)
+
+    if unreadable:
+        return fail(
+            f"'{target['name']}' keys on {', '.join(sorted(set(unreadable)))}, which Warden "
+            "cannot read, so it cannot tell whether that part of the rule already holds.",
+            target_group=target["name"],
+        )
+    if not outstanding:
+        # Every clause already holds and the licence has not arrived: the rule
+        # is satisfied and something downstream is behind.
+        return {
+            "actionable": True,
+            "reason": "",
+            "target_group": target["name"],
+            "target_group_id": target["group_id"],
+            "attribute": target["clauses"][0]["attribute"],
+            "ldap_attribute": _RULE_READABLE_ATTRIBUTES[target["clauses"][0]["attribute"].lower()],
+            "value": target["clauses"][0]["value"],
+            "from_value": target["clauses"][0]["value"],
+            "already_set": True,
+            "releases": [],
+            "blocking_groups": [],
+            "held_groups": [],
+        }
+    if len(outstanding) > 1:
+        described = ", ".join(f"{clause['attribute']} = '{clause['value']}'" for clause in outstanding)
+        return fail(
+            f"This account fails {len(outstanding)} clauses of '{target['name']}' ({described}). "
+            "Warden writes one licensing attribute, not whatever else the rule asks for.",
+            target_group=target["name"],
+        )
+
+    clause = outstanding[0]
+    protected = GROUP_RULE_PROTECTED_ATTRIBUTES.get(clause["attribute"].lower())
+    if protected:
+        return fail(
+            f"The only clause of '{target['name']}' this account fails is on "
+            f"{clause['attribute']}, which Warden will not write for a licence change. "
+            f"{protected}",
+            target_group=target["name"],
+        )
+    ldap_attribute = GROUP_RULE_WRITABLE_ATTRIBUTES.get(clause["attribute"].lower())
+    if not ldap_attribute:
+        return fail(
+            f"The only clause of '{target['name']}' this account fails is on "
+            f"{clause['attribute']}, which Warden does not write.",
+            target_group=target["name"],
+        )
+
+    releases, blocking = _classify_held(held, target, clause)
+
+    return {
+        "actionable": True,
+        "reason": "",
+        "target_group": target["name"],
+        "target_group_id": target["group_id"],
+        "attribute": clause["attribute"],
+        "ldap_attribute": ldap_attribute,
+        "value": clause["value"],
+        "from_value": str(current_values.get(ldap_attribute, "")),
+        "already_set": False,
+        "releases": releases,
+        "blocking_groups": blocking,
+        "held_groups": [],
+    }
 
 
 def plan_group_move(
@@ -628,6 +800,8 @@ def plan_group_move(
         )
 
     target = carriers[0]
+    if target.get("conjunction") and not target["simple"]:
+        return _plan_conjunction(target, held, current_values or {}, _fail)
     if not target["simple"]:
         return _fail(
             f"'{target['name']}' has a membership rule Warden cannot read as one attribute and "
@@ -654,14 +828,12 @@ def plan_group_move(
     # only true when its rule reads the same attribute. Naming the ones that do
     # not is the difference between "this will work" and "this will add a licence
     # the tenant then refuses".
-    blocking = [
-        group
-        for group in held
-        if group["group_id"] != target["group_id"]
-        and (not group["simple"] or group["attribute"].lower() != target["attribute"].lower())
-    ]
-
     current = (current_values or {}).get(ldap_attribute, "")
+    releases, blocking_groups = _classify_held(
+        held,
+        target,
+        {"attribute": target["attribute"], "operator": "eq", "value": target["value"]},
+    )
     return {
         "actionable": True,
         "reason": "",
@@ -672,14 +844,6 @@ def plan_group_move(
         "value": target["value"],
         "from_value": current,
         "already_set": current == target["value"],
-        "releases": [
-            group["name"]
-            for group in held
-            if group["group_id"] != target["group_id"]
-            and group["simple"]
-            and group["attribute"].lower() == target["attribute"].lower()
-        ],
-        "blocking_groups": [
-            {"name": group["name"], "rule": group["rule"]} for group in blocking
-        ],
+        "releases": releases,
+        "blocking_groups": blocking_groups,
     }
