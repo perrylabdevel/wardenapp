@@ -659,3 +659,80 @@ def test_scan_refuses_to_report_health_when_neither_side_answered() -> None:
     with patch.object(SyncHealthService, "_graph_configured", return_value=False):
         with pytest.raises(ValueError, match="either side"):
             service.scan()
+
+
+# --- the scheduled-task path -----------------------------------------------
+#
+# Running the read as a SYSTEM task is the only route past the named pipe from a
+# remote Warden, and it moves the payload through a file and a remote pipeline.
+# Both of those have a way of turning a failure into a quiet success.
+
+
+def test_a_payload_written_by_powershell_survives_its_byte_order_mark() -> None:
+    from app.transform.sync_diagnose import parse_diagnostics
+
+    # Out-File -Encoding utf8 writes a BOM in 5.1, and str.strip() does not
+    # remove U+FEFF - so one invisible character read as "not readable JSON".
+    assert parse_diagnostics('﻿{"SyncCycleEnabled": true}')["SyncCycleEnabled"] is True
+
+
+def test_a_remote_error_with_a_zero_exit_code_is_not_treated_as_success() -> None:
+    import app.ad.sync as sync_module
+
+    class _Done:
+        returncode = 0
+        stdout = ""
+        stderr = "Get-ADSyncRunProfileResult : Access is denied."
+
+    original = sync_module._run_powershell
+    sync_module._run_powershell = lambda script, **kwargs: _Done()
+    try:
+        with pytest.raises(sync_module.AdSyncError, match="Access is denied"):
+            sync_module._run_on_sync_host(
+                "Get-ADSyncScheduler",
+                powershell_path="powershell.exe",
+                timeout_seconds=30,
+                execution=sync_module.SyncExecution.LOCAL,
+                expected_host=sync_module.current_host(),
+                winrm_host=None,
+                require_local_host=False,
+                bind_user="MVSU\\svc",
+                bind_password="pw",
+                adsync_config={},
+                purpose="AD Connect health",
+            )
+    finally:
+        sync_module._run_powershell = original
+
+
+def test_the_scheduled_task_launcher_keeps_a_failing_exit_code() -> None:
+    from app.ad.sync import _winrm_invoke_script_via_scheduled_task
+
+    captured = {}
+
+    class _Done:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    import app.ad.sync as sync_module
+
+    original = sync_module._run_powershell
+    sync_module._run_powershell = lambda script, **kwargs: (captured.update(script=script), _Done())[1]
+    try:
+        _winrm_invoke_script_via_scheduled_task(
+            "MVSU-AZURE.mvsu.edu",
+            "Get-ADSyncScheduler",
+            powershell_path="powershell.exe",
+            timeout_seconds=60,
+            bind_user="MVSU\\svc",
+            bind_password="pw",
+            adsync={"winrm_scheduled_task": True},
+        )
+    finally:
+        sync_module._run_powershell = original
+
+    # `if ($?) { $code = 0 }` ran after an assignment, whose own success is what
+    # $? then reported - so every run exited 0 and a failed read looked clean.
+    assert "if (`$?) {" not in captured["script"]
+    assert "$LASTEXITCODE" in captured["script"]

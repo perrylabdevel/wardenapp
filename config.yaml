@@ -277,7 +277,11 @@ security:
     trusted_proxies:
     - 10.0.0.98
     - 127.0.0.1
-    - localhost
+    # IP addresses and CIDR networks only - this is matched against the
+    # connecting peer's socket address, so a hostname never matches and is
+    # silently skipped. 'localhost' arrived here in place of ::1 and left IPv6
+    # loopback untrusted; test_security_config fails on it.
+    - ::1
     trust_forwarded_headers: true
     max_body_bytes: 104857600
     hsts: true

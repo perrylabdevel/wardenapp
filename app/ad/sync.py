@@ -695,7 +695,6 @@ try {{
     & '{powershell_path}' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$scriptPath' *>&1 |
         Out-File -FilePath '$stdoutPath' -Encoding utf8
     `$code = if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) {{ `$LASTEXITCODE }} else {{ 0 }}
-    if (`$?) {{ `$code = 0 }}
 }} catch {{
     `$_ | Out-String | Out-File -FilePath '$stderrPath' -Encoding utf8 -Append
     `$code = 1
@@ -1046,15 +1045,27 @@ def _run_on_sync_host(
         )
         target_host = host
 
+    stdout = (completed.stdout or "").strip()
+    stderr = (completed.stderr or "").strip()
     if completed.returncode != 0:
         raise AdSyncError(
             explain_winrm_failure(
-                (completed.stderr or completed.stdout or f"{purpose} failed.").strip(),
+                (stderr or stdout or f"{purpose} failed.").strip(),
                 host=target_host,
                 account=bind_user,
             )
         )
-    return (completed.stdout or "").strip(), target_host
+    if not stdout and stderr:
+        # Exit code 0 with nothing on stdout and something on stderr. The
+        # scheduled-task path can land here: `exit` inside a remote scriptblock
+        # ends the remote pipeline without failing the local process, so the
+        # remote error arrives as an error record while the return code stays 0.
+        # Treating that as success hands the caller an empty payload, which then
+        # reads as "the reply was not readable JSON" instead of the real error.
+        raise AdSyncError(
+            explain_winrm_failure(stderr, host=target_host, account=bind_user)
+        )
+    return stdout, target_host
 
 
 def collect_sync_health(

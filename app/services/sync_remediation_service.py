@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.ad.client import ADClient
 from app.services.base import ConfigBackedService
 from app.transform.sync_remediation import (
     build_plan,

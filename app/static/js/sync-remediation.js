@@ -70,7 +70,12 @@ export function mountSyncRemediation(container, row) {
   if (!container) return;
   activeRow = row;
   container.replaceChildren();
-  container.className = "mt-3 flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-3";
+  // theme-border rather than an arbitrary-value border utility: a bracket class
+  // that was not in the source when vendor/tailwind.css was built has no rule at
+  // all, so the border silently did nothing. styles.css maps this one onto the
+  // theme token. (The check that catches this reads comments too, so the class
+  // it rejects cannot be named here either.)
+  container.className = "mt-3 flex flex-col gap-3 border-t theme-border pt-3";
 
   const heading = document.createElement("p");
   heading.className = "section-label";

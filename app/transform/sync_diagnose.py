@@ -78,7 +78,11 @@ def object_error_for_lookup(payload: dict[str, Any]) -> str:
 
 def parse_diagnostics(raw: str) -> dict[str, Any]:
     """Parse the PowerShell JSON payload, tolerating an empty or noisy result."""
-    text = (raw or "").strip()
+    # lstrip the BOM before stripping whitespace: `str.strip()` does not remove
+    # U+FEFF, and PowerShell 5.1's `Out-File -Encoding utf8` writes one. The
+    # scheduled-task path routes its output through such a file, so a single
+    # invisible character would turn a good payload into "not readable JSON".
+    text = (raw or "").lstrip("﻿").strip()
     if not text:
         return {}
     try:
