@@ -54,6 +54,49 @@ Two things make that state impossible to mistake for health now:
   groups and contacts actually read — plus an **"N check(s) did not run — results incomplete"**
   badge on the summary strip.
 
+### The endpoint some checks need
+
+`Get-ADSyncScheduler` and `Get-ADSyncConnector` read the sync database. **Run history and
+connector-space lookups do not** — they reach the engine through a local WCF named pipe
+(`net.pipe://localhost/ADSyncManagement`) hosted by the ADSync service. So a scan can list
+your connectors and still be refused their run history, which is exactly the shape of the
+false-clean above.
+
+That endpoint refuses an **unelevated** caller, and over WinRM a session is elevated only when
+the connecting account is a **local administrator on the sync host**. That is why the same
+cmdlet works when you run it there by hand and fails from Warden. Membership in **ADSyncAdmins
+does not fix it** — that group governs the sync-database cmdlets, which are the ones that did
+answer. The finding names which of the three causes applies (service stopped, session not
+elevated, endpoint down pending a restart) using the session state the scan collects.
+
+Two ways out, and the repairs need the same one — every engine-driving repair (run profiles,
+sync cycles, schema refresh) goes through this endpoint:
+
+1. **Give Warden a sync-host account** (`.env`):
+
+   ```
+   AD_SYNC_USER=MVSU-AZURE\wardensync
+   AD_SYNC_PASSWORD=...
+   ```
+
+   A **separate credential from `AD_BIND_*` on purpose.** The two need different things: the
+   bind account needs directory rights, and this one needs to be a **local administrator on the
+   sync host** so its WinRM session carries an elevated token. Promoting the LDAP bind account
+   to get there would hand every LDAP operation a right it never needed. Scope this one to that
+   single server — not a domain admin.
+
+   Both halves are required; a user with no password falls back to `AD_BIND_*` rather than
+   half-applying. Unset, behaviour is exactly what it was before the setting existed.
+
+   It is **`.env`, not `config.yaml` or the Settings UI** — `config.yaml` is tracked in git and
+   holds no secrets, which is the rule the whole install follows.
+
+2. Or run Warden **on** the sync host with `adsync.execution: local`.
+
+**Confirming it worked:** the scan's coverage line names the account and its token —
+`Connected to the sync host as MVSU-AZURE\wardensync (elevated).` If it still reads
+*NOT elevated*, the account is not a local administrator there. No password is ever echoed.
+
 A related version trap is fixed with it: `Get-ADSyncConnectorStatistics` reports staged counts
 as `ExportAdds`/`ExportUpdates`/`ExportDeletes` on AD Connect 2.x and `PendingExportAdd`/… on
 older builds. Reading only the `Pending*` names cast a real backlog to `[int]$null = 0`, so the

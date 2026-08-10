@@ -274,6 +274,13 @@ try {{ $next = [datetime]$scheduler.NextSyncCycleStartTimeInUTC }} catch {{ }}
 $result = [ordered]@{{
     RunHost = "$env:COMPUTERNAME"
     RunAs = "$($identity.Name)"
+    # Whether this session holds an elevated token. Several ADSync cmdlets -
+    # run history among them - go through a local WCF named pipe that refuses an
+    # unelevated caller, and over WinRM the session is elevated only when the
+    # connecting account is a local administrator on the sync host. Without this
+    # the failure is indistinguishable from a permissions problem, and the
+    # advice for the two is different.
+    Elevated = [bool]((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
     AdSyncServiceStatus = if ($service) {{ "$($service.Status)" }} else {{ 'NotInstalled' }}
     SyncCycleEnabled = [bool]$scheduler.SyncCycleEnabled
     StagingModeEnabled = [bool]$scheduler.StagingModeEnabled

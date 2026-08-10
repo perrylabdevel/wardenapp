@@ -116,6 +116,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | Base DN | `DC=mvsu,DC=edu` |
 | DCs | `MVSU-DC6` (10.0.0.6), `mvsu-dc9` (10.0.0.9), `MVSU-DC3` (10.0.1.3) |
 | Service account | `AD_BIND_USER` in `.env` (Global Domain Account) |
+| Sync host account | `AD_SYNC_USER` in `.env`, optional — falls back to `AD_BIND_*`. Needs to be a **local administrator on MVSU-AZURE**: several ADSync cmdlets (run history, connector space, run profiles, sync cycles, schema refresh) go through a local named pipe that refuses an unelevated caller, and a WinRM session is elevated only when the connecting account is one. Kept separate so the LDAP bind account is not promoted to get it |
 | AD sync host | **MVSU-AZURE** (`execution: winrm` from other machines) |
 | Dev machine | `AN1-IT-TECH` — LDAP import works; sync via WinRM to MVSU-AZURE |
 | Web UI | `http://127.0.0.1:8080` (loopback only; publish off-site via Tailscale Serve) |

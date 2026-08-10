@@ -52,6 +52,26 @@ _SYNC_ERROR_CACHE: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 _SYNC_ERROR_LOCK = threading.Lock()
 
 
+def _connection_note(payload: dict[str, Any], configured_account: str) -> str:
+    """How the sync host answered: as whom, and with what token.
+
+    The elevation is the part that matters. Run history, connector-space
+    lookups and every engine repair go through a named pipe that refuses an
+    unelevated caller, so "connected as X (not elevated)" is the whole
+    explanation for a scan that could only read half the engine — and the line
+    an operator checks after pointing AD_SYNC_USER at a local administrator.
+    """
+    run_as = str(payload.get("RunAs") or configured_account or "unknown account")
+    elevated = payload.get("Elevated")
+    if elevated is True:
+        token = "elevated"
+    elif elevated is False:
+        token = "NOT elevated - the named-pipe checks and every repair will be refused"
+    else:
+        token = "elevation unknown"
+    return f"Connected to the sync host as {run_as} ({token})."
+
+
 class SyncHealthService(ConfigBackedService):
     def configure(self) -> None:
         self.adsync_cfg = self.config.get("adsync", {}) or {}
@@ -73,8 +93,7 @@ class SyncHealthService(ConfigBackedService):
             "require_local_host": self.adsync_cfg.get(
                 "require_local_host", execution == SyncExecution.LOCAL
             ),
-            "bind_user": self.settings.ad_bind_user,
-            "bind_password": self.settings.ad_bind_password,
+            **self._sync_host_auth(),
             "adsync_config": self.adsync_cfg,
         }
 
@@ -213,7 +232,12 @@ class SyncHealthService(ConfigBackedService):
                     f"{sum(len(item.get('Runs') or []) for item in connector_payload.get('Connectors') or [])} "
                     f"run result(s), {len(connector_payload.get('Events') or [])} event log "
                     f"entr(ies); {len(cloud_users)} Entra user(s), {len(cloud['groups'])} group(s), "
-                    f"{len(cloud['contacts'])} contact(s)."
+                    f"{len(cloud['contacts'])} contact(s). "
+                    # Who and how, because that is what decides whether the
+                    # named-pipe checks could run at all - and it is the only way
+                    # to confirm a configured AD_SYNC_USER actually took effect
+                    # without reading a password anywhere.
+                    + _connection_note(connector_payload, self._sync_host_account())
                 ),
             },
         ]

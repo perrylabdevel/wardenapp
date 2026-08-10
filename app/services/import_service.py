@@ -180,7 +180,9 @@ class ImportService(ConfigBackedService):
         }
 
     def _adsync_credentials(self) -> tuple[str, str]:
-        return self.settings.ad_bind_user, self.settings.ad_bind_password
+        # AD_SYNC_USER when set, bind account otherwise - see
+        # ConfigBackedService._sync_host_credentials for why they are separable.
+        return self._sync_host_credentials()
 
     def run_adsync(self, policy_type: SyncPolicyType | None = None) -> dict[str, Any]:
         self.reload_config()
