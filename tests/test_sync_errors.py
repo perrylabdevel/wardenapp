@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -463,6 +464,50 @@ def test_connector_names_are_quoted_into_the_script() -> None:
     assert "$connectorName = 'it''s - AAD'" in script
     assert "Add-ADSyncConnectorAttributeInclusion" in script
     assert "Update-ADSyncConnectorSchema" in script
+
+
+# ------------------------------------------------------- sync-host identity
+
+
+def test_the_sync_host_credential_is_separable_from_the_bind_account() -> None:
+    service = SyncHealthService()
+    service.settings = SimpleNamespace(
+        ad_bind_user="MVSU\\svc-ldap",
+        ad_bind_password="ldap-secret",
+        ad_sync_user="MVSU-AZURE\\wardensync",
+        ad_sync_password="sync-secret",
+        azure_tenant_id="",
+    )
+    # The LDAP bind account has no reason to be a local administrator on the
+    # sync host; this is what lets the elevated one exist without promoting it.
+    assert service._sync_host_auth() == {
+        "bind_user": "MVSU-AZURE\\wardensync",
+        "bind_password": "sync-secret",
+    }
+
+
+def test_a_half_set_sync_credential_falls_back_rather_than_half_applying() -> None:
+    service = SyncHealthService()
+    service.settings = SimpleNamespace(
+        ad_bind_user="MVSU\\svc-ldap",
+        ad_bind_password="ldap-secret",
+        ad_sync_user="MVSU-AZURE\\wardensync",
+        ad_sync_password="",
+        azure_tenant_id="",
+    )
+    # A user with no password would fail at the far end with an error naming
+    # neither credential.
+    assert service._sync_host_auth()["bind_user"] == "MVSU\\svc-ldap"
+
+
+def test_the_coverage_line_says_whether_the_session_was_elevated() -> None:
+    from app.services.sync_health_service import _connection_note
+
+    assert "NOT elevated" in _connection_note({"RunAs": "MVSU\\svc-ldap", "Elevated": False}, "")
+    assert "(elevated)" in _connection_note({"RunAs": "MVSU-AZURE\\wardensync", "Elevated": True}, "")
+    # Unknown is its own answer - it is what a payload from an older scan, or
+    # one that never reached the host, carries.
+    assert "elevation unknown" in _connection_note({}, "fallback-account")
 
 
 # ------------------------------------------------------------------ service

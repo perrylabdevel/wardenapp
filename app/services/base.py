@@ -115,6 +115,46 @@ class ConfigBackedService:
             deprioritize_ous=excluded_ous_from_config(self.config),
         )
 
+    # ----------------------------------------------------------- sync host
+
+    def _sync_host_credentials(self) -> tuple[str, str]:
+        """Who Warden connects to the AD Connect host as.
+
+        `AD_SYNC_USER` when set, the LDAP bind account otherwise. They are
+        separable because they need different things: the bind account needs
+        directory rights, and the sync-host account needs to be a **local
+        administrator on that one server** so its WinRM session carries an
+        elevated token. Without one, the ADSyncManagement named pipe refuses the
+        call, and run history, connector-space lookups and every engine repair
+        fail with "no endpoint listening" while the sync-database cmdlets answer
+        normally — a failure that reads as a permissions problem and is not one.
+
+        Both halves are required to override; a user without a password falls
+        back rather than half-applying, because a half-set credential fails at
+        the far end with an error that names neither.
+        """
+        user = (self.settings.ad_sync_user or "").strip()
+        password = self.settings.ad_sync_password or ""
+        if user and password:
+            return user, password
+        return self.settings.ad_bind_user, self.settings.ad_bind_password
+
+    def _sync_host_account(self) -> str:
+        """Which account the sync host is contacted as. Never the password."""
+        user, _ = self._sync_host_credentials()
+        return user
+
+    def _sync_host_auth(self) -> dict[str, str]:
+        """The credential as the keyword pair every `app.ad.sync` entry point takes.
+
+        A helper rather than two positional reads at each call site: there are
+        eight of them across four services, and a site that passed the bind user
+        with the sync password would fail at the far end with an error naming
+        neither.
+        """
+        user, password = self._sync_host_credentials()
+        return {"bind_user": user, "bind_password": password}
+
     # --------------------------------------------------------------- Graph
 
     def _graph_configured(self) -> bool:

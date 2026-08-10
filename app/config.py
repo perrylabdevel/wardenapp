@@ -13,6 +13,18 @@ class Settings(BaseSettings):
 
     ad_bind_user: str = Field(default="", alias="AD_BIND_USER")
     ad_bind_password: str = Field(default="", alias="AD_BIND_PASSWORD")
+    # Optional, and a different trust from the bind account above: the identity
+    # Warden connects to the **sync host** as. Several ADSync cmdlets — run
+    # history, connector-space lookups, run profiles, sync cycles — reach the
+    # engine through a local named pipe that refuses an unelevated caller, and
+    # over WinRM the session is elevated only when the connecting account is a
+    # local administrator on that host. The LDAP bind account has no reason to
+    # be one, so this exists rather than promoting it.
+    #
+    # Falls back to AD_BIND_* when unset, which is what every install did before
+    # this existed.
+    ad_sync_user: str = Field(default="", alias="AD_SYNC_USER")
+    ad_sync_password: str = Field(default="", alias="AD_SYNC_PASSWORD")
     azure_tenant_id: str = Field(default="", alias="AZURE_TENANT_ID")
     azure_client_id: str = Field(default="", alias="AZURE_CLIENT_ID")
     azure_client_secret: str = Field(default="", alias="AZURE_CLIENT_SECRET")

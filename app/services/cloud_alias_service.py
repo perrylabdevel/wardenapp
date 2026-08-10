@@ -59,8 +59,7 @@ class CloudAliasService(ConfigBackedService):
                     fetch_mailboxes_email_addresses(
                         chunk,
                         exo_config=self.exo_cfg,
-                        bind_user=self.settings.ad_bind_user,
-                        bind_password=self.settings.ad_bind_password,
+                        **self._sync_host_auth(),
                         adsync_config=self.config.get("adsync", {}),
                     )
                 )
@@ -299,8 +298,7 @@ class CloudAliasService(ConfigBackedService):
                 result = run_exo_script(
                     script,
                     exo_config=self.exo_cfg,
-                    bind_user=self.settings.ad_bind_user,
-                    bind_password=self.settings.ad_bind_password,
+                    **self._sync_host_auth(),
                     adsync_config=self.config.get("adsync", {}),
                 )
                 outcomes = parse_batch_alias_output(result.get("output") or "")

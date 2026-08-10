@@ -263,8 +263,7 @@ class UserEditorService(ConfigBackedService):
                 exo_proxy_addresses = fetch_mailbox_email_addresses(
                     identity,
                     exo_config=exo_cfg,
-                    bind_user=self.settings.ad_bind_user,
-                    bind_password=self.settings.ad_bind_password,
+                    **self._sync_host_auth(),
                     adsync_config=self.config.get("adsync", {}),
                 )
             except ExoExecutionError as exc:
@@ -324,8 +323,7 @@ class UserEditorService(ConfigBackedService):
                 require_local_host=adsync.get(
                     "require_local_host", execution == SyncExecution.LOCAL
                 ),
-                bind_user=self.settings.ad_bind_user,
-                bind_password=self.settings.ad_bind_password,
+                **self._sync_host_auth(),
                 adsync_config=adsync,
             )
         except AdSyncError as exc:
@@ -374,8 +372,7 @@ class UserEditorService(ConfigBackedService):
                 expected_host=adsync.get("host", "MVSU-AZURE"),
                 winrm_host=adsync.get("winrm_host"),
                 require_local_host=adsync.get("require_local_host", execution == SyncExecution.LOCAL),
-                bind_user=self.settings.ad_bind_user,
-                bind_password=self.settings.ad_bind_password,
+                **self._sync_host_auth(),
                 adsync_config=adsync,
             )
         except Exception as exc:
@@ -748,8 +745,7 @@ class UserEditorService(ConfigBackedService):
                 result = run_exo_script(
                     script,
                     exo_config=exo_cfg,
-                    bind_user=self.settings.ad_bind_user,
-                    bind_password=self.settings.ad_bind_password,
+                    **self._sync_host_auth(),
                     adsync_config=self.config.get("adsync", {}),
                 )
                 row["status"] = "FIXED"
