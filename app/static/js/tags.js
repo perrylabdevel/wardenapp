@@ -123,6 +123,7 @@ const TAG_TONES = new Map(Object.entries({
   NO_ID: WARN,
   DUPLICATE: NEUTRAL,
   PENDING: NEUTRAL,
+  GROUP_LICENSED: WARN,
 
   // Name lookup
   FOUND: OK,

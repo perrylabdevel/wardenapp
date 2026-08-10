@@ -281,6 +281,29 @@ class LicenseService(ConfigBackedService):
             )
             return
 
+        # A licence held from a group is the case a direct assignment cannot
+        # win. If its service plans are exclusive with the target's, Graph
+        # refuses the add - and no user-level call can remove the blocker,
+        # because the group's rule owns it. Saying that here is the difference
+        # between a decision and a batch of identical failures.
+        inherited = [
+            state for state in states if str(state.get("assignedByGroup") or "").strip()
+        ]
+        if inherited:
+            names = self._sku_names()
+            held = ", ".join(sorted(_state_label(state, names) for state in inherited))
+            row.update(
+                status="GROUP_LICENSED",
+                details=(
+                    f"This account already holds {held}. A licence assigned by a group cannot "
+                    "be removed on the user, so if its service plans are mutually exclusive "
+                    f"with {sku['name']} the assignment will be refused. Move the account "
+                    "between groups by changing the attribute their membership rules read - "
+                    "see the licensing dynamic-groups view."
+                ),
+            )
+            return
+
         needs_location = (row["usage_location"] or "").upper() != str(
             self.license_cfg.get("usage_location") or "US"
         ).upper()

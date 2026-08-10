@@ -47,6 +47,7 @@ case-folded, so `V00196533` and `v00196533` are one person and one row rather th
 | `AMBIGUOUS` | **Two or more accounts share the ID.** Never guessed — that is a `DUPLICATE_EXT3` finding for the AD audit, and picking one here would license whichever sorted first |
 | `NO_CLOUD_USER` | The AD account exists but has not reached Entra. Run a sync and preview again |
 | `NO_UPN` | The AD account has no UPN or mail to match on |
+| `GROUP_LICENSED` | **The account already holds a license from a group.** A direct assignment cannot win here: if the two SKUs' service plans are mutually exclusive Graph refuses the add, and no user-level call can remove a group-inherited license. The account has to move between groups |
 | `LOOKUP_FAILED` | AD or Graph refused the read; the row carries the error |
 | `INVALID_ID` / `NO_ID` / `DUPLICATE` | Roster lines that carry no usable ID, or repeat one |
 
@@ -55,6 +56,25 @@ gets a license and never appears in a report.
 
 Only `READY` and `ALREADY_ASSIGNED` rows can be selected for an assignment; the endpoint
 refuses the others by name even if the request is made directly.
+
+## Group-based licensing
+
+If licenses at your install are delivered by **dynamic groups**, a direct assignment is the
+wrong lever and this feature will say so rather than fail per row. Two facts drive that:
+
+* **Membership of a dynamic group cannot be changed through any API.** Graph refuses an add
+  or a remove — the membership rule owns it. The only lever is the attribute the rule reads.
+* **A group-inherited license cannot be removed on the user.** So when Graph answers
+  `service plans … are mutually exclusive`, the blocking license is not something Warden can
+  clear; the account must stop matching the old group's rule.
+
+`GET /api/licensing/dynamic-groups` lists every dynamic group that carries a license, with
+the rule that fills it, split into rules Warden can read as one attribute and one value and
+rules it cannot. A compound rule is reported unparsed and never acted on: one attribute write
+cannot satisfy it with confidence, and a wrong write moves somebody into the wrong license.
+
+The two rules also have to be **mutually exclusive**. If the old rule still matches after the
+attribute changes, the account keeps the old license and the new one goes on being refused.
 
 ## Seats
 

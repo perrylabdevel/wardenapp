@@ -399,8 +399,9 @@ def test_the_preview_records_what_the_account_already_holds_and_from_where() -> 
         {"202145017": [_ad_match()]},
     )
     row = job.rows[0]
-    assert row["status"] == "READY"
-    # Visible before the run, so a conflict is not discovered by causing one.
+    # A group-held licence is no longer READY - see the GROUP_LICENSED test
+    # below - but what it holds and where from is recorded either way.
+    assert row["status"] == "GROUP_LICENSED"
     assert "Office 365 A1 for students (group group-guid-1)" in row["current_licenses"]
     assert row["group_assigned_licenses"]
 
@@ -479,3 +480,23 @@ def test_the_service_separates_actionable_rules_from_unreadable_ones() -> None:
         result = service.list_dynamic_groups()
     assert [group["name"] for group in result["actionable"]] == ["Lic-A3-Students"]
     assert [group["name"] for group in result["unreadable"]] == ["Lic-A1-Students"]
+
+
+def test_an_account_licensed_by_a_group_is_not_offered_a_direct_assignment() -> None:
+    job = _preview(
+        _service(),
+        _graph(
+            cloud_user={"id": "cloud-1", "usageLocation": "US"},
+            states=[{"skuId": "bbbb-2222", "assignedByGroup": "group-a1"}],
+        ),
+        {"202145017": [_ad_match()]},
+    )
+    row = job.rows[0]
+    # Graph refuses the add when the plans are exclusive, and no user-level call
+    # can remove the blocker - so READY here would promise something that cannot
+    # happen, once per row.
+    assert row["status"] == "GROUP_LICENSED"
+    assert "cannot be removed on the user" in row["details"]
+    from app.services.license_service import ASSIGNABLE_STATUSES
+
+    assert "GROUP_LICENSED" not in ASSIGNABLE_STATUSES
