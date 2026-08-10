@@ -74,7 +74,7 @@ const COLUMN_PRESETS = {
   // A sync finding is read as a sentence: what broke, why, and what clears it.
   // The reason column is wide and that is the point — the whole feature is the
   // explanation, and truncating it here would send the reader back to the app.
-  sync_health: ["category", "severity", "scope", "details", "reason", "recommended_action", "connector", "display_name", "mail", "distinguished_name", "manual_steps"],
+  sync_health: ["category", "severity", "scope", "object_type", "details", "reason", "recommended_action", "connector", "display_name", "mail", "distinguished_name", "manual_steps"],
   sync_heal: ["status", "action", "display_name", "connector", "schema_attribute", "details", "messages"],
   adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };

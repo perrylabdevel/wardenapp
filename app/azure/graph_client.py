@@ -113,6 +113,14 @@ SYNC_ERROR_USER_SELECT = (
     "onPremisesSyncEnabled,onPremisesDistinguishedName,onPremisesSamAccountName,"
     "onPremisesLastSyncDateTime,onPremisesProvisioningErrors"
 )
+SYNC_ERROR_GROUP_SELECT = (
+    "id,displayName,mail,mailNickname,proxyAddresses,onPremisesSyncEnabled,"
+    "onPremisesDistinguishedName,onPremisesSamAccountName,onPremisesLastSyncDateTime,"
+    "onPremisesProvisioningErrors"
+)
+SYNC_ERROR_CONTACT_SELECT = (
+    "id,displayName,mail,proxyAddresses,onPremisesSyncEnabled,onPremisesProvisioningErrors"
+)
 DELETED_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime,"
     "onPremisesImmutableId"
@@ -385,6 +393,26 @@ class GraphDirectoryClient:
 
     def iter_all_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
+
+    def iter_groups_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Groups carrying on-prem provisioning errors.
+
+        The tenant's sync-error report counts users, groups **and** contacts;
+        walking only `/users` reported zero at an install whose failing exports
+        were on other object types. Duplicate `proxyAddresses` on a mail-enabled
+        group is one of the commonest causes of a stuck export.
+        """
+        return self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/groups",
+            initial_params={"$select": SYNC_ERROR_GROUP_SELECT, "$top": str(page_size)},
+        )
+
+    def iter_contacts_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Organizational contacts carrying on-prem provisioning errors."""
+        return self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/contacts",
+            initial_params={"$select": SYNC_ERROR_CONTACT_SELECT, "$top": str(page_size)},
+        )
 
     def iter_users_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         """Every Entra user, carrying its provisioning errors — unfiltered.

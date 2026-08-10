@@ -74,7 +74,7 @@ def _object_diagnostic_script(distinguished_name: str) -> str:
     A sync cycle that "succeeds" says nothing about a single user: the object can
     be outside the connector's OU filter, `cloudFiltered` by a sync rule, imported
     but never joined to a metaverse object, or blocked behind a connector-wide
-    export error. Each of those looks identical from the outside — a delta that
+    export error. Each of those looks identical from the outside - a delta that
     changes nothing.
     """
     dn = _escape_ps_single_quoted(distinguished_name)
@@ -150,12 +150,25 @@ foreach ($connector in Get-ADSyncConnector) {{
     # until an import confirms them, and nothing about the object itself looks
     # wrong while that is true.
     try {{
+        # Both naming schemes: 2.x reports ExportAdds/ExportUpdates/ExportDeletes
+        # and older builds PendingExportAdd/Update/Delete. Reading only the
+        # Pending* names cast a real backlog to [int]$null = 0, so this finding
+        # never fired on a 2.x host - the state it exists to catch.
         $stats = Get-ADSyncConnectorStatistics -ConnectorName $connector.Name -ErrorAction Stop
-        $entry.PendingExports = [int]$stats.PendingExportAdd + [int]$stats.PendingExportUpdate + [int]$stats.PendingExportDelete
-        $entry.PendingImports = [int]$stats.PendingImportAdd + [int]$stats.PendingImportUpdate + [int]$stats.PendingImportDelete
+        $names = @($stats.PSObject.Properties | ForEach-Object {{ $_.Name }})
+        $exports = 0
+        $imports = 0
+        foreach ($field in @('ExportAdds','ExportUpdates','ExportDeletes','PendingExportAdd','PendingExportUpdate','PendingExportDelete')) {{
+            if ($names -contains $field) {{ $exports += [int]$stats.$field }}
+        }}
+        foreach ($field in @('ImportAdds','ImportUpdates','ImportDeletes','PendingImportAdd','PendingImportUpdate','PendingImportDelete')) {{
+            if ($names -contains $field) {{ $imports += [int]$stats.$field }}
+        }}
+        $entry.PendingExports = $exports
+        $entry.PendingImports = $imports
     }} catch {{ }}
     # The OU filter lives on the connector object, which reads from the sync
-    # database — so scope is answerable even when the management endpoint is not.
+    # database - so scope is answerable even when the management endpoint is not.
     try {{
         foreach ($partition in $connector.Partitions) {{
             $scope = $partition.ConnectorPartitionScope
@@ -247,7 +260,7 @@ def _sync_health_script(*, event_hours: int, runs_per_connector: int) -> str:
 
     Everything here is a read. The Application event log is included because the
     run result names the failure *class* ("stopped-extension-dll-exception")
-    while only the event names the *cause* — the attribute the connector schema
+    while only the event names the *cause* - the attribute the connector schema
     is missing, which is what makes the repair runnable without a human reading
     the log.
     """
@@ -272,6 +285,12 @@ $result = [ordered]@{{
     SchedulerOverdue = [bool]($next -ne $null -and $next -lt (Get-Date).ToUniversalTime() -and -not $scheduler.SyncCycleInProgress)
     Connectors = @()
     Events = @()
+    # Every section below records why it could not answer instead of returning
+    # an empty list. A swallowed error here reads on screen as "nothing is
+    # wrong", which is the one thing it never means: this scan reported a clean
+    # engine at an install whose every export was ending completed-export-errors,
+    # because the run-history call failed and the catch said nothing.
+    ReadErrors = @()
 }}
 foreach ($connector in Get-ADSyncConnector) {{
     $entry = [ordered]@{{
@@ -279,13 +298,34 @@ foreach ($connector in Get-ADSyncConnector) {{
         Type = "$($connector.Type)"
         PendingExports = -1
         PendingImports = -1
+        StatisticsFields = ''
         Runs = @()
+        RunSteps = @()
     }}
     try {{
         $stats = Get-ADSyncConnectorStatistics -ConnectorName $connector.Name -ErrorAction Stop
-        $entry.PendingExports = [int]$stats.PendingExportAdd + [int]$stats.PendingExportUpdate + [int]$stats.PendingExportDelete
-        $entry.PendingImports = [int]$stats.PendingImportAdd + [int]$stats.PendingImportUpdate + [int]$stats.PendingImportDelete
-    }} catch {{ }}
+        # Property names differ by AD Connect version: 2.x reports the staged
+        # counts as ExportAdds/ExportUpdates/ExportDeletes, older builds as
+        # PendingExportAdd/Update/Delete. Reading only the Pending* names cast
+        # four staged deletes to [int]$null = 0 and reported a clean connector -
+        # so both are read, and which ones existed is recorded.
+        $names = @($stats.PSObject.Properties | ForEach-Object {{ $_.Name }})
+        $entry.StatisticsFields = ($names -join ',')
+        $exportFields = @('ExportAdds','ExportUpdates','ExportDeletes','PendingExportAdd','PendingExportUpdate','PendingExportDelete')
+        $importFields = @('ImportAdds','ImportUpdates','ImportDeletes','PendingImportAdd','PendingImportUpdate','PendingImportDelete')
+        $exports = 0
+        $imports = 0
+        foreach ($field in $exportFields) {{ if ($names -contains $field) {{ $exports += [int]$stats.$field }} }}
+        foreach ($field in $importFields) {{ if ($names -contains $field) {{ $imports += [int]$stats.$field }} }}
+        $entry.PendingExports = $exports
+        $entry.PendingImports = $imports
+    }} catch {{
+        $result.ReadErrors += ,[ordered]@{{
+            Section = 'ConnectorStatistics'
+            Connector = "$($connector.Name)"
+            Error = "$($_.Exception.Message)"
+        }}
+    }}
     try {{
         foreach ($run in @(Get-ADSyncRunProfileResult -ConnectorId $connector.Identifier -NumberRequested {runs_per_connector} -ErrorAction Stop)) {{
             $entry.Runs += ,[ordered]@{{
@@ -293,12 +333,38 @@ foreach ($connector in Get-ADSyncConnector) {{
                 Result = "$($run.Result)"
                 StartDate = "$($run.StartDate)"
             }}
+            # For the runs that did not finish clean, whatever the step results
+            # expose about *how many* objects failed. Read by property name
+            # pattern rather than a fixed list, because the counter names vary
+            # by version and a wrong guess would silently report zero.
+            if ("$($run.Result)" -and "$($run.Result)" -ne 'success' -and $entry.RunSteps.Count -lt 3) {{
+                foreach ($step in @($run.RunStepResults)) {{
+                    $counters = @{{}}
+                    foreach ($property in $step.PSObject.Properties) {{
+                        if ($property.Name -like '*Error*' -and "$($property.Value)" -and "$($property.Value)" -ne '0') {{
+                            $counters[$property.Name] = "$($property.Value)"
+                        }}
+                    }}
+                    $entry.RunSteps += ,[ordered]@{{
+                        RunProfile = "$($run.RunProfileName)"
+                        StartDate = "$($run.StartDate)"
+                        StepResult = "$($step.StepResult)"
+                        Counters = $counters
+                    }}
+                }}
+            }}
         }}
-    }} catch {{ }}
+    }} catch {{
+        $result.ReadErrors += ,[ordered]@{{
+            Section = 'RunHistory'
+            Connector = "$($connector.Name)"
+            Error = "$($_.Exception.Message)"
+        }}
+    }}
     $result.Connectors += ,$entry
 }}
 # Provider names have varied across AD Connect versions, so filter on the log and
-# level and match the provider loosely — an empty event list would silently turn
+# level and match the provider loosely - an empty event list would silently turn
 # "the schema is missing reasonFiltered" back into "the import failed, unknown why".
 try {{
     $since = (Get-Date).AddHours(-{event_hours})
@@ -312,8 +378,18 @@ try {{
             Message = "$($event.Message)"
         }}
     }}
-}} catch {{ }}
-[PSCustomObject]$result | ConvertTo-Json -Depth 6 -Compress
+}} catch {{
+    # 'No events were found' is an answer, not a failure - anything else means
+    # the log could not be read, and a schema crash would go unnamed.
+    if ("$($_.Exception.Message)" -notmatch 'No events were found') {{
+        $result.ReadErrors += ,[ordered]@{{
+            Section = 'EventLog'
+            Connector = ''
+            Error = "$($_.Exception.Message)"
+        }}
+    }}
+}}
+[PSCustomObject]$result | ConvertTo-Json -Depth 7 -Compress
 """
 
 
@@ -449,7 +525,15 @@ def _run_powershell(
     script_path = ""
     try:
         if use_file:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".ps1", delete=False, encoding="utf-8") as handle:
+            # utf-8-sig, not utf-8: Windows PowerShell 5.1 reads a .ps1 as ANSI
+            # unless it starts with a BOM, and a UTF-8 em-dash decoded as
+            # Windows-1252 ends in byte 0x94 - a right curly quote, which
+            # PowerShell accepts as a string delimiter and which therefore closes
+            # any double-quoted string it sits in. That shipped once already in
+            # deploy/windows (see tests/test_powershell_encoding.py); the same
+            # trap applies to every script written here, and an EXO batch is the
+            # one most likely to carry a name with an accent in it.
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".ps1", delete=False, encoding="utf-8-sig") as handle:
                 handle.write(script)
                 script_path = handle.name
             completed = subprocess.run(

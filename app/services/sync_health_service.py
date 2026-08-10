@@ -48,7 +48,7 @@ from app.transform.sync_errors import (
 #: Entra's user list, cached the same way the cloud audit caches its own — the
 #: scan is expected to be re-run while working through the findings, and a
 #: 6,600-user page walk per refresh would make that unpleasant.
-_SYNC_ERROR_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SYNC_ERROR_CACHE: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 _SYNC_ERROR_LOCK = threading.Lock()
 
 
@@ -78,7 +78,13 @@ class SyncHealthService(ConfigBackedService):
             "adsync_config": self.adsync_cfg,
         }
 
-    def _load_cloud_users(self, *, refresh: bool) -> list[dict[str, Any]]:
+    def _load_cloud_objects(self, *, refresh: bool) -> dict[str, list[dict[str, Any]]]:
+        """Users, groups and contacts — the three kinds the tenant report counts.
+
+        Groups and contacts are best effort. A tenant that refuses either read
+        still gets the user half plus a named gap, which is the same contract
+        the two halves of the scan follow.
+        """
         ttl = 0 if refresh else int((self.config.get("ad_audit", {}) or {}).get("graph_cache_seconds", 1800))
         key = (self.settings.azure_tenant_id or "default").strip().lower()
         now = time.monotonic()
@@ -87,11 +93,27 @@ class SyncHealthService(ConfigBackedService):
                 hit = _SYNC_ERROR_CACHE.get(key)
                 if hit and hit[0] > now:
                     return hit[1]
-        users = self._graph_client().iter_users_for_sync_errors()
+
+        graph = self._graph_client()
+        collected: dict[str, list[dict[str, Any]]] = {
+            "users": graph.iter_users_for_sync_errors(),
+            "groups": [],
+            "contacts": [],
+            "errors": [],
+        }
+        for name, reader in (
+            ("groups", graph.iter_groups_for_sync_errors),
+            ("contacts", graph.iter_contacts_for_sync_errors),
+        ):
+            try:
+                collected[name] = reader()
+            except Exception as exc:
+                collected["errors"].append(f"{name}: {exc}")
+
         if ttl > 0:
             with _SYNC_ERROR_LOCK:
-                _SYNC_ERROR_CACHE[key] = (now + ttl, users)
-        return users
+                _SYNC_ERROR_CACHE[key] = (now + ttl, collected)
+        return collected
 
     # ---------------------------------------------------------------- scan
 
@@ -130,11 +152,11 @@ class SyncHealthService(ConfigBackedService):
         else:
             connector_error = "AD sync is disabled in config.yaml (adsync.enabled)."
 
-        cloud_users: list[dict[str, Any]] = []
+        cloud: dict[str, list[dict[str, Any]]] = {"users": [], "groups": [], "contacts": [], "errors": []}
         cloud_error = ""
         if self._graph_configured():
             try:
-                cloud_users = self._load_cloud_users(refresh=refresh)
+                cloud = self._load_cloud_objects(refresh=refresh)
             except Exception as exc:
                 cloud_error = str(exc)
         else:
@@ -142,6 +164,7 @@ class SyncHealthService(ConfigBackedService):
                 "Microsoft Graph is not configured, so Entra's own provisioning errors "
                 "could not be read."
             )
+        cloud_users = cloud["users"]
 
         if connector_error and cloud_error:
             # Neither half answered. An empty findings list would read as "the
@@ -151,10 +174,11 @@ class SyncHealthService(ConfigBackedService):
                 f"Sync host: {connector_error} Entra: {cloud_error}"
             )
 
-        with_errors = [user for user in cloud_users if user.get("onPremisesProvisioningErrors")]
         rows = build_sync_error_rows(
             connector_payload=connector_payload,
-            cloud_users=with_errors,
+            cloud_users=[item for item in cloud_users if item.get("onPremisesProvisioningErrors")],
+            cloud_groups=[item for item in cloud["groups"] if item.get("onPremisesProvisioningErrors")],
+            cloud_contacts=[item for item in cloud["contacts"] if item.get("onPremisesProvisioningErrors")],
         )
         for row in rows:
             row.setdefault("status", row.get("severity", "info").upper())
@@ -164,6 +188,8 @@ class SyncHealthService(ConfigBackedService):
         job.summary = summarize_sync_errors(
             rows,
             users_scanned=len(cloud_users),
+            groups_scanned=len(cloud["groups"]),
+            contacts_scanned=len(cloud["contacts"]),
             connector_checked=not connector_error,
         )
         blockers = job.summary.get("BLOCKERS", 0)
@@ -172,14 +198,42 @@ class SyncHealthService(ConfigBackedService):
                 "code": "SYNC_HEALTH_SCAN_COMPLETE",
                 "message": (
                     f"{len(rows)} finding(s) — {job.summary.get('CONNECTOR_FINDINGS', 0)} on the "
-                    f"sync engine, {job.summary.get('ACCOUNT_ERRORS', 0)} on accounts; "
-                    f"{blockers} blocker(s) across {len(cloud_users)} Entra user(s)."
+                    f"sync engine, {job.summary.get('ACCOUNT_ERRORS', 0)} on directory objects; "
+                    f"{blockers} blocker(s)."
                 ),
-            }
+            },
+            # What the scan actually read, every time. A zero finding count is
+            # only meaningful beside the counts behind it: this scan once
+            # reported a clean engine because the run-history call had failed,
+            # and nothing on screen said how many runs it had looked at.
+            {
+                "code": "SYNC_HEALTH_COVERAGE",
+                "message": (
+                    f"Read {len(connector_payload.get('Connectors') or [])} connector(s), "
+                    f"{sum(len(item.get('Runs') or []) for item in connector_payload.get('Connectors') or [])} "
+                    f"run result(s), {len(connector_payload.get('Events') or [])} event log "
+                    f"entr(ies); {len(cloud_users)} Entra user(s), {len(cloud['groups'])} group(s), "
+                    f"{len(cloud['contacts'])} contact(s)."
+                ),
+            },
         ]
+        if job.summary.get("CHECKS_SKIPPED"):
+            job.issues.append(
+                {
+                    "code": "SYNC_HEALTH_INCOMPLETE",
+                    "message": (
+                        f"{job.summary['CHECKS_SKIPPED']} check(s) on the sync host could not run — "
+                        "see the CHECK_DID_NOT_RUN rows. These results are incomplete, not clean."
+                    ),
+                }
+            )
         for code, message in (
             ("SYNC_HOST_UNREADABLE", connector_error),
             ("ENTRA_UNREADABLE", cloud_error),
+            (
+                "ENTRA_PARTIAL",
+                "; ".join(cloud["errors"]) if cloud["errors"] else "",
+            ),
         ):
             if message:
                 job.issues.append({"code": code, "message": message})

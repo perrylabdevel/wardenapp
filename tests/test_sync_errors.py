@@ -153,6 +153,76 @@ def test_a_disabled_scheduler_outranks_the_overdue_reading() -> None:
     assert "SCHEDULER_STALLED" not in categories(rows)
 
 
+# --- the regression: a scan that reported a clean engine at a broken install ---
+
+# What MVSU-AZURE actually reports: both connectors ending every Export with
+# completed-export-errors, every 30 minutes, while Delta Import and Delta
+# Synchronization succeed. The first version of this scan called that healthy.
+LIVE_EXPORT_ERRORS = {
+    "RunHost": "MVSU-AZURE",
+    "AdSyncServiceStatus": "Running",
+    "SyncCycleEnabled": True,
+    "StagingModeEnabled": False,
+    "SyncCycleInProgress": False,
+    "SchedulerOverdue": False,
+    "Events": [],
+    "ReadErrors": [],
+    "Connectors": [
+        {
+            "Name": "mvsu.edu",
+            "PendingExports": 4,
+            "Runs": [
+                {"RunProfile": "Export", "Result": "completed-export-errors", "StartDate": "8/10/2026 2:20:59 PM"},
+                {"RunProfile": "Delta Synchronization", "Result": "success", "StartDate": "8/10/2026 2:20:56 PM"},
+                {"RunProfile": "Delta Import", "Result": "success", "StartDate": "8/10/2026 2:20:47 PM"},
+                {"RunProfile": "Export", "Result": "completed-export-errors", "StartDate": "8/10/2026 1:50:55 PM"},
+                {"RunProfile": "Export", "Result": "completed-export-errors", "StartDate": "8/10/2026 1:20:49 PM"},
+            ],
+            "RunSteps": [
+                {
+                    "RunProfile": "Export",
+                    "StepResult": "completed-export-errors",
+                    "Counters": {"ExportErrors": "4"},
+                }
+            ],
+        }
+    ],
+}
+
+
+def test_repeated_export_errors_are_a_blocker_not_a_clean_engine() -> None:
+    rows = connector_rows(LIVE_EXPORT_ERRORS)
+    run = next(row for row in rows if row["category"] == "RUN_ERRORS")
+    assert run["severity"] == "blocker"
+    # The recurrence is the difference between "one export last Tuesday" and
+    # "every cycle since this morning", and only the run list holds it.
+    assert "3×" in run["details"]
+    assert "ExportErrors 4" in run["reason"]
+
+
+def test_a_check_that_could_not_run_is_a_finding_not_an_empty_list() -> None:
+    payload = {
+        **LIVE_EXPORT_ERRORS,
+        # What the first version did silently: the run-history call failed, so
+        # Runs came back empty and the engine looked clean.
+        "Connectors": [{"Name": "mvsu.edu", "PendingExports": -1, "Runs": []}],
+        "ReadErrors": [
+            {
+                "Section": "RunHistory",
+                "Connector": "mvsu.edu",
+                "Error": "Access to the path is denied.",
+            }
+        ],
+    }
+    rows = connector_rows(payload)
+    skipped = next(row for row in rows if row["category"] == "CHECK_DID_NOT_RUN")
+    assert "run history" in skipped["details"]
+    assert "Access to the path is denied." in skipped["reason"]
+    assert "incomplete" in skipped["reason"]
+    # And it must be impossible to read the summary as healthy.
+    assert summarize_sync_errors(rows)["CHECKS_SKIPPED"] == 1
+
+
 # ----------------------------------------------------------------- accounts
 
 
@@ -202,6 +272,31 @@ def test_cloud_mastered_rows_do_not_offer_an_on_prem_heal() -> None:
     row = build_sync_error_rows(cloud_users=users)[0]
     assert ACTION_HEAL_PROXIES not in row["heal_actions"]
     assert "cloud-mastered" in row["manual_steps"][0]
+
+
+def test_group_and_contact_errors_are_scanned_but_never_offered_a_user_heal() -> None:
+    error = [{"category": "PropertyConflict", "propertyCausingError": "ProxyAddresses", "value": "smtp:staff@mvsu.edu"}]
+    rows = build_sync_error_rows(
+        cloud_groups=[
+            {
+                "id": "g1",
+                "displayName": "Staff All",
+                "mail": "staff@mvsu.edu",
+                "onPremisesDistinguishedName": "CN=Staff All,OU=Groups,DC=mvsu,DC=edu",
+                "onPremisesProvisioningErrors": error,
+            }
+        ],
+        cloud_contacts=[
+            {"id": "k1", "displayName": "Vendor Contact", "onPremisesProvisioningErrors": error}
+        ],
+    )
+    # The tenant's sync-error count includes these; walking /users alone
+    # answered "no errors" to an alert that was counting them.
+    assert {row["object_type"] for row in rows} == {"GROUP", "CONTACT"}
+    group = next(row for row in rows if row["object_type"] == "GROUP")
+    # Proxy heal reads and writes an AD user, so a group must not be offered it.
+    assert ACTION_HEAL_PROXIES not in group["heal_actions"]
+    assert "not a user account" in group["manual_steps"][0]
 
 
 def test_rows_are_ordered_connector_first_because_accounts_are_downstream() -> None:

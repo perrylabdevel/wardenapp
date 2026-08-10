@@ -100,6 +100,7 @@ SYNC_HEALTH_COLUMNS = [
     "status",
     "severity",
     "scope",
+    "object_type",
     "category",
     "details",
     "reason",

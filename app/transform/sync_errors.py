@@ -160,6 +160,34 @@ CATEGORY_LARGE_OBJECT = "LARGE_ATTRIBUTE"
 CATEGORY_FEDERATED_DOMAIN = "FEDERATED_DOMAIN_CHANGE"
 CATEGORY_SOFT_MATCH = "INVALID_SOFT_MATCH"
 CATEGORY_OBJECT_ERROR = "OBJECT_SYNC_ERROR"
+CATEGORY_READ_ERROR = "CHECK_DID_NOT_RUN"
+
+#: How each section of the sync-host read is named when it could not answer.
+_READ_SECTIONS = {
+    "RunHistory": (
+        "run history",
+        "Connector run results are how a failing export is seen at all. Without them the "
+        "scan cannot tell a healthy connector from one ending every cycle in "
+        "completed-export-errors, and it will report the engine as clean.",
+        "Confirm the account Warden binds with is in ADSyncAdmins on the sync host and that "
+        "its session is elevated, then re-run the scan.",
+    ),
+    "ConnectorStatistics": (
+        "connector statistics",
+        "Staged-but-unconfirmed changes are read from here. Without them an export backlog "
+        "blocking provisioning to this connector is invisible.",
+        "Run Get-ADSyncConnectorStatistics locally in an elevated PowerShell to see the error "
+        "in full.",
+    ),
+    "EventLog": (
+        "the Application event log",
+        "The run result names the failure class; only the event names the cause. Without the "
+        "log a crashed import cannot say which attribute the connector schema is missing, so "
+        "the schema repair cannot be pre-filled.",
+        "Confirm the bind account may read the Application log on the sync host (membership in "
+        "Event Log Readers), then re-run the scan.",
+    ),
+}
 
 # Run results meaning the connector could not run at all — the same set
 # `app.transform.sync_diagnose` treats as decisive for a single object, and for
@@ -328,6 +356,24 @@ def _scheduler_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return findings
 
 
+def _step_counters(connector: dict[str, Any], profile: str) -> str:
+    """Whatever the run's step results say about how many objects failed.
+
+    Collected by property-name pattern on the sync host rather than from a fixed
+    list, because the counter names differ by AD Connect version — and a wrong
+    guess reports zero rather than failing, which is the mistake this whole
+    correction is about.
+    """
+    parts: list[str] = []
+    for step in connector.get("RunSteps") or []:
+        if not isinstance(step, dict) or str(step.get("RunProfile") or "") != profile:
+            continue
+        counters = step.get("Counters")
+        if isinstance(counters, dict):
+            parts.extend(f"{key} {value}" for key, value in counters.items() if value)
+    return ", ".join(dict.fromkeys(parts))
+
+
 def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     events = [item for item in (payload.get("Events") or []) if isinstance(item, dict)]
@@ -338,8 +384,9 @@ def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         name = str(connector.get("Name") or "?")
 
+        runs = [item for item in (connector.get("Runs") or []) if isinstance(item, dict)]
         seen: set[str] = set()
-        for run in connector.get("Runs") or []:
+        for run in runs:
             if not isinstance(run, dict):
                 continue
             result = str(run.get("Result") or "").strip()
@@ -408,23 +455,59 @@ def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 continue
 
             is_export = "export" in profile.lower() or "export" in result.lower()
+            # How many of the runs read carry this same result, and how many of
+            # those runs there were. "Every export in the last 10 cycles" is a
+            # different problem from "one export last Tuesday", and the run list
+            # is the only place that distinction exists.
+            same_result = sum(
+                1
+                for other in runs
+                if isinstance(other, dict) and str(other.get("Result") or "").strip() == result
+            )
+            same_profile = sum(
+                1
+                for other in runs
+                if isinstance(other, dict)
+                and str(other.get("RunProfile") or "").strip() == profile
+            )
+            recurrence = (
+                f" This is not a one-off: {same_result} of the last {same_profile} "
+                f"{profile} run(s) read ended the same way."
+                if same_result > 1
+                else ""
+            )
+            counters = _step_counters(connector, profile)
+            counted = (
+                f" The run step reports {counters}."
+                if counters
+                else ""
+            )
             findings.append(
                 _row(
                     category=CATEGORY_RUN_ERRORS,
                     scope=SCOPE_CONNECTOR,
                     severity=SEVERITY_BLOCKER if is_export else SEVERITY_WARNING,
-                    details=f"{profile} on '{name}' ended {result}",
+                    details=(
+                        f"{profile} on '{name}' ended {result}"
+                        + (f" ({same_result}× in the last {same_profile})" if same_result > 1 else "")
+                    ),
                     reason=(
                         f"{profile} on '{name}' finished {result} at {started}. A "
                         "'completed-*-errors' result means the run itself worked and individual "
                         "objects failed — those per-object failures are the sync errors the "
-                        "tenant alert counts."
+                        "tenant alert counts, and this row is the connector-side half of them."
                         + (
                             " An export error is what a change that cannot be applied looks like: "
                             "the object stays as it was and the cycle still reports success."
                             if is_export
                             else ""
                         )
+                        + counted
+                        + recurrence
+                        + " The account rows in this report name the objects Entra is refusing, "
+                        "when Entra has recorded them against the object; a count here larger than "
+                        "the account rows below usually means the failing objects are groups or "
+                        "contacts, or that the error is recorded only in the connector space."
                     ),
                     heal_actions=[],
                     manual_steps=[
@@ -471,9 +554,66 @@ def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return findings
 
 
+def _read_error_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Checks that did not run, reported as findings rather than as silence.
+
+    This is the correction to the bug that shipped first: each section of the
+    sync-host script caught its own failure and moved on, so a run-history call
+    the bind account was not allowed to make produced an empty list, no finding,
+    and a green "0 engine finding(s)" at an install whose every export was
+    failing. A check that could not run is not a check that passed, and the
+    difference has to be on screen.
+    """
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in payload.get("ReadErrors") or []:
+        if not isinstance(item, dict):
+            continue
+        section = str(item.get("Section") or "").strip()
+        connector = str(item.get("Connector") or "").strip()
+        error = str(item.get("Error") or "").strip()
+        key = (section, error)
+        if key in seen:
+            continue
+        seen.add(key)
+        label, why, action = _READ_SECTIONS.get(
+            section,
+            (
+                section or "a sync-host check",
+                "This check could not run, so anything it would have found is missing from "
+                "these results.",
+                "Re-run the scan; if it persists, run the equivalent cmdlet on the sync host to "
+                "see the error in full.",
+            ),
+        )
+        where = f" on '{connector}'" if connector else ""
+        findings.append(
+            _row(
+                category=CATEGORY_READ_ERROR,
+                scope=SCOPE_CONNECTOR,
+                severity=SEVERITY_WARNING,
+                details=f"Could not read {label}{where}",
+                reason=(
+                    f"Reading {label}{where} failed: {error}. {why} Treat the findings below as "
+                    "incomplete — this is not a clean result."
+                ),
+                heal_actions=[],
+                manual_steps=[action],
+                audit_row_key=f"{CATEGORY_READ_ERROR}:{section}:{connector}",
+                connector=connector,
+                display_name=f"Check skipped: {label}",
+            )
+        )
+    return findings
+
+
 def connector_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Every connector-wide finding the sync host's state supports."""
-    return [*_scheduler_findings(payload), *_connector_findings(payload)]
+    return [
+        *_read_error_findings(payload),
+        *_scheduler_findings(payload),
+        *_connector_findings(payload),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -653,8 +793,17 @@ def classify_provisioning_error(error: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def account_rows(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per provisioning error Entra holds — an account can carry several."""
+def account_rows(
+    users: list[dict[str, Any]],
+    *,
+    object_type: str = "USER",
+) -> list[dict[str, Any]]:
+    """One row per provisioning error Entra holds — an object can carry several.
+
+    `object_type` is what keeps a group's duplicate address from being offered a
+    proxy heal: that repair reads and writes an AD *user*, and pointing it at a
+    group's DN would fail at the lookup after the operator had agreed to it.
+    """
     rows: list[dict[str, Any]] = []
     for user in users:
         errors = [item for item in (user.get("onPremisesProvisioningErrors") or []) if isinstance(item, dict)]
@@ -676,8 +825,20 @@ def account_rows(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "on a cloud-mastered object — the on-prem heals do not apply.",
                     *manual_steps,
                 ]
+            elif object_type != "USER":
+                # Proxy heal reads and writes an AD user. A group or contact with
+                # the same duplicate address needs the same fix applied by hand,
+                # not a repair that would fail after being agreed to.
+                heal_actions = [item for item in heal_actions if item not in ACCOUNT_ACTIONS]
+                manual_steps = [
+                    f"This is a {object_type.lower()}, not a user account — Warden's on-prem "
+                    "heals write to user objects only. Correct the attribute on the on-prem "
+                    f"{object_type.lower()} ({dn}), then run a full (Initial) sync cycle.",
+                    *manual_steps,
+                ]
             rows.append(
                 _row(
+                    object_type=object_type,
                     category=verdict["category"],
                     scope=SCOPE_ACCOUNT,
                     severity=verdict["severity"],
@@ -712,15 +873,25 @@ def build_sync_error_rows(
     *,
     connector_payload: dict[str, Any] | None = None,
     cloud_users: list[dict[str, Any]] | None = None,
+    cloud_groups: list[dict[str, Any]] | None = None,
+    cloud_contacts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Connector findings first, then account errors, worst first within each.
+    """Connector findings first, then object errors, worst first within each.
 
     The order is the triage order. An operator working top-down fixes the thing
     that is stopping every account before spending an afternoon on four rows
     that were only ever symptoms of it.
+
+    Groups and contacts are here because the tenant's own sync-error report
+    counts them: a scan that walked users alone answered "no errors" to an alert
+    that was counting a group's duplicate address.
     """
     connector = connector_rows(connector_payload or {})
-    accounts = account_rows(cloud_users or [])
+    accounts = [
+        *account_rows(cloud_users or [], object_type="USER"),
+        *account_rows(cloud_groups or [], object_type="GROUP"),
+        *account_rows(cloud_contacts or [], object_type="CONTACT"),
+    ]
     connector.sort(key=lambda row: _SEVERITY_ORDER.get(row["severity"], 3))
     accounts.sort(
         key=lambda row: (
@@ -735,6 +906,8 @@ def summarize_sync_errors(
     rows: list[dict[str, Any]],
     *,
     users_scanned: int = 0,
+    groups_scanned: int = 0,
+    contacts_scanned: int = 0,
     connector_checked: bool = True,
 ) -> dict[str, Any]:
     summary: dict[str, Any] = {}
@@ -742,6 +915,15 @@ def summarize_sync_errors(
         key = str(row.get("category") or "UNKNOWN")
         summary[key] = summary.get(key, 0) + 1
     summary["USERS_SCANNED"] = users_scanned
+    if groups_scanned:
+        summary["GROUPS_SCANNED"] = groups_scanned
+    if contacts_scanned:
+        summary["CONTACTS_SCANNED"] = contacts_scanned
+    # A check that did not run is not a check that passed. Counted separately so
+    # "0 findings" can never be read as healthy while one of these is above zero.
+    checks_skipped = sum(1 for row in rows if row.get("category") == CATEGORY_READ_ERROR)
+    if checks_skipped:
+        summary["CHECKS_SKIPPED"] = checks_skipped
     summary["ACCOUNT_ERRORS"] = sum(1 for row in rows if row.get("scope") == SCOPE_ACCOUNT)
     summary["CONNECTOR_FINDINGS"] = sum(1 for row in rows if row.get("scope") == SCOPE_CONNECTOR)
     summary["BLOCKERS"] = sum(1 for row in rows if row.get("severity") == SEVERITY_BLOCKER)
