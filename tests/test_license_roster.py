@@ -671,3 +671,36 @@ def test_one_run_never_writes_two_different_values() -> None:
     # Two writes under one confirmation would be two different licence outcomes.
     with pytest.raises(ValueError, match="more than one write"):
         service.move_groups(rows, dry_run=True)
+
+
+def test_when_no_group_carries_the_target_the_blocker_is_still_named() -> None:
+    """The dead-end case, which is the one this install is actually in.
+
+    A1 is delivered by a group and A3 is not carried by any group. "No group
+    carries that licence" is true and useless on its own: the rule holding the
+    old licence on is the thing the operator has to act on, and it is knowable.
+    """
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "group-a1",
+                "displayName": "Lic-A1-Students",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute2 -eq "A1Student")',
+                "assignedLicenses": [{"skuId": "bbbb-2222"}],
+            }
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111", held_group_ids=["group-a1"], groups=groups
+    )
+    assert plan["actionable"] is False
+    assert "Lic-A1-Students" in plan["reason"]
+    assert "extensionAttribute2 = 'A1Student'" in plan["reason"]
+    # And structurally, so the UI can offer the release rather than prose alone.
+    blocker = plan["held_groups"][0]
+    assert blocker["writable"] is True
+    assert blocker["attribute"] == "extensionAttribute2"

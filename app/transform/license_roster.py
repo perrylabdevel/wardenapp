@@ -534,8 +534,56 @@ def plan_group_move(
     Membership itself is never touched — it cannot be — so the whole plan is one
     attribute and one value.
     """
+    held = [group for group in groups if group["group_id"] in set(held_group_ids)]
+
+    def _describe_blockers() -> str:
+        """The groups standing in the way, named with the rule that fills them.
+
+        Without this, "no group carries that licence" is a true statement and a
+        dead end: the operator is told the target has no rule to satisfy and
+        nothing about the rule that is actually holding the old licence on.
+        """
+        if not held:
+            return ""
+        parts = []
+        for group in held:
+            writable = GROUP_RULE_WRITABLE_ATTRIBUTES.get(group["attribute"].lower())
+            if group["simple"] and writable:
+                parts.append(
+                    f"'{group['name']}' grants {', '.join(group['licenses'])} to anyone with "
+                    f"{group['attribute']} = '{group['value']}'; changing that attribute to "
+                    "anything else drops the account out of it."
+                )
+            elif group["simple"]:
+                parts.append(
+                    f"'{group['name']}' grants {', '.join(group['licenses'])} via "
+                    f"{group['attribute']} = '{group['value']}', which Warden does not write."
+                )
+            else:
+                parts.append(
+                    f"'{group['name']}' grants {', '.join(group['licenses'])} via a compound "
+                    f"rule: {group['rule']}"
+                )
+        return " The licence already held comes from: " + " ".join(parts)
+
     def _fail(reason: str, **extra: Any) -> dict[str, Any]:
-        return {"actionable": False, "reason": reason, **extra}
+        return {
+            "actionable": False,
+            "reason": reason + _describe_blockers(),
+            "held_groups": [
+                {
+                    "name": group["name"],
+                    "rule": group["rule"],
+                    "attribute": group["attribute"],
+                    "value": group["value"],
+                    "licenses": group["licenses"],
+                    "writable": bool(GROUP_RULE_WRITABLE_ATTRIBUTES.get(group["attribute"].lower())),
+                    "simple": group["simple"],
+                }
+                for group in held
+            ],
+            **extra,
+        }
 
     carriers = [
         group
@@ -574,7 +622,6 @@ def plan_group_move(
     # only true when its rule reads the same attribute. Naming the ones that do
     # not is the difference between "this will work" and "this will add a licence
     # the tenant then refuses".
-    held = [group for group in groups if group["group_id"] in set(held_group_ids)]
     blocking = [
         group
         for group in held
