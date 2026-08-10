@@ -514,6 +514,13 @@ def _credential_env(bind_user: str, bind_password: str, adsync: dict[str, Any]) 
     }
     if adsync.get("winrm_port"):
         env["AD_SYNC_PORT"] = str(adsync["winrm_port"])
+    # A custom PowerShell session configuration registered on the sync host with
+    # -RunAsCredential. Commands then execute under *that* account with a full
+    # logon, which is what the ADSyncManagement pipe wants and what a plain WinRM
+    # network logon cannot give it - without delegating a credential from here
+    # the way CredSSP does. See docs/SYNC-HEALTH.md.
+    if adsync.get("winrm_configuration_name"):
+        env["AD_SYNC_CONFIG"] = str(adsync["winrm_configuration_name"])
     return env
 
 
@@ -613,6 +620,7 @@ $params = @{{
     }}
 }}
 if ($env:AD_SYNC_AUTH) {{ $params.Authentication = $env:AD_SYNC_AUTH }}
+if ($env:AD_SYNC_CONFIG) {{ $params.ConfigurationName = $env:AD_SYNC_CONFIG }}
 if ($env:AD_SYNC_USE_SSL -eq 'true') {{ $params.UseSSL = $true }}
 if ($env:AD_SYNC_PORT) {{ $params.Port = [int]$env:AD_SYNC_PORT }}
 Invoke-Command @params

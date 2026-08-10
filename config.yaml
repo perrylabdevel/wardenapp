@@ -67,6 +67,22 @@ adsync:
   winrm_host: MVSU-AZURE.mvsu.edu
   winrm_use_ssl: false
   winrm_authentication: Negotiate
+  # A PowerShell session configuration registered on the sync host with
+  # -RunAsCredential. Warden connects to it by name, and the commands run under
+  # that stored account with a FULL logon rather than the network logon a plain
+  # WinRM session gets - which is what the ADSyncManagement named pipe requires
+  # (run history, connector space, run profiles, sync cycles, schema refresh).
+  #
+  # Preferred over CredSSP for a Warden that is not on the sync host: CredSSP
+  # solves the same problem by delegating reusable credentials to that machine,
+  # while this stores them there once, under DPAPI, and delegates nothing.
+  #
+  # On the sync host, elevated:
+  #   Register-PSSessionConfiguration -Name WardenSync `
+  #     -RunAsCredential MVSU\svc-warden -ShowSecurityDescriptorUI
+  # Grant Invoke to the account Warden connects as in the dialog it opens.
+  # Leave empty to use the default endpoint.
+  winrm_configuration_name: ''
   require_local_host: false
   default_policy: delta
   auto_sync_after_import: false

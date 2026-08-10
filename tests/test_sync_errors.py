@@ -291,9 +291,12 @@ def test_an_elevated_session_that_is_still_refused_stops_blaming_the_account() -
     assert "neither the account nor its rights are the problem" in row["reason"]
     assert "network logon" in row["reason"]
     steps = row["manual_steps"]
-    # Local execution leads: it is the only one of the three with no trade-off.
-    assert "adsync.execution: local" in steps[0]
-    assert "CredSSP" in steps[1] and "delegates reusable credentials" in steps[1]
+    # The RunAs session configuration leads: it is the only route that gives the
+    # endpoint a full logon without either moving Warden or delegating a
+    # credential to the sync host.
+    assert "winrm_configuration_name" in steps[0]
+    assert "adsync.execution: local" in steps[1]
+    assert "CredSSP" in steps[2] and "delegates reusable credentials" in steps[2]
     # And it says what else this blocks, rather than leaving the operator to
     # discover it by clicking a heal that cannot work yet.
     assert any("will fail the same way" in step for step in steps)

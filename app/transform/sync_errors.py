@@ -663,12 +663,16 @@ def _pipe_endpoint_steps(payload: dict[str, Any]) -> tuple[str, list[str]]:
         "is run on the host by hand. ADSyncAdmins does not govern it either — those cmdlets read "
         "the sync database, and they are the ones that did answer.",
         [
-            f"Run Warden on {host} with adsync.execution: local. Nothing crosses WinRM then, and "
-            "it is the only option here with no trade-off.",
-            "Or set adsync.winrm_authentication: CredSSP, which gives the target a full logon "
-            "rather than a network one. It has to be enabled on both ends (Enable-WSManCredSSP "
-            f"-Role Client -DelegateComputer {host} on this machine, -Role Server on {host}) and "
-            "it delegates reusable credentials to the sync host — weigh that before enabling it.",
+            f"Best for a remote Warden: register a RunAs session configuration on {host} —"
+            " Register-PSSessionConfiguration -Name WardenSync -RunAsCredential MVSU\\svc-warden"
+            " -ShowSecurityDescriptorUI — then set adsync.winrm_configuration_name:"
+            " WardenSync. Commands run under that stored account with a full logon, which is"
+            " what this endpoint wants, and no credential is delegated from here.",
+            f"Or run Warden on {host} with adsync.execution: local. Nothing crosses WinRM then.",
+            "Or set adsync.winrm_authentication: CredSSP, which also gives the target a full "
+            "logon. It has to be enabled on both ends (Enable-WSManCredSSP -Role Client "
+            f"-DelegateComputer {host} on this machine, -Role Server on {host}) and it delegates "
+            "reusable credentials to the sync host — the weakest of the three for that reason.",
             f"If Get-ADSyncRunProfileResult also fails locally on {host} in an elevated "
             "PowerShell, the session is not the cause at all: restart the 'Microsoft Azure AD "
             "Sync' service, which a pending AD Connect upgrade leaves the endpoint down until.",

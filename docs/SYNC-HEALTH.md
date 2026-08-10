@@ -120,6 +120,37 @@ sync cycles, schema refresh) goes through this endpoint:
 `Connected to the sync host as MVSU-AZURE\wardensync (elevated).` If it still reads
 *NOT elevated*, the account is not a local administrator there. No password is ever echoed.
 
+### When the account is right and the pipe still refuses
+
+An elevated domain account can authenticate, read the sync database, and still be refused the
+pipe. At that point the account is not the problem: **WinRM authenticates as a network logon,
+and this endpoint wants a full one** — which is why the same cmdlet answers when run on the host
+by hand. Three ways to give it one, best first:
+
+1. **A RunAs session configuration on the sync host** (`adsync.winrm_configuration_name`). On the
+   sync host, elevated:
+
+   ```powershell
+   Register-PSSessionConfiguration -Name WardenSync `
+     -RunAsCredential MVSU\svc-warden -ShowSecurityDescriptorUI
+   ```
+
+   Grant Invoke to the account Warden connects as in the dialog that opens, then set
+   `adsync.winrm_configuration_name: WardenSync`. Commands run under the stored account with a
+   full logon, and **no credential is delegated from the Warden host** — the sync host holds one,
+   under DPAPI, and the connecting account needs only the right to invoke the endpoint.
+
+2. **`adsync.execution: local`** — Warden on the sync host. Nothing crosses WinRM at all.
+
+3. **`adsync.winrm_authentication: CredSSP`** — solves the same problem by delegating reusable
+   credentials to the sync host. Enable on both ends (`Enable-WSManCredSSP -Role Client
+   -DelegateComputer <host>` on the Warden host, `-Role Server` on the sync host). The weakest of
+   the three: a compromise of the sync host exposes the delegated credential.
+
+If `Get-ADSyncRunProfileResult` fails **locally** on the sync host too, none of the above applies
+— the endpoint itself is down, and a `Restart-Service ADSync` is the fix (a pending AD Connect
+upgrade leaves it that way).
+
 **An empty answer counts too.** A connector that exists has run history — a scheduled cycle
 writes to it every 30 minutes — so an empty run list with no error behind it means the read was
 refused *silently*, not that nothing has run. A remote session can be handed nothing rather than

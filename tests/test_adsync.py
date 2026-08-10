@@ -113,3 +113,50 @@ def test_access_denied_names_the_filtered_token_rather_than_trusthosts() -> None
     text = explain_winrm_failure("Access is denied.", host="MVSU-AZURE")
     assert "Remote Management Users" in text
     assert "filtered" in text
+
+
+def test_a_runas_session_configuration_is_passed_to_invoke_command() -> None:
+    """The third way past a network logon, and the only one that delegates nothing.
+
+    CredSSP hands reusable credentials to the sync host; a RunAs session
+    configuration stores them there once and runs commands under a full logon.
+    Warden could not reach one before because Invoke-Command was never given a
+    -ConfigurationName.
+    """
+    from app.ad.sync import _credential_env, _winrm_invoke_script
+
+    env = _credential_env("MVSU\\svc", "pw", {"winrm_configuration_name": "WardenSync"})
+    assert env["AD_SYNC_CONFIG"] == "WardenSync"
+    # Absent by default: an empty name must not become a configuration called "".
+    assert "AD_SYNC_CONFIG" not in _credential_env("MVSU\\svc", "pw", {})
+
+    captured = {}
+
+    def _fake_run(script, **kwargs):
+        captured["script"] = script
+        captured["env"] = kwargs.get("extra_env") or {}
+        class _Done:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return _Done()
+
+    import app.ad.sync as sync_module
+
+    original = sync_module._run_powershell
+    sync_module._run_powershell = _fake_run
+    try:
+        _winrm_invoke_script(
+            "MVSU-AZURE.mvsu.edu",
+            "Get-ADSyncScheduler",
+            powershell_path="powershell.exe",
+            timeout_seconds=30,
+            bind_user="MVSU\\svc",
+            bind_password="pw",
+            adsync={"winrm_configuration_name": "WardenSync"},
+        )
+    finally:
+        sync_module._run_powershell = original
+
+    assert "$params.ConfigurationName = $env:AD_SYNC_CONFIG" in captured["script"]
+    assert captured["env"]["AD_SYNC_CONFIG"] == "WardenSync"
