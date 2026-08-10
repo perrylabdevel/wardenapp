@@ -123,6 +123,17 @@ One write — `extensionAttribute4 = "A3"` — moves a student across. The A1 ru
 the moment it is set, so the old licence releases itself and the mutually-exclusive refusal
 never happens. Nothing about who the person is changes.
 
+The A3 rule can drop its user-type clause — `(user.extensionAttribute4 -eq "A3")` alone —
+when staff need the licence too. That is simpler for Warden, not harder: a single equality is
+the shape it plans best, and the releasing is done by the **exclusion on the group being
+left**, not by the target rule.
+
+Which is the thing to get right: **every licence group that could still match needs the
+exclusion.** A faculty A1 group keyed only on `(user.extensionAttribute1 -eq "Staff")` has
+nothing to stop it matching once the marker is set, so a staff member would hold both and
+Entra would refuse the pair — the original error, one population over. The preview names such
+a group per account as still matching, before the write.
+
 Warden reads that shape directly. For an `-and` of equalities it checks the clauses it can
 read, and where exactly one is outstanding **that clause is the write** — "is a student"
 already holds and is left alone. Two outstanding clauses is refused rather than half-applied:

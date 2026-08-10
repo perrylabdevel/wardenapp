@@ -843,3 +843,81 @@ def test_extension_attribute_4_is_the_writable_licensing_field() -> None:
     # And the user editor can actually write it, or the plan would be a plan
     # for a write that fails at validation.
     assert FIELD_TO_LDAP["extension_attribute4"] == "extensionAttribute4"
+
+
+def test_a_bare_licensing_rule_serves_students_and_staff_alike() -> None:
+    """The A3 rule dropped its "is a student" clause, because staff need it too.
+
+    That is simpler for Warden, not harder: a single equality is the shape it
+    plans best, and the A1 exclusion still does the releasing.
+    """
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "g-a1s",
+                "displayName": "Office 365 A1 for students",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute1 -eq "Student") -and (user.extensionAttribute4 -ne "A3")',
+                "assignedLicenses": [{"skuId": "bbbb-2222"}],
+            },
+            {
+                "id": "g-a3",
+                "displayName": "Office 365 A3",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute4 -eq "A3")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            },
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["g-a1s"],
+        groups=groups,
+        current_values={"extension_attribute1": "Student", "extension_attribute4": ""},
+    )
+    assert (plan["attribute"], plan["value"]) == ("extensionAttribute4", "A3")
+    # The asymmetry is fine: the exclusion lives on the group being left.
+    assert plan["releases"] == ["Office 365 A1 for students"]
+    assert plan["blocking_groups"] == []
+
+
+def test_a_licence_group_without_the_exclusion_is_named_as_still_matching() -> None:
+    """The catch that comes with serving staff from the same A3 group.
+
+    A faculty A1 group keyed only on user type has nothing to stop it matching
+    once the licensing marker is set, so a staff member would hold both and
+    Entra would refuse the pair — the original error, one population over.
+    """
+    from app.transform.license_roster import describe_dynamic_groups, plan_group_move
+
+    groups = describe_dynamic_groups(
+        [
+            {
+                "id": "g-a1f",
+                "displayName": "Office 365 A1 for faculty",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute1 -eq "Staff")',
+                "assignedLicenses": [{"skuId": "bbbb-2222"}],
+            },
+            {
+                "id": "g-a3",
+                "displayName": "Office 365 A3",
+                "groupTypes": ["DynamicMembership"],
+                "membershipRule": '(user.extensionAttribute4 -eq "A3")',
+                "assignedLicenses": [{"skuId": "aaaa-1111"}],
+            },
+        ],
+        SUBSCRIBED,
+    )
+    plan = plan_group_move(
+        target_sku_id="aaaa-1111",
+        held_group_ids=["g-a1f"],
+        groups=groups,
+        current_values={"extension_attribute1": "Staff", "extension_attribute4": ""},
+    )
+    assert plan["actionable"] is True
+    assert plan["releases"] == []
+    assert plan["blocking_groups"][0]["name"] == "Office 365 A1 for faculty"
