@@ -128,6 +128,7 @@ const TAG_TONES = new Map(Object.entries({
   GROUP_MOVE_PENDING: INFO,
   DRY_GROUP_MOVE: INFO,
   QUEUED: INFO,
+  REPLACED: OK,
 
   // Name lookup
   FOUND: OK,

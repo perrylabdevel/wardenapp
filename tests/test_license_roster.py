@@ -1110,3 +1110,78 @@ def test_a_group_carried_licence_is_never_offered_as_a_direct_assignment() -> No
     from app.services.license_service import ASSIGNABLE_STATUSES
 
     assert row["status"] not in ASSIGNABLE_STATUSES
+
+
+def test_replace_removes_only_the_directly_held_licence_and_retries_once() -> None:
+    """The swap the conflict message had been promising with nothing behind it.
+
+    Only reachable for a directly-assigned blocker, which is the case a group is
+    not involved in at all — and the removal list comes from Graph's own refusal
+    rather than from a prediction.
+    """
+    service = _service()
+    subscribed = [
+        {**SUBSCRIBED[0], "servicePlans": [{"servicePlanId": "63038b2c-28d0-45f6-bc36-33062963b498"}]},
+        {**SUBSCRIBED[1], "servicePlans": [{"servicePlanId": "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5"}]},
+    ]
+    graph = _graph()
+    graph.list_subscribed_skus.return_value = subscribed
+    graph.get_license_assignment_states.return_value = [{"skuId": "bbbb-2222"}]
+
+    refusal = {
+        "status": "FAILED",
+        "message": (
+            "Request_BadRequest: License assignment failed because service plans "
+            "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5,63038b2c-28d0-45f6-bc36-33062963b498 "
+            "are mutually exclusive"
+        ),
+    }
+    row = {
+        "status": "READY",
+        "cloud_id": "cloud-1",
+        "user_principal_name": "zander.boyden@mvsu.edu",
+    }
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch(
+        "app.services.license_service.assign_license_for_user", return_value=refusal
+    ):
+        job = service.assign([row], sku="aaaa-1111", dry_run=False, replace_conflicting=True)
+
+    graph.assign_license.assert_called_once()
+    assert graph.assign_license.call_args.kwargs["add_sku_ids"] == ["aaaa-1111"]
+    assert graph.assign_license.call_args.kwargs["remove_sku_ids"] == ["bbbb-2222"]
+    assert job.rows[0]["status"] == "REPLACED"
+    assert "Office 365 A1 for students" in job.rows[0]["details"]
+
+
+def test_replace_does_nothing_when_the_blocker_came_from_a_group() -> None:
+    service = _service()
+    subscribed = [
+        {**SUBSCRIBED[0], "servicePlans": [{"servicePlanId": "63038b2c-28d0-45f6-bc36-33062963b498"}]},
+        {**SUBSCRIBED[1], "servicePlans": [{"servicePlanId": "0a4983bb-d3e5-4a09-95d8-b2d0127b3df5"}]},
+    ]
+    graph = _graph()
+    graph.list_subscribed_skus.return_value = subscribed
+    graph.get_license_assignment_states.return_value = [
+        {"skuId": "bbbb-2222", "assignedByGroup": "group-1"}
+    ]
+    refusal = {
+        "status": "FAILED",
+        "message": (
+            "service plans 0a4983bb-d3e5-4a09-95d8-b2d0127b3df5,"
+            "63038b2c-28d0-45f6-bc36-33062963b498 are mutually exclusive"
+        ),
+    }
+    with patch.object(LicenseService, "_graph_client", return_value=graph), patch(
+        "app.services.license_service.assign_license_for_user", return_value=refusal
+    ):
+        job = service.assign(
+            [{"status": "READY", "cloud_id": "cloud-1", "user_principal_name": "x@mvsu.edu"}],
+            sku="aaaa-1111",
+            dry_run=False,
+            replace_conflicting=True,
+        )
+    # No user-level call removes an inherited licence, so there is nothing to
+    # retry - and the row keeps the explanation rather than a second failure.
+    graph.assign_license.assert_not_called()
+    assert job.rows[0]["status"] == "FAILED"
+    assert "has to leave that group" in job.rows[0]["details"]

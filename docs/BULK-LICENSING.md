@@ -59,6 +59,15 @@ gets a license and never appears in a report.
 Only `READY` and `ALREADY_ASSIGNED` rows can be selected for an assignment; the endpoint
 refuses the others by name even if the request is made directly.
 
+### Replace & assign
+
+When the blocker is a licence the account holds **directly** — no group involved — the action
+bar's **Replace & assign** swaps them in one call. It is evidence-based rather than
+predictive: the first attempt is what identifies the conflict, since Microsoft publishes no
+exclusivity table, and only the licences named in Graph's own refusal are removed. A licence
+held through a group is never removed, however clearly it is named, because no user-level call
+can remove one.
+
 ## Group-based licensing
 
 If licenses at your install are delivered by **dynamic groups**, a direct assignment is the

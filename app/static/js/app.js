@@ -405,6 +405,12 @@ async function loadJobById(jobId) {
     // repairs, and the tray that runs them is the audit workspace's.
     || data.run_type === "sync_health"
     || data.run_type === "sync_heal"
+    // Licensing reports are findings, not planned users. Falling through to
+    // the import renderer put roster verdicts in a grid whose action column
+    // says CREATE - offering to create accounts that already exist.
+    || data.run_type === "license_roster"
+    || data.run_type === "license_assign"
+    || data.run_type === "license_group_move"
   ) {
     displayAuditJobResult(data);
   } else {
@@ -656,7 +662,7 @@ async function handleLicensePreview(button) {
   }, { loadingLabel: "Resolving roster…" });
 }
 
-async function handleLicenseAssign(dryRun, button) {
+async function handleLicenseAssign(dryRun, button, { replaceConflicting = false } = {}) {
   const selected = getSelectedAuditRowsForLicensing();
   if (!selected.length) throw new Error("Select at least one resolved roster row.");
   const sku = $("license-sku")?.value || selected[0]?.sku_id || "";
@@ -675,16 +681,22 @@ async function handleLicenseAssign(dryRun, button) {
       );
     }
     const choice = await confirmAction({
-      title: `Assign ${label} to ${selected.length} account${selected.length === 1 ? "" : "s"}`,
+      title: `${replaceConflicting ? "Replace and assign" : "Assign"} ${label} for `
+        + `${selected.length} account${selected.length === 1 ? "" : "s"}`,
       tier: "high",
-      intent: "Each account receives the license and, where it is missing, a usage location.",
+      intent: replaceConflicting
+        ? "Each account receives the license. Where Graph refuses it because a licence the "
+          + "account holds DIRECTLY is mutually exclusive, that licence is removed and the new "
+          + "one assigned in the same call. A licence held through a group is never removed - "
+          + "no user-level call can."
+        : "Each account receives the license and, where it is missing, a usage location.",
       rows: accountRows(selected, { tone: "warn" }),
       notes,
       phrase,
       confirmLabel: `Assign ${selected.length}`,
       dryRunLabel: "Dry-run instead",
     });
-    if (choice === DRY_RUN) return handleLicenseAssign(true, button);
+    if (choice === DRY_RUN) return handleLicenseAssign(true, button, { replaceConflicting });
     if (choice !== CONFIRMED) return;
   }
 
@@ -701,6 +713,7 @@ async function handleLicenseAssign(dryRun, button) {
           rows: selected,
           sku,
           dryRun,
+          replaceConflicting,
           confirmation: phrase,
         });
         const assigned = (result.summary?.ASSIGNED || 0) + (result.summary?.DRY_ASSIGN || 0);
@@ -2105,6 +2118,17 @@ function wireEvents() {
       modes: ["cloud"],
       title: "Soft-delete — recoverable from the recycle bin for about 30 days",
       run: (dry, btn) => handleCloudDelete(dry, btn).catch(toastError),
+    },
+    {
+      id: "license-assign-replace",
+      label: "Replace & assign",
+      tone: "danger",
+      modes: ["license"],
+      title:
+        "Assign the chosen licence, removing a directly-assigned licence that Graph names as "
+        + "mutually exclusive. Never removes one inherited from a group.",
+      run: (dry, btn) =>
+        handleLicenseAssign(dry, btn, { replaceConflicting: true }).catch(toastError),
     },
     {
       id: "license-group-move",

@@ -899,11 +899,22 @@ export async function previewLicenseRoster({ sku, file = null, rosterText = "" }
   return parseJson(response);
 }
 
-export async function assignRosterLicenses({ rows, sku, dryRun, confirmation = "" }) {
+export async function assignRosterLicenses({
+  rows,
+  sku,
+  dryRun,
+  replaceConflicting = false,
+  confirmation = "",
+}) {
   const response = await fetch("/api/licensing/assign", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...confirmHeaders(confirmation) },
-    body: JSON.stringify({ rows, sku, dry_run: dryRun }),
+    body: JSON.stringify({
+      rows,
+      sku,
+      dry_run: dryRun,
+      replace_conflicting: replaceConflicting,
+    }),
   });
   return parseJson(response);
 }
