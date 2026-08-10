@@ -65,3 +65,51 @@ def test_winrm_wrapper_builds_credential_without_convert_to_secure_string(mock_r
     script = args[cmd_idx + 1]
     assert "ConvertTo-SecureString" not in script
     assert "NetworkCredential" in script
+
+
+# --- WinRM refusals, explained ---------------------------------------------
+#
+# The transport's own advice is "add the server to TrustedHosts", which is the
+# worst of the three fixes and is offered for a problem that is usually the
+# account type. These pin the readings, because the raw text is what an operator
+# would otherwise act on.
+
+LOCAL_ACCOUNT_REFUSAL = (
+    "Connecting to remote server MVSU-AZURE.mvsu.edu failed with the following error message : "
+    "WinRM cannot process the request. The following error with error code 0x8009030e occurred "
+    "while using Negotiate authentication: A specified logon session does not exist. It may "
+    "already have been terminated."
+)
+
+
+def test_a_local_account_over_negotiate_is_named_as_the_cause() -> None:
+    from app.ad.sync import explain_winrm_failure
+
+    text = explain_winrm_failure(
+        LOCAL_ACCOUNT_REFUSAL,
+        host="MVSU-AZURE.mvsu.edu",
+        account="MVSU-AZURE\\wardensync",
+    )
+    assert "Kerberos cannot name a local account" in text
+    # The recommendation leads, and it is not TrustedHosts: a domain account in
+    # local Administrators fixes the transport AND the filtered token, which
+    # TrustedHosts does not.
+    assert text.index("Preferred: use a DOMAIN account") < text.index("TrustedHosts")
+    assert "LocalAccountTokenFilterPolicy" in text
+    # The original is kept - it carries the error code the reading came from.
+    assert "0x8009030e" in text
+
+
+def test_an_unrecognized_error_is_passed_through_untouched() -> None:
+    from app.ad.sync import explain_winrm_failure
+
+    assert explain_winrm_failure("something else entirely") == "something else entirely"
+    assert explain_winrm_failure("") == ""
+
+
+def test_access_denied_names_the_filtered_token_rather_than_trusthosts() -> None:
+    from app.ad.sync import explain_winrm_failure
+
+    text = explain_winrm_failure("Access is denied.", host="MVSU-AZURE")
+    assert "Remote Management Users" in text
+    assert "filtered" in text

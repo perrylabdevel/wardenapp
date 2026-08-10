@@ -91,6 +91,29 @@ sync cycles, schema refresh) goes through this endpoint:
    It is **`.env`, not `config.yaml` or the Settings UI** — `config.yaml` is tracked in git and
    holds no secrets, which is the rule the whole install follows.
 
+   **Make it a domain account that is a member of local Administrators on the sync host, not a
+   local account.** A local account fails twice over WinRM:
+
+   * *Transport.* Negotiate tries Kerberos, which cannot name a local account, and falls back to
+     NTLM — which the client refuses to send to a host it has not been told to trust. The error
+     is `0x8009030e … A specified logon session does not exist`, and WinRM's own advice
+     (TrustedHosts) turns off server-identity verification for a credential holding local
+     administrator.
+   * *Token.* Even once it connects, a **local** account's remote session is filtered to standard
+     rights unless `LocalAccountTokenFilterPolicy=1` is set on the target — so it authenticates,
+     reads the sync database fine, and is still refused the ADSyncManagement pipe. Which is the
+     problem you were trying to solve.
+
+   A domain account in local Administrators has neither problem: Kerberos works, identity stays
+   verified, and remote UAC filtering does not apply to domain accounts. If a local account is
+   unavoidable, `winrm set winrm/config/client '@{TrustedHosts="…"}'` plus
+   `LocalAccountTokenFilterPolicy=1`, or WinRM over HTTPS (`adsync.winrm_use_ssl: true`), are the
+   two supported ways round it.
+
+   Warden explains these failures rather than passing the transport's text through — see
+   `explain_winrm_failure` in `app/ad/sync.py`, which every sync entry point funnels errors
+   through.
+
 2. Or run Warden **on** the sync host with `adsync.execution: local`.
 
 **Confirming it worked:** the scan's coverage line names the account and its token —
