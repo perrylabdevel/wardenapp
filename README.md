@@ -11,6 +11,7 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 | [AGENTS.md](AGENTS.md) | AI agents — start here in a new chat |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Outstanding / unimplemented work |
 | [docs/USER-EDITOR.md](docs/USER-EDITOR.md) | Directory browse, single-user edit, proxy heal, cloud alias fix |
+| [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md) | Sync error scan, per-error reasons, and the repairs that clear them |
 | [docs/FIELD-MAPPING.md](docs/FIELD-MAPPING.md) | Source CSV → AD column rules |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common errors and fixes |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | MVSU-AZURE production, EXO certificate auth |
@@ -41,6 +42,21 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
   restore from the recycle bin, and **enable** accounts that are disabled rather than deleted
 - **Cloud alias audit** — batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix
 - Optional M365 sign-in enrichment (Graph)
+
+### Sync health
+
+- **Every sync error in one list** — Entra's own per-object provisioning errors
+  (the ones the "Sync errors detected" alert counts) alongside AD Connect's engine
+  state: staging mode, scheduler, connector run history, unconfirmed exports, and
+  the ADSync event log. Connector-wide findings first, because account errors are
+  downstream of them
+- **A reason, not a code** — each finding explains why it stops the sync, what it
+  looks like from the outside, and what clears it
+- **Repairs from the findings** — refresh a connector schema (naming the attribute
+  read out of the event log), restart the sync service, re-enable the scheduler,
+  flush unconfirmed exports, run a full cycle, or heal proxy addresses on-prem.
+  Dry run first, typed confirmation for a live run, one job per repair
+- Read-only scan; anything Warden will not automate is reported with the manual steps
 
 ### User editor
 

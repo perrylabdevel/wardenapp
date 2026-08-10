@@ -883,6 +883,27 @@ export async function setAuthPhone({
   return parseJson(response);
 }
 
+export async function fetchSyncHealActions() {
+  const response = await fetch("/api/ad/sync/heal-actions");
+  return parseJson(response);
+}
+
+export async function scanSyncHealth({ refresh = false } = {}) {
+  const response = await fetch(`/api/ad/sync/health?refresh=${refresh ? "true" : "false"}`, {
+    method: "POST",
+  });
+  return parseJson(response);
+}
+
+export async function healSyncErrors({ action, rows = [], dryRun, confirmation = "" }) {
+  const response = await fetch("/api/ad/sync/heal", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirmation) },
+    body: JSON.stringify({ action, rows, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function diagnoseSync({ distinguishedName = "" }) {
   const response = await fetch("/api/ad/users/diagnose-sync", {
     method: "POST",

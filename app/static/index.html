@@ -412,6 +412,7 @@
               <button type="button" class="btn btn-primary audit-mode-btn" data-audit-mode="ad">AD audit</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud">Cloud</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud_alias">Aliases</button>
+              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="sync">Sync health</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="compare">Compare</button>
               <p id="audit-mode-hint" class="ml-1 text-[11px] text-slate-500">On-prem hygiene scan</p>
             </div>
@@ -429,6 +430,7 @@
               <button type="button" id="audit-run-btn" class="btn btn-primary" data-action="audit-run">Run AD audit</button>
               <button type="button" id="cloud-audit-btn" class="btn btn-primary hidden" data-action="cloud-audit">Run cloud audit</button>
               <button type="button" id="cloud-alias-audit-btn" class="btn btn-primary hidden" data-action="cloud-alias-audit">Run alias audit</button>
+              <button type="button" id="sync-health-btn" class="btn btn-primary hidden" data-action="sync-health" title="Reads AD Connect's state on the sync host and Entra's own provisioning errors. Read-only.">Scan sync health</button>
               <details class="mb-1 text-[11px] text-slate-500">
                 <summary class="cursor-pointer hover:text-slate-300">Advanced</summary>
                 <div class="mt-1 w-full">

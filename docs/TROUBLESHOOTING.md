@@ -255,6 +255,13 @@ Use this when run history shows the Entra connector failing to run at all
 reports **CONNECTOR DOWN**. In that state no per-account investigation is meaningful: the whole
 tenant is stale, and every account-level symptom is downstream.
 
+**Start in the app:** AD Audit → **Sync health** reads the same state without a session on the
+sync host — scheduler, staging mode, connector run history, unconfirmed exports, the ADSync event
+log, and Entra's own per-object errors — names the cause of each, and offers the repairs
+(schema refresh, service restart, export flush, full cycle) with a dry run.
+See [SYNC-HEALTH.md](SYNC-HEALTH.md). Fall through to the manual checks below when the scan cannot
+reach the host, or when the fix is one Warden deliberately does not automate.
+
 Everything below runs on the sync host (**MVSU-AZURE**) in an **elevated Windows PowerShell 5.1**
 session unless it says portal. `scripts/Diagnose-HybridSyncLink.ps1` collects checks 4, 5 and 6
 automatically (section 1b) alongside the rest.

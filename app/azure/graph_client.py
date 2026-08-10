@@ -102,6 +102,17 @@ CLOUD_AUDIT_USER_SELECT = (
     "onPremisesSamAccountName,onPremisesUserPrincipalName,usageLocation,"
     "createdDateTime,signInActivity,lastPasswordChangeDateTime"
 )
+#: What a sync-error scan needs and nothing else.
+#:
+#: `onPremisesProvisioningErrors` is the tenant's own record of why an export for
+#: an account failed — the same errors the "Sync errors detected" alert counts —
+#: and `onPremisesDistinguishedName` is what makes them fixable, because the
+#: repair belongs on the on-prem object rather than the cloud copy.
+SYNC_ERROR_USER_SELECT = (
+    "id,displayName,userPrincipalName,mail,proxyAddresses,accountEnabled,"
+    "onPremisesSyncEnabled,onPremisesDistinguishedName,onPremisesSamAccountName,"
+    "onPremisesLastSyncDateTime,onPremisesProvisioningErrors"
+)
 DELETED_USER_SELECT = (
     "id,displayName,userPrincipalName,mail,proxyAddresses,deletedDateTime,"
     "onPremisesImmutableId"
@@ -374,6 +385,25 @@ class GraphDirectoryClient:
 
     def iter_all_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         return self.iter_all_users(page_size=page_size, select=CLOUD_AUDIT_USER_SELECT)
+
+    def iter_users_for_sync_errors(self, *, page_size: int = 999) -> list[dict[str, Any]]:
+        """Every Entra user, carrying its provisioning errors — unfiltered.
+
+        The caller keeps the ones with errors, so it can also report how many
+        accounts were looked at: "4 sync errors" means something different
+        against 6,600 users than against a page that stopped early.
+
+        Filtering server-side is deliberately not done here. `$filter` over
+        `onPremisesProvisioningErrors/any(...)` is an advanced query needing
+        `$count=true` and the ConsistencyLevel header, and it answers 400 on a
+        tenant where that path is not enabled — which would turn the feature off
+        rather than making it slower. Paging the directory is a walk this app
+        already does for both audits.
+        """
+        return self._paginate_graph_collection(
+            f"{GRAPH_ROOT}/users",
+            initial_params={"$select": SYNC_ERROR_USER_SELECT, "$top": str(page_size)},
+        )
 
     def iter_deleted_users_for_audit(self, *, page_size: int = 999) -> list[dict[str, Any]]:
         """Page through soft-deleted Entra users in the recycle bin."""

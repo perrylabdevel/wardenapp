@@ -1731,6 +1731,7 @@ const AUDIT_MODE_HINTS = {
   ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
   cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
+  sync: "AD Connect health — why sync is failing, and the repair that clears it",
   compare: "source CSV vs AD — missing accounts and ID/mail mismatches",
 };
 
@@ -1811,6 +1812,10 @@ const AUDIT_CATEGORIES_COMPARE = new Set([
 function auditCategoriesForMode(mode = auditRemediationMode) {
   if (mode === "cloud") return AUDIT_CATEGORIES_CLOUD;
   if (mode === "cloud_alias") return AUDIT_CATEGORIES_CLOUD_ALIAS;
+  // The sync vocabulary is open: `sync_errors.py` names a category per failure
+  // and Entra can report one Warden has no specific reading for. Filtering the
+  // select to a fixed list here would hide exactly the finding nobody expected.
+  if (mode === "sync") return null;
   return AUDIT_CATEGORIES_AD;
 }
 
@@ -1820,6 +1825,7 @@ function auditSummaryBadgesForRunType(runType = "") {
     return new Set([...AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY, "STALE_ONMICROSOFT", "ACTIONABLE", "GRAPH_LAG"]);
   }
   if (runType === "ad_compare") return AUDIT_CATEGORIES_COMPARE;
+  if (runType === "sync_health" || runType === "sync_heal") return null;
   if (
     runType === "ad_remediate"
     || runType === "ad_delete"
@@ -1843,6 +1849,14 @@ function isAuditRowSelectable(row) {
   if (row.actionable === false) return false;
   const category = row.category || row.status || "";
   if (category === "GRAPH_LAG" || category === "OU_SUMMARY") return false;
+
+  // Sync findings carry the answer themselves: the scan decided which repairs
+  // apply to each row, so a row with none is a finding to read rather than one
+  // to tick. Nothing here re-derives that from the category — the reasons live
+  // in `sync_errors.py` and this list would be the copy that goes stale.
+  if (auditRemediationMode === "sync") {
+    return Boolean((row.heal_actions || []).length);
+  }
 
   if (auditRemediationMode === "cloud") {
     if (!row.cloud_id?.trim()) return false;
@@ -1901,8 +1915,14 @@ export function getSelectedAuditRowsForCloudAliasRemediation() {
   return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
 }
 
+/** Sync findings that offer at least one repair. */
+export function getSelectedAuditRowsForSyncHeal() {
+  if (auditRemediationMode !== "sync") return [];
+  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
+}
+
 export function setAuditUiMode(mode) {
-  if (!["ad", "cloud", "cloud_alias", "compare"].includes(mode)) return;
+  if (!["ad", "cloud", "cloud_alias", "sync", "compare"].includes(mode)) return;
   auditUiMode = mode;
   if (mode !== "compare") {
     auditRemediationMode = mode;
@@ -1931,11 +1951,15 @@ function updateAuditToolbar() {
   if (compare) compare.classList.toggle("flex", isCompare);
 
   const staleWrap = $("audit-stale-wrap");
-  staleWrap?.classList.toggle("hidden", auditUiMode === "cloud_alias" || isCompare);
+  staleWrap?.classList.toggle(
+    "hidden",
+    auditUiMode === "cloud_alias" || auditUiMode === "sync" || isCompare,
+  );
 
   $("audit-run-btn")?.classList.toggle("hidden", auditUiMode !== "ad");
   $("cloud-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud");
   $("cloud-alias-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud_alias");
+  $("sync-health-btn")?.classList.toggle("hidden", auditUiMode !== "sync");
 }
 
 /**
@@ -2050,6 +2074,16 @@ export function updateAuditSelectionCount() {
   // through here.
   auditTray?.setMode(auditRemediationMode);
   auditTray?.setSelection(selectedAuditKeys.size);
+  // Which actions exist is normally a property of the mode, and the tray reads
+  // that from its registry. Sync is the one screen where it is a property of
+  // the *selection*: a stalled scheduler and a duplicate proxy address are both
+  // sync errors and share no repair. app.js rebuilds the sync entries from this
+  // event — ui.js still says only when, not what.
+  window.dispatchEvent(
+    new CustomEvent("warden:audit-selection", {
+      detail: { mode: auditRemediationMode, count: selectedAuditKeys.size },
+    }),
+  );
   const selectable = getFilteredAuditRows().filter(isAuditRowSelectable).length;
   if (!el) return;
   if (auditRemediationMode === "ad") {
@@ -2285,7 +2319,7 @@ function updateAuditCategoryFilter(rows) {
   const categories = [...new Set(
     rows
       .map((row) => row.category || row.status)
-      .filter((category) => category && allowed.has(category)),
+      .filter((category) => category && (allowed === null || allowed.has(category))),
   )].sort();
   select.innerHTML = '<option value="">All categories</option>';
   for (const category of categories) {
@@ -2556,6 +2590,78 @@ function inspectorField(label, value, { mono = false } = {}) {
     + `<dd${mono ? ' class="font-mono"' : ""}>${escapeHtml(String(value))}</dd></div>`;
 }
 
+/**
+ * What each heal action is, keyed by id — served by `GET /api/ad/sync/heal-actions`.
+ *
+ * Deliberately not a literal in this file. The label and the explanation an
+ * operator agrees to are written next to the code that runs the repair, so a
+ * changed repair cannot leave a stale description on screen.
+ */
+let syncHealCatalog = {};
+
+export function setSyncHealCatalog(actions) {
+  syncHealCatalog = Object.fromEntries((actions || []).map((action) => [action.id, action]));
+}
+
+export function syncHealAction(id) {
+  return syncHealCatalog[id] || null;
+}
+
+function renderSyncFindingDetail(row) {
+  const section = document.createElement("div");
+  section.className = "mt-3 flex flex-col gap-2 text-xs";
+
+  if (row.reason) {
+    const reason = document.createElement("p");
+    reason.className = "theme-text-dim";
+    reason.textContent = row.reason;
+    section.appendChild(reason);
+  }
+
+  const actions = row.heal_actions || [];
+  if (actions.length) {
+    const heading = document.createElement("p");
+    heading.className = "section-label";
+    heading.textContent = "Repairs offered";
+    const list = document.createElement("ul");
+    list.className = "flex flex-col gap-1.5";
+    for (const id of actions) {
+      const action = syncHealAction(id);
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "font-semibold";
+      name.textContent = action?.label || id;
+      const detail = document.createElement("p");
+      detail.className = "theme-text-dim";
+      detail.textContent = action?.detail || action?.summary || "";
+      li.append(name, detail);
+      list.appendChild(li);
+    }
+    // Read here, run from the tray: reading a finding must not stage it, which
+    // is the same rule the grid's checkboxes follow.
+    const note = document.createElement("p");
+    note.className = "theme-text-dim";
+    note.textContent = "Tick the row and use the action bar to run one.";
+    section.append(heading, list, note);
+  }
+
+  const steps = row.manual_steps || [];
+  if (steps.length) {
+    const heading = document.createElement("p");
+    heading.className = "section-label";
+    heading.textContent = actions.length ? "If that does not clear it" : "What clears this";
+    const list = document.createElement("ol");
+    list.className = "ml-4 flex list-decimal flex-col gap-1 theme-text-dim";
+    for (const step of steps) {
+      const li = document.createElement("li");
+      li.textContent = step;
+      list.appendChild(li);
+    }
+    section.append(heading, list);
+  }
+  return section;
+}
+
 function renderAuditInspector(row) {
   const wrap = document.createElement("div");
   const category = row.category || row.status || "";
@@ -2578,6 +2684,14 @@ function renderAuditInspector(row) {
       ${inspectorField("Details", row.details || row.stale_alias)}
       ${inspectorField("DN", dn, { mono: true })}
     </dl>`;
+
+  // A sync error's whole value is the explanation: the grid says "Duplicate
+  // proxy address", and what an operator needs before touching anything is why
+  // that stops the export and which repair clears it. The row already carries
+  // both, written where the classification is.
+  if (row.reason || (row.manual_steps || []).length || (row.heal_actions || []).length) {
+    wrap.appendChild(renderSyncFindingDetail(row));
+  }
 
   // The handoff the audit grid never had: a finding names an account, and the
   // place to actually fix one account is the Users workspace.
@@ -2605,6 +2719,9 @@ export function renderAuditResults(data) {
   } else if (data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
     auditRemediationMode = "cloud_alias";
     auditUiMode = "cloud_alias";
+  } else if (data.run_type === "sync_health" || data.run_type === "sync_heal") {
+    auditRemediationMode = "sync";
+    auditUiMode = "sync";
   } else if (data.run_type === "ad_compare") {
     auditRemediationMode = "ad";
     auditUiMode = "compare";

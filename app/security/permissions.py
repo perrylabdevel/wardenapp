@@ -50,6 +50,12 @@ USER_RENAME = "user.rename"
 NOTIFICATION_SEND = "notification.send"
 CLOUD_REMEDIATE = "cloud.remediate"
 SYNC_TRIGGER = "sync.trigger"
+# Repairing the sync engine itself. Deliberately not SYNC_TRIGGER: starting a
+# cycle asks AD Connect to do its ordinary job, while a heal restarts its
+# service, rewrites a connector's schema, or flushes an export backlog — one
+# engine serving every account in the tenant, with no per-account blast radius
+# to limit the damage. Admin-tier for that reason.
+SYNC_HEAL = "sync.heal"
 AUDIT_EXPORT = "audit.export"
 
 # "May turn a plan into a change." Unlike every other entry in this catalog it
@@ -117,6 +123,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         NOTIFICATION_SEND,
         CLOUD_REMEDIATE,
         SYNC_TRIGGER,
+        SYNC_HEAL,
         AUDIT_EXPORT,
         WRITE_EXECUTE,
         ARTIFACT_DOWNLOAD,
@@ -364,6 +371,14 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/ad/sync/status"): SYNC_VIEW,
     ("POST", "/api/ad/sync/wait"): SYNC_VIEW,
     ("POST", "/api/ad/sync"): SYNC_TRIGGER,
+    # Reading the engine's state and Entra's provisioning errors — the same
+    # trust as the per-account connector-space query, over the whole tenant.
+    ("POST", "/api/ad/sync/health"): SYNC_VIEW,
+    ("GET", "/api/ad/sync/heal-actions"): SYNC_VIEW,
+    # Repairing it is not. A heal restarts the sync service, refreshes a
+    # connector schema or writes proxyAddresses on real accounts, so it carries
+    # the permission that already means "may act on the sync engine".
+    ("POST", "/api/ad/sync/heal"): SYNC_HEAL,
     # --- audits ---
     ("POST", "/api/ad/audit"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud"): AUDIT_RUN,
@@ -409,6 +424,11 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # cannot be recalled, so the same typed gate applies, dry run included.
     ("POST", "/api/notifications/sso-document"): "SEND",
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
+    # A heal reaches the sync engine every account depends on — a schema
+    # refresh, a service restart, an export flush. The phrase is typed for the
+    # dry run too: the rehearsal is what the operator reads before agreeing to
+    # the real one, and it must name the same action.
+    ("POST", "/api/ad/sync/heal"): "HEAL",
     ("POST", "/api/server/restart"): "RESTART",
     ("POST", "/api/server/update"): "UPDATE",
     ("POST", "/api/auth/sessions/revoke-all"): "REVOKE",

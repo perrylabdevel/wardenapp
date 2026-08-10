@@ -15,6 +15,7 @@ from app.audit.csv_report import (
     write_ad_audit_results_csv,
     write_issues_csv,
     write_name_lookup_results_csv,
+    write_sync_health_results_csv,
     write_results_csv,
     write_student_emails_csv,
     write_summary_csv,
@@ -246,6 +247,8 @@ class AuditLogger:
             "cloud_remediate",
         }:
             write_ad_audit_results_csv(results_csv, job.rows)
+        elif job.run_type in {"sync_health", "sync_heal"}:
+            write_sync_health_results_csv(results_csv, job.rows)
         elif job.run_type == "name_lookup":
             write_name_lookup_results_csv(results_csv, job.rows)
         else:

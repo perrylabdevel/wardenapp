@@ -85,6 +85,27 @@ const TAG_TONES = new Map(Object.entries({
   AD_ONLY: ALT,
   DISABLED: NEUTRAL,
 
+  // Sync health. The engine-wide categories read DANGER because while one of
+  // them is true nothing syncs for anyone — the account rows underneath are a
+  // snapshot of the last cycle that ran, not a second set of problems.
+  SERVICE_STOPPED: DANGER,
+  STAGING_MODE: DANGER,
+  SCHEDULER_DISABLED: DANGER,
+  CONNECTOR_DOWN: DANGER,
+  SCHEMA_ATTRIBUTE_MISSING: DANGER,
+  SCHEDULER_STALLED: WARN,
+  RUN_ERRORS: WARN,
+  PENDING_EXPORTS: WARN,
+  DUPLICATE_PROXY_ADDRESS: DANGER,
+  DUPLICATE_ATTRIBUTE: DANGER,
+  INVALID_SOFT_MATCH: DANGER,
+  INVALID_ATTRIBUTE_VALUE: WARN,
+  LARGE_ATTRIBUTE: WARN,
+  FEDERATED_DOMAIN_CHANGE: WARN,
+  OBJECT_SYNC_ERROR: WARN,
+  DRY_HEAL: INFO,
+  APPLIED: OK,
+
   // Name lookup
   FOUND: OK,
   NOT_FOUND: DANGER,

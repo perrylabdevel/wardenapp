@@ -90,6 +90,42 @@ AD_AUDIT_COLUMNS = [
 ]
 
 
+#: Sync findings, exported as what they are.
+#:
+#: The audit shape would drop the three fields the report exists for — why the
+#: sync is failing, which repairs clear it, and the manual steps for the ones
+#: Warden will not run — leaving a CSV of category names that answers nothing
+#: away from the screen it came from.
+SYNC_HEALTH_COLUMNS = [
+    "status",
+    "severity",
+    "scope",
+    "category",
+    "details",
+    "reason",
+    "heal_actions",
+    "recommended_action",
+    "manual_steps",
+    "connector",
+    "schema_attribute",
+    "pending_exports",
+    "run_profile",
+    "run_result",
+    "occurred_at",
+    "display_name",
+    "user_principal_name",
+    "mail",
+    "distinguished_name",
+    "cloud_id",
+    "property_causing_error",
+    "conflicting_value",
+    "error_category",
+    "target_host",
+    "action",
+    "messages",
+]
+
+
 NAME_LOOKUP_COLUMNS = [
     "line_number",
     "raw_line",
@@ -186,6 +222,23 @@ def write_ad_audit_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
                     "cloud_only": str(row.get("cloud_only", "")),
                     "on_premises_sync_enabled": str(row.get("on_premises_sync_enabled", "")),
                     "details": str(row.get("details", "")),
+                }
+            )
+
+
+def write_sync_health_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SYNC_HEALTH_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {
+                    column: (
+                        _join_list(row.get(column))
+                        if column in {"heal_actions", "manual_steps", "messages"}
+                        else str(row.get(column, ""))
+                    )
+                    for column in SYNC_HEALTH_COLUMNS
                 }
             )
 

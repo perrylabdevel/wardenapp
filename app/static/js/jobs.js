@@ -71,6 +71,11 @@ const COLUMN_PRESETS = {
   // so the address and its source lead, ahead of the identity columns that say
   // which handout went out.
   sso_dispatch: ["status", "notification_address", "notification_source", "display_name", "sam_account_name", "mail", "extension_attribute3", "distinguished_name", "details"],
+  // A sync finding is read as a sentence: what broke, why, and what clears it.
+  // The reason column is wide and that is the point — the whole feature is the
+  // explanation, and truncating it here would send the reader back to the app.
+  sync_health: ["category", "severity", "scope", "details", "reason", "recommended_action", "connector", "display_name", "mail", "distinguished_name", "manual_steps"],
+  sync_heal: ["status", "action", "display_name", "connector", "schema_attribute", "details", "messages"],
   adsync: ["status", "policy_type", "target_host", "execution", "message", "wait_status", "waited_seconds", "progress"],
 };
 
@@ -168,6 +173,8 @@ function runTypeLabel(job) {
   if (type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (type === "preview") return "Preview";
   if (type === "adsync") return "AD sync";
+  if (type === "sync_health") return "Sync health";
+  if (type === "sync_heal") return job.dry_run ? "Sync heal (dry run)" : "Sync heal";
   if (type === "import") return job.dry_run ? "Dry-run import" : "Live import";
   return type || "Job";
 }

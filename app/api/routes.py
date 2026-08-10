@@ -48,8 +48,10 @@ from app.services.remediation_service import RemediationService
 from app.services.snapshot_service import SnapshotService
 from app.services.sso_dispatch_service import ADDRESS_CAMPUS, SsoDispatchService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
+from app.services.sync_health_service import SyncHealthService
 from app.services.user_editor_service import UserEditorService
 from app.transform.source_parser import parse_source_csv, summarize_batch_formats
+from app.transform.sync_errors import HEAL_ACTIONS
 from app.transform.planner import SuffixStrategy
 from app.transform.reconcile import summarize_duplicate_ids
 
@@ -90,6 +92,10 @@ def get_cloud_alias_service() -> CloudAliasService:
 
 def get_cloud_audit_service() -> CloudAuditService:
     return CloudAuditService()
+
+
+def get_sync_health_service() -> SyncHealthService:
+    return SyncHealthService()
 
 
 def get_cloud_remediation_service() -> CloudRemediationService:
@@ -285,6 +291,18 @@ class UserAuthPhoneRequest(DryRunnable):
 
 class CloudAliasRemediationRequest(DryRunnable):
     rows: list[dict[str, Any]]
+
+
+class SyncHealRequest(DryRunnable):
+    """One repair, and the scan rows it was chosen from.
+
+    The rows are sent back rather than just their ids because the heal is
+    validated against what the operator was looking at — an action a row does
+    not offer is refused in `validate_heal_request` rather than attempted.
+    """
+
+    action: str
+    rows: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CloudRemediationRequest(DryRunnable):
@@ -1068,6 +1086,45 @@ def adsync_run(
         return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/ad/sync/heal-actions")
+def sync_heal_actions() -> dict[str, Any]:
+    """The repairs Warden can run, with what each one does.
+
+    Served rather than hard-coded in the UI so a heal cannot appear on screen
+    without the explanation the operator is agreeing to.
+    """
+    return {"actions": list(HEAL_ACTIONS.values())}
+
+
+@router.post("/ad/sync/health")
+async def scan_sync_health(
+    refresh: bool = Query(default=False, description="Bypass the Entra user cache for a fresh pull"),
+) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(get_sync_health_service().scan, refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/sync/heal")
+async def heal_sync_errors(request: SyncHealRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_sync_health_service().heal,
+            request.action,
+            request.rows,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
 
 
 @router.post("/ad/sync/wait")

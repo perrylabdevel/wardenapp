@@ -19,6 +19,9 @@ import {
   remediateCloudAlias,
   runCloudAliasAudit,
   runCloudAudit,
+  fetchSyncHealActions,
+  scanSyncHealth,
+  healSyncErrors,
   runAdAudit,
   runImport,
   runRemediation,
@@ -70,6 +73,9 @@ import {
   getSelectedAuditRowsForCloudRestore,
   getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
+  getSelectedAuditRowsForSyncHeal,
+  setSyncHealCatalog,
+  syncHealAction,
   appendActivityLog,
   populateSettingsForm,
   renderJobHistory,
@@ -385,7 +391,15 @@ async function loadJobById(jobId) {
   const data = await fetchJob(jobId);
   if (data.run_type === "name_lookup") {
     displayNameLookupJobResult(data);
-  } else if (data.run_type === "ad_audit" || data.run_type === "ad_compare" || data.run_type === "ad_remediate") {
+  } else if (
+    data.run_type === "ad_audit"
+    || data.run_type === "ad_compare"
+    || data.run_type === "ad_remediate"
+    // A sync report is worked where it was produced: the findings carry the
+    // repairs, and the tray that runs them is the audit workspace's.
+    || data.run_type === "sync_health"
+    || data.run_type === "sync_heal"
+  ) {
     displayAuditJobResult(data);
   } else {
     setWorkspace("import");
@@ -558,6 +572,145 @@ async function handleCloudAudit(button) {
     recordJob(data);
   }, {
     loadingLabel: refresh ? "Scanning Entra (~1 min)…" : "Loading cloud audit…",
+  });
+}
+
+async function handleSyncHealthScan(button) {
+  const refresh = Boolean($("audit-refresh-cache")?.checked);
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      "Sync health scan",
+      [
+        { id: "engine", label: "Read AD Connect on the sync host" },
+        { id: "entra", label: "Read Entra provisioning errors" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        // Both reads happen server-side in one call, so the phases report what
+        // came back rather than tracking two requests. The issues list is where
+        // a half-answered scan says so, and it is worth surfacing here: an
+        // unreachable sync host leaves the account errors looking like the
+        // whole story.
+        setPhase("engine", "active", "Asking the sync host…");
+        startTimer("engine", "Sync host");
+        const result = await scanSyncHealth({ refresh });
+        stopTimer();
+        const issues = result.issues || [];
+        const unreadable = issues.find((issue) => issue.code === "SYNC_HOST_UNREADABLE");
+        const entraFailed = issues.find((issue) => issue.code === "ENTRA_UNREADABLE");
+        const connectorFindings = result.summary?.CONNECTOR_FINDINGS ?? 0;
+        const accountErrors = result.summary?.ACCOUNT_ERRORS ?? 0;
+        setPhase(
+          "engine",
+          unreadable ? "warn" : "done",
+          unreadable ? "Not readable" : `${connectorFindings} engine finding(s)`,
+        );
+        if (unreadable) log(unreadable.message);
+        setPhase(
+          "entra",
+          entraFailed ? "warn" : "done",
+          entraFailed ? "Not readable" : `${accountErrors} account error(s)`,
+        );
+        if (entraFailed) log(entraFailed.message);
+        const blockers = result.summary?.BLOCKERS ?? 0;
+        setPhase("report", blockers ? "warn" : "done", blockers ? `${blockers} blocker(s)` : "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+  }, { loadingLabel: "Reading sync health…" });
+}
+
+/**
+ * Run one repair against the selected sync findings.
+ *
+ * The confirmation names the action and repeats what it will do, because the
+ * thing being agreed to here is not an account — it is the sync engine every
+ * account depends on, and "Heal" on its own says nothing about whether that
+ * means a schema refresh or a service restart.
+ */
+async function handleSyncHeal(actionId, dryRun, button) {
+  const selected = getSelectedAuditRowsForSyncHeal();
+  if (!selected.length) throw new Error("Select at least one sync finding.");
+  const action = syncHealAction(actionId);
+  const label = action?.label || actionId;
+  const phrase = "HEAL";
+
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: label,
+      tier: "high",
+      intent: action?.detail || action?.summary || "",
+      rows: selected.map((row) => ({
+        label: row.display_name || row.user_principal_name || row.category,
+        detail: row.details || "",
+        tone: "warn",
+      })),
+      phrase,
+      confirmLabel: label,
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleSyncHeal(actionId, true, button);
+    if (choice !== CONFIRMED) return;
+  }
+
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      dryRun ? `${label} (dry run)` : label,
+      [
+        { id: "heal", label: dryRun ? "Plan the repair" : "Apply the repair" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, log }) => {
+        setPhase("heal", "active", dryRun ? "Planning…" : "Running…");
+        // The phrase is typed for the dry run too — the route is gated for both,
+        // because a rehearsal that skipped the gate would not be a rehearsal of
+        // the same request.
+        const result = await healSyncErrors({
+          action: actionId,
+          rows: selected,
+          dryRun,
+          confirmation: phrase,
+        });
+        const failed = result.summary?.FAILED || 0;
+        setPhase("heal", failed ? "warn" : "done", failed ? `${failed} failed` : "Done");
+        if (result.job_id) log(`Job ${result.job_id}`);
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+  }, { loadingLabel: dryRun ? "Planning…" : "Repairing…" });
+}
+
+/**
+ * The tray entries for sync mode, rebuilt from what the selection supports.
+ *
+ * Only the repairs *every* selected row offers are shown. Anything else would
+ * be a button that runs against some of the ticked rows and refuses the rest,
+ * which is how a partly-applied batch happens.
+ */
+function syncTrayActions(rows) {
+  if (!rows.length) return [];
+  let shared = null;
+  for (const row of rows) {
+    const available = new Set(row.heal_actions || []);
+    shared = shared === null ? available : new Set([...shared].filter((id) => available.has(id)));
+  }
+  return [...(shared || [])].sort().map((id) => {
+    const action = syncHealAction(id);
+    return {
+      id: `sync-heal-${id}`,
+      label: action?.label || id,
+      tone: "danger",
+      modes: ["sync"],
+      title: action?.summary || "",
+      run: (dry, btn) => handleSyncHeal(id, dry, btn).catch(toastError),
+    };
   });
 }
 
@@ -1707,7 +1860,10 @@ function wireEvents() {
     actionsId: "audit-tray-actions",
     modeId: "audit-dry-run",
   });
-  auditTray?.setActions([
+  // The fixed half of the registry. Sync repairs are appended to it from the
+  // current selection — see the listener below — because which of them apply is
+  // a property of the rows rather than of the mode.
+  const baseTrayActions = [
     {
       id: "move",
       label: "Move OU",
@@ -1753,8 +1909,45 @@ function wireEvents() {
       modes: ["cloud_alias"],
       run: (dry, btn) => handleCloudAliasFix(dry, btn).catch(toastError),
     },
-  ]);
+  ];
+  auditTray?.setActions(baseTrayActions);
   setAuditTray(auditTray);
+
+  // Rebuilt on every selection change, and only in sync mode — everywhere else
+  // the registry is exactly what it was.
+  let lastSyncTraySignature = "";
+  window.addEventListener("warden:audit-selection", (event) => {
+    if (event.detail?.mode !== "sync") {
+      if (lastSyncTraySignature) {
+        lastSyncTraySignature = "";
+        auditTray?.setActions(baseTrayActions);
+      }
+      return;
+    }
+    const actions = syncTrayActions(getSelectedAuditRowsForSyncHeal());
+    const signature = actions.map((action) => action.id).join(",");
+    // setActions re-renders, which would throw away the tray's dry-run styling
+    // pass on every checkbox click. Only rebuild when the offered set changed.
+    if (signature === lastSyncTraySignature) return;
+    lastSyncTraySignature = signature;
+    auditTray?.setActions([...baseTrayActions, ...actions]);
+  });
+
+  // Labels and explanations for the repairs come from the server, so a heal
+  // cannot be offered on screen without the description of what it runs.
+  fetchSyncHealActions()
+    .then((payload) => setSyncHealCatalog(payload.actions || []))
+    .catch(() => {
+      /* Reader-tier accounts and an offline server both land here; the tray
+         falls back to the action id, which is still true. */
+    });
+
+  $("sync-health-btn")?.addEventListener("click", (e) => {
+    handleSyncHealthScan(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
 
   $("audit-category-filter")?.addEventListener("change", applyAuditFilters);
   $("audit-search-filter")?.addEventListener("input", debounce(applyAuditFilters));

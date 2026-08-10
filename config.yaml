@@ -84,6 +84,19 @@ adsync:
   # scope rather than guessing. When set, an unlinked account whose DN falls
   # outside these OUs is reported as out of scope.
   sync_ou_scope: []
+  # Sync health scan and repairs (AD Audit → Sync health).
+  health:
+    # How far back the scan reads the sync host's Application log. The run
+    # result names the failure class; only the event names the cause, and a
+    # crash older than this window leaves the schema repair unable to name its
+    # attribute.
+    event_hours: 24
+    # Run-profile results read per connector. More than the last run on purpose:
+    # a clean delta import after a failed export hides the export.
+    runs_per_connector: 10
+    # A schema refresh or an export flush is minutes of work on the sync host,
+    # not seconds — this is deliberately longer than adsync.timeout_seconds.
+    heal_timeout_seconds: 900
 server:
   # This host's LAN address, not 0.0.0.0 and no longer 127.0.0.1: nginx
   # terminates TLS on another machine and reaches the backend over the network.

@@ -170,6 +170,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/remediate/cloud` (Entra **soft-delete** selected cloud audit rows; live runs in background)
 - `GET /api/ad/remediate/cloud/status` (optional — UI usually polls `GET /api/jobs/{id}?include_rows=false`)
 - `POST /api/ad/audit/cloud-alias` (stale onmicrosoft tenant scan), `POST /api/ad/remediate/cloud-alias` (batch EXO fix)
+- `POST /api/ad/sync/health` (tenant-wide sync error scan — Entra's `onPremisesProvisioningErrors` plus AD Connect's scheduler, connector runs, unconfirmed exports and event log; `sync.view`, read-only, `?refresh=true` bypasses the Graph cache), `GET /api/ad/sync/heal-actions` (what each repair runs; `sync.view`), `POST /api/ad/sync/heal` (apply one whitelisted repair; `sync.heal` + typed `HEAL`). See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/link-sync-anchor` (hard-match an unlinked Entra user to its AD object by writing `onPremisesImmutableId`; `entra.link`, admin-only, refuses accounts Entra already syncs), `POST /api/ad/users/diagnose-sync` (read-only connector-space query on the sync host — staging mode, OU scope, `cloudFiltered`, unjoined objects, export errors; `sync.view`),  `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
@@ -242,6 +243,23 @@ host. Host-specific keys when the Tailscale name or port differs:
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
 - **Cloud alias audit:** batch stale `@mvsu.onmicrosoft.com` scan + EXO batch fix in AD Audit workspace
+- **Sync health (`transform/sync_errors.py`, `services/sync_health_service.py`):** the tenant's
+  "Sync errors detected" alert, turned into an answer. Entra counts **per-object** export failures
+  (`onPremisesProvisioningErrors`); AD Connect knows **why the cycle ran the way it did** (scheduler,
+  staging mode, connector run history, unconfirmed exports, the ADSync event log), and neither half
+  can see the other. The scan reads both into one findings list, **connector-wide first** — that is
+  the triage order, because while an import cannot run the account errors are a snapshot of the last
+  cycle that did. Each row carries the reason in prose and the repairs that clear it; the AD Audit
+  tray offers only the ones **every** selected row supports, so a mixed selection offers none rather
+  than one that half-applies. Connector repairs are a **whitelist** (`HEAL_ACTION_SCRIPTS` in
+  `ad/sync.py`) — an action id plus at most a connector and attribute name, never a command — and the
+  account repair **delegates** to the user editor's proxy heal rather than reimplementing it. What is
+  deliberately not automated: staging mode (clearing it on the wrong server of a pair exports a second
+  copy of the directory), duplicate UPN (which of two people keeps it is not an attribute decision),
+  and every "correct this value on-prem" error. A scan where only one source answered still reports,
+  naming what it could not read (`SYNC_HOST_UNREADABLE` / `ENTRA_UNREADABLE`); a scan where neither
+  did is refused, because an empty list would read as healthy. The `reasonFiltered` outage of August
+  2026 is the fixture in `tests/test_sync_errors.py`. See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md).
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the

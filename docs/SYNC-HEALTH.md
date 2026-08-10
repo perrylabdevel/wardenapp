@@ -1,0 +1,117 @@
+# Sync health — find, explain, and heal sync errors
+
+**Where:** AD Audit workspace → **Sync health** mode
+**Endpoints:** `POST /api/ad/sync/health`, `POST /api/ad/sync/heal`, `GET /api/ad/sync/heal-actions`
+**Jobs:** `sync_health` (the scan), `sync_heal` (a connector repair), `user_heal` (an account repair)
+
+## What it answers
+
+The tenant sends an alert that reads:
+
+> Sync errors detected on your Microsoft Entra Connect service — 4 sync errors at the
+> time of last export.
+
+The count is real and the cause is almost never in it. Entra counts **per-object**
+export failures; AD Connect knows **why the export ran the way it did**, and neither
+half can see the other. Warden had a per-account connector-space diagnostic
+(Users → Cloud → Diagnose) and a Graph client, but nothing that asked the tenant-wide
+question. Sync health does:
+
+| Source | What it contributes |
+|--------|---------------------|
+| Entra (Graph) | `onPremisesProvisioningErrors` on every user — the errors the alert counts |
+| Sync host (PowerShell/WinRM) | scheduler, service state, staging mode, per-connector run history, unconfirmed exports, and the ADSync Application event log |
+
+Findings are one list, **connector-wide first**. That order is the triage order:
+while an import cannot run, the account errors are a snapshot of the last cycle
+that did, and healing them one at a time changes nothing.
+
+A scan is read-only. Either source may fail on its own — an unreachable sync host
+still leaves the account errors worth reading — and whatever was not read is named
+in the job's issues (`SYNC_HOST_UNREADABLE`, `ENTRA_UNREADABLE`) and in the Activity
+pane. Only a scan where *neither* side answered is refused, because an empty
+findings list would otherwise read as a clean bill of health.
+
+## Reading a finding
+
+Click a row. The inspector carries three things the grid cannot:
+
+* **Reason** — why this stops the sync, in prose. Not the vendor's wording:
+  "PropertyConflict on ProxyAddresses" names the rule that was broken, not what to
+  do about it.
+* **Repairs offered** — each with what it runs and what it costs to be wrong.
+  The labels and explanations come from `GET /api/ad/sync/heal-actions`, which is
+  served from the same table the repairs are run from, so a heal cannot appear on
+  screen without its description.
+* **What clears this** — the manual steps, for findings Warden will not automate.
+
+## Heals
+
+Tick the rows, then use the action bar. The tray offers only the repairs **every**
+selected row supports — a mixed selection offers none, rather than one that would
+apply to half of it. Dry run is the tray's mode and is where every heal should
+start; a live heal needs the typed phrase `HEAL` and the `sync.heal` permission
+(Admin).
+
+| Repair | Scope | What it runs |
+|--------|-------|--------------|
+| Refresh connector schema | connector | `Add-ADSyncConnectorAttributeInclusion` (when the event log names the attribute) then `Update-ADSyncConnectorSchema` |
+| Restart the ADSync service | connector | `Restart-Service ADSync -Force` |
+| Re-enable the sync scheduler | connector | `Set-ADSyncScheduler -SyncCycleEnabled $true` |
+| Confirm pending exports | connector | `Invoke-ADSyncRunProfile` Export, then Delta Import, on the connector holding them |
+| Run a full (Initial) sync cycle | connector | `Start-ADSyncSyncCycle -PolicyType Initial` |
+| Heal proxy addresses on-prem | account | Warden's existing proxy heal, one `user_heal` job for the batch |
+
+The connector repairs are a **whitelist** in `app/ad/sync.py` (`HEAL_ACTION_SCRIPTS`).
+There is no free-text command parameter: the operator supplies an action id, and at
+most a connector name and an attribute name, both quoted into single-quoted
+PowerShell strings. The account repair **delegates** to the proxy heal the user
+editor already owns rather than reimplementing it, so there is one write path per
+repair.
+
+### What is deliberately not automated
+
+* **Staging mode** — on a pair of sync servers exactly one is meant to be staged,
+  and clearing it on the wrong one exports a second copy of the directory. Reported
+  with the steps and no button.
+* **Duplicate UPN** — which of two accounts keeps a UPN is a decision about people.
+* **Duplicate values on other attributes, invalid values, federated domain changes** —
+  the fix is a specific on-prem edit, and guessing at it would write to an account
+  nobody looked at.
+
+## The failure this was built from
+
+August 2026, MVSU-AZURE: the Azure AD Connect Agent Updater installed a connector
+DLL whose import path needed `reasonFiltered`, an attribute the stored schema did
+not list. Every full import died at 739 of ~6,600 objects with
+`stopped-extension-dll-exception`, the AD connector accumulated 55 unconfirmed
+exports behind it, and the scheduler's next run time drifted three hours into the
+past. See [../EntraConnect-Fix-Summary.md](../EntraConnect-Fix-Summary.md).
+
+Sync health reports that state as four rows — schema gap, unconfirmed exports,
+stalled scheduler, and whatever account errors the last cycle left — names
+`reasonFiltered` by reading it out of Event 109, and offers the schema refresh and
+the service restart that fixed it. `tests/test_sync_errors.py` holds that payload
+as its fixture.
+
+## Configuration
+
+```yaml
+adsync:
+  enabled: true            # a scan needs this for the sync-host half
+  health:
+    event_hours: 24        # how far back the Application log is read
+    runs_per_connector: 10 # run-profile results read per connector
+    heal_timeout_seconds: 900
+```
+
+Graph credentials (`AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET`)
+supply the Entra half. The user list is cached under `ad_audit.graph_cache_seconds`;
+tick **Fresh pull** to bypass it.
+
+## Permissions
+
+| Action | Permission |
+|--------|-----------|
+| Scan, read the action catalog | `sync.view` (Reader) |
+| Run a heal | `sync.heal` (Admin) + `write.execute` for a live run + typed `HEAL` |
