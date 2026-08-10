@@ -379,10 +379,19 @@ def _step_counters(connector: dict[str, Any], profile: str) -> str:
     return ", ".join(dict.fromkeys(parts))
 
 
+def _connectors_with_read_error(payload: dict[str, Any], section: str) -> set[str]:
+    return {
+        str(item.get("Connector") or "")
+        for item in (payload.get("ReadErrors") or [])
+        if isinstance(item, dict) and str(item.get("Section") or "") == section
+    }
+
+
 def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     events = [item for item in (payload.get("Events") or []) if isinstance(item, dict)]
     attribute, event_message = schema_attribute_from_events(events)
+    unread = _connectors_with_read_error(payload, "RunHistory")
 
     for connector in payload.get("Connectors") or []:
         if not isinstance(connector, dict):
@@ -390,6 +399,48 @@ def _connector_findings(payload: dict[str, Any]) -> list[dict[str, Any]]:
         name = str(connector.get("Name") or "?")
 
         runs = [item for item in (connector.get("Runs") or []) if isinstance(item, dict)]
+
+        # An empty run list with no error behind it is not "this connector has
+        # never run" — AD Connect keeps run history for every connector it has,
+        # and a cycle fires every 30 minutes. It means the read returned nothing
+        # *quietly*, which a remote session can do: the cmdlet reaches the engine
+        # through a local named pipe, and a WinRM network logon can be given an
+        # empty answer rather than an error. Silence here would restore the exact
+        # false-clean this whole feature was corrected for, one level further in.
+        if not runs and name not in unread:
+            findings.append(
+                _row(
+                    category=CATEGORY_READ_ERROR,
+                    scope=SCOPE_CONNECTOR,
+                    severity=SEVERITY_WARNING,
+                    details=f"No run history returned for '{name}'",
+                    reason=(
+                        f"AD Connect returned an empty run history for '{name}' and reported no "
+                        "error doing it. A connector that exists has run history — a scheduled "
+                        "cycle writes to it every 30 minutes — so an empty answer means the read "
+                        "was refused silently rather than that nothing has run. The usual cause "
+                        "is the session: these results come from a local named pipe on the sync "
+                        "host, and a WinRM network logon can be handed nothing instead of a "
+                        "refusal. Whatever a failing export is doing on this connector is "
+                        "invisible while this is true."
+                    ),
+                    heal_actions=[],
+                    manual_steps=[
+                        "Run Get-ADSyncRunProfileResult on the sync host itself, in an elevated "
+                        "PowerShell, and compare: if it answers there and not here, the "
+                        "difference is the remote session, not permissions.",
+                        "Set adsync.execution: local and run Warden on the sync host, or try "
+                        "adsync.winrm_authentication: CredSSP — CredSSP gives the target a full "
+                        "logon rather than a network one, which is what this endpoint wants. "
+                        "CredSSP must be enabled on both ends and delegates reusable credentials "
+                        "to the sync host, so weigh that before turning it on.",
+                    ],
+                    audit_row_key=f"{CATEGORY_READ_ERROR}:EmptyRunHistory:{name}",
+                    connector=name,
+                    display_name=f"Check skipped: run history for '{name}'",
+                )
+            )
+
         seen: set[str] = set()
         for run in runs:
             if not isinstance(run, dict):

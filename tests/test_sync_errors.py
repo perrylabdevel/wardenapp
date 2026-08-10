@@ -201,6 +201,32 @@ def test_repeated_export_errors_are_a_blocker_not_a_clean_engine() -> None:
     assert "ExportErrors 4" in run["reason"]
 
 
+def test_an_empty_run_history_with_no_error_is_still_reported() -> None:
+    # The second shape of the same false-clean: an elevated remote session that
+    # is handed nothing instead of a refusal. A connector that exists has run
+    # history — a cycle writes to it every 30 minutes.
+    payload = {
+        **LIVE_EXPORT_ERRORS,
+        "Connectors": [{"Name": "mvsu.edu", "PendingExports": 0, "Runs": []}],
+        "ReadErrors": [],
+    }
+    row = next(r for r in connector_rows(payload) if r["category"] == "CHECK_DID_NOT_RUN")
+    assert "No run history returned" in row["details"]
+    assert "refused silently" in row["reason"]
+    assert any("CredSSP" in step for step in row["manual_steps"])
+
+
+def test_an_empty_run_list_is_not_reported_twice_when_the_read_already_failed() -> None:
+    payload = {
+        **LIVE_EXPORT_ERRORS,
+        "Connectors": [{"Name": "mvsu.edu", "PendingExports": 0, "Runs": []}],
+        "ReadErrors": [{"Section": "RunHistory", "Connector": "mvsu.edu", "Error": "boom"}],
+    }
+    skipped = [r for r in connector_rows(payload) if r["category"] == "CHECK_DID_NOT_RUN"]
+    assert len(skipped) == 1
+    assert "boom" in skipped[0]["reason"]
+
+
 def test_a_check_that_could_not_run_is_a_finding_not_an_empty_list() -> None:
     payload = {
         **LIVE_EXPORT_ERRORS,
