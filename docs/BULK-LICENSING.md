@@ -22,6 +22,10 @@ Only the **ID** column is read — `extensionAttribute3`, this app's primary ded
 names come along so a mismatch is visible; `Type` is the department's word and Warden does
 not act on it.
 
+**Both ID forms are accepted**: `202145017` and `V00189207`. Both are live here — the student
+identity pilot's allowlist in `config.yaml` carries one of each — and a `V` prefix is
+case-folded, so `V00196533` and `v00196533` are one person and one row rather than two.
+
 ## Using it
 
 1. **Pick the license.** The dropdown is the tenant's own subscription list, by the name a

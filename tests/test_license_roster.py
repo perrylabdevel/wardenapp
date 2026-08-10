@@ -68,6 +68,47 @@ def test_a_bare_column_of_ids_needs_no_header() -> None:
     assert all(row["status"] == "PENDING" for row in parsed["rows"])
 
 
+def test_v_prefixed_campus_ids_are_accepted() -> None:
+    """Both ID forms are live here and neither is going away.
+
+    config.yaml's student-identity allowlist carries V00191090 and 202354414
+    side by side. A digits-only rule rejected every V-form ID in a roster, with
+    a message that read as though the roster were wrong.
+    """
+    parsed = parse_license_roster(
+        "ID,Full Name\nV00189207,Somebody Else\nV00196533,Matthew Ashby\n202145017,Zander Boyden\n"
+    )
+    assert [row["status"] for row in parsed["rows"]] == ["PENDING"] * 3
+    assert [row["extension_attribute3"] for row in parsed["rows"]] == [
+        "V00189207",
+        "V00196533",
+        "202145017",
+    ]
+
+
+def test_a_v_prefix_is_case_folded_so_one_person_is_one_row() -> None:
+    parsed = parse_license_roster("ID\nV00196533\nv00196533\n")
+    # AD matches extensionAttribute3 case-insensitively, so these are the same
+    # person; without folding they would be two rows and two lookups.
+    assert parsed["rows"][0]["extension_attribute3"] == "V00196533"
+    assert parsed["rows"][1]["status"] == "DUPLICATE"
+    assert parsed["unique_ids"] == 1
+
+
+def test_a_headerless_column_of_v_ids_is_still_a_roster() -> None:
+    parsed = parse_license_roster("V00189207\nV00196533\n")
+    assert parsed["unique_ids"] == 2
+    assert all(row["status"] == "PENDING" for row in parsed["rows"])
+
+
+def test_the_invalid_id_message_names_both_accepted_forms() -> None:
+    parsed = parse_license_roster("ID\n202145017\nX00196533\n")
+    detail = parsed["rows"][1]["details"]
+    assert parsed["rows"][1]["status"] == "INVALID_ID"
+    # The message has to say what is accepted, not only that this was not.
+    assert "V00189207" in detail and "202145017" in detail
+
+
 def test_a_spreadsheet_without_an_id_column_is_refused_by_name() -> None:
     with pytest.raises(ValueError, match="No ID column found"):
         parse_license_roster("Full Name,Type\nZander Boyden,MCIS Major\n")

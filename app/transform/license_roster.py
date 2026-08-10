@@ -43,9 +43,28 @@ _FIRST_HEADERS = ("first name", "first_name", "firstname", "given name", "givenn
 _LAST_HEADERS = ("last name", "last_name", "lastname", "surname")
 _TYPE_HEADERS = ("type", "user type", "user_type", "category", "program")
 
-#: A campus ID is digits. Kept loose on length — student and employee IDs differ
-#: — but strict on shape, so a stray "Total: 3" row is not read as an ID.
-_ID_PATTERN = re.compile(r"^\d{4,15}$")
+#: A campus ID is digits, or a `V` followed by digits.
+#:
+#: Both forms are live at MVSU and neither is being retired: the student
+#: identity pilot's allowlist in config.yaml carries `V00191090` and `202354414`
+#: side by side. A digits-only rule rejected every V-form ID in a roster with a
+#: message that read as though the roster were wrong.
+#:
+#: Kept loose on length — student and employee IDs differ — and strict on shape,
+#: so a stray "Total: 3" line is not read as an ID.
+_ID_PATTERN = re.compile(r"^V?\d{4,15}$", re.IGNORECASE)
+
+
+def normalize_campus_id(value: str) -> str:
+    """`v00189207` → `V00189207`; digits unchanged.
+
+    Case-folding the prefix is what makes two spellings of one ID collapse in
+    the duplicate check. It is not needed for the directory lookup — AD matches
+    `extensionAttribute3` case-insensitively — but a roster listing the same
+    person as `V00…` and `v00…` should be one row, not two.
+    """
+    text = str(value or "").strip()
+    return text.upper() if text[:1].lower() == "v" else text
 
 
 def _normalize_header(value: str) -> str:
@@ -131,7 +150,7 @@ def parse_license_roster(text: str, *, max_rows: int = 2000) -> dict[str, Any]:
         return str(record[index]).strip()
 
     for line_number, record in enumerate(body, start=2 if headers else 1):
-        campus_id = cell(record, id_index)
+        campus_id = normalize_campus_id(cell(record, id_index))
         given = cell(record, first_index)
         surname = cell(record, last_index)
         display = cell(record, name_index) or " ".join(part for part in (given, surname) if part)
@@ -151,7 +170,10 @@ def parse_license_roster(text: str, *, max_rows: int = 2000) -> dict[str, Any]:
         if not _ID_PATTERN.match(campus_id):
             row.update(
                 status="INVALID_ID",
-                details=f"'{campus_id}' is not a campus ID — expected 4 to 15 digits.",
+                details=(
+                    f"'{campus_id}' is not a campus ID — expected 4 to 15 digits, "
+                    "with or without a leading V (202145017 or V00189207)."
+                ),
             )
             rows.append(row)
             continue
