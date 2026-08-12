@@ -5,7 +5,9 @@ from datetime import datetime, timedelta, timezone
 from app.transform.recycle_analyze import (
     analyze_deleted_ad_users,
     days_since_deleted,
+    infer_recycle_search_mode,
     last_known_parent,
+    reconcile_recycle_hint,
 )
 
 
@@ -17,6 +19,25 @@ def test_last_known_parent_scalar() -> None:
 def test_days_since_deleted_from_when_changed() -> None:
     when = datetime.now(timezone.utc) - timedelta(days=10)
     assert days_since_deleted(when) == 10
+
+
+def test_infer_recycle_search_mode() -> None:
+    assert infer_recycle_search_mode("teresa.jones") == "sam"
+    assert infer_recycle_search_mode("201247742") == "ext3"
+    assert infer_recycle_search_mode("user@mvsu.edu") == "mail"
+    assert infer_recycle_search_mode("") == "query"
+
+
+def test_reconcile_recycle_hint() -> None:
+    assert reconcile_recycle_hint(["SAM_EXISTS_IN_AD"], {"sam_account_name": "jdoe"}) == {
+        "query": "jdoe",
+        "mode": "sam",
+    }
+    assert reconcile_recycle_hint(["MAIL_EXISTS_IN_AD"], {"mail": "a@mvsu.edu"}) == {
+        "query": "a@mvsu.edu",
+        "mode": "mail",
+    }
+    assert reconcile_recycle_hint(["DUPLICATE_ID"], {"sam_account_name": "x"}) is None
 
 
 def test_analyze_deleted_ad_users_shape() -> None:

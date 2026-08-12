@@ -2,10 +2,41 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
 from app.ad.user_record import days_since, parse_last_logon
+
+RECYCLE_COLLISION_FLAGS = frozenset({"SAM_EXISTS_IN_AD", "MAIL_EXISTS_IN_AD"})
+
+
+def infer_recycle_search_mode(query: str) -> str:
+    """Guess the recycle-bin search mode for a Users Find query string."""
+    text = (query or "").strip()
+    if not text:
+        return "query"
+    if "@" in text:
+        return "mail"
+    if re.fullmatch(r"\d+", text):
+        return "ext3"
+    return "sam"
+
+
+def reconcile_recycle_hint(flags: list[str] | None, row: dict[str, Any]) -> dict[str, str] | None:
+    """When import reconcile flags a name collision, suggest a recycle-bin lookup."""
+    flag_set = set(flags or [])
+    if not flag_set & RECYCLE_COLLISION_FLAGS:
+        return None
+    if "SAM_EXISTS_IN_AD" in flag_set:
+        query = str(row.get("sam_account_name") or "").strip()
+        mode = "sam"
+    else:
+        query = str(row.get("mail") or row.get("user_principal_name") or "").strip()
+        mode = "mail"
+    if not query:
+        return None
+    return {"query": query, "mode": mode}
 
 
 def parse_when_changed(value: object) -> datetime | None:

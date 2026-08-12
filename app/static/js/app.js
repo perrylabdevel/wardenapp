@@ -195,7 +195,17 @@ function applyStartupDeepLink() {
     return;
   }
   setWorkspace(workspace || "user-editor");
-  if (mode) openUsersMode(mode);
+  const recycleQuery = (params.get("recycle_q") || "").trim();
+  const recycleMode = (params.get("recycle_mode") || "query").trim().toLowerCase() || "query";
+  if (mode === "recycle" || recycleQuery) {
+    window.dispatchEvent(
+      new CustomEvent("warden:open-ad-recycle", {
+        detail: { query: recycleQuery, mode: recycleMode, search: Boolean(recycleQuery) },
+      }),
+    );
+  } else if (mode) {
+    openUsersMode(mode);
+  }
   if (dn || cloudId) {
     openUserFromUrl({ dn, cloudId }).catch((err) => {
       showToast(`Could not open the linked account: ${err}`, "error");

@@ -17,6 +17,7 @@ import {
   applyPermissionGate,
   canCommit,
   runWithActivity,
+  setWorkspace,
   showToast,
   withLoading,
 } from "./ui.js";
@@ -89,6 +90,10 @@ function wireUi() {
   });
 
   applyRecycleGates({ hasSelection: false });
+
+  window.addEventListener("warden:open-ad-recycle", (event) => {
+    openAdRecycleSearch(event.detail || {});
+  });
 }
 
 function injectUi() {
@@ -398,5 +403,19 @@ if (document.readyState === "loading") {
 }
 
 export function openAdRecycleMode() {
+  openAdRecycleSearch();
+}
+
+/** Open Users → Recycle bin with an optional pre-filled query. */
+export function openAdRecycleSearch({ query = "", mode = "query", search = false } = {}) {
+  injectUi();
+  setWorkspace("user-editor");
   setRecycleMode(true);
+  const queryInput = document.getElementById("ad-recycle-query");
+  const modeSelect = document.getElementById("ad-recycle-mode");
+  if (queryInput) queryInput.value = query;
+  if (modeSelect && mode) modeSelect.value = mode;
+  if (search && String(query || "").trim()) {
+    runSearch().catch((err) => showToast(String(err), "error"));
+  }
 }

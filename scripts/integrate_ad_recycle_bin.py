@@ -1,7 +1,9 @@
 """Inline AD Recycle Bin integration into tracked files.
 
-Run once after granting Modify on the repo (see docs/recycle-bin-config-snippet.yaml).
-Replaces the runtime-only patches in recycle_authz.py and sync_remediation_routes.py.
+Run once on older installs that still carry runtime-only registration in
+sync_remediation_routes.py. Current master already ships permissions, routes,
+and UI in git — this script only merges config.example.yaml and removes the
+legacy runtime hook when present.
 
 Usage:
     python scripts/integrate_ad_recycle_bin.py
@@ -11,21 +13,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _run_patch(name: str) -> bool:
-    script = ROOT / "scripts" / f"_patch_{name}.py"
-    if not script.exists():
-        print(f"skip {name}: {script.name} not found")
-        return True
-    print(f"running {script.name}…")
-    result = subprocess.run([sys.executable, str(script)], cwd=ROOT, check=False)
-    return result.returncode == 0
 
 
 def _recycle_bin_block_from_snippet(snippet_path: Path) -> str:
@@ -101,14 +92,14 @@ def main() -> int:
         print("inline permissions:", "yes" if inline else "no")
         return 0 if inline else 1
 
-    for name in ("permissions_recycle", "routes_recycle", "tags_recycle", "index_recycle"):
-        if not _run_patch(name):
-            return 1
     if not _patch_config_example():
         return 1
     if not _remove_runtime_registration():
         return 1
-    print("Done. Re-run: pytest -q tests/test_recycle_authz.py tests/test_security_authz.py::test_every_registered_route_is_classified")
+    print(
+        "Done. Re-run: pytest -q tests/test_recycle_authz.py "
+        "tests/test_security_authz.py::test_every_registered_route_is_classified"
+    )
     return 0
 
 

@@ -169,6 +169,7 @@ const COMMIT_BUTTON_IDS = [
   "jobs-action-ad-delete-btn",
   "jobs-action-ad-disable-btn",
   "jobs-action-ad-enable-btn",
+  "jobs-action-ad-restore-btn",
   "jobs-action-alias-fix-btn",
   "jobs-action-cloud-delete-btn",
   "jobs-action-cloud-enable-btn",
@@ -1549,6 +1550,31 @@ function renderImportInspector(row) {
       + candidatePicker(row, candidates);
     bindCandidatePicker(picker, row, candidates);
     wrap.appendChild(picker);
+  }
+
+  const recycleFlags = row.flags || [];
+  const recycleHint = recycleFlags.includes("SAM_EXISTS_IN_AD")
+    ? { query: (row.sam_account_name || "").trim(), mode: "sam" }
+    : recycleFlags.includes("MAIL_EXISTS_IN_AD")
+      ? { query: (row.mail || row.user_principal_name || "").trim(), mode: "mail" }
+      : null;
+  if (recycleHint?.query) {
+    const hint = document.createElement("div");
+    hint.className =
+      "shell-field rounded-md border border-amber-900/50 bg-amber-950/30 p-2 text-xs text-amber-200/90";
+    hint.innerHTML = "<p>Account may exist in AD Recycle Bin</p>";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary mt-2 text-[11px]";
+    btn.textContent = "Search Recycle Bin";
+    btn.addEventListener("click", () => {
+      setWorkspace("user-editor");
+      window.dispatchEvent(
+        new CustomEvent("warden:open-ad-recycle", { detail: { ...recycleHint, search: true } }),
+      );
+    });
+    hint.appendChild(btn);
+    wrap.appendChild(hint);
   }
   return wrap;
 }

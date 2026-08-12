@@ -775,6 +775,10 @@
               <input id="user-editor-query" type="search" class="field-input min-w-[16rem] flex-1" placeholder="e.g. teresa.jones or 201247742" />
               <button type="button" id="user-editor-search-btn" class="btn btn-primary">Search</button>
             </div>
+            <div id="ue-recycle-hint" class="mt-3 hidden rounded-md border border-amber-900/50 bg-amber-950/30 p-2 text-xs text-amber-200/90">
+              <p id="ue-recycle-hint-text" class="font-semibold">Matching object in AD Recycle Bin</p>
+              <button type="button" id="ue-recycle-hint-open" class="btn btn-secondary mt-2 text-[11px]">Open Recycle Bin search</button>
+            </div>
             <div id="user-editor-matches" class="mt-3 hidden">
               <p class="mb-2 text-xs font-medium text-slate-400">Multiple matches — select one:</p>
               <div id="user-editor-match-list" class="flex flex-col gap-1"></div>

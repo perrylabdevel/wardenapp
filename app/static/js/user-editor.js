@@ -58,6 +58,8 @@ import {
 } from "./sso-dispatch.js";
 import { onSnapshotRefreshed, publishSnapshot } from "./system-rail.js";
 import { escapeHtml, formatRelativeAge } from "./format.js";
+import { searchAdRecycleBin } from "./api-recycle.js";
+import { openAdRecycleSearch } from "./recycle-bin-loader.js";
 
 let currentUser = null;
 let createPlan = null;
@@ -256,6 +258,10 @@ function writeUserUrl(user) {
 
 /** Switch the Users workspace to a named mode from outside this module. */
 export function openUsersMode(mode) {
+  if (mode === "recycle") {
+    openAdRecycleSearch();
+    return;
+  }
   switchUserEditorMode(mode).catch((err) => showToast(String(err), "error"));
 }
 
@@ -1158,10 +1164,56 @@ async function handleAuthPhone(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Updating…" });
 }
 
+function resetRecycleHint() {
+  $("ue-recycle-hint")?.classList.add("hidden");
+}
+
+function inferRecycleSearchMode(query) {
+  const text = String(query || "").trim();
+  if (!text) return "query";
+  if (text.includes("@")) return "mail";
+  if (/^\d+$/.test(text)) return "ext3";
+  return "sam";
+}
+
+function showRecycleHint({ query, mode, count, label }) {
+  const wrap = $("ue-recycle-hint");
+  if (!wrap) return;
+  const text = $("ue-recycle-hint-text");
+  if (text) {
+    text.textContent = label
+      || (count === 1
+        ? "Matching object in AD Recycle Bin"
+        : `${count} matching object(s) in AD Recycle Bin`);
+  }
+  const btn = $("ue-recycle-hint-open");
+  if (btn) {
+    btn.onclick = () => openAdRecycleSearch({ query, mode, search: true });
+  }
+  wrap.classList.remove("hidden");
+}
+
+async function probeRecycleBinForQuery(query) {
+  const mode = inferRecycleSearchMode(query);
+  try {
+    const data = await searchAdRecycleBin({ query, mode });
+    const rows = data.rows || [];
+    if (!rows.length) return null;
+    const first = rows[0];
+    const label = rows.length === 1
+      ? `Matching object in AD Recycle Bin — ${first.display_name || first.sam_account_name || query}`
+      : `${rows.length} matching object(s) in AD Recycle Bin`;
+    return { query, mode, count: rows.length, label };
+  } catch {
+    return null;
+  }
+}
+
 async function handleSearch(button) {
   const query = $("user-editor-query")?.value.trim();
   if (!query) throw new Error("Enter a search term.");
   if (!(await confirmLeaveEdits())) return;
+  resetRecycleHint();
   await withLoading(button, async () => {
     const data = await searchAdUsers(query);
     const matches = data.matches || [];
@@ -1170,6 +1222,12 @@ async function handleSearch(button) {
       usersShell?.closeInspector({ notify: false });
       currentUser = null;
       editBaseline = null;
+      const recycleHit = await probeRecycleBinForQuery(query);
+      if (recycleHit) {
+        showRecycleHint(recycleHit);
+        showToast("No live AD user — check Recycle Bin hint below", "warning");
+        return;
+      }
       showToast("No users found", "warning");
       return;
     }
