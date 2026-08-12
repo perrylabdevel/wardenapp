@@ -244,6 +244,8 @@ class AuditLogger:
             "ad_remediate",
             "ad_delete",
             "ad_enable",
+            "ad_recycle_audit",
+            "ad_recycle_restore",
             "cloud_audit",
             "cloud_remediate",
         }:

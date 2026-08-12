@@ -15,6 +15,7 @@ import {
   remediateCloudAlias,
   runRemediation,
 } from "./api.js";
+import { restoreAdRecycle, waitForRecycleRestore } from "./api-recycle.js";
 import { CONFIRMED, accountRows, confirmAction } from "./confirm-dialog.js";
 import { initShell } from "./shell.js";
 import {
@@ -58,6 +59,8 @@ const COLUMN_PRESETS = {
   import: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "notification_alternates", "license_status", "flags", "messages"],
   preview: ["status", "action", "suggested_action", "display_name", "sam_account_name", "mail", "user_principal_name", "extension_attribute3", "phone_area_code1", "phone_number1", "finaid", "work1", "notification_status", "notification_address", "notification_alternates", "flags", "messages"],
   cloud_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "deleted_date_time", "details"],
+  ad_recycle_audit: ["category", "display_name", "sam_account_name", "mail", "user_principal_name", "object_guid", "last_known_parent", "days_since_deleted", "details"],
+  ad_recycle_restore: ["status", "display_name", "mail", "user_principal_name", "object_guid", "last_known_parent", "details"],
   cloud_remediate: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   ad_audit: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
   ad_compare: ["category", "display_name", "sam_account_name", "mail", "distinguished_name", "details"],
@@ -171,6 +174,8 @@ function runTypeLabel(job) {
   if (type === "cloud_alias_audit") return "Cloud alias audit";
   if (type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (type === "cloud_audit") return "Full cloud audit";
+  if (type === "ad_recycle_audit") return "AD Recycle Bin audit";
+  if (type === "ad_recycle_restore") return job.dry_run ? "AD restore (dry run)" : "AD restore";
   if (type === "cloud_remediate") return "Cloud remediation";
   if (type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (type === "preview") return "Preview";
@@ -528,6 +533,20 @@ function updateActionVisibility() {
   const show = (id, visible) => $(id)?.classList.toggle("hidden", !visible);
   show("jobs-action-cloud-restore-dry-btn", type === "cloud_audit" || type === "cloud_remediate");
   show("jobs-action-cloud-restore-btn", type === "cloud_audit" || type === "cloud_remediate");
+  const recycleAuditRows = type === "ad_recycle_audit";
+  show("jobs-action-ad-restore-dry-btn", recycleAuditRows);
+  show("jobs-action-ad-restore-btn", recycleAuditRows);
+  if (recycleAuditRows) {
+    applyPermissionGate($("jobs-action-ad-restore-dry-btn"), "ad.restore", {
+      enabledTitle: "Rehearse restoring the selected deleted objects — writes nothing",
+      roleHint: "Operator and above",
+    });
+    applyPermissionGate($("jobs-action-ad-restore-btn"), "ad.restore", {
+      enabledTitle: "Restore the selected objects from the AD Recycle Bin",
+      roleHint: "Operator and above",
+      commits: true,
+    });
+  }
   const cloudRows = type === "cloud_audit" || type === "cloud_remediate";
   show("jobs-action-cloud-enable-dry-btn", cloudRows);
   show("jobs-action-cloud-enable-btn", cloudRows);
@@ -1064,6 +1083,14 @@ function explainCloudSelection(action, wanted) {
   return `That action does not apply to SOFT_DELETED rows, and you ${detail}.`;
 }
 
+function explainAdRecycleSelection(action) {
+  const selected = selectedRowsOnPage();
+  if (!selected.length) return `Select at least one row to ${action}.`;
+  const categories = [...new Set(selected.map((row) => row.category || row.status || "?"))];
+  const detail = `selected ${categories.join(", ")}`;
+  return `Restore only applies to AD_DELETED rows — the AD Recycle Bin — but you ${detail}.`;
+}
+
 /**
  * Switch disabled Entra accounts back on.
  *
@@ -1183,6 +1210,50 @@ async function runCloudRestoreFromJobs(dryRun) {
     const failed = data.summary?.FAILED || 0;
     setActivityPhase("run", failed ? "warn" : "done", dryRun ? "Dry-run complete" : `Restored ${restored}, ${failed} failed`);
   }
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
+async function runAdRecycleRestoreFromJobs(dryRun) {
+  const rows = selectedRowsOnPage().filter(
+    (row) => row.object_guid && (row.category || row.status) === "AD_DELETED",
+  );
+  if (!rows.length) throw new Error(explainAdRecycleSelection("restore"));
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Restore ${rows.length} account${rows.length === 1 ? "" : "s"} from the AD Recycle Bin`,
+      tier: "high",
+      intent: "Objects return to their last known parent OU in Active Directory.",
+      rows: accountRows(rows, { tone: "ok" }),
+      confirmLabel: `Restore ${rows.length}`,
+      phrase: "RESTORE",
+    });
+    if (choice !== CONFIRMED) return;
+  }
+  const accounts = rows.map((row) => ({
+    object_guid: row.object_guid,
+    distinguished_name: row.distinguished_name || "",
+    display_name: row.display_name || "",
+    mail: row.mail || "",
+    user_principal_name: row.user_principal_name || "",
+    extension_attribute3: row.extension_attribute3 || "",
+    last_known_parent: row.last_known_parent || "",
+  }));
+  resetActivityPane(dryRun ? "Jobs · dry-run AD restore" : "Jobs · AD restore", [
+    { id: "run", label: dryRun ? "Dry-run restore" : "Restore in AD" },
+  ]);
+  setActivityPhase("run", "active", `${accounts.length} account(s)…`);
+  let data = await restoreAdRecycle({ accounts, dryRun });
+  if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+    data = await waitForRecycleRestore(data.job_id, accounts.length);
+  }
+  const restored = data.summary?.RESTORED || data.summary?.DRY_RESTORE || 0;
+  const failed = data.summary?.FAILED || 0;
+  setActivityPhase(
+    "run",
+    failed ? "warn" : "done",
+    dryRun ? `Dry-run complete — ${restored} would restore, ${failed} failed` : `${restored} restored, ${failed} failed`,
+  );
   await refreshJobsList();
   if (data.job_id) await openJob(data.job_id);
 }
@@ -1539,6 +1610,8 @@ export function wireJobsDashboard() {
   };
   bindAction("jobs-action-cloud-restore-dry-btn", () => runCloudRestoreFromJobs(true));
   bindAction("jobs-action-cloud-restore-btn", () => runCloudRestoreFromJobs(false));
+  bindAction("jobs-action-ad-restore-dry-btn", () => runAdRecycleRestoreFromJobs(true));
+  bindAction("jobs-action-ad-restore-btn", () => runAdRecycleRestoreFromJobs(false));
   bindAction("jobs-action-cloud-delete-dry-btn", () => runCloudDeleteFromJobs(true));
   bindAction("jobs-action-cloud-delete-btn", () => runCloudDeleteFromJobs(false));
   bindAction("jobs-action-cloud-enable-dry-btn", () => runCloudEnableFromJobs(true));

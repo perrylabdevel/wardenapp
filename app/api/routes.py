@@ -1334,6 +1334,19 @@ async def ad_recycle_bin_restore(request: AdRecycleRestoreRequest) -> dict[str, 
     return _job_response(job, include_rows=include_rows)
 
 
+@router.post("/ad/audit/recycle-bin")
+async def run_ad_recycle_audit(
+    refresh: bool = Query(default=False, description="Bypass cached deleted-object scan for a fresh LDAP pull"),
+) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(get_ad_recycle_service().run_recycle_audit, refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/ad/name-lookup")
 async def run_name_lookup(request: NameLookupRequest) -> dict[str, Any]:
     try:

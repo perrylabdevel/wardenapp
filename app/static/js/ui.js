@@ -1732,6 +1732,7 @@ let selectedAuditKeys = new Set();
 const AUDIT_MODE_HINTS = {
   ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
   cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
+  recycle: "Deleted AD accounts in the Recycle Bin — full scan and restore",
   cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
   sync: "AD Connect health — why sync is failing, and the repair that clears it",
   license: "Bulk licensing — resolve a roster of campus IDs, then assign one license",
@@ -1768,6 +1769,8 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
   "NON_PERSON",
 ]);
 
+const AUDIT_CATEGORIES_RECYCLE = new Set(["AD_DELETED"]);
+
 /** Preview verdicts a licence run may act on. Mirrors ASSIGNABLE_STATUSES. */
 const LICENSE_ASSIGNABLE = new Set(["READY", "ALREADY_ASSIGNED"]);
 
@@ -1801,6 +1804,7 @@ const AUDIT_SUMMARY_META = new Set([
   "USERS_SYNCED_EXCLUDED",
   "USERS_ONPREM_METADATA_EXCLUDED",
   "DELETED_USERS_SCANNED",
+  "AUDIT_MAX_ROWS",
   "M365_IDENTITIES_LOADED",
   "CSV_ROWS",
   "ENABLED",
@@ -1830,6 +1834,7 @@ const AUDIT_CATEGORIES_COMPARE = new Set([
 
 function auditCategoriesForMode(mode = auditRemediationMode) {
   if (mode === "cloud") return AUDIT_CATEGORIES_CLOUD;
+  if (mode === "recycle") return AUDIT_CATEGORIES_RECYCLE;
   if (mode === "cloud_alias") return AUDIT_CATEGORIES_CLOUD_ALIAS;
   // The sync vocabulary is open: `sync_errors.py` names a category per failure
   // and Entra can report one Warden has no specific reading for. Filtering the
@@ -1840,6 +1845,7 @@ function auditCategoriesForMode(mode = auditRemediationMode) {
 
 function auditSummaryBadgesForRunType(runType = "") {
   if (runType === "cloud_audit") return AUDIT_CATEGORIES_CLOUD;
+  if (runType === "ad_recycle_audit") return AUDIT_CATEGORIES_RECYCLE;
   if (runType === "cloud_alias_audit") {
     return new Set([...AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY, "STALE_ONMICROSOFT", "ACTIONABLE", "GRAPH_LAG"]);
   }
@@ -1896,6 +1902,11 @@ function isAuditRowSelectable(row) {
     return AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY.has(category) || category === "STALE_ONMICROSOFT";
   }
 
+  if (auditRemediationMode === "recycle") {
+    if (!row.object_guid?.trim()) return false;
+    return (row.category || row.status) === "AD_DELETED";
+  }
+
   if (!row.distinguished_name?.trim()) return false;
   if (AUDIT_CATEGORIES_CLOUD_ALIAS_ONLY.has(category) || category === "STALE_ONMICROSOFT") return false;
   return AUDIT_CATEGORIES_AD.has(category);
@@ -1919,6 +1930,14 @@ export function getSelectedAuditRowsForCloudRestore() {
   return getSelectedAuditRows().filter((row) => {
     if (!isAuditRowSelectable(row)) return false;
     return (row.category || row.status) === "SOFT_DELETED";
+  });
+}
+
+export function getSelectedAuditRowsForAdRestore() {
+  if (auditRemediationMode !== "recycle") return [];
+  return getSelectedAuditRows().filter((row) => {
+    if (!isAuditRowSelectable(row)) return false;
+    return (row.category || row.status) === "AD_DELETED";
   });
 }
 
@@ -1963,7 +1982,7 @@ export function getSelectedAuditRowsForSyncHeal() {
 }
 
 export function setAuditUiMode(mode) {
-  if (!["ad", "cloud", "cloud_alias", "sync", "license", "compare"].includes(mode)) return;
+  if (!["ad", "cloud", "recycle", "cloud_alias", "sync", "license", "compare"].includes(mode)) return;
   auditUiMode = mode;
   if (mode !== "compare") {
     auditRemediationMode = mode;
@@ -1998,11 +2017,12 @@ function updateAuditToolbar() {
   const staleWrap = $("audit-stale-wrap");
   staleWrap?.classList.toggle(
     "hidden",
-    auditUiMode === "cloud_alias" || auditUiMode === "sync" || isCompare || isLicense,
+    auditUiMode === "cloud_alias" || auditUiMode === "sync" || auditUiMode === "recycle" || isCompare || isLicense,
   );
 
   $("audit-run-btn")?.classList.toggle("hidden", auditUiMode !== "ad");
   $("cloud-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud");
+  $("recycle-audit-btn")?.classList.toggle("hidden", auditUiMode !== "recycle");
   $("cloud-alias-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud_alias");
   $("sync-health-btn")?.classList.toggle("hidden", auditUiMode !== "sync");
 }
@@ -2799,6 +2819,9 @@ export function renderAuditResults(data) {
   } else if (data.run_type === "license_roster" || data.run_type === "license_assign") {
     auditRemediationMode = "license";
     auditUiMode = "license";
+  } else if (data.run_type === "ad_recycle_audit") {
+    auditRemediationMode = "recycle";
+    auditUiMode = "recycle";
   } else if (data.run_type === "sync_health" || data.run_type === "sync_heal") {
     auditRemediationMode = "sync";
     auditUiMode = "sync";
@@ -2903,6 +2926,8 @@ function runTypeLabel(job) {
   if (job.run_type === "cloud_alias_audit") return "Cloud alias audit";
   if (job.run_type === "cloud_alias_batch_fix") return "Cloud alias fix";
   if (job.run_type === "cloud_audit") return "Full cloud audit";
+  if (job.run_type === "ad_recycle_audit") return "AD Recycle Bin audit";
+  if (job.run_type === "ad_recycle_restore") return job.dry_run ? "AD restore (dry run)" : "AD restore";
   if (job.run_type === "cloud_remediate") return "Cloud remediation";
   if (job.run_type === "user_create") return job.dry_run ? "Create user (dry run)" : "Create user";
   if (job.run_type === "preview") return "Preview";

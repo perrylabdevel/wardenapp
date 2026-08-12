@@ -1,4 +1,5 @@
 import { confirmHeaders } from "./security.js";
+import { fetchJob } from "./api.js";
 
 function gatewayErrorMessage(status) {
   if (status === 502 || status === 503 || status === 504) {
@@ -46,6 +47,32 @@ export async function searchAdRecycleBin({ query, mode = "query" }) {
     body: JSON.stringify({ query, mode }),
   });
   return parseJson(response);
+}
+
+export async function runAdRecycleAudit({ refresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "true");
+  const query = params.toString();
+  const response = await fetch(`/api/ad/audit/recycle-bin${query ? `?${query}` : ""}`, { method: "POST" });
+  return parseJson(response);
+}
+
+export async function waitForRecycleRestore(jobId, total) {
+  while (true) {
+    const meta = await fetchJob(jobId, { includeRows: false });
+    const summary = meta.summary || {};
+    const done = Number(summary.PROGRESS_DONE || 0);
+    const max = Number(summary.PROGRESS_TOTAL || total);
+    const status = String(summary.PROGRESS_STATUS || "");
+    const restored = Number(summary.RESTORED || 0);
+    const failed = Number(summary.FAILED || 0);
+    if (status === "completed") return meta;
+    if (status === "failed") {
+      const message = meta.issues?.[0]?.message || "AD recycle restore failed";
+      throw new Error(`${message} (${done}/${max} — ${restored} restored, ${failed} failed)`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }
 
 export async function restoreAdRecycle({ accounts, dryRun, confirm = "RESTORE" }) {

@@ -23,6 +23,7 @@ def test_recycle_routes_are_classified() -> None:
     assert ROUTE_PERMISSIONS[("GET", "/api/ad/recycle-bin/status")] == "audit.run"
     assert ROUTE_PERMISSIONS[("POST", "/api/ad/recycle-bin/search")] == "ad.recycle.view"
     assert ROUTE_PERMISSIONS[("POST", "/api/ad/recycle-bin/restore")] == "ad.restore"
+    assert ROUTE_PERMISSIONS[("POST", "/api/ad/audit/recycle-bin")] == "audit.run"
     assert DESTRUCTIVE_ROUTES[("POST", "/api/ad/recycle-bin/restore")] == "RESTORE"
 
 

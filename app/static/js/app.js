@@ -75,6 +75,7 @@ import {
   getSelectedAuditRowsForAdRemediation,
   getSelectedAuditRowsForCloudRemediation,
   getSelectedAuditRowsForCloudRestore,
+  getSelectedAuditRowsForAdRestore,
   getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
   getSelectedAuditRowsForSyncHeal,
@@ -132,6 +133,7 @@ import {
   wireNameLookup,
 } from "./name-lookup.js";
 import { debounce } from "./format.js";
+import { restoreAdRecycle, runAdRecycleAudit, waitForRecycleRestore } from "./api-recycle.js";
 
 let lastPreview = null;
 let importInputMode = "csv";
@@ -386,6 +388,7 @@ async function loadJobById(jobId) {
   const largeOrJobsType = rowCount > 200
     || meta.run_type === "cloud_remediate"
     || meta.run_type === "cloud_audit"
+    || meta.run_type === "ad_recycle_audit"
     || meta.run_type === "cloud_alias_audit"
     || meta.run_type === "cloud_alias_batch_fix";
   if (largeOrJobsType) {
@@ -411,6 +414,7 @@ async function loadJobById(jobId) {
     || data.run_type === "license_roster"
     || data.run_type === "license_assign"
     || data.run_type === "license_group_move"
+    || data.run_type === "ad_recycle_audit"
   ) {
     displayAuditJobResult(data);
   } else {
@@ -552,6 +556,116 @@ async function handleRemediation(action, dryRun, button) {
     displayAuditJobResult(data);
     recordJob(data);
   });
+}
+
+function buildAdRestoreAccounts() {
+  return getSelectedAuditRowsForAdRestore().map((row) => ({
+    object_guid: row.object_guid,
+    distinguished_name: row.distinguished_name,
+    display_name: row.display_name,
+    mail: row.mail,
+    user_principal_name: row.user_principal_name,
+    extension_attribute3: row.extension_attribute3,
+    last_known_parent: row.last_known_parent,
+  }));
+}
+
+async function handleAdRecycleAudit(button) {
+  const refresh = Boolean($("audit-refresh-cache")?.checked);
+  await withLoading(button, async () => {
+    const data = await runWithActivity(
+      "AD Recycle Bin audit",
+      [
+        { id: "ldap", label: "Scan deleted objects" },
+        { id: "report", label: "Build report" },
+      ],
+      async ({ setPhase, startTimer, stopTimer, log }) => {
+        setPhase("ldap", "active", refresh ? "Fresh LDAP scan…" : "Loading cached deleted-object list…");
+        startTimer("ldap", refresh ? "LDAP scan" : "LDAP load");
+        const result = await runAdRecycleAudit({ refresh });
+        stopTimer();
+        const scanned = result.summary?.USERS_SCANNED ?? result.summary?.AD_DELETED ?? 0;
+        setPhase("ldap", "done", `${scanned} deleted object(s)`);
+        if (result.summary?.AUDIT_MAX_ROWS && scanned >= result.summary.AUDIT_MAX_ROWS) {
+          log(`Capped at audit_max_rows (${result.summary.AUDIT_MAX_ROWS})`);
+        }
+        setPhase("report", "done", "Report ready");
+        return result;
+      },
+    );
+    activeJobId = data.job_id;
+    displayAuditJobResult(data);
+    recordJob(data);
+  }, {
+    loadingLabel: refresh ? "Scanning AD Recycle Bin…" : "Loading recycle bin audit…",
+  });
+}
+
+async function handleAdRecycleRestore(dryRun, button) {
+  const selected = getSelectedAuditRowsForAdRestore();
+  if (!selected.length) {
+    throw new Error(
+      "Restore only applies to AD_DELETED rows — deleted objects in the AD Recycle Bin.",
+    );
+  }
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Restore ${selected.length} account${selected.length === 1 ? "" : "s"} from the AD Recycle Bin`,
+      tier: "high",
+      intent: "Objects return to their last known parent OU in Active Directory.",
+      rows: accountRows(selected, { tone: "ok" }),
+      confirmLabel: `Restore ${selected.length}`,
+      dryRunLabel: "Dry-run instead",
+      phrase: "RESTORE",
+    });
+    if (choice === DRY_RUN) return handleAdRecycleRestore(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+
+  const title = dryRun ? "AD restore dry-run" : "Restore in AD";
+  resetActivityPane(title, [
+    { id: "run", label: dryRun ? "Dry-run restore selected accounts" : "Restore selected accounts in AD" },
+  ]);
+
+  await withLoading(button, async () => {
+    const accounts = buildAdRestoreAccounts();
+    setActivityPhase("run", "active", `Submitting ${accounts.length} account(s)…`);
+    appendActivityLog(`Starting ${dryRun ? "dry-run" : "live"} restore for ${accounts.length} account(s)…`);
+
+    let data = await restoreAdRecycle({ accounts, dryRun });
+    if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+      data = await waitForRecycleRestore(data.job_id, accounts.length);
+    }
+
+    activeJobId = data.job_id;
+    const restored = data.summary?.RESTORED || data.summary?.DRY_RESTORE || 0;
+    const failed = data.summary?.FAILED || 0;
+    const includeRows = dryRun && accounts.length <= 50;
+    const full = includeRows ? await fetchJob(data.job_id) : data;
+    if (includeRows || dryRun) {
+      displayAuditJobResult(full);
+    } else if (!dryRun) {
+      appendActivityLog(
+        `Restore job ${data.job_id.slice(0, 8)}… — ${restored} restored, ${failed} failed. `
+        + "Re-run recycle bin audit with refresh cache to update this table.",
+        { level: failed ? "warning" : "success" },
+      );
+    }
+    recordJob(full);
+    if (!dryRun) {
+      setActivityPhase(
+        "run",
+        failed ? "warn" : "done",
+        dryRun ? `Dry-run complete — ${restored} would restore, ${failed} failed` : `${restored} restored, ${failed} failed`,
+      );
+    } else {
+      setActivityPhase(
+        "run",
+        "done",
+        `Dry-run complete — ${restored} would restore, ${failed} failed`,
+      );
+    }
+  }, { loadingLabel: dryRun ? "Dry running…" : "Restoring in AD…" });
 }
 
 async function handleCloudAudit(button) {
@@ -2069,6 +2183,13 @@ function wireEvents() {
     });
   });
 
+  $("recycle-audit-btn")?.addEventListener("click", (e) => {
+    handleAdRecycleAudit(e.currentTarget).catch((err) => {
+      showToast(String(err), "error");
+      setDebugOutput({ error: String(err) });
+    });
+  });
+
   // The audit action tray. One entry per action; dry run is the tray's mode.
   // Sixteen button ids used to live in index.html for the same six actions, and
   // nothing could read them — plan 07's palette can read this.
@@ -2103,6 +2224,14 @@ function wireEvents() {
       modes: ["cloud"],
       title: "Recycle bin only — a DISABLED account needs enable, not restore",
       run: (dry, btn) => handleCloudRestore(dry, btn).catch(toastError),
+    },
+    {
+      id: "ad-restore",
+      label: "Restore in AD",
+      tone: "primary",
+      modes: ["recycle"],
+      title: "Restore deleted objects to their last known parent OU",
+      run: (dry, btn) => handleAdRecycleRestore(dry, btn).catch(toastError),
     },
     {
       id: "cloud-enable",

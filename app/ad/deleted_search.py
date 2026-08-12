@@ -126,6 +126,52 @@ class DeletedUserSearch:
 
         return self._search_deleted_entries(search_filter, limit=limit)
 
+    def scan_all_deleted_users(
+        self,
+        *,
+        limit: int = 5000,
+        paged_size: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Paged LDAP scan of deleted user objects in CN=Deleted Objects."""
+        max_rows = max(1, limit)
+        page = max(1, min(paged_size, 1000))
+        base_filter = "(&(objectClass=user)(isDeleted=TRUE))"
+        attrs = DELETED_USER_ATTRS
+        controls = [show_deleted_control()]
+        search_base = self._deleted_objects_search_base()
+
+        seen_guids: set[str] = set()
+        results: list[dict[str, Any]] = []
+        entry_generator = self._client.connection.extend.standard.paged_search(
+            search_base=search_base,
+            search_filter=base_filter,
+            search_scope="SUBTREE",
+            attributes=attrs,
+            paged_size=page,
+            generator=True,
+            controls=controls,
+        )
+        for entry in entry_generator:
+            if entry.get("type") != "searchResEntry":
+                continue
+            row = {
+                attr: ADClient._scalar(getattr(entry, attr).value)
+                for attr in attrs
+                if hasattr(entry, attr)
+            }
+            if not row.get("distinguishedName"):
+                row["distinguishedName"] = str(entry.get("dn", ""))
+            guid = ADClient.format_object_guid(row.get("objectGUID"))
+            row["object_guid"] = guid
+            if guid and guid in seen_guids:
+                continue
+            if guid:
+                seen_guids.add(guid)
+            results.append(row)
+            if len(results) >= max_rows:
+                break
+        return results
+
     def get_deleted_user_by_guid(self, object_guid: str) -> dict[str, Any] | None:
         guid_text = (object_guid or "").strip().strip("{}")
         if not guid_text:

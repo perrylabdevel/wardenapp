@@ -32,6 +32,7 @@ def apply_recycle_authz() -> None:
             ("GET", "/api/ad/recycle-bin/status"): p.AUDIT_RUN,
             ("POST", "/api/ad/recycle-bin/search"): p.AD_RECYCLE_VIEW,
             ("POST", "/api/ad/recycle-bin/restore"): p.AD_RESTORE,
+            ("POST", "/api/ad/audit/recycle-bin"): p.AUDIT_RUN,
         }
     )
     p.DESTRUCTIVE_ROUTES[("POST", "/api/ad/recycle-bin/restore")] = "RESTORE"

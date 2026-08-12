@@ -398,6 +398,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/audit"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud"): AUDIT_RUN,
     ("POST", "/api/ad/audit/cloud-alias"): AUDIT_RUN,
+    ("POST", "/api/ad/audit/recycle-bin"): AUDIT_RUN,
     ("POST", "/api/ad/compare"): AUDIT_RUN,
     # --- remediation ---
     ("POST", "/api/ad/remediate"): USER_DISABLE,

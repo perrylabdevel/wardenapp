@@ -8,8 +8,8 @@ import {
   getAdRecycleBinStatus,
   restoreAdRecycle,
   searchAdRecycleBin,
+  waitForRecycleRestore,
 } from "./api-recycle.js";
-import { fetchJob } from "./api.js";
 import { escapeHtml } from "./format.js";
 import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
 import {
@@ -291,25 +291,6 @@ async function runSearch() {
       setPhase("search", "done", `${rows.length} result(s)`);
     });
   });
-}
-
-async function waitForRecycleRestore(jobId, total) {
-  while (true) {
-    const meta = await fetchJob(jobId, { includeRows: false });
-    const summary = meta.summary || {};
-    const done = Number(summary.PROGRESS_DONE || 0);
-    const max = Number(summary.PROGRESS_TOTAL || total);
-    const status = String(summary.PROGRESS_STATUS || "");
-    const restored = Number(summary.RESTORED || 0);
-    const failed = Number(summary.FAILED || 0);
-    const detail = `${done} / ${max} — ${restored} restored, ${failed} failed`;
-    if (status === "completed") return meta;
-    if (status === "failed") {
-      const message = meta.issues?.[0]?.message || "AD recycle restore failed";
-      throw new Error(message);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
 }
 
 async function runRestore(dryRun) {

@@ -15,6 +15,8 @@ logger = logging.getLogger("warden.recycle")
 
 _STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _STATUS_LOCK = threading.Lock()
+_RECYCLE_AUDIT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_RECYCLE_AUDIT_LOCK = threading.Lock()
 _ACTIVE_JOB_ID: str | None = None
 _RESTORE_LOCK = threading.Lock()
 
@@ -22,6 +24,11 @@ _RESTORE_LOCK = threading.Lock()
 def clear_recycle_status_cache() -> None:
     with _STATUS_LOCK:
         _STATUS_CACHE.clear()
+
+
+def clear_recycle_audit_cache() -> None:
+    with _RECYCLE_AUDIT_LOCK:
+        _RECYCLE_AUDIT_CACHE.clear()
 
 
 class AdRecycleService(ConfigBackedService):
@@ -40,6 +47,24 @@ class AdRecycleService(ConfigBackedService):
 
     def _search_max(self) -> int:
         return max(1, min(int(self.recycle_cfg.get("search_max", 25)), 200))
+
+    def _audit_max_rows(self) -> int:
+        return max(1, min(int(self.recycle_cfg.get("audit_max_rows", 5000)), 50000))
+
+    def _scan_deleted_cached(self, ttl: int, max_rows: int) -> list[dict[str, Any]]:
+        key = (self.ad_cfg.get("base_dn") or "default").strip().lower()
+        now = time.monotonic()
+        if ttl > 0:
+            with _RECYCLE_AUDIT_LOCK:
+                hit = _RECYCLE_AUDIT_CACHE.get(key)
+                if hit and hit[0] > now:
+                    return hit[1]
+        with self._ad_client() as client:
+            raw_rows = DeletedUserSearch(client).scan_all_deleted_users(limit=max_rows)
+        if ttl > 0:
+            with _RECYCLE_AUDIT_LOCK:
+                _RECYCLE_AUDIT_CACHE[key] = (now + ttl, raw_rows)
+        return raw_rows
 
     def _bind_credentials(self) -> tuple[str, str]:
         settings = self.settings
@@ -140,6 +165,51 @@ class AdRecycleService(ConfigBackedService):
             "RESULT_COUNT": len(findings),
             "SEARCH_MAX": limit,
         }
+        self.audit.save_job(job)
+        return job
+
+    def run_recycle_audit(self, *, refresh: bool = False) -> ImportJob:
+        self.reload_config()
+        if not self._recycle_enabled():
+            raise ValueError(
+                "AD Recycle Bin is disabled in config.yaml (ad_audit.recycle_bin.enabled)."
+            )
+
+        max_rows = self._audit_max_rows()
+        ttl = 0 if refresh else int(self.audit_cfg.get("scan_cache_seconds", 600))
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="ad_recycle_audit",
+            target_ou="AD Recycle Bin",
+        )
+
+        raw_rows = self._scan_deleted_cached(ttl, max_rows)
+        findings, summary = analyze_deleted_ad_users(raw_rows)
+        summary["USERS_SCANNED"] = len(raw_rows)
+        summary["AUDIT_MAX_ROWS"] = max_rows
+        job.rows = findings
+        job.summary = summary
+
+        note = "fresh LDAP pull (cache bypassed)" if refresh else "deleted-object list may use cache"
+        job.issues = [
+            {
+                "code": "AD_RECYCLE_AUDIT_COMPLETE",
+                "message": (
+                    f"Scanned {len(raw_rows)} deleted AD user object(s) in the Recycle Bin; {note}."
+                ),
+            },
+        ]
+        if len(raw_rows) >= max_rows:
+            job.issues.append(
+                {
+                    "code": "AD_RECYCLE_AUDIT_CAPPED",
+                    "message": (
+                        f"Scan stopped at audit_max_rows ({max_rows}). "
+                        "Raise ad_audit.recycle_bin.audit_max_rows or search by ID in Users."
+                    ),
+                }
+            )
         self.audit.save_job(job)
         return job
 

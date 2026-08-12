@@ -167,6 +167,8 @@ ad_audit:
     include_stale_onmicrosoft: false
   recycle_bin:
     enabled: true
+    include_in_audit: true
+    audit_max_rows: 5000
     search_max: 25
     restore_enabled: true
     # Optional: WinRM target with RSAT ActiveDirectory module (falls back to adsync.winrm_host)

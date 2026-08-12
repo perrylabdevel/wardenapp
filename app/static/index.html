@@ -411,6 +411,7 @@
             <div class="mb-2 flex flex-wrap items-center gap-1.5">
               <button type="button" class="btn btn-primary audit-mode-btn" data-audit-mode="ad">AD audit</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud">Cloud</button>
+              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="recycle">Recycle</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud_alias">Aliases</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="sync">Sync health</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="license">Licenses</button>
@@ -430,6 +431,7 @@
               </label>
               <button type="button" id="audit-run-btn" class="btn btn-primary" data-action="audit-run">Run AD audit</button>
               <button type="button" id="cloud-audit-btn" class="btn btn-primary hidden" data-action="cloud-audit">Run cloud audit</button>
+              <button type="button" id="recycle-audit-btn" class="btn btn-primary hidden" data-action="recycle-audit">Run recycle bin audit</button>
               <button type="button" id="cloud-alias-audit-btn" class="btn btn-primary hidden" data-action="cloud-alias-audit">Run alias audit</button>
               <button type="button" id="sync-health-btn" class="btn btn-primary hidden" data-action="sync-health" title="Reads AD Connect's state on the sync host and Entra's own provisioning errors. Read-only.">Scan sync health</button>
               <details class="mb-1 text-[11px] text-slate-500">
@@ -1367,6 +1369,8 @@
                   <span class="mx-1 h-4 w-px bg-slate-700"></span>
                   <button type="button" id="jobs-action-cloud-restore-dry-btn" class="btn btn-secondary hidden">Dry-run restore</button>
                   <button type="button" id="jobs-action-cloud-restore-btn" class="btn btn-primary hidden">Restore in Entra</button>
+                  <button type="button" id="jobs-action-ad-restore-dry-btn" class="btn btn-secondary hidden">Dry-run AD restore</button>
+                  <button type="button" id="jobs-action-ad-restore-btn" class="btn btn-primary hidden">Restore in AD</button>
                   <button type="button" id="jobs-action-cloud-enable-dry-btn" class="btn btn-secondary hidden">Dry-run Entra enable</button>
                   <button type="button" id="jobs-action-cloud-enable-btn" class="btn btn-primary hidden">Enable in Entra</button>
                   <button type="button" id="jobs-action-cloud-delete-dry-btn" class="btn btn-secondary hidden">Dry-run delete</button>
