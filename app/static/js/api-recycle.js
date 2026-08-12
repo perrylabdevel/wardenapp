@@ -1,15 +1,22 @@
-export async function parseJson(response) {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(text || `HTTP ${response.status}`);
-  }
-}
+import { confirmHeaders } from "./security.js";
 
-function confirmHeaders(confirm = "") {
-  return confirm ? { "X-Warden-Confirm": confirm } : {};
+async function parseJson(response) {
+  const raw = await response.text();
+  let data;
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    const message = raw.trim() || `Request failed (${response.status})`;
+    throw new Error(response.ok ? `Invalid JSON response: ${message}` : message);
+  }
+  if (!response.ok) {
+    const detail =
+      typeof data.detail === "string"
+        ? data.detail
+        : JSON.stringify(data.detail || data, null, 2);
+    throw new Error(detail);
+  }
+  return data;
 }
 
 export async function getAdRecycleBinStatus({ refresh = false } = {}) {
@@ -29,7 +36,7 @@ export async function searchAdRecycleBin({ query, mode = "query" }) {
   return parseJson(response);
 }
 
-export async function restoreAdRecycle({ accounts, dryRun, confirm = "" }) {
+export async function restoreAdRecycle({ accounts, dryRun, confirm = "RESTORE" }) {
   const response = await fetch("/api/ad/recycle-bin/restore", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },

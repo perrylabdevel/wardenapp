@@ -328,17 +328,19 @@ async function runRestore(dryRun) {
       [{ id: "restore", label: dryRun ? "Dry-run restore" : "Restore accounts" }],
       async ({ setPhase, log }) => {
         setPhase("restore", "active", "Submitting…");
-        const data = await restoreAdRecycle({
-          accounts,
-          dryRun,
-          confirm: dryRun ? "" : "RESTORE",
-        });
+        const data = await restoreAdRecycle({ accounts, dryRun });
         const summary = data.summary || {};
         const restored = summary.RESTORED || summary.DRY_RESTORE || 0;
         const failed = summary.FAILED || 0;
-        log(`${restored} planned/restored, ${failed} failed`);
-        setPhase("restore", failed ? "warn" : "done", "Complete");
-        if (!dryRun && restored) {
+        const line = dryRun
+          ? `Dry-run: ${restored} would restore, ${failed} failed`
+          : `${restored} restored, ${failed} failed`;
+        log(line, { level: failed ? "warning" : "success" });
+        if (failed) {
+          showToast(line, "error");
+        }
+        setPhase("restore", failed ? "warn" : "done", failed ? line : "Complete");
+        if (!dryRun && restored && !failed) {
           selected.clear();
           updateActionButtons();
         }

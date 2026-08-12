@@ -51,6 +51,20 @@ def test_dry_restore_not_blocked_by_commit_gate(preview_client: TestClient) -> N
             "accounts": [{"object_guid": "11111111-2222-3333-4444-555555555555"}],
             "dry_run": True,
         },
-        headers=_headers(csrf, ""),
+        headers=_headers(csrf, "RESTORE"),
     )
     assert response.status_code != 403 or response.json().get("detail") != COMMIT_DENIED_DETAIL
+
+
+def test_live_restore_requires_typed_confirmation(preview_client: TestClient) -> None:
+    csrf = sign_in(preview_client, perm.ROLE_ADMIN)
+    response = preview_client.post(
+        "/api/ad/recycle-bin/restore",
+        json={
+            "accounts": [{"object_guid": "11111111-2222-3333-4444-555555555555"}],
+            "dry_run": False,
+        },
+        headers=_headers(csrf, ""),
+    )
+    assert response.status_code == 428
+    assert "RESTORE" in response.json()["detail"]
