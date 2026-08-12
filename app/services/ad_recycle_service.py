@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
@@ -10,8 +11,12 @@ from app.audit.logger import ImportJob
 from app.services.base import ConfigBackedService
 from app.transform.recycle_analyze import analyze_deleted_ad_users
 
+logger = logging.getLogger("warden.recycle")
+
 _STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _STATUS_LOCK = threading.Lock()
+_ACTIVE_JOB_ID: str | None = None
+_RESTORE_LOCK = threading.Lock()
 
 
 def clear_recycle_status_cache() -> None:
@@ -25,6 +30,7 @@ class AdRecycleService(ConfigBackedService):
         self.audit_cfg = audit_cfg
         self.recycle_cfg = audit_cfg.get("recycle_bin", {}) or {}
         self.adsync_cfg = self.config.get("adsync", {}) or {}
+        self.ad_cfg = self.config.get("ad", {}) or {}
 
     def _recycle_enabled(self) -> bool:
         return bool(self.recycle_cfg.get("enabled", True))
@@ -41,10 +47,21 @@ class AdRecycleService(ConfigBackedService):
         password = settings.ad_sync_password or settings.ad_bind_password or ""
         return user, password
 
+    def _restore_server(self) -> str:
+        server = str(self.recycle_cfg.get("ad_server") or "").strip()
+        if not server:
+            servers = self.ad_cfg.get("servers") or []
+            if servers:
+                server = str(servers[0].get("host") or "").strip()
+        return server
+
+    def active_job_id(self) -> str | None:
+        return _ACTIVE_JOB_ID
+
     def get_recycle_bin_status(self, *, refresh: bool = False) -> dict[str, Any]:
         self.reload_config()
         ttl = 0 if refresh else int(self.audit_cfg.get("scan_cache_seconds", 600))
-        key = (self.config.get("ad", {}).get("base_dn") or "default").strip().lower()
+        key = (self.ad_cfg.get("base_dn") or "default").strip().lower()
         now = time.monotonic()
         if ttl > 0:
             with _STATUS_LOCK:
@@ -69,6 +86,7 @@ class AdRecycleService(ConfigBackedService):
                 bind_user=bind_user,
                 bind_password=bind_password,
                 adsync_config=self.adsync_cfg,
+                ad_config=self.ad_cfg,
             )
         except RecycleBinError as exc:
             issues.append({"code": "RECYCLE_PS_STATUS_FAILED", "message": str(exc)})
@@ -153,6 +171,113 @@ class AdRecycleService(ConfigBackedService):
             messages.append(f"Entra pre-restore check failed: {exc}")
         return messages
 
+    def _status_counts(self, job: ImportJob) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in job.rows:
+            status = str(row.get("status", "UNKNOWN"))
+            counts[status] = counts.get(status, 0) + 1
+        return counts
+
+    def _save_progress(self, job: ImportJob) -> None:
+        counts = self._status_counts(job)
+        total = int(job.summary.get("PROGRESS_TOTAL", len(job.rows)) or 0)
+        job.summary = {
+            "PROGRESS_STATUS": "running",
+            "PROGRESS_DONE": len(job.rows),
+            "PROGRESS_TOTAL": total,
+            **counts,
+        }
+        self.audit.save_job_meta(job)
+
+    def _mark_failed(self, job: ImportJob, message: str) -> None:
+        counts = self._status_counts(job)
+        total = int(job.summary.get("PROGRESS_TOTAL", len(job.rows)) or 0)
+        job.summary = {
+            "PROGRESS_STATUS": "failed",
+            "PROGRESS_DONE": len(job.rows),
+            "PROGRESS_TOTAL": total,
+            **counts,
+        }
+        job.issues.append({"code": "AD_RECYCLE_RESTORE_FAILED", "message": message})
+        self.audit.save_job(job)
+
+    def start_background_restore(self, accounts: list[dict[str, Any]], *, dry_run: bool) -> ImportJob:
+        global _ACTIVE_JOB_ID
+        self.reload_config()
+        if not self._restore_enabled():
+            raise ValueError(
+                "AD Recycle Bin restore is disabled in config.yaml (ad_audit.recycle_bin.restore_enabled)."
+            )
+        if not accounts:
+            raise ValueError("Select at least one deleted AD account to restore.")
+
+        with _RESTORE_LOCK:
+            if _ACTIVE_JOB_ID:
+                raise ValueError(
+                    f"AD recycle restore already running (job {_ACTIVE_JOB_ID}). "
+                    "Wait for it to finish or check Jobs."
+                )
+            job = self.audit.create_job(
+                dry_run=dry_run,
+                source_files=[],
+                run_type="ad_recycle_restore",
+                target_ou="AD Recycle Bin",
+            )
+            job.summary = {
+                "PROGRESS_STATUS": "running",
+                "PROGRESS_DONE": 0,
+                "PROGRESS_TOTAL": len(accounts),
+            }
+            _ACTIVE_JOB_ID = job.job_id
+
+        self.audit.save_job_meta(job)
+        logger.info(
+            "AD recycle restore queued job=%s dry_run=%s accounts=%d",
+            job.job_id,
+            dry_run,
+            len(accounts),
+        )
+        thread = threading.Thread(
+            target=self._run_background_restore,
+            args=(job.job_id, accounts, dry_run),
+            name=f"ad-recycle-restore-{job.job_id[:8]}",
+            daemon=True,
+        )
+        thread.start()
+        return job
+
+    def _run_background_restore(
+        self,
+        job_id: str,
+        accounts: list[dict[str, Any]],
+        dry_run: bool,
+    ) -> None:
+        global _ACTIVE_JOB_ID
+        try:
+            self.reload_config()
+            job = self.audit.load_job(job_id)
+            if job is None:
+                raise RuntimeError(f"Job {job_id} not found")
+            self._restore_accounts(job, accounts, dry_run=dry_run)
+            counts = self._status_counts(job)
+            job.summary = {
+                "PROGRESS_STATUS": "completed",
+                "PROGRESS_DONE": len(job.rows),
+                "PROGRESS_TOTAL": len(accounts),
+                **counts,
+                "TOTAL": len(job.rows),
+            }
+            self.audit.save_job(job)
+        except Exception as exc:
+            logger.exception("AD recycle restore job %s failed", job_id)
+            job = self.audit.load_job(job_id)
+            if job is not None:
+                self._mark_failed(job, str(exc))
+        finally:
+            with _RESTORE_LOCK:
+                if _ACTIVE_JOB_ID == job_id:
+                    _ACTIVE_JOB_ID = None
+
     def restore_accounts(self, accounts: list[dict[str, Any]], *, dry_run: bool) -> ImportJob:
         self.reload_config()
         if not self._restore_enabled():
@@ -168,15 +293,25 @@ class AdRecycleService(ConfigBackedService):
             run_type="ad_recycle_restore",
             target_ou="AD Recycle Bin",
         )
+        self._restore_accounts(job, accounts, dry_run=dry_run)
+        counts = self._status_counts(job)
+        job.summary = {
+            **counts,
+            "TOTAL": len(job.rows),
+        }
+        self.audit.save_job(job)
+        return job
 
+    def _restore_accounts(
+        self,
+        job: ImportJob,
+        accounts: list[dict[str, Any]],
+        *,
+        dry_run: bool,
+    ) -> None:
         bind_user, bind_password = self._bind_credentials()
-        server = str(self.recycle_cfg.get("ad_server") or "").strip()
-        if not server:
-            servers = self.config.get("ad", {}).get("servers") or []
-            if servers:
-                server = str(servers[0].get("host") or "").strip()
+        server = self._restore_server()
 
-        counts: dict[str, int] = {}
         for item in accounts:
             guid = str(item.get("object_guid") or item.get("objectGUID") or "").strip()
             dn = str(item.get("distinguished_name") or item.get("distinguishedName") or "").strip()
@@ -195,7 +330,7 @@ class AdRecycleService(ConfigBackedService):
                 row["details"] = "object_guid is required"
                 row["messages"] = [row["details"]]
                 job.rows.append(row)
-                counts["FAILED"] = counts.get("FAILED", 0) + 1
+                self._save_progress(job)
                 continue
 
             precheck = self._entra_precheck(row)
@@ -214,6 +349,7 @@ class AdRecycleService(ConfigBackedService):
                         bind_user=bind_user,
                         bind_password=bind_password,
                         adsync_config=self.adsync_cfg,
+                        ad_config=self.ad_cfg,
                         server=server,
                     )
                     detail = "Account restored from the AD Recycle Bin"
@@ -227,13 +363,5 @@ class AdRecycleService(ConfigBackedService):
                 row["details"] = str(exc)
                 row["messages"] = [str(exc), *precheck]
 
-            status = str(row.get("status", "FAILED"))
-            counts[status] = counts.get(status, 0) + 1
             job.rows.append(row)
-
-        job.summary = {
-            **counts,
-            "TOTAL": len(job.rows),
-        }
-        self.audit.save_job(job)
-        return job
+            self._save_progress(job)

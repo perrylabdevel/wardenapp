@@ -126,6 +126,16 @@ ad_audit:
   include_cloud_sign_in: true
   scan_cache_seconds: 600
   graph_cache_seconds: 1800
+  recycle_bin:
+    enabled: true
+    restore_enabled: true
+    search_max: 25
+    execution: winrm
+    # Tombstone restore needs WinRM on a DC with domain credentials — not the
+    # AD Connect host scheduled-task path (LOCAL SYSTEM cannot reanimate).
+    winrm_host: MVSU-DC6.mvsu.edu
+    winrm_scheduled_task: false
+    timeout_seconds: 120
   exclude_ous:
   - OU=DISABLED,DC=mvsu,DC=edu
   cloud_alias:

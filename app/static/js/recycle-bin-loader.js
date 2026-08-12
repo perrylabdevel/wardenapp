@@ -9,6 +9,7 @@ import {
   restoreAdRecycle,
   searchAdRecycleBin,
 } from "./api-recycle.js";
+import { fetchJob } from "./api.js";
 import { escapeHtml } from "./format.js";
 import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
 import {
@@ -292,6 +293,25 @@ async function runSearch() {
   });
 }
 
+async function waitForRecycleRestore(jobId, total) {
+  while (true) {
+    const meta = await fetchJob(jobId, { includeRows: false });
+    const summary = meta.summary || {};
+    const done = Number(summary.PROGRESS_DONE || 0);
+    const max = Number(summary.PROGRESS_TOTAL || total);
+    const status = String(summary.PROGRESS_STATUS || "");
+    const restored = Number(summary.RESTORED || 0);
+    const failed = Number(summary.FAILED || 0);
+    const detail = `${done} / ${max} — ${restored} restored, ${failed} failed`;
+    if (status === "completed") return meta;
+    if (status === "failed") {
+      const message = meta.issues?.[0]?.message || "AD recycle restore failed";
+      throw new Error(message);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
 async function runRestore(dryRun) {
   const accounts = [...selected.values()];
   if (!accounts.length) return;
@@ -328,7 +348,11 @@ async function runRestore(dryRun) {
       [{ id: "restore", label: dryRun ? "Dry-run restore" : "Restore accounts" }],
       async ({ setPhase, log }) => {
         setPhase("restore", "active", "Submitting…");
-        const data = await restoreAdRecycle({ accounts, dryRun });
+        let data = await restoreAdRecycle({ accounts, dryRun });
+        if (!dryRun && data.summary?.PROGRESS_STATUS === "running") {
+          setPhase("restore", "active", "Restoring…");
+          data = await waitForRecycleRestore(data.job_id, accounts.length);
+        }
         const summary = data.summary || {};
         const restored = summary.RESTORED || summary.DRY_RESTORE || 0;
         const failed = summary.FAILED || 0;

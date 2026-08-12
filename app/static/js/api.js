@@ -4,13 +4,25 @@
 
 import { confirmHeaders } from "./security.js";
 
+function gatewayErrorMessage(status) {
+  if (status === 502 || status === 503 || status === 504) {
+    return `Warden unreachable or timed out (${status}). The server may still be working — check Jobs or try again shortly.`;
+  }
+  return "";
+}
+
 async function parseJson(response) {
   const raw = await response.text();
   let data;
   try {
     data = raw ? JSON.parse(raw) : {};
   } catch {
-    const message = raw.trim() || `Request failed (${response.status})`;
+    const trimmed = raw.trim();
+    const isHtml = trimmed.startsWith("<") && /<!DOCTYPE|<html/i.test(trimmed);
+    const gateway = !response.ok ? gatewayErrorMessage(response.status) : "";
+    const message = gateway
+      || (isHtml ? `Warden unreachable (${response.status}).` : trimmed)
+      || `Request failed (${response.status})`;
     throw new Error(response.ok ? `Invalid JSON response: ${message}` : message);
   }
   if (!response.ok) {

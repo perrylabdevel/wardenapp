@@ -1316,17 +1316,22 @@ async def ad_recycle_bin_search(request: AdRecycleSearchRequest) -> dict[str, An
 
 @router.post("/ad/recycle-bin/restore")
 async def ad_recycle_bin_restore(request: AdRecycleRestoreRequest) -> dict[str, Any]:
+    service = get_ad_recycle_service()
     try:
-        job = await asyncio.to_thread(
-            get_ad_recycle_service().restore_accounts,
-            request.accounts,
-            dry_run=request.dry_run,
-        )
+        if request.dry_run:
+            job = await asyncio.to_thread(
+                service.restore_accounts,
+                request.accounts,
+                dry_run=True,
+            )
+        else:
+            job = service.start_background_restore(request.accounts, dry_run=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return _job_response(job, include_rows=len(request.accounts) <= 50)
+    include_rows = request.dry_run and len(request.accounts) <= 50
+    return _job_response(job, include_rows=include_rows)
 
 
 @router.post("/ad/name-lookup")
