@@ -26,6 +26,7 @@ const AD_RECYCLE_VIEW = "ad.recycle.view";
 const AD_RESTORE = "ad.restore";
 
 let statusLoaded = false;
+let searchMax = 25;
 let rows = [];
 const selected = new Map();
 
@@ -108,7 +109,7 @@ function injectUi() {
     <div class="flex flex-wrap items-end gap-3">
       <div class="flex min-w-[12rem] flex-1 flex-col gap-1">
         <label class="field-label" for="ad-recycle-query">Search deleted accounts</label>
-        <input id="ad-recycle-query" type="search" class="field-input" placeholder="Campus ID, SAM, mail, UPN, or name" />
+        <input id="ad-recycle-query" type="search" class="field-input" placeholder="Leave blank to list recent deletions" />
       </div>
       <div class="flex flex-col gap-1">
         <label class="field-label" for="ad-recycle-mode">Match</label>
@@ -143,7 +144,7 @@ function injectUi() {
           </tr>
         </thead>
         <tbody id="ad-recycle-body">
-          <tr><td colspan="8" class="px-3 py-10 text-center text-slate-500">Search for a deleted account.</td></tr>
+          <tr><td colspan="8" class="px-3 py-10 text-center text-slate-500">Search for a deleted account, or leave blank to list recent deletions.</td></tr>
         </tbody>
       </table>
     </div>
@@ -198,6 +199,11 @@ function setRecycleMode(active) {
 async function loadStatus() {
   const data = await getAdRecycleBinStatus();
   statusLoaded = true;
+  searchMax = Number(data.search_max) || 25;
+  const queryInput = document.getElementById("ad-recycle-query");
+  if (queryInput) {
+    queryInput.placeholder = `Leave blank to list up to ${searchMax} recent deletions`;
+  }
   const el = document.getElementById("ad-recycle-status");
   if (!el) return;
   const enabled = data.enabled ? "enabled" : "not enabled";
@@ -276,20 +282,46 @@ function onRowClick(event) {
   `;
 }
 
+function formatSearchResultNote(summary, resultCount) {
+  const total = Number(summary?.TOTAL_DELETED);
+  if (summary?.LIST_ALL && total > resultCount) {
+    return `Showing first ${resultCount} of ${total}`;
+  }
+  if (summary?.LIST_ALL && total > 0) {
+    return `Listed ${resultCount} deleted account(s)`;
+  }
+  return `${resultCount} result(s)`;
+}
+
 async function runSearch() {
   const query = document.getElementById("ad-recycle-query")?.value || "";
   const mode = document.getElementById("ad-recycle-mode")?.value || "query";
+  const listAll = !query.trim();
   const btn = document.getElementById("ad-recycle-search-btn");
   await withLoading(btn, async () => {
-    await runWithActivity("AD Recycle Bin search", [{ id: "search", label: "Query deleted objects" }], async ({ setPhase }) => {
-      setPhase("search", "active", "Searching…");
-      const data = await searchAdRecycleBin({ query, mode });
-      rows = data.rows || [];
-      selected.clear();
-      renderRows();
-      updateActionButtons();
-      setPhase("search", "done", `${rows.length} result(s)`);
-    });
+    await runWithActivity(
+      listAll ? "AD Recycle Bin list" : "AD Recycle Bin search",
+      [{ id: "search", label: listAll ? "List deleted objects" : "Query deleted objects" }],
+      async ({ setPhase }) => {
+        setPhase("search", "active", listAll ? "Listing…" : "Searching…");
+        const data = await searchAdRecycleBin({ query, mode });
+        rows = data.rows || [];
+        selected.clear();
+        renderRows();
+        updateActionButtons();
+        const summary = data.summary || {};
+        const note = formatSearchResultNote(summary, rows.length);
+        const statusEl = document.getElementById("ad-recycle-status");
+        if (statusEl && summary.LIST_ALL) {
+          const base = statusEl.textContent.split("·")[0].trim();
+          statusEl.textContent = `${base} · ${note}`;
+        }
+        if (listAll) {
+          showToast(note, rows.length ? "success" : "info");
+        }
+        setPhase("search", "done", note);
+      },
+    );
   });
 }
 

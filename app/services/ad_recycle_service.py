@@ -145,6 +145,8 @@ class AdRecycleService(ConfigBackedService):
             )
 
         limit = self._search_max()
+        text = (query or "").strip()
+        list_all = not text
         job = self.audit.create_job(
             dry_run=False,
             source_files=[],
@@ -152,19 +154,32 @@ class AdRecycleService(ConfigBackedService):
             target_ou="AD Recycle Bin",
         )
 
-        with self._ad_client() as client:
-            search = DeletedUserSearch(client)
-            raw_rows = search.search_deleted_users(query, mode=mode, limit=limit)
+        total_deleted: int | None = None
+        if list_all:
+            ttl = int(self.audit_cfg.get("scan_cache_seconds", 600))
+            all_rows = self._scan_deleted_cached(ttl, self._audit_max_rows())
+            total_deleted = len(all_rows)
+            raw_rows = DeletedUserSearch.sort_rows_by_when_changed(all_rows)[:limit]
+        else:
+            with self._ad_client() as client:
+                raw_rows = DeletedUserSearch(client).search_deleted_users(
+                    query, mode=mode, limit=limit
+                )
 
         findings, summary = analyze_deleted_ad_users(raw_rows)
         job.rows = findings
         job.summary = {
             **summary,
-            "QUERY": (query or "").strip(),
+            "QUERY": text,
             "MODE": (mode or "query").strip().lower(),
             "RESULT_COUNT": len(findings),
             "SEARCH_MAX": limit,
         }
+        if list_all:
+            job.summary["LIST_ALL"] = True
+            job.summary["TOTAL_DELETED"] = total_deleted or 0
+            if (total_deleted or 0) > len(findings):
+                job.summary["LIST_CAPPED"] = True
         self.audit.save_job(job)
         return job
 

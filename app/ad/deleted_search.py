@@ -8,17 +8,31 @@ client.py is editable, these can be folded into ADClient unchanged.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from ldap3.protocol.microsoft import show_deleted_control
 
 from app.ad.client import ADClient
 from app.ad.deleted_attrs import DELETED_USER_ATTRS
+from app.transform.recycle_analyze import parse_when_changed
 
 
 class DeletedUserSearch:
     def __init__(self, client: ADClient) -> None:
         self._client = client
+
+    @staticmethod
+    def sort_rows_by_when_changed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Most recently changed first (typical proxy for deletion order)."""
+
+        def _sort_key(row: dict[str, Any]) -> datetime:
+            parsed = parse_when_changed(row.get("whenChanged"))
+            if parsed is None:
+                return datetime.min.replace(tzinfo=timezone.utc)
+            return parsed
+
+        return sorted(rows, key=_sort_key, reverse=True)
 
     def _deleted_objects_search_base(self) -> str:
         return f"CN=Deleted Objects,{self._client.config.base_dn}"
@@ -82,33 +96,27 @@ class DeletedUserSearch:
         # objectClass=user + isDeleted is sufficient with SHOW_DELETED.
         base_filter = "(&(objectClass=user)(isDeleted=TRUE))"
 
+        if not text:
+            rows = self.scan_all_deleted_users(limit=limit)
+            return self.sort_rows_by_when_changed(rows)
+
         mode_key = (mode or "query").strip().lower()
         if mode_key in {"ext3", "extension_attribute3", "student_id", "id"}:
-            if not text:
-                return []
             search_filter = (
                 f"(&{base_filter}(extensionAttribute3={self._client._escape(text)}))"
             )
         elif mode_key in {"sam", "samaccountname"}:
-            if not text:
-                return []
             escaped = self._client._escape(text)
             search_filter = f"(&{base_filter}(|(sAMAccountName={escaped})(sAMAccountName=*{escaped}*)))"
         elif mode_key in {"mail", "email"}:
-            if not text:
-                return []
             escaped = self._client._escape(text)
             search_filter = (
                 f"(&{base_filter}(|(mail={escaped})(proxyAddresses=smtp:{escaped})(proxyAddresses=SMTP:{escaped})))"
             )
         elif mode_key in {"upn", "userprincipalname"}:
-            if not text:
-                return []
             escaped = self._client._escape(text)
             search_filter = f"(&{base_filter}(userPrincipalName={escaped}))"
         else:
-            if not text:
-                return []
             escaped = self._client._escape(text)
             clauses = [
                 f"(extensionAttribute3={escaped})",
