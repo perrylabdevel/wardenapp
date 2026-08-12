@@ -29,6 +29,9 @@ USER_BROWSE = "user.browse"
 # in one call, so it stays separable — and it no longer rides on AUDIT_RUN now
 # that the paste list lives in the Users workspace rather than its own.
 USER_LOOKUP_BATCH = "user.lookup_batch"
+# Searching the on-prem AD Recycle Bin. Read-only like USER_VIEW, but it surfaces
+# deleted objects — separable so an install can withhold tombstone reads.
+AD_RECYCLE_VIEW = "ad.recycle.view"
 
 # Operator
 IMPORT_PREVIEW = "import.preview"
@@ -88,6 +91,9 @@ ENTRA_LINK = "entra.link"
 # Deleting an on-prem account outright. Admin-tier, and deliberately not
 # USER_DISABLE: disable-and-move is reversible and this is not.
 AD_DELETE = "ad.delete"
+# Restoring a tombstoned on-prem account. Admin-tier — undoing a delete is heavier
+# than disabling and brings the object back into sync scope.
+AD_RESTORE = "ad.restore"
 LICENSE_MANAGE = "license.manage"
 SETTINGS_MANAGE = "settings.manage"
 ROLE_MANAGE = "role.manage"
@@ -112,6 +118,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         USER_VIEW,
         USER_BROWSE,
         USER_LOOKUP_BATCH,
+        AD_RECYCLE_VIEW,
         IMPORT_PREVIEW,
         IMPORT_EXECUTE,
         USER_UNLOCK,
@@ -132,6 +139,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         ENTRA_DELETE,
         ENTRA_LINK,
         AD_DELETE,
+        AD_RESTORE,
         LICENSE_MANAGE,
         SETTINGS_MANAGE,
         ROLE_MANAGE,
@@ -161,6 +169,7 @@ _READER_PERMISSIONS = frozenset(
         USER_VIEW,
         USER_BROWSE,
         USER_LOOKUP_BATCH,
+        AD_RECYCLE_VIEW,
     }
 )
 
@@ -338,6 +347,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # Moved off AUDIT_RUN when the paste list folded into the Users workspace —
     # it is a batch directory read, not an audit run.
     ("POST", "/api/ad/name-lookup"): USER_LOOKUP_BATCH,
+    ("GET", "/api/ad/recycle-bin/status"): AUDIT_RUN,
+    ("POST", "/api/ad/recycle-bin/search"): AD_RECYCLE_VIEW,
+    ("POST", "/api/ad/recycle-bin/restore"): AD_RESTORE,
     ("GET", "/api/ad/users/search"): USER_VIEW,
     # Quick search. The same capability as the live lookup above — one person,
     # by name or ID — so it carries the same permission rather than a new one.
@@ -441,6 +453,7 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/remediate/cloud"): "CONFIRM",
     ("POST", "/api/ad/users/remove-deleted-object"): "PURGE",
     ("POST", "/api/ad/users/delete"): "DELETE",
+    ("POST", "/api/ad/recycle-bin/restore"): "RESTORE",
     # Not destructive to the directory — destructive to inboxes. A batch of mail
     # cannot be recalled, so the same typed gate applies, dry run included.
     ("POST", "/api/notifications/sso-document"): "SEND",

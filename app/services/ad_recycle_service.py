@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from app.ad.deleted_search import DeletedUserSearch
+from app.ad.recycle_bin import RecycleBinError, read_recycle_bin_status, restore_ad_object
+from app.audit.logger import ImportJob
+from app.services.base import ConfigBackedService
+from app.transform.recycle_analyze import analyze_deleted_ad_users
+
+_STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_STATUS_LOCK = threading.Lock()
+
+
+def clear_recycle_status_cache() -> None:
+    with _STATUS_LOCK:
+        _STATUS_CACHE.clear()
+
+
+class AdRecycleService(ConfigBackedService):
+    def configure(self) -> None:
+        audit_cfg = self.config.get("ad_audit", {}) or {}
+        self.audit_cfg = audit_cfg
+        self.recycle_cfg = audit_cfg.get("recycle_bin", {}) or {}
+        self.adsync_cfg = self.config.get("adsync", {}) or {}
+
+    def _recycle_enabled(self) -> bool:
+        return bool(self.recycle_cfg.get("enabled", True))
+
+    def _restore_enabled(self) -> bool:
+        return bool(self.recycle_cfg.get("restore_enabled", True))
+
+    def _search_max(self) -> int:
+        return max(1, min(int(self.recycle_cfg.get("search_max", 25)), 200))
+
+    def _bind_credentials(self) -> tuple[str, str]:
+        settings = self.settings
+        user = (settings.ad_sync_user or settings.ad_bind_user or "").strip()
+        password = settings.ad_sync_password or settings.ad_bind_password or ""
+        return user, password
+
+    def get_recycle_bin_status(self, *, refresh: bool = False) -> dict[str, Any]:
+        self.reload_config()
+        ttl = 0 if refresh else int(self.audit_cfg.get("scan_cache_seconds", 600))
+        key = (self.config.get("ad", {}).get("base_dn") or "default").strip().lower()
+        now = time.monotonic()
+        if ttl > 0:
+            with _STATUS_LOCK:
+                hit = _STATUS_CACHE.get(key)
+                if hit and hit[0] > now:
+                    return hit[1]
+
+        ldap_status: dict[str, Any] = {}
+        ps_status: dict[str, Any] = {}
+        issues: list[dict[str, str]] = []
+
+        with self._ad_client() as client:
+            try:
+                ldap_status = DeletedUserSearch(client).probe_recycle_bin_enabled()
+            except Exception as exc:
+                issues.append({"code": "RECYCLE_LDAP_STATUS_FAILED", "message": str(exc)})
+
+        bind_user, bind_password = self._bind_credentials()
+        try:
+            ps_status = read_recycle_bin_status(
+                recycle_config=self.recycle_cfg,
+                bind_user=bind_user,
+                bind_password=bind_password,
+                adsync_config=self.adsync_cfg,
+            )
+        except RecycleBinError as exc:
+            issues.append({"code": "RECYCLE_PS_STATUS_FAILED", "message": str(exc)})
+
+        enabled = bool(ldap_status.get("enabled")) or bool(ps_status.get("enabled"))
+        payload = {
+            "enabled": enabled,
+            "ldap": ldap_status,
+            "powershell": ps_status,
+            "restore_enabled": self._restore_enabled(),
+            "search_enabled": self._recycle_enabled(),
+            "search_max": self._search_max(),
+            "issues": issues,
+            "message": ps_status.get("message") or ldap_status.get("message") or "",
+        }
+        if ttl > 0:
+            with _STATUS_LOCK:
+                _STATUS_CACHE[key] = (now + ttl, payload)
+        return payload
+
+    def search_deleted(
+        self,
+        query: str,
+        *,
+        mode: str = "query",
+    ) -> ImportJob:
+        self.reload_config()
+        if not self._recycle_enabled():
+            raise ValueError(
+                "AD Recycle Bin search is disabled in config.yaml (ad_audit.recycle_bin.enabled)."
+            )
+
+        limit = self._search_max()
+        job = self.audit.create_job(
+            dry_run=False,
+            source_files=[],
+            run_type="ad_recycle_search",
+            target_ou="AD Recycle Bin",
+        )
+
+        with self._ad_client() as client:
+            search = DeletedUserSearch(client)
+            raw_rows = search.search_deleted_users(query, mode=mode, limit=limit)
+
+        findings, summary = analyze_deleted_ad_users(raw_rows)
+        job.rows = findings
+        job.summary = {
+            **summary,
+            "QUERY": (query or "").strip(),
+            "MODE": (mode or "query").strip().lower(),
+            "RESULT_COUNT": len(findings),
+            "SEARCH_MAX": limit,
+        }
+        self.audit.save_job(job)
+        return job
+
+    def _entra_precheck(self, row: dict[str, Any]) -> list[str]:
+        messages: list[str] = []
+        client = self._graph_client(required=False)
+        if client is None:
+            return messages
+
+        upn = str(row.get("user_principal_name") or "").strip()
+        mail = str(row.get("mail") or "").strip()
+        if not upn and not mail:
+            return messages
+
+        try:
+            active = client.get_user_by_identity(upn=upn, mail=mail)
+            if active:
+                messages.append(
+                    f"Entra still has an active account for {upn or mail} — restoring on-prem may "
+                    "recreate a duplicate on the next sync cycle."
+                )
+            deleted = client.find_deleted_users(upn=upn, mail=mail)
+            if deleted:
+                messages.append(
+                    f"Entra has {len(deleted)} soft-deleted account(s) with the same address — "
+                    "restore on-prem first, then restore in Entra if needed."
+                )
+        except Exception as exc:
+            messages.append(f"Entra pre-restore check failed: {exc}")
+        return messages
+
+    def restore_accounts(self, accounts: list[dict[str, Any]], *, dry_run: bool) -> ImportJob:
+        self.reload_config()
+        if not self._restore_enabled():
+            raise ValueError(
+                "AD Recycle Bin restore is disabled in config.yaml (ad_audit.recycle_bin.restore_enabled)."
+            )
+        if not accounts:
+            raise ValueError("Select at least one deleted AD account to restore.")
+
+        job = self.audit.create_job(
+            dry_run=dry_run,
+            source_files=[],
+            run_type="ad_recycle_restore",
+            target_ou="AD Recycle Bin",
+        )
+
+        bind_user, bind_password = self._bind_credentials()
+        server = str(self.recycle_cfg.get("ad_server") or "").strip()
+        if not server:
+            servers = self.config.get("ad", {}).get("servers") or []
+            if servers:
+                server = str(servers[0].get("host") or "").strip()
+
+        counts: dict[str, int] = {}
+        for item in accounts:
+            guid = str(item.get("object_guid") or item.get("objectGUID") or "").strip()
+            dn = str(item.get("distinguished_name") or item.get("distinguishedName") or "").strip()
+            row = {
+                "object_guid": guid,
+                "distinguished_name": dn,
+                "display_name": item.get("display_name") or item.get("displayName") or "",
+                "mail": item.get("mail") or "",
+                "user_principal_name": item.get("user_principal_name") or item.get("userPrincipalName") or "",
+                "extension_attribute3": item.get("extension_attribute3") or item.get("extensionAttribute3") or "",
+                "last_known_parent": item.get("last_known_parent") or item.get("lastKnownParent") or "",
+            }
+
+            if not guid:
+                row["status"] = "FAILED"
+                row["details"] = "object_guid is required"
+                row["messages"] = [row["details"]]
+                job.rows.append(row)
+                counts["FAILED"] = counts.get("FAILED", 0) + 1
+                continue
+
+            precheck = self._entra_precheck(row)
+            try:
+                if dry_run:
+                    detail = "Would restore deleted AD object to its last known parent"
+                    if row.get("last_known_parent"):
+                        detail += f" ({row['last_known_parent']})"
+                    row["status"] = "DRY_RESTORE"
+                    row["details"] = detail
+                    row["messages"] = [detail, *precheck]
+                else:
+                    restore_ad_object(
+                        guid,
+                        recycle_config=self.recycle_cfg,
+                        bind_user=bind_user,
+                        bind_password=bind_password,
+                        adsync_config=self.adsync_cfg,
+                        server=server,
+                    )
+                    detail = "Account restored from the AD Recycle Bin"
+                    if row.get("last_known_parent"):
+                        detail += f" to {row['last_known_parent']}"
+                    row["status"] = "RESTORED"
+                    row["details"] = detail
+                    row["messages"] = [detail, *precheck]
+            except RecycleBinError as exc:
+                row["status"] = "FAILED"
+                row["details"] = str(exc)
+                row["messages"] = [str(exc), *precheck]
+
+            status = str(row.get("status", "FAILED"))
+            counts[status] = counts.get(status, 0) + 1
+            job.rows.append(row)
+
+        job.summary = {
+            **counts,
+            "TOTAL": len(job.rows),
+        }
+        self.audit.save_job(job)
+        return job

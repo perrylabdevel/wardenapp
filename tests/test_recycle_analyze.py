@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from app.transform.recycle_analyze import (
+    analyze_deleted_ad_users,
+    days_since_deleted,
+    last_known_parent,
+)
+
+
+def test_last_known_parent_scalar() -> None:
+    assert last_known_parent("OU=process,DC=mvsu,DC=edu") == "OU=process,DC=mvsu,DC=edu"
+    assert last_known_parent(["OU=x,DC=y"]) == "OU=x,DC=y"
+
+
+def test_days_since_deleted_from_when_changed() -> None:
+    when = datetime.now(timezone.utc) - timedelta(days=10)
+    assert days_since_deleted(when) == 10
+
+
+def test_analyze_deleted_ad_users_shape() -> None:
+    when = datetime.now(timezone.utc) - timedelta(days=3)
+    raw = [
+        {
+            "distinguishedName": "CN=Del\\0ADEL:User,CN=Deleted Objects,DC=mvsu,DC=edu",
+            "object_guid": "11111111-2222-3333-4444-555555555555",
+            "sAMAccountName": "user.del",
+            "userPrincipalName": "user@mvsu.edu",
+            "mail": "user@mvsu.edu",
+            "extensionAttribute3": "201200001",
+            "givenName": "Test",
+            "sn": "User",
+            "displayName": "Test User",
+            "whenChanged": when,
+            "lastKnownParent": "OU=process,OU=MVSU Students,DC=mvsu,DC=edu",
+        }
+    ]
+    findings, summary = analyze_deleted_ad_users(raw)
+    assert summary == {"AD_DELETED": 1}
+    row = findings[0]
+    assert row["status"] == "AD_DELETED"
+    assert row["category"] == "AD_DELETED"
+    assert row["student_id"] == "201200001"
+    assert row["object_guid"] == "11111111-2222-3333-4444-555555555555"
+    assert "Deleted from AD" in row["details"]
+    assert "last known parent" in row["details"]
+    assert row["last_known_parent"].startswith("OU=process")

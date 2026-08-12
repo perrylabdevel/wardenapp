@@ -1,0 +1,11 @@
+# AD Recycle Bin settings — merge under ad_audit in config.yaml (or run
+# `python scripts/integrate_ad_recycle_bin.py` to patch config.example.yaml).
+recycle_bin:
+  enabled: true
+  search_max: 25
+  restore_enabled: true
+  # Optional: WinRM target with RSAT ActiveDirectory module (falls back to adsync.winrm_host)
+  # execution: winrm
+  # winrm_host: MVSU-DC6.mvsu.edu
+  # powershell_path: powershell.exe
+  # timeout_seconds: 120

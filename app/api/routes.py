@@ -39,6 +39,7 @@ from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
 from app.server_supervision import MODE_BARE, detect_supervision, request_supervisor_restart
 from app.services.ad_audit_service import AdAuditService
+from app.services.ad_recycle_service import AdRecycleService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
@@ -65,6 +66,9 @@ def get_service() -> ImportService:
 
 def get_audit_service() -> AdAuditService:
     return AdAuditService()
+
+def get_ad_recycle_service() -> AdRecycleService:
+    return AdRecycleService()
 
 
 def get_remediation_service() -> RemediationService:
@@ -368,6 +372,15 @@ class UserCreateRequest(DryRunnable):
 class AssignLicensesRequest(BaseModel):
     sync_completed: bool = False
     sync_wait: dict[str, Any] | None = None
+
+
+class AdRecycleSearchRequest(BaseModel):
+    query: str
+    mode: str = "query"
+
+
+class AdRecycleRestoreRequest(DryRunnable):
+    accounts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class NameLookupRequest(BaseModel):
@@ -1272,6 +1285,48 @@ def run_ad_audit(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _job_response(job)
+
+
+
+@router.get("/ad/recycle-bin/status")
+async def ad_recycle_bin_status(
+    refresh: bool = Query(default=False, description="Bypass cached recycle-bin status probe"),
+) -> dict[str, Any]:
+    try:
+        payload = await asyncio.to_thread(get_ad_recycle_service().get_recycle_bin_status, refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return payload
+
+
+@router.post("/ad/recycle-bin/search")
+async def ad_recycle_bin_search(request: AdRecycleSearchRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_ad_recycle_service().search_deleted,
+            request.query,
+            mode=request.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/recycle-bin/restore")
+async def ad_recycle_bin_restore(request: AdRecycleRestoreRequest) -> dict[str, Any]:
+    try:
+        job = await asyncio.to_thread(
+            get_ad_recycle_service().restore_accounts,
+            request.accounts,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job, include_rows=len(request.accounts) <= 50)
 
 
 @router.post("/ad/name-lookup")

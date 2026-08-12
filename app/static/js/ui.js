@@ -142,6 +142,7 @@ export function configureIdentity(identity) {
   const permissions = identity?.permissions;
   operatorPermissions = Array.isArray(permissions) ? new Set(permissions) : null;
   applyCommitGates();
+  window.dispatchEvent(new CustomEvent("warden:identity-configured", { detail: identity }));
 }
 
 /**

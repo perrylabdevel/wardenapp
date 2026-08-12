@@ -165,6 +165,15 @@ ad_audit:
     cloud_only: true
     include_soft_deleted: true
     include_stale_onmicrosoft: false
+  recycle_bin:
+    enabled: true
+    search_max: 25
+    restore_enabled: true
+    # Optional: WinRM target with RSAT ActiveDirectory module (falls back to adsync.winrm_host)
+    # execution: winrm
+    # winrm_host: MVSU-DC6.mvsu.edu
+    # powershell_path: powershell.exe
+    # timeout_seconds: 120
   non_person:
     enabled: true
     mode: exclude

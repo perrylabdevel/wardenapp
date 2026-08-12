@@ -595,6 +595,7 @@
                 <button type="button" id="user-editor-mode-lookup" class="btn btn-secondary user-editor-mode-btn">Paste list</button>
                 <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
                 <button type="button" id="user-editor-mode-duplicates" class="btn btn-secondary user-editor-mode-btn" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
+                <button type="button" id="user-editor-mode-recycle" class="btn btn-secondary user-editor-mode-btn" title="Search deleted AD accounts (on-prem Recycle Bin)">Recycle bin</button>
               </div>
 
               <div id="user-editor-recent" class="mt-3 hidden flex-col gap-1.5">
@@ -2107,5 +2108,6 @@
   </dialog>
 
   <script type="module" src="/static/js/app.js"></script>
+<script type="module" src="/static/js/recycle-bin-loader.js"></script>
 </body>
 </html>
