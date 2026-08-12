@@ -78,7 +78,9 @@ class DeletedUserSearch:
     ) -> list[dict[str, Any]]:
         text = (query or "").strip()
         limit = max(1, min(limit, 200))
-        base_filter = "(&(objectCategory=person)(objectClass=user)(isDeleted=TRUE))"
+        # objectCategory=person does not match recycle-bin users on this forest;
+        # objectClass=user + isDeleted is sufficient with SHOW_DELETED.
+        base_filter = "(&(objectClass=user)(isDeleted=TRUE))"
 
         mode_key = (mode or "query").strip().lower()
         if mode_key in {"ext3", "extension_attribute3", "student_id", "id"}:
@@ -137,7 +139,7 @@ class DeletedUserSearch:
 
         hex_guid = "\\" + escape_bytes(guid_bytes)
         search_filter = (
-            f"(&(&(objectCategory=person)(objectClass=user)(isDeleted=TRUE))(objectGUID={hex_guid}))"
+            f"(&(&(objectClass=user)(isDeleted=TRUE))(objectGUID={hex_guid}))"
         )
         entries = self._search_deleted_entries(search_filter, limit=1)
         return entries[0] if entries else None
