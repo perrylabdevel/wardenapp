@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -14,6 +15,65 @@ def _row(guid: str, when: datetime) -> dict:
         "whenChanged": when,
         "displayName": f"User {guid[:8]}",
     }
+
+
+def test_build_deleted_row_from_paged_search_attributes() -> None:
+    guid = uuid.UUID("11111111-2222-3333-4444-555555555555")
+    raw_attrs = {
+        "objectGUID": [guid.bytes_le],
+        "sAMAccountName": ["user.del"],
+        "userPrincipalName": ["user@mvsu.edu"],
+        "mail": ["user@mvsu.edu"],
+        "extensionAttribute3": ["201200001"],
+        "givenName": ["Test"],
+        "sn": ["User"],
+        "displayName": ["Test User"],
+        "whenChanged": ["20260810120000.0Z"],
+        "lastKnownParent": ["OU=process,OU=MVSU Students,DC=mvsu,DC=edu"],
+    }
+    search = DeletedUserSearch(MagicMock())
+    row = search._build_deleted_row(
+        "CN=Del\\0ADEL:User,CN=Deleted Objects,DC=mvsu,DC=edu",
+        raw_attrs,
+    )
+    assert row["object_guid"] == str(guid)
+    assert row["sAMAccountName"] == "user.del"
+    assert row["displayName"] == "Test User"
+    assert row["extensionAttribute3"] == "201200001"
+    assert row["mail"] == "user@mvsu.edu"
+    assert row["lastKnownParent"] == "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
+
+
+def test_scan_all_deleted_users_parses_paged_entries() -> None:
+    guid = uuid.UUID("22222222-2222-3333-4444-555555555555")
+    paged_entries = [
+        {"type": "searchResRef", "uri": ["ldap://dc/"]},
+        {
+            "type": "searchResEntry",
+            "dn": "CN=Del\\0ADEL:User,CN=Deleted Objects,DC=mvsu,DC=edu",
+            "attributes": {
+                "objectGUID": [guid.bytes_le],
+                "sAMAccountName": ["user.del"],
+                "displayName": ["Test User"],
+                "extensionAttribute3": ["201200001"],
+                "mail": ["user@mvsu.edu"],
+                "whenChanged": ["20260810120000.0Z"],
+                "lastKnownParent": ["OU=process,DC=mvsu,DC=edu"],
+            },
+        },
+    ]
+    client = MagicMock()
+    client.config.base_dn = "DC=mvsu,DC=edu"
+    client.connection.extend.standard.paged_search.return_value = iter(paged_entries)
+    search = DeletedUserSearch(client)
+
+    rows = search.scan_all_deleted_users(limit=10)
+
+    assert len(rows) == 1
+    assert rows[0]["object_guid"] == str(guid)
+    assert rows[0]["displayName"] == "Test User"
+    assert rows[0]["extensionAttribute3"] == "201200001"
+    assert rows[0]["sAMAccountName"] == "user.del"
 
 
 def test_blank_query_returns_capped_sorted_scan() -> None:

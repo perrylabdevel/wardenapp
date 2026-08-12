@@ -53,6 +53,11 @@ def test_run_recycle_audit_uses_cached_scan() -> None:
     assert job.summary["USERS_SCANNED"] == 1
     assert job.rows[0]["category"] == "AD_DELETED"
     assert job.rows[0]["object_guid"] == "11111111-2222-3333-4444-555555555555"
+    assert job.rows[0]["display_name"] == "Test User"
+    assert job.rows[0]["extension_attribute3"] == "201200001"
+    assert job.rows[0]["sam_account_name"] == "user.del"
+    assert job.rows[0]["mail"] == "user@mvsu.edu"
+    assert job.rows[0]["last_known_parent"].startswith("OU=process")
 
 
 def test_run_recycle_audit_refresh_bypasses_cache_ttl() -> None:

@@ -23,6 +23,25 @@ class DeletedUserSearch:
         self._client = client
 
     @staticmethod
+    def _raw_attr(raw_attrs: dict[str, Any], name: str) -> Any:
+        value = raw_attrs.get(name)
+        if isinstance(value, list):
+            return value[0] if value else None
+        return value
+
+    def _build_deleted_row(self, dn: str, raw_attrs: dict[str, Any]) -> dict[str, Any]:
+        """Normalize LDAP attributes into the raw row shape recycle_analyze expects."""
+        row = {
+            attr: ADClient._scalar(self._raw_attr(raw_attrs, attr))
+            for attr in DELETED_USER_ATTRS
+            if self._raw_attr(raw_attrs, attr) is not None
+        }
+        if not row.get("distinguishedName"):
+            row["distinguishedName"] = dn
+        row["object_guid"] = ADClient.format_object_guid(self._raw_attr(raw_attrs, "objectGUID"))
+        return row
+
+    @staticmethod
     def sort_rows_by_when_changed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Most recently changed first (typical proxy for deletion order)."""
 
@@ -65,15 +84,13 @@ class DeletedUserSearch:
                 size_limit=max(limit, 1),
             )
             for entry in self._client.connection.entries:
-                row = {
-                    attr: ADClient._scalar(getattr(entry, attr).value)
+                raw_attrs = {
+                    attr: getattr(entry, attr).value
                     for attr in attrs
                     if hasattr(entry, attr)
                 }
-                if not row.get("distinguishedName"):
-                    row["distinguishedName"] = str(entry.entry_dn)
-                guid = ADClient.format_object_guid(row.get("objectGUID"))
-                row["object_guid"] = guid
+                row = self._build_deleted_row(str(entry.entry_dn), raw_attrs)
+                guid = row.get("object_guid") or ""
                 if guid and guid in seen_guids:
                     continue
                 if guid:
@@ -162,15 +179,11 @@ class DeletedUserSearch:
         for entry in entry_generator:
             if entry.get("type") != "searchResEntry":
                 continue
-            row = {
-                attr: ADClient._scalar(getattr(entry, attr).value)
-                for attr in attrs
-                if hasattr(entry, attr)
-            }
-            if not row.get("distinguishedName"):
-                row["distinguishedName"] = str(entry.get("dn", ""))
-            guid = ADClient.format_object_guid(row.get("objectGUID"))
-            row["object_guid"] = guid
+            row = self._build_deleted_row(
+                str(entry.get("dn", "")),
+                entry.get("attributes") or {},
+            )
+            guid = row.get("object_guid") or ""
             if guid and guid in seen_guids:
                 continue
             if guid:

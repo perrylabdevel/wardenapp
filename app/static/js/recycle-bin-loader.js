@@ -225,10 +225,6 @@ function updateActionButtons() {
 }
 
 function recycleTagHtml(value) {
-  const key = String(value ?? "").trim().toUpperCase();
-  if (key === "AD_DELETED") {
-    return tagHtml("SOFT_DELETED").replaceAll("SOFT_DELETED", "AD_DELETED");
-  }
   return tagHtml(value);
 }
 

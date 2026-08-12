@@ -63,6 +63,11 @@ def test_analyze_deleted_ad_users_shape() -> None:
     assert row["status"] == "AD_DELETED"
     assert row["category"] == "AD_DELETED"
     assert row["student_id"] == "201200001"
+    assert row["extension_attribute3"] == "201200001"
+    assert row["display_name"] == "Test User"
+    assert row["sam_account_name"] == "user.del"
+    assert row["mail"] == "user@mvsu.edu"
+    assert row["days_since_deleted"] == 3
     assert row["object_guid"] == "11111111-2222-3333-4444-555555555555"
     assert "Deleted from AD" in row["details"]
     assert "last known parent" in row["details"]
