@@ -146,6 +146,19 @@ export function isAdSyncBusyMessage(message) {
   return SYNC_BUSY_RE.test(String(message || ""));
 }
 
+//: A refusal that waiting cannot clear — the hop to the sync host never opened.
+//:
+//: Clock skew, an authentication refusal, an unreachable name: none of these
+//: resolve themselves in ten seconds, and `adsync.wait_max_attempts` is 0, so
+//: retrying one meant retrying it forever while the explanation the server took
+//: trouble to compose scrolled past once per attempt.
+const SYNC_UNREACHABLE_RE =
+  /0x8009032[4-9]|0x8009030e|0x80090311|time and\/or date difference|winrm cannot (process|complete)|access is denied|cannot find the computer|psremotingtransportexception/i;
+
+export function isAdSyncUnreachableMessage(message) {
+  return SYNC_UNREACHABLE_RE.test(String(message || ""));
+}
+
 /** Like triggerAdSync but returns a result object instead of throwing on busy sync. */
 export async function startAdSync(policyType, { waitForCompletion = false, recordJob = true } = {}) {
   try {
@@ -527,6 +540,12 @@ export async function runSyncUntilComplete({
     });
 
     syncStart = await startAdSync("delta", { waitForCompletion: false, recordJob: false });
+    if (syncStart.status === "failed" && isAdSyncUnreachableMessage(syncStart.message)) {
+      // Fail on the first attempt with the server's explanation intact. A
+      // clock-skew or authentication refusal is a thing to go and fix, and
+      // burying it under "Retrying sync (attempt 41)" is how it stayed unfixed.
+      throw new Error(syncStart.message || "Could not reach the AD Connect sync host.");
+    }
     if (syncStart.status === "failed") {
       onProgress?.({
         attempt,

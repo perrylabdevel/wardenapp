@@ -73,6 +73,50 @@ Common causes:
 
 With `execution: local`, sync only runs on MVSU-AZURE. Set `execution: winrm` and `winrm_host` to trigger remotely. See [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
+## AD sync: `0x80090324` — "There is a time and/or date difference between the client and server"
+
+**Symptom:** a sync status read or a sync trigger fails, often intermittently, with:
+
+```
+WinRM cannot process the request. The following error with error code 0x80090324
+occurred while using Negotiate authentication: There is a time and/or date
+difference between the client and server. ... add the server name to the
+TrustedHosts list ...
+```
+
+**Cause: the clock, not the credential and not the trust.** Kerberos timestamps every
+ticket request and a KDC refuses one more than **five minutes** out. The app host and
+MVSU-AZURE have drifted past that. **Ignore the TrustedHosts advice in the message** —
+it is WinRM's generic text for the whole `0x8009xxxx` family and does nothing here.
+
+It presents as *unreliability* rather than as a broken configuration, which is what
+makes it confusing: a clock that drifts crosses the tolerance and comes back, and a
+host that resyncs its time on reboot works again until it drifts out.
+
+**Fix — measure first, on the app host:**
+
+```powershell
+w32tm /stripchart /computer:MVSU-AZURE.mvsu.edu /samples:3 /dataonly   # the offset is the diagnosis
+w32tm /query /source                                                   # where it thinks time comes from
+w32tm /resync /force                                                   # domain-joined: resync the hierarchy
+```
+
+Not domain-joined (a dev box such as AN1-IT-TECH), point it at a DC:
+
+```powershell
+w32tm /config /manualpeerlist:"mvsu-dc6.mvsu.edu" /syncfromflags:manual /update
+w32tm /resync
+```
+
+Check the **time zone and DST** as well as the time — an offset of exactly one hour
+reads at the KDC the same way sixty minutes of drift does. If the offset returns,
+the Windows Time service is not running or is not pointed at the domain; fix that
+rather than resyncing by hand each time.
+
+Warden names this cause itself now (`_WINRM_FAILURES` in `app/ad/sync.py`), and a live
+import **stops on the first attempt** instead of retrying a hop that cannot open —
+`adsync.wait_max_attempts: 0` means unbounded retries, and this used to consume them.
+
 ## AD sync: `ConvertTo-SecureString` / `Microsoft.PowerShell.Security` could not be loaded
 
 **Symptom:** WinRM sync fails on the machine running the app (e.g. AN1-IT-TECH) before `Invoke-Command` reaches MVSU-AZURE:

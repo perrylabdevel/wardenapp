@@ -224,3 +224,33 @@ def test_scheduled_task_script_returns_output_on_failure(mock_run: MagicMock) ->
     # Completion is the exit-code file, not the task's State: State reads Ready
     # before the task starts and Queued when the scheduler is busy.
     assert "while (-not (Test-Path $exitPath)" in script
+
+
+#: The refusal seen at MVSU on 13 August 2026, verbatim from the Activity pane.
+CLOCK_SKEW_REFUSAL = (
+    "[MVSU-AZURE.mvsu.edu] Connecting to remote server MVSU-AZURE.mvsu.edu failed with the "
+    "following error message : WinRM cannot process the request. The following error with error "
+    "code 0x80090324 occurred while using Negotiate authentication: There is a time and/or date "
+    "difference between the client and server. This can occur if the provided credentials are not "
+    "valid on the target server, or if the server identity could not be verified. If you trust the "
+    "server identity, add the server name to the TrustedHosts list, and then retry the request."
+)
+
+
+def test_clock_skew_is_named_as_a_clock_and_not_as_trustedhosts() -> None:
+    """0x80090324 is a Kerberos time refusal, and WinRM's own advice is wrong for it.
+
+    This one presents as intermittent — a drifting clock crosses the five-minute
+    tolerance and comes back — which is how it reads as "sync is less reliable
+    than it used to be" rather than as a broken configuration.
+    """
+    from app.ad.sync import explain_winrm_failure
+
+    text = explain_winrm_failure(CLOCK_SKEW_REFUSAL, host="MVSU-AZURE.mvsu.edu")
+    assert "clock" in text.lower()
+    assert "five minutes" in text
+    # The measurement leads: the offset is the whole diagnosis.
+    assert text.index("w32tm /stripchart") < text.index("Original error:")
+    # And the transport's own suggestion is contradicted rather than repeated.
+    assert "does not address it" in text
+    assert "0x80090324" in text

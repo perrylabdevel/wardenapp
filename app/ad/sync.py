@@ -760,6 +760,31 @@ Invoke-Command @params
 #: explanation, fixes).
 _WINRM_FAILURES: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...] = (
     (
+        ("0x80090324", "time and/or date difference"),
+        # Kerberos timestamps every ticket request and a KDC refuses one that is
+        # more than five minutes out, so this is a clock, not a credential -
+        # which is exactly what WinRM's own advice does not say. It presents as
+        # intermittent because a drifting clock crosses the tolerance and comes
+        # back, and because a service that resyncs on restart fixes it until it
+        # drifts again.
+        "The clock on this machine and the clock on {host} disagree by more than Kerberos "
+        "tolerates (five minutes by default), so the KDC refuses the ticket. Nothing about the "
+        "account or the trust is wrong, and adding {host} to TrustedHosts - which the message "
+        "below suggests - does not address it.",
+        (
+            "Measure it first: w32tm /stripchart /computer:{host} /samples:3 /dataonly - the "
+            "offset it prints is the whole problem.",
+            "On a domain-joined machine, resync from the domain hierarchy: w32tm /resync /force. "
+            "If that fails, the Windows Time service is not running or is not pointed at the "
+            "domain (w32tm /query /source).",
+            "On a machine that is not domain-joined, point it at a DC and resync: "
+            "w32tm /config /manualpeerlist:\"mvsu-dc6.mvsu.edu\" /syncfromflags:manual /update "
+            "followed by w32tm /resync.",
+            "Check the time zone and DST as well as the time - an offset of exactly one hour "
+            "reads at the KDC the same way sixty minutes of drift does.",
+        ),
+    ),
+    (
         ("0x8009030e", "logon session does not exist"),
         # Negotiate tries Kerberos first, and a *local* account on the target has
         # no realm to be found in; the NTLM fallback then needs the client to
