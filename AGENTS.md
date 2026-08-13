@@ -14,7 +14,9 @@ Read this file first in a new chat. It replaces re-explaining this project from 
 
 It began as a one-way CSV importer; the name and module layout still carry some of that history (`services/import_service.py`, `transform/source_parser.py`).
 
-**Repo path:** `C:\Users\admin\Projects\warden`
+**Repo path:** `C:\Users\admin\Projects\warden` on the dev box, `C:\Warden` on the MVSU-WARDEN
+app server. Job files live under `data/audit/` **relative to the install**, are gitignored, and
+therefore exist only on the host that ran the job — a job id cannot be read from a clone.
 
 ## Architecture
 
@@ -118,8 +120,9 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | Service account | `AD_BIND_USER` in `.env` (Global Domain Account) |
 | Sync host account | `AD_SYNC_USER` in `.env`, optional — falls back to `AD_BIND_*`. Needs to be a **local administrator on MVSU-AZURE**: several ADSync cmdlets (run history, connector space, run profiles, sync cycles, schema refresh) go through a local named pipe that refuses an unelevated caller, and a WinRM session is elevated only when the connecting account is one. Kept separate so the LDAP bind account is not promoted to get it |
 | AD sync host | **MVSU-AZURE** (`execution: winrm` from other machines) |
+| App server | **MVSU-WARDEN**, installed at `C:\Warden`, run as a WinSW service. This is the machine that makes the WinRM hop to MVSU-AZURE, so **its** clock is the one Kerberos compares against the sync host's — see the `0x80090324` entry in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | Dev machine | `AN1-IT-TECH` — LDAP import works; sync via WinRM to MVSU-AZURE |
-| Web UI | `http://127.0.0.1:8080` (loopback only; publish off-site via Tailscale Serve) |
+| Web UI | `https://warden.mvsu.edu` in production (`server.host: 10.0.0.10`, `server.port: 8081`). A fresh clone's default is loopback; `server.port` is one of the host-specific keys, and **8080 on MVSU-WARDEN belongs to something else** |
 
 ## Commands
 
