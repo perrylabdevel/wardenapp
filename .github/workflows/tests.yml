@@ -28,7 +28,14 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest pyflakes
+          pip install -r requirements.txt pytest pyflakes playwright
+
+      # Without this the seven *_browser.py modules skip at import, which costs
+      # one line of output each and hides roughly 130 checks - the consent-dialog
+      # suite among them, which exists to catch a dialog that resolves as consent
+      # when the operator pressed Escape. See W6-5 in docs/CLEANUP-PLAN.md.
+      - name: Install Chromium for the browser suites
+        run: python -m playwright install --with-deps chromium
 
       - name: Run tests
         run: python -m pytest -q

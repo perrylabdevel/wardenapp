@@ -441,9 +441,9 @@ these are the workstream's own best evidence for it)*
       actually exists in `index.html` would be ~30 lines of Python in the existing
       pytest suite, and would have caught the class of bug W1 and W3 are about to
       risk. Worth it.
-- [ ] **W6-5** **The browser tests do not run in CI.** `tests.yml` installs
-      `requirements.txt pytest pyflakes` — no Playwright — so all six
-      `importorskip("playwright.sync_api")` modules skip. Because the skip is at
+- [x] **W6-5** **Done 2026-08-13 — the browser tests now run in CI.** `tests.yml`
+      installed `requirements.txt pytest pyflakes` — no Playwright — so all
+      `importorskip("playwright.sync_api")` modules skipped. Because the skip is at
       module level it costs *one* line of output each, which is why this has gone
       unnoticed: the run looks like "1217 passed, 7 skipped" rather than
       "132 checks did not run".
@@ -465,6 +465,20 @@ these are the workstream's own best evidence for it)*
 
       Keep `importorskip` so a local run without Playwright still works — the
       point is that CI stops being the place where it silently doesn't.
+
+      **What stops it coming back** (per the enforcement rule above):
+      `tests/test_browser_suites_run.py`. Installing Playwright in the workflow
+      fixes the symptom once; a later dependency cleanup could drop it again and
+      the run would go quiet in exactly the same way. That test fails — rather
+      than skips — when `playwright.sync_api` cannot be imported *and* `CI` is
+      set, and it names the suites that went dark. It also asserts the
+      `*_browser.py` glob is non-empty, because a guard watching nothing reads
+      as coverage.
+
+      Two corrections to the finding as written, both found while fixing it:
+      there are **seven** browser suites now, not six (`test_sync_health_browser.py`
+      arrived after this was recorded), and the glob is what the guard counts so
+      the number stays right on its own.
 - [ ] **W6-6** **There is no JavaScript linter.** CI runs `pyflakes` over `app/`
       and `scripts/`, which is Python only, leaving ~7,000 lines of browser code
       with no static checking beyond W6-4's hand-rolled checks.
