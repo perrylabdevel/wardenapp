@@ -173,6 +173,35 @@ def resolve_sku_id(
     return resolved["sku_id"] or None
 
 
+def _await_usage_location(
+    graph: Any,
+    user_id: str,
+    wanted: str,
+    *,
+    settle_seconds: float,
+    attempts: int,
+) -> bool:
+    """Wait until Entra reports the usage location that was just written.
+
+    Returns False if it never does — the caller still tries the assignment,
+    because the licensing service may accept a value this read has not caught
+    up to, but a failure can then say which of the two it was.
+    """
+    for index in range(max(attempts, 1)):
+        # Reads before it sleeps. A directory that is already consistent is the
+        # common case, and paying the settle interval up front would add it to
+        # every account of a several-hundred-row import.
+        if index:
+            time.sleep(max(settle_seconds, 0.1))
+        try:
+            refreshed = graph.get_user_by_id(user_id) or {}
+        except Exception:
+            continue
+        if str(refreshed.get("usageLocation") or "").strip().upper() == wanted:
+            return True
+    return False
+
+
 def assign_license_for_user(
     graph: Any,
     *,
@@ -236,9 +265,40 @@ def assign_license_for_user(
 
     current_location = str(cloud_user.get("usageLocation") or "").strip().upper()
     location_just_set = False
+    location_confirmed = True
     if current_location != usage_location:
-        graph.set_usage_location(user_id, usage_location)
+        try:
+            graph.set_usage_location(user_id, usage_location)
+        except Exception as exc:
+            # Reported here rather than thrown, because the caller's blanket
+            # handler would attribute a usage-location refusal to the licence.
+            # Setting a location needs User.ReadWrite.All, which is a separate
+            # grant from the one that assigns the licence - so an install with
+            # only LicenseAssignment.ReadWrite.All fails every account here.
+            return {
+                **chosen,
+                "status": "FAILED",
+                "message": (
+                    f"Could not set usage location {usage_location} on {upn}: {exc}. "
+                    "Assigning a license needs the User.ReadWrite.All grant as well as "
+                    "LicenseAssignment.ReadWrite.All."
+                ),
+            }
         location_just_set = True
+        # Entra refuses the assignment until the write is visible to the
+        # licensing service, and that is not the moment the PATCH returns. The
+        # old code fired the first assignment immediately after it and then
+        # retried twice three seconds apart, so a directory that took longer
+        # than six seconds to propagate produced "License assignment cannot be
+        # done for user with invalid usage location" - a message about a value
+        # Warden had just written. Confirm the read-back instead of racing it.
+        location_confirmed = _await_usage_location(
+            graph,
+            user_id,
+            usage_location,
+            settle_seconds=float(license_cfg.get("usage_location_settle_seconds", 3)),
+            attempts=int(license_cfg.get("usage_location_confirm_attempts", 5)),
+        )
 
     assigned = {str(item.get("skuId")) for item in graph.get_license_details(user_id)}
     if sku_id in assigned:
@@ -249,15 +309,19 @@ def assign_license_for_user(
         }
 
     retry_delay = float(license_cfg.get("usage_location_settle_seconds", 3))
-    max_attempts = 3 if location_just_set else 1
+    max_attempts = int(license_cfg.get("assign_attempts", 3)) if location_just_set else 1
     last_error = ""
-    for attempt in range(max_attempts):
+    for attempt in range(max(max_attempts, 1)):
         if attempt > 0:
-            time.sleep(retry_delay)
+            # Backs off rather than repeating the same interval: what is being
+            # waited on is directory propagation, and three identical three-second
+            # tries measure one six-second window, not three chances.
+            time.sleep(retry_delay * (attempt + 1))
         try:
             graph.assign_license(user_id, add_sku_ids=[sku_id])
             return {
                 **chosen,
+                "usage_location_confirmed": location_confirmed,
                 "status": "ASSIGNED",
                 "message": (
                     f"Assigned {resolved['name']} with usage location {usage_label}"
@@ -265,14 +329,39 @@ def assign_license_for_user(
             }
         except Exception as exc:
             last_error = str(exc)
-            if attempt + 1 >= max_attempts:
+            if attempt + 1 >= max(max_attempts, 1):
                 break
+
+    detail = ""
+    if "usage location" in last_error.lower():
+        # Name the value Entra actually holds. "Invalid usage location" about an
+        # attribute Warden set moments earlier is unactionable on its own, and
+        # the two causes need opposite fixes: a location that never landed is a
+        # propagation or permission problem, while one that landed and was then
+        # replaced is AD Connect exporting the on-prem `c` over the top.
+        try:
+            latest = graph.get_user_by_id(user_id) or {}
+        except Exception:
+            latest = {}
+        held = str(latest.get("usageLocation") or "").strip() or "(none)"
+        synced = latest.get("onPremisesSyncEnabled")
+        detail = f" Entra currently reports usageLocation={held}"
+        if not location_confirmed:
+            detail += f", and the write of {usage_location} was never read back"
+        if synced:
+            detail += (
+                "; the account is synced from on-prem, so check that `c` is US on the "
+                "AD object - AD Connect will export it over any cloud value"
+            )
+        detail += "."
 
     return {
         **chosen,
+        "usage_location_confirmed": location_confirmed,
         "status": "FAILED",
         "message": (
-            f"{resolved['name']} ({resolved['part_number']}) was refused for {upn}: {last_error}"
+            f"{resolved['name']} ({resolved['part_number']}) was refused for {upn}: "
+            f"{last_error}{detail}"
             if last_error
             else f"License assignment failed for {upn}"
         ),

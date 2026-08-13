@@ -49,6 +49,7 @@ def test_assign_license_sets_location_and_assigns() -> None:
         license_cfg={
             "usage_location": "US",
             "usage_location_label": "United States",
+            "usage_location_settle_seconds": 0.01,
             "student": {"sku_name": "Office A1 Students"},
             "staff": {"sku_name": "Office A1 Faculty"},
         },
@@ -175,3 +176,94 @@ def test_assign_license_records_which_sku_it_chose() -> None:
     assert result["status"] == "ASSIGNED"
     assert result["sku_part_number"] == "STANDARDWOFFPACK_FACULTY"
     assert result["sku_name"] == "Office 365 A1 for faculty"
+
+
+def test_assign_license_waits_for_the_usage_location_it_just_wrote() -> None:
+    """The write is not visible to the licensing service the moment it returns.
+
+    Firing the assignment straight after the PATCH is what produced
+    "License assignment cannot be done for user with invalid usage location"
+    about a value Warden had set seconds earlier.
+    """
+    graph = MagicMock()
+    graph.get_license_details.return_value = []
+    # Entra catches up on the second read.
+    graph.get_user_by_id.side_effect = [
+        {"id": "user-1", "usageLocation": None},
+        {"id": "user-1", "usageLocation": "US"},
+    ]
+
+    result = assign_license_for_user(
+        graph,
+        upn="zack.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={
+            "usage_location": "US",
+            "usage_location_settle_seconds": 0.01,
+            "staff": {"sku_name": "Office A1 Faculty"},
+        },
+        subscribed_skus=[_sku("faculty-guid", "STANDARDWOFFPACK_FACULTY")],
+        wait_for_user=lambda upn, timeout, poll: {"id": "user-1", "usageLocation": ""},
+    )
+
+    assert result["status"] == "ASSIGNED"
+    assert result["usage_location_confirmed"] is not False
+    assert graph.get_user_by_id.call_count == 2
+    # The assignment is attempted only after the read-back agrees.
+    assert graph.assign_license.call_count == 1
+
+
+def test_a_usage_location_refusal_says_what_entra_holds() -> None:
+    """"Invalid usage location" about a value we just wrote is unactionable alone."""
+    graph = MagicMock()
+    graph.get_license_details.return_value = []
+    graph.get_user_by_id.return_value = {
+        "id": "user-1",
+        "usageLocation": None,
+        "onPremisesSyncEnabled": True,
+    }
+    graph.assign_license.side_effect = Exception(
+        "Request_BadRequest: License assignment cannot be done for user with "
+        "invalid usage location."
+    )
+
+    result = assign_license_for_user(
+        graph,
+        upn="zack.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={
+            "usage_location": "US",
+            "usage_location_settle_seconds": 0.01,
+            "usage_location_confirm_attempts": 2,
+            "assign_attempts": 2,
+            "staff": {"sku_name": "Office A1 Faculty"},
+        },
+        subscribed_skus=[_sku("faculty-guid", "STANDARDWOFFPACK_FACULTY")],
+        wait_for_user=lambda upn, timeout, poll: {"id": "user-1", "usageLocation": ""},
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["usage_location_confirmed"] is False
+    assert "usageLocation=(none)" in result["message"]
+    assert "never read back" in result["message"]
+    # And it names the thing that would silently undo a cloud write.
+    assert "AD Connect will export it over any cloud value" in result["message"]
+
+
+def test_a_usage_location_write_that_is_refused_names_the_missing_grant() -> None:
+    """Setting the location needs a different grant from assigning the licence."""
+    graph = MagicMock()
+    graph.set_usage_location.side_effect = Exception("Authorization_RequestDenied")
+
+    result = assign_license_for_user(
+        graph,
+        upn="zack.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={"usage_location": "US", "staff": {"sku_name": "Office A1 Faculty"}},
+        subscribed_skus=[_sku("faculty-guid", "STANDARDWOFFPACK_FACULTY")],
+        wait_for_user=lambda upn, timeout, poll: {"id": "user-1", "usageLocation": ""},
+    )
+
+    assert result["status"] == "FAILED"
+    assert "User.ReadWrite.All" in result["message"]
+    graph.assign_license.assert_not_called()

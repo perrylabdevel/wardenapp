@@ -257,6 +257,20 @@ host. Host-specific keys when the Tailscale name or port differs:
   calls anything, so that last fallback is load-bearing. Every outcome now records
   `sku_part_number` / `sku_name` / `sku_matched_by`, because the job report is the only place an
   operator can check that the configured label resolved to the subscription they meant. (3) An
+  **The usage location is confirmed before the licence is asked for.** `assign_license_for_user`
+  wrote `usageLocation`, then attempted the assignment immediately and retried twice three seconds
+  apart — so a directory that took longer than six seconds to propagate answered
+  `Request_BadRequest: License assignment cannot be done for user with invalid usage location`,
+  about a value Warden had set moments earlier. It now reads the value back before assigning (read
+  first, sleep only between retries, so a consistent directory costs one Graph read rather than the
+  interval on every row of a 500-row import) and backs off between assignment attempts. A refusal
+  that still mentions the usage location names **what Entra actually holds**, whether the write was
+  ever read back, and — when the account is `onPremisesSyncEnabled` — that AD Connect exports the
+  on-prem `c` over any cloud value, because those two causes need opposite fixes. A failure to set
+  the location is reported as itself rather than thrown: it needs `User.ReadWrite.All`, a separate
+  grant from `LicenseAssignment.ReadWrite.All`, and the caller's blanket handler used to attribute
+  it to the licence. Tunable via `licensing.usage_location_confirm_attempts` and
+  `licensing.assign_attempts`.
   Entra-readiness **timeout no longer abandons the batch** — the accounts AD Connect has carried are
   licensed and the stragglers are named, since a second pass reads the rest as `ALREADY_ASSIGNED`.
   The client retries a partial run only while the pending count is still shrinking:

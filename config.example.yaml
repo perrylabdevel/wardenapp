@@ -305,7 +305,16 @@ licensing:
   cloud_user_timeout_seconds: 180
   cloud_user_poll_seconds: 15
   assign_max_attempts: 0
+  # Entra does not make a usageLocation write visible to the licensing service
+  # the moment the PATCH returns, and assigning before it is causes
+  # "invalid usage location" about a value Warden has just set. It reads back
+  # first and only sleeps between retries, so a consistent directory costs one
+  # extra Graph read rather than the interval.
   usage_location_settle_seconds: 3
+  usage_location_confirm_attempts: 5
+  # Assignment attempts after a usage location had to be written. Backs off:
+  # the wait is directory propagation, so equal intervals measure one window.
+  assign_attempts: 3
   # Bulk licensing from a roster of campus IDs (AD Audit -> Licenses).
   # roster_max caps what one upload may resolve; assign_max caps one write.
   roster_max: 2000
