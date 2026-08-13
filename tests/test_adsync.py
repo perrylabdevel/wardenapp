@@ -160,3 +160,67 @@ def test_a_runas_session_configuration_is_passed_to_invoke_command() -> None:
 
     assert "$params.ConfigurationName = $env:AD_SYNC_CONFIG" in captured["script"]
     assert captured["env"]["AD_SYNC_CONFIG"] == "WardenSync"
+
+
+def test_parse_sync_result_refuses_a_silent_success() -> None:
+    """A hop that returns nothing has not confirmed a cycle started.
+
+    The scheduled-task path used to `exit` inside the remote scriptblock, which
+    ends the runspace without raising anything locally — so a refused sync came
+    back as returncode 0 with no output and was reported as "started".
+    """
+    from app.ad.sync import SyncExecution
+
+    completed = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    with pytest.raises(AdSyncError) as excinfo:
+        _parse_sync_result(
+            completed,
+            policy_type=SyncPolicyType.DELTA,
+            target_host="MVSU-AZURE",
+            execution=SyncExecution.WINRM,
+        )
+    assert "no output" in str(excinfo.value)
+
+
+def test_parse_sync_result_busy_reported_on_stdout() -> None:
+    """"Already running" is the same answer whether it arrives as output or error."""
+    from app.ad.sync import SyncExecution
+
+    completed = type(
+        "R", (), {"returncode": 0, "stdout": "A sync cycle is already in progress.", "stderr": ""}
+    )()
+    result = _parse_sync_result(
+        completed,
+        policy_type=SyncPolicyType.DELTA,
+        target_host="MVSU-AZURE",
+        execution=SyncExecution.WINRM,
+    )
+    assert result["status"] == "already_running"
+
+
+@patch("app.ad.sync.subprocess.run")
+def test_scheduled_task_script_returns_output_on_failure(mock_run: MagicMock) -> None:
+    """The remote run's own words have to reach the caller.
+
+    On a nonzero exit the generated script used to `exit $exitCode` before ever
+    emitting `$stdout`, so the reason a sync was refused was written to a temp
+    file on the sync host and then deleted by the `finally`.
+    """
+    mock_run.return_value = MagicMock(returncode=0, stdout="OK", stderr="")
+    from app.ad.sync import _winrm_invoke_script_via_scheduled_task
+
+    _winrm_invoke_script_via_scheduled_task(
+        "MVSU-AZURE",
+        "Write-Output OK",
+        powershell_path="powershell.exe",
+        timeout_seconds=60,
+        bind_user="mvsu\\svc",
+        bind_password="secret",
+        adsync={"winrm_scheduled_task": True},
+    )
+    script = mock_run.call_args.args[0][-1]
+    assert "exit $exitCode" not in script
+    assert 'throw ("Remote script exited with code $exitCode.`n$stdout`n$stderr").Trim()' in script
+    # Completion is the exit-code file, not the task's State: State reads Ready
+    # before the task starts and Queued when the scheduler is busy.
+    assert "while (-not (Test-Path $exitPath)" in script

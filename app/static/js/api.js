@@ -595,6 +595,7 @@ export async function assignJobLicensesUntilComplete(jobId, {
 } = {}) {
   let attempt = 0;
   const poll = pollSeconds ?? 15;
+  let lastPending = Infinity;
 
   while (!maxAttempts || attempt < maxAttempts) {
     attempt += 1;
@@ -610,12 +611,18 @@ export async function assignJobLicensesUntilComplete(jobId, {
       syncWait,
     });
     const lic = result.licensing || {};
+    const pending = Number(lic.entra_wait?.pending?.length ?? 0);
     const retriable = lic.entra_wait?.status === "timeout"
       || /entra|sync|not found|replicat/i.test(String(lic.message || ""));
+    // A pass that licensed some accounts and left others waiting on AD Connect
+    // is progress, not an outcome — and the server licenses whoever is visible
+    // now, so coming back for the stragglers re-reads the rest as
+    // ALREADY_ASSIGNED. Retry only while the queue is still shrinking: an
+    // account that never arrives would otherwise be waited on forever, since
+    // licensing.assign_max_attempts is 0 (unbounded) by default.
+    const progressing = pending > 0 && pending < lastPending;
+    lastPending = pending;
 
-    if (lic.status === "completed" || lic.status === "partial" || lic.status === "skipped") {
-      return { ...result, licensingAttempts: attempt };
-    }
     if (lic.status === "failed" && retriable) {
       onProgress?.({
         attempt,
@@ -623,6 +630,17 @@ export async function assignJobLicensesUntilComplete(jobId, {
       });
       await sleep(poll * 1000);
       continue;
+    }
+    if (lic.status === "partial" && progressing) {
+      onProgress?.({
+        attempt,
+        message: lic.message || `${pending} account(s) still arriving in Entra — retrying…`,
+      });
+      await sleep(poll * 1000);
+      continue;
+    }
+    if (lic.status === "completed" || lic.status === "partial" || lic.status === "skipped") {
+      return { ...result, licensingAttempts: attempt };
     }
 
     throw new Error(lic.message || "License assignment failed");

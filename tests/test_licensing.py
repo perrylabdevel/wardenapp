@@ -86,3 +86,92 @@ def test_assign_license_skips_when_already_assigned() -> None:
 
     assert result["status"] == "ALREADY_ASSIGNED"
     graph.assign_license.assert_not_called()
+
+
+def _sku(sku_id: str, part: str, *, enabled: int = 100, consumed: int = 0) -> dict:
+    return {
+        "skuId": sku_id,
+        "skuPartNumber": part,
+        "prepaidUnits": {"enabled": enabled},
+        "consumedUnits": consumed,
+    }
+
+
+def test_resolve_sku_matches_the_name_a_licensing_page_shows() -> None:
+    """The tenant's own product name resolves, not just the part number."""
+    from app.azure.licensing import resolve_sku
+
+    skus = [_sku("faculty-guid", "ENTERPRISEPACKPLUS_FACULTY")]
+    resolved = resolve_sku(
+        skus, user_type="staff", type_cfg={"sku_name": "Office 365 A3 for faculty"}
+    )
+    assert resolved["sku_id"] == "faculty-guid"
+    assert resolved["matched_by"] == "sku_name"
+
+
+def test_resolve_sku_prefers_a_subscription_with_seats() -> None:
+    """"The faculty one" is not an answer when the first one is exhausted."""
+    from app.azure.licensing import resolve_sku
+
+    skus = [
+        _sku("a5-guid", "ENTERPRISEPREMIUM_FACULTY", enabled=10, consumed=10),
+        _sku("a1-guid", "STANDARDWOFFPACK_IW_FACULTY", enabled=500, consumed=12),
+    ]
+    resolved = resolve_sku(skus, user_type="staff", type_cfg={"sku_name": "Office A1 Faculty"})
+    assert resolved["sku_id"] == "a1-guid"
+    assert resolved["matched_by"] == "audience"
+
+
+def test_resolve_sku_refuses_to_guess_between_two_faculty_subscriptions() -> None:
+    """Two live candidates is a decision, and it is not Warden's to make."""
+    from app.azure.licensing import resolve_sku
+
+    skus = [
+        _sku("a3-guid", "ENTERPRISEPACKPLUS_FACULTY"),
+        _sku("a5-guid", "ENTERPRISEPREMIUM_FACULTY"),
+    ]
+    resolved = resolve_sku(skus, user_type="staff", type_cfg={"sku_name": "Office A1 Faculty"})
+    assert resolved["sku_id"] == ""
+    assert "licensing.staff.sku_id" in resolved["reason"]
+
+
+def test_resolve_sku_names_the_tenant_catalogue_when_nothing_matches() -> None:
+    """The reason has to say what the tenant does have, or it is not a reason."""
+    from app.azure.licensing import resolve_sku
+
+    skus = [_sku("student-guid", "STANDARDWOFFPACK_STUDENT")]
+    resolved = resolve_sku(skus, user_type="staff", type_cfg={"sku_name": "Office A1 Faculty"})
+    assert resolved["sku_id"] == ""
+    assert "Office 365 A1 for students" in resolved["reason"]
+
+
+def test_assign_license_failure_names_the_unresolved_sku() -> None:
+    graph = MagicMock()
+    result = assign_license_for_user(
+        graph,
+        upn="jane.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={"staff": {"sku_name": "Office A1 Faculty"}},
+        subscribed_skus=[_sku("student-guid", "STANDARDWOFFPACK_STUDENT")],
+        wait_for_user=lambda upn, timeout, poll: None,
+    )
+    assert result["status"] == "FAILED"
+    assert "Office A1 Faculty" in result["message"]
+    assert "Office 365 A1 for students" in result["message"]
+    graph.assign_license.assert_not_called()
+
+
+def test_assign_license_records_which_sku_it_chose() -> None:
+    graph = MagicMock()
+    graph.get_license_details.return_value = []
+    result = assign_license_for_user(
+        graph,
+        upn="jane.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={"usage_location": "US", "staff": {"sku_name": "Office A1 Faculty"}},
+        subscribed_skus=[_sku("faculty-guid", "STANDARDWOFFPACK_FACULTY")],
+        wait_for_user=lambda upn, timeout, poll: {"id": "user-1", "usageLocation": "US"},
+    )
+    assert result["status"] == "ASSIGNED"
+    assert result["sku_part_number"] == "STANDARDWOFFPACK_FACULTY"
+    assert result["sku_name"] == "Office 365 A1 for faculty"

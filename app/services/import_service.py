@@ -40,6 +40,32 @@ class MixedBatchError(ValueError):
         )
 
 
+def _summarize_license_failures(
+    results: list[dict[str, Any]], summary: dict[str, int]
+) -> str:
+    """One line naming why licenses did not land, for the screen driving the run."""
+    assigned = summary.get("ASSIGNED", 0) + summary.get("ALREADY_ASSIGNED", 0)
+    failed = summary.get("FAILED", 0)
+    if not failed:
+        return f"{assigned} account(s) licensed"
+
+    reasons: list[str] = []
+    for result in results:
+        if result.get("status") == "FAILED":
+            reason = str(result.get("message") or "").strip() or "no reason reported"
+            if reason not in reasons:
+                reasons.append(reason)
+    head = (
+        f"{failed} account(s) not licensed"
+        if not assigned
+        else f"{assigned} licensed, {failed} not licensed"
+    )
+    shown = "; ".join(reasons[:3])
+    if len(reasons) > 3:
+        shown += f"; and {len(reasons) - 3} more reason(s)"
+    return f"{head} — {shown}"
+
+
 def resolve_row_user_type(row: SourceRow, *, batch_mode: str, default_user_type: str) -> str:
     """Mixed mode routes each row by its source file's detected CSV format."""
     if batch_mode == "mixed":
@@ -603,12 +629,13 @@ class ImportService(ConfigBackedService):
                 "message": entra_wait.get("message", "Entra readiness check failed"),
                 "entra_wait": entra_wait,
             }
-        if entra_wait.get("status") == "timeout":
-            return {
-                "status": "failed",
-                "message": entra_wait.get("message", "Accounts not visible in Entra in time"),
-                "entra_wait": entra_wait,
-            }
+        # A timeout used to abandon the whole batch, so one account AD Connect
+        # had not carried yet cost the licence of every account it had. Licence
+        # the ones Entra can see and let the caller come back for the rest — the
+        # second pass reads them as ALREADY_ASSIGNED, so retrying is free.
+        pending_upns = {
+            str(upn).strip().casefold() for upn in (entra_wait.get("pending") or []) if upn
+        }
 
         graph = self._graph_client(required=False)
         if graph is None:
@@ -640,6 +667,16 @@ class ImportService(ConfigBackedService):
             license_label = license_label_for_user_type(user_type, license_cfg)
             if not upn:
                 result = {"status": "FAILED", "message": "Missing user principal name for license assignment"}
+            elif upn.casefold() in pending_upns:
+                # Known-absent from Entra: spending the per-account Graph wait on
+                # it again would stall every account behind it in this pass.
+                result = {
+                    "status": "FAILED",
+                    "message": (
+                        f"{upn} is not in Entra yet — AD Connect has not carried it. "
+                        "Retry licensing once the account appears."
+                    ),
+                }
             else:
                 try:
                     result = assign_license_for_user(
@@ -656,6 +693,7 @@ class ImportService(ConfigBackedService):
 
             summary[result["status"]] = summary.get(result["status"], 0) + 1
             row.setdefault("messages", [])
+            row["license_sku"] = result.get("sku_name") or license_label
             if result["status"] in {"ASSIGNED", "ALREADY_ASSIGNED"}:
                 row["license_status"] = result["status"]
                 row["messages"].append(result["message"])
@@ -665,6 +703,8 @@ class ImportService(ConfigBackedService):
                     result.get("message")
                     or f"Failed to assign {license_label} ({usage_label})"
                 )
+            if result.get("sku_note"):
+                row["messages"].append(result["sku_note"])
             results.append(
                 {
                     "student_id": row.get("student_id"),
@@ -681,7 +721,19 @@ class ImportService(ConfigBackedService):
         status = "completed"
         if summary.get("FAILED"):
             status = "partial" if summary.get("ASSIGNED") or summary.get("ALREADY_ASSIGNED") else "failed"
-        payload = {"status": status, "results": results, "summary": summary, "entra_wait": entra_wait}
+        payload = {
+            "status": status,
+            "results": results,
+            "summary": summary,
+            "entra_wait": entra_wait,
+            # Every other exit from this method carries a `message` and this one
+            # did not, so a run where no license was assigned reached the UI as a
+            # bare "License assignment failed" while the reason sat in `results`
+            # on a screen nobody opens. Distinct reasons, not the first one: a
+            # batch usually fails for one reason, and when it does not, that is
+            # the thing worth seeing.
+            "message": _summarize_license_failures(results, summary),
+        }
         return payload
 
     @staticmethod

@@ -242,6 +242,23 @@ host. Host-specific keys when the Tailscale name or port differs:
 ## Status (as of 2026-07-27)
 
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
+- **Import licensing tells you why it did not license.** Three faults made "the import did not give
+  staff a licence" unreadable, and all three are worth not reintroducing. (1) `assign_licenses_for_job`
+  was the one exit from that method with no top-level `message`, so a run where every row failed
+  reached the UI as a bare "License assignment failed" with the actual reason sitting in `results`.
+  It now summarises the *distinct* row reasons. (2) `resolve_sku` (in `azure/licensing.py`) replaces
+  the old "first tenant SKU whose part number contains FACULTY" — it matches the part number, then
+  the name a licensing page shows (`SKU_FRIENDLY_NAMES`, shared with the roster path), then the
+  audience, preferring a subscription **with seats left** and refusing to guess between two live
+  candidates; the shipped default `sku_name` values (`Office A1 Faculty`) are not what Microsoft
+  calls anything, so that last fallback is load-bearing. Every outcome now records
+  `sku_part_number` / `sku_name` / `sku_matched_by`, because the job report is the only place an
+  operator can check that the configured label resolved to the subscription they meant. (3) An
+  Entra-readiness **timeout no longer abandons the batch** — the accounts AD Connect has carried are
+  licensed and the stragglers are named, since a second pass reads the rest as `ALREADY_ASSIGNED`.
+  The client retries a partial run only while the pending count is still shrinking:
+  `licensing.assign_max_attempts` is `0` (unbounded), so an account that never arrives would
+  otherwise be waited on forever.
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
 - **Bulk licensing (`transform/license_roster.py`, `services/license_service.py`):** a department
@@ -288,6 +305,23 @@ host. Host-specific keys when the Tailscale name or port differs:
   scripts, and temp scripts are written with a BOM). The `reasonFiltered` outage of August 2026 and
   the repeating export errors of 10 August are both fixtures in `tests/test_sync_errors.py`.
   See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md).
+- **The scheduled-task sync hop must never report a start it cannot prove.** With
+  `adsync.winrm_scheduled_task: true` every sync call runs through
+  `_winrm_invoke_script_via_scheduled_task`, and it had two faults that turned intermittent sync
+  problems into invisible ones. It ended a failed run with `exit $exitCode` **inside the remote
+  scriptblock** — which closes the runspace without raising anything in the calling process, so a
+  refused cycle came back as returncode 0 with empty output and `_parse_sync_result` called it
+  `started`; and it emitted `$stdout` only *after* that exit, so the run's own explanation was
+  written to a temp file on the sync host and then deleted by the `finally`. A nonzero exit now
+  **throws with the captured output attached**, and `_parse_sync_result` refuses an empty success
+  outright: the script it parses always echoes `Started <policy> sync cycle.`, so silence is a lost
+  hop, and naming a start that did not happen makes the import wait for a sync that is not coming
+  and then licence accounts Entra has never seen. Completion is also read from the launcher's
+  `exitcode.txt` rather than the task's `State` — `State` is `Ready` for a moment after
+  `Start-ScheduledTask` returns and `Queued` when the scheduler is busy, and treating either as
+  finished reaped the working directory out from under a run that had not started.
+  "Already running" is now recognised on stdout as well as stderr, because the two hops report it
+  differently and it is the same answer.
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the

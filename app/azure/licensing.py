@@ -4,6 +4,8 @@ import re
 import time
 from typing import Any, Callable
 
+from app.transform.license_roster import SKU_FRIENDLY_NAMES
+
 # Common Entra SKU part numbers for education A1 plans.
 _DEFAULT_STUDENT_SKU_PARTS = (
     "M365EDU_A1_STUDENT",
@@ -28,19 +30,57 @@ def license_label_for_user_type(user_type: str, license_cfg: dict[str, Any]) -> 
     )
 
 
-def resolve_sku_id(
+def _describe(sku: dict[str, Any]) -> dict[str, Any]:
+    part = str(sku.get("skuPartNumber") or "").strip()
+    prepaid = sku.get("prepaidUnits") or {}
+    enabled = int(prepaid.get("enabled") or 0)
+    consumed = int(sku.get("consumedUnits") or 0)
+    return {
+        "sku_id": str(sku.get("skuId") or ""),
+        "part_number": part,
+        "name": SKU_FRIENDLY_NAMES.get(part.upper(), part),
+        "available_units": enabled - consumed,
+    }
+
+
+def resolve_sku(
     subscribed_skus: list[dict[str, Any]],
     *,
     user_type: str,
     type_cfg: dict[str, Any],
-) -> str | None:
-    """Resolve a tenant SKU id for student or staff license assignment."""
+) -> dict[str, Any]:
+    """Which tenant subscription an import should assign, and how it was chosen.
+
+    Returns the chosen SKU with `matched_by`, or `sku_id: ""` with a `reason`
+    naming what the tenant actually subscribes to. The reason is the point: a
+    licence that cannot be resolved used to fail every row with a message no
+    screen displayed, so an install whose staff SKU had been renamed looked
+    exactly like one where licensing had simply not run.
+    """
+    described = [_describe(sku) for sku in subscribed_skus]
+    catalogue = ", ".join(
+        f"{item['name']} ({item['part_number']})" for item in described if item["part_number"]
+    ) or "none"
+
     configured_id = str(type_cfg.get("sku_id") or "").strip()
     if configured_id:
-        for sku in subscribed_skus:
-            if str(sku.get("skuId", "")).lower() == configured_id.lower():
-                return str(sku["skuId"])
-        return configured_id
+        for item in described:
+            if item["sku_id"].lower() == configured_id.lower():
+                return {**item, "matched_by": "sku_id"}
+        # Configured by hand and not in the tenant's list: honour it rather than
+        # overriding an operator, but say so - Graph will refuse an id the
+        # tenant does not hold, and this is where that becomes readable.
+        return {
+            "sku_id": configured_id,
+            "part_number": "",
+            "name": license_label_for_user_type(user_type, {user_type: type_cfg}),
+            "available_units": 0,
+            "matched_by": "sku_id_unlisted",
+            "reason": (
+                f"licensing.{user_type}.sku_id is not one of this tenant's subscriptions "
+                f"({catalogue})"
+            ),
+        }
 
     part_numbers = type_cfg.get("sku_part_numbers")
     if isinstance(part_numbers, list) and part_numbers:
@@ -49,26 +89,88 @@ def resolve_sku_id(
         wanted = set(
             _DEFAULT_STUDENT_SKU_PARTS if user_type == "student" else _DEFAULT_STAFF_SKU_PARTS
         )
-
-    for sku in subscribed_skus:
-        part = str(sku.get("skuPartNumber") or "").strip().upper()
-        if part and part in wanted:
-            return str(sku["skuId"])
+    for item in described:
+        if item["part_number"] and item["part_number"].upper() in wanted:
+            return {**item, "matched_by": "part_number"}
 
     sku_name = str(type_cfg.get("sku_name") or "").strip()
-    if sku_name:
-        normalized_name = _normalize_match_text(sku_name)
-        for sku in subscribed_skus:
-            part = str(sku.get("skuPartNumber") or "")
-            normalized_part = _normalize_match_text(part)
-            if normalized_name and normalized_name in normalized_part:
-                return str(sku["skuId"])
-            if "student" in normalized_name and "STUDENT" in part.upper():
-                return str(sku["skuId"])
-            if "faculty" in normalized_name and "FACULTY" in part.upper():
-                return str(sku["skuId"])
+    normalized_name = _normalize_match_text(sku_name)
+    if not normalized_name:
+        return {
+            "sku_id": "",
+            "part_number": "",
+            "name": license_label_for_user_type(user_type, {user_type: type_cfg}),
+            "available_units": 0,
+            "matched_by": "",
+            "reason": (
+                f"licensing.{user_type} names no SKU, and none of "
+                f"{', '.join(sorted(wanted))} is in this tenant's subscriptions ({catalogue})"
+            ),
+        }
 
-    return None
+    # The configured name is whatever an operator typed. It may be the part
+    # number, the name a licensing page shows, or - as the shipped default is -
+    # neither ("Office A1 Faculty" is not what Microsoft calls anything).
+    for item in described:
+        if normalized_name in (
+            _normalize_match_text(item["part_number"]),
+            _normalize_match_text(item["name"]),
+        ):
+            return {**item, "matched_by": "sku_name"}
+    for item in described:
+        if normalized_name and normalized_name in _normalize_match_text(item["name"]):
+            return {**item, "matched_by": "sku_name_partial"}
+
+    # Last resort: "the faculty one" / "the student one". This used to take the
+    # first match in Graph's ordering, which on a tenant holding A1, A3 and A5
+    # for the same population is a coin toss - and a coin toss that lands on an
+    # exhausted subscription fails every row.
+    audience = "student" if "student" in normalized_name else "faculty" if "faculty" in normalized_name else ""
+    if audience:
+        candidates = [
+            item for item in described if audience.upper() in item["part_number"].upper()
+        ]
+        with_seats = [item for item in candidates if item["available_units"] > 0]
+        pool = with_seats or candidates
+        if len(pool) == 1:
+            return {**pool[0], "matched_by": "audience"}
+        if len(pool) > 1:
+            return {
+                "sku_id": "",
+                "part_number": "",
+                "name": sku_name,
+                "available_units": 0,
+                "matched_by": "",
+                "reason": (
+                    f"'{sku_name}' matches {len(pool)} of this tenant's subscriptions "
+                    f"({', '.join(item['name'] for item in pool)}) and Warden will not guess "
+                    f"between them. Set licensing.{user_type}.sku_id to the one to assign."
+                ),
+            }
+
+    return {
+        "sku_id": "",
+        "part_number": "",
+        "name": sku_name,
+        "available_units": 0,
+        "matched_by": "",
+        "reason": (
+            f"'{sku_name}' does not match any of this tenant's subscriptions ({catalogue}). "
+            f"Set licensing.{user_type}.sku_name to one of those names, or "
+            f"licensing.{user_type}.sku_id to its id."
+        ),
+    }
+
+
+def resolve_sku_id(
+    subscribed_skus: list[dict[str, Any]],
+    *,
+    user_type: str,
+    type_cfg: dict[str, Any],
+) -> str | None:
+    """Resolve a tenant SKU id for student or staff license assignment."""
+    resolved = resolve_sku(subscribed_skus, user_type=user_type, type_cfg=type_cfg)
+    return resolved["sku_id"] or None
 
 
 def assign_license_for_user(
@@ -86,12 +188,31 @@ def assign_license_for_user(
     usage_label = str(license_cfg.get("usage_location_label") or "United States").strip()
     license_label = license_label_for_user_type(user_type, license_cfg)
     type_cfg = license_cfg.get(user_type, {}) or {}
-    sku_id = resolve_sku_id(subscribed_skus, user_type=user_type, type_cfg=type_cfg)
+    resolved = resolve_sku(subscribed_skus, user_type=user_type, type_cfg=type_cfg)
+    sku_id = resolved["sku_id"]
     if not sku_id:
         return {
             "status": "FAILED",
-            "message": f"Could not resolve SKU for {license_label} in tenant subscriptions",
+            "message": (
+                f"Could not resolve the {license_label} subscription for {user_type} accounts: "
+                f"{resolved.get('reason', 'no matching tenant subscription')}"
+            ),
         }
+    # What was actually chosen travels with every outcome, success or not. The
+    # job report is the only place an operator can check that "Office A1
+    # Faculty" resolved to the subscription they meant.
+    chosen = {
+        "sku_id": sku_id,
+        "sku_part_number": resolved["part_number"],
+        "sku_name": resolved["name"],
+        "sku_matched_by": resolved["matched_by"],
+    }
+    if resolved["matched_by"] in {"audience", "sku_name_partial", "sku_id_unlisted"}:
+        chosen["sku_note"] = resolved.get(
+            "reason",
+            f"'{license_label}' was matched loosely to {resolved['name']} "
+            f"({resolved['part_number']}) - set licensing.{user_type}.sku_id to pin it",
+        )
 
     if initial_wait_seconds > 0:
         time.sleep(initial_wait_seconds)
@@ -101,6 +222,7 @@ def assign_license_for_user(
     cloud_user = wait_for_user(upn, timeout, poll)
     if not cloud_user:
         return {
+            **chosen,
             "status": "FAILED",
             "message": (
                 f"Cloud user not found for {upn} after {int(timeout)}s — "
@@ -110,7 +232,7 @@ def assign_license_for_user(
 
     user_id = str(cloud_user.get("id") or "")
     if not user_id:
-        return {"status": "FAILED", "message": f"Cloud user for {upn} has no object id"}
+        return {**chosen, "status": "FAILED", "message": f"Cloud user for {upn} has no object id"}
 
     current_location = str(cloud_user.get("usageLocation") or "").strip().upper()
     location_just_set = False
@@ -121,9 +243,9 @@ def assign_license_for_user(
     assigned = {str(item.get("skuId")) for item in graph.get_license_details(user_id)}
     if sku_id in assigned:
         return {
+            **chosen,
             "status": "ALREADY_ASSIGNED",
             "message": f"{license_label} already assigned ({usage_label})",
-            "sku_id": sku_id,
         }
 
     retry_delay = float(license_cfg.get("usage_location_settle_seconds", 3))
@@ -135,13 +257,23 @@ def assign_license_for_user(
         try:
             graph.assign_license(user_id, add_sku_ids=[sku_id])
             return {
+                **chosen,
                 "status": "ASSIGNED",
-                "message": f"Assigned {license_label} with usage location {usage_label}",
-                "sku_id": sku_id,
+                "message": (
+                    f"Assigned {resolved['name']} with usage location {usage_label}"
+                ),
             }
         except Exception as exc:
             last_error = str(exc)
             if attempt + 1 >= max_attempts:
                 break
 
-    return {"status": "FAILED", "message": last_error or "License assignment failed"}
+    return {
+        **chosen,
+        "status": "FAILED",
+        "message": (
+            f"{resolved['name']} ({resolved['part_number']}) was refused for {upn}: {last_error}"
+            if last_error
+            else f"License assignment failed for {upn}"
+        ),
+    }

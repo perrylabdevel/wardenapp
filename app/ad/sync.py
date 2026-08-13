@@ -707,19 +707,31 @@ try {{
             Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Force | Out-Null
             Start-ScheduledTask -TaskName $taskName
             $deadline = (Get-Date).AddSeconds({timeout_seconds})
+            # The launcher writes exitcode.txt as its last act, so that file is
+            # what "finished" means - not the task's State. State reads 'Ready'
+            # for a moment after Start-ScheduledTask returns and 'Queued' when
+            # the scheduler is busy, and treating either as finished reaped the
+            # working directory out from under a run that had not started yet.
             do {{
                 Start-Sleep -Seconds {poll_seconds}
                 $state = (Get-ScheduledTask -TaskName $taskName).State
-            }} while ($state -eq 'Running' -and (Get-Date) -lt $deadline)
-            if ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {{
-                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-                throw "Scheduled task timed out after {timeout_seconds} seconds."
-            }}
+            }} while (-not (Test-Path $exitPath) -and (Get-Date) -lt $deadline)
             $stdout = if (Test-Path $stdoutPath) {{ Get-Content -Path $stdoutPath -Raw }} else {{ '' }}
             $stderr = if (Test-Path $stderrPath) {{ Get-Content -Path $stderrPath -Raw }} else {{ '' }}
-            $exitCode = if (Test-Path $exitPath) {{ [int](Get-Content -Path $exitPath -Raw) }} else {{ 1 }}
+            if (-not (Test-Path $exitPath)) {{
+                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                throw ("Scheduled task did not finish within {timeout_seconds} seconds (last state: $state).`n$stdout`n$stderr").Trim()
+            }}
+            $exitCode = [int](Get-Content -Path $exitPath -Raw)
+            if ($exitCode -ne 0) {{
+                # Everything the run said is in stdout: the launcher merges the
+                # error streams into it with '*>&1'. Throwing with that text
+                # attached is the only way it reaches the caller - 'exit' here
+                # ends the remote runspace without raising anything locally, so
+                # the calling process read a refused sync as a started one.
+                throw ("Remote script exited with code $exitCode.`n$stdout`n$stderr").Trim()
+            }}
             if ($stderr) {{ Write-Error $stderr }}
-            if ($exitCode -ne 0) {{ exit $exitCode }}
             $stdout
         }} finally {{
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -856,22 +868,38 @@ def _parse_sync_result(
     stderr = (completed.stderr or "").strip()
     combined = "\n".join(part for part in (stdout, stderr) if part)
 
+    # Checked before the exit code, not inside its failure branch: the sync host
+    # reports "already running" as ordinary output on some paths and as an error
+    # on others, and it is the same answer either way.
+    if _is_sync_already_running(combined):
+        return {
+            "status": "already_running",
+            "policy_type": policy_type.value,
+            "execution": execution.value,
+            "host": current_host(),
+            "target_host": target_host,
+            "message": "A synchronization cycle is already in progress. Waiting for it to finish.",
+            "detail": combined,
+        }
+
     if completed.returncode != 0:
-        if _is_sync_already_running(combined):
-            return {
-                "status": "already_running",
-                "policy_type": policy_type.value,
-                "execution": execution.value,
-                "host": current_host(),
-                "target_host": target_host,
-                "message": "A synchronization cycle is already in progress. Waiting for it to finish.",
-                "detail": combined,
-            }
         raise AdSyncError(
             explain_winrm_failure(
                 combined or f"AD sync failed with exit code {completed.returncode}.",
                 host=target_host,
             )
+        )
+
+    if not combined:
+        # The script this parses always echoes "Started <policy> sync cycle.", so
+        # an empty success is not one - it is a hop that lost the output and a
+        # cycle nobody can say was triggered. Naming a start that may not have
+        # happened is worse than refusing: the import then waits for a sync that
+        # is not coming, and licenses accounts Entra has never seen.
+        raise AdSyncError(
+            f"{target_host} returned no output for the sync request, so the cycle cannot be "
+            "confirmed as started. Check the sync host is reachable and the ADSync module loads "
+            "there (AD Audit -> Sync health)."
         )
 
     return {
