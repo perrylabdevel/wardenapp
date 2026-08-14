@@ -531,3 +531,32 @@ def test_every_audit_mode_names_markup_that_exists() -> None:
             assert f'id="{run.group(1)}"' in markup, (
                 f"mode {name} shows #{run.group(1)}, which is not in the markup"
             )
+
+
+def test_every_workspace_tab_has_a_panel_and_an_entry() -> None:
+    """A tab that highlights and reveals nothing is the failure being guarded.
+
+    `setWorkspace` was five pairs of `classList.toggle`, a subtitle map that
+    repeated the ids, and three `if (workspace === x)` tails — five places
+    naming each other nowhere. It is one table now, and this keeps the table,
+    the tab buttons and the panel divs agreeing.
+    """
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    ui = (root / "app/static/js/ui.js").read_text(encoding="utf-8")
+    markup = (root / "app/static/index.html").read_text(encoding="utf-8")
+
+    table = ui.split("const WORKSPACES = {", 1)[1].split("\n};", 1)[0]
+    registered = set(re.findall(r'^  "?([\w-]+)"?: \{', table, flags=re.M))
+    assert registered, "WORKSPACES parsed as empty — has the table been renamed?"
+
+    tabs = set(re.findall(r'class="[^"]*workspace-tab[^"]*"[^>]*data-workspace="([^"]+)"', markup))
+    assert tabs == registered, (
+        f"workspace tabs {sorted(tabs)} do not match WORKSPACES {sorted(registered)}"
+    )
+
+    for name in sorted(registered):
+        assert f'id="workspace-{name}"' in markup, (
+            f"workspace '{name}' is registered but #workspace-{name} is not in the markup"
+        )

@@ -2262,44 +2262,62 @@ export function updateAuditSelectionCount() {
   }
 }
 
+/**
+ * The top-level workspaces, as data.
+ *
+ * Same shape as AUDIT_MODES and the same reason: this was five pairs of
+ * `classList.toggle`, a subtitle map that repeated the ids, and three
+ * `if (workspace === x) dispatchEvent` tails. A sixth workspace meant editing
+ * five places that named each other nowhere, and a missed one shows as a tab
+ * that highlights and reveals nothing.
+ *
+ * `notify: true` fires `warden:workspace-<id>` on entry, which is how a
+ * workspace lazily loads what it needs the first time it is opened.
+ */
+const WORKSPACES = {
+  import: {
+    subtitle: "Upload source CSV → preview → import to Active Directory",
+  },
+  audit: {
+    subtitle: "Read-only AD scan — duplicates, stale accounts, OU inventory",
+  },
+  "user-editor": {
+    subtitle: "Browse, look up, and edit accounts — heal, rename, cloud alias fix, bulk actions",
+    notify: true,
+  },
+  jobs: {
+    subtitle: "Job history — spreadsheet reports, filters, export, and actions",
+    notify: true,
+  },
+  settings: {
+    subtitle: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
+    notify: true,
+  },
+};
+
+/** The registered workspace ids, for the wiring test. */
+export function workspaceIds() {
+  return Object.keys(WORKSPACES);
+}
+
 export function setWorkspace(workspace) {
-  const importEl = $("workspace-import");
-  const auditEl = $("workspace-audit");
-  const userEditorEl = $("workspace-user-editor");
-  const jobsEl = $("workspace-jobs");
-  const settingsEl = $("workspace-settings");
-  const subtitle = $("app-subtitle");
+  const active = WORKSPACES[workspace] ? workspace : "import";
+
   for (const btn of document.querySelectorAll(".workspace-tab")) {
-    btn.classList.toggle("workspace-tab-active", btn.dataset.workspace === workspace);
+    btn.classList.toggle("workspace-tab-active", btn.dataset.workspace === active);
   }
-  importEl?.classList.toggle("hidden", workspace !== "import");
-  importEl?.classList.toggle("flex", workspace === "import");
-  auditEl?.classList.toggle("hidden", workspace !== "audit");
-  auditEl?.classList.toggle("flex", workspace === "audit");
-  userEditorEl?.classList.toggle("hidden", workspace !== "user-editor");
-  userEditorEl?.classList.toggle("flex", workspace === "user-editor");
-  jobsEl?.classList.toggle("hidden", workspace !== "jobs");
-  jobsEl?.classList.toggle("flex", workspace === "jobs");
-  settingsEl?.classList.toggle("hidden", workspace !== "settings");
-  settingsEl?.classList.toggle("flex", workspace === "settings");
-  if (subtitle) {
-    const subtitles = {
-      audit: "Read-only AD scan — duplicates, stale accounts, OU inventory",
-      settings: "Edit config.yaml — OUs, domains, import defaults, sync, and audit options",
-      "user-editor": "Browse, look up, and edit accounts — heal, rename, cloud alias fix, bulk actions",
-      jobs: "Job history — spreadsheet reports, filters, export, and actions",
-      import: "Upload source CSV → preview → import to Active Directory",
-    };
-    subtitle.textContent = subtitles[workspace] || subtitles.import;
+
+  for (const id of Object.keys(WORKSPACES)) {
+    const element = $(`workspace-${id}`);
+    element?.classList.toggle("hidden", id !== active);
+    element?.classList.toggle("flex", id === active);
   }
-  if (workspace === "jobs") {
-    window.dispatchEvent(new CustomEvent("warden:workspace-jobs"));
-  }
-  if (workspace === "user-editor") {
-    window.dispatchEvent(new CustomEvent("warden:workspace-user-editor"));
-  }
-  if (workspace === "settings") {
-    window.dispatchEvent(new CustomEvent("warden:workspace-settings"));
+
+  const subtitle = $("app-subtitle");
+  if (subtitle) subtitle.textContent = WORKSPACES[active].subtitle;
+
+  if (WORKSPACES[active].notify) {
+    window.dispatchEvent(new CustomEvent(`warden:workspace-${active}`));
   }
 }
 
