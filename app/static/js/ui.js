@@ -2206,6 +2206,23 @@ export function getFilteredAuditRows() {
   return auditRows.filter((row) => rowMatchesAuditFilter(row, filters));
 }
 
+/**
+ * Why a finding cannot be staged, or "" when it can.
+ *
+ * Text only — `isAuditRowSelectable` remains the single decision, and this
+ * deliberately does not re-derive it. The three cases named here are the ones
+ * an operator asks about; everything else falls to the general answer rather
+ * than growing a second copy of the per-mode rules.
+ */
+function auditRowUnselectableReason(row) {
+  if (isAuditRowSelectable(row)) return "";
+  const category = row.category || row.status || "";
+  if (category === "OU_SUMMARY") return "A roll-up line, not an account — there is nothing here to act on.";
+  if (row.actionable === false) return "The scan marked this finding as not actionable.";
+  if (category === "GRAPH_LAG") return "Entra has not caught up with this account yet.";
+  return "No remediation in this mode can act on this row.";
+}
+
 export function getSelectedAuditRows() {
   const seen = new Set();
   const selected = [];
@@ -2696,12 +2713,25 @@ function buildAuditRow(row) {
     if (key === inspectedAuditKey) tr.classList.add("shell-row-selected");
   }
   const checked = key && selectedAuditKeys.has(key) ? " checked" : "";
+  // A row no remediation in this mode can act on gets a checkbox that says so
+  // rather than one that lies. It used to be tickable: the header checkbox
+  // computed its state from the selectable rows, but select-all staged every
+  // row and the count reported every row — so "5 selected" ran against 2, and
+  // a selection carrying unactionable rows could leave the tray offering
+  // nothing with no explanation on screen. Disabled-with-a-reason is the same
+  // rule the gated buttons follow; an absent control is a mystery.
+  const blockedReason = key ? auditRowUnselectableReason(row) : "";
   const checkbox = key
     ? `<input type="checkbox" class="audit-row-select rounded border-slate-600 bg-slate-800" data-audit-key="${escapeAttr(key)}"${checked} />`
     : "";
   tr.innerHTML = `<td class="grid-cell grid-col-check">${checkbox}</td>`
     + renderGridCells(auditGridCols, row, AUDIT_GRID_KEY);
-  tr.querySelector(".audit-row-select")?.addEventListener("change", (event) => {
+  // Through the one painter, not a second copy of it in a template string —
+  // a staging checkbox is a gated control like any other, and writing the
+  // disabled/dimmed/tooltip body again here is exactly what W4-9 was about.
+  const box = tr.querySelector(".audit-row-select");
+  if (box) paintGate(box, blockedReason);
+  box?.addEventListener("change", (event) => {
     const value = event.target.dataset.auditKey;
     if (!value) return;
     if (event.target.checked) selectedAuditKeys.add(value);
@@ -2722,8 +2752,12 @@ export function bindAuditSelectionHandlers() {
     for (const row of getFilteredAuditRows()) {
       const key = auditRowKey(row);
       if (!key) continue;
-      if (checked) selectedAuditKeys.add(key);
-      else selectedAuditKeys.delete(key);
+      // Ticking stages only rows an action can use — the header's own
+      // checked/indeterminate state was already computed that way, so this is
+      // the half that disagreed. Unticking clears whatever is staged,
+      // including anything a mode change left behind.
+      if (!checked) selectedAuditKeys.delete(key);
+      else if (isAuditRowSelectable(row)) selectedAuditKeys.add(key);
     }
     applyAuditFilters();
   });
