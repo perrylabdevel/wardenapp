@@ -63,7 +63,6 @@ import { openAdRecycleSearch } from "./recycle-bin-loader.js";
 
 let currentUser = null;
 let createPlan = null;
-let createTemplate = null;
 let pilotPreviewRow = null;
 
 // Signature of the edit form as it was last loaded. Anything different means the
@@ -1545,14 +1544,12 @@ function renderCreatePreview(result) {
 }
 
 function clearCreateTemplate() {
-  createTemplate = null;
   $("ue-create-template-banner")?.classList.add("hidden");
   const label = $("ue-create-template-label");
   if (label) label.textContent = "—";
 }
 
 function applyCreateTemplate(template) {
-  createTemplate = template;
   createPlan = null;
   $("user-editor-create-preview")?.classList.add("hidden");
   $("ue-create-live-btn") && ($("ue-create-live-btn").disabled = true);
@@ -1900,11 +1897,6 @@ async function runDuplicateBulkAction(mode, button) {
 
   const deleting = mode === "delete";
   const emptied = fullySelectedClusters();
-  const emptiedNote = emptied.length
-    ? `\n\nThis removes every account for ${emptied.length} campus ID${
-        emptied.length === 1 ? "" : "s"
-      }: ${emptied.slice(0, 5).join(", ")}${emptied.length > 5 ? "…" : ""}.`
-    : "";
 
   const choice = await confirmAction({
     title: deleting

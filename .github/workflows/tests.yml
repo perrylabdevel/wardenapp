@@ -45,5 +45,18 @@ jobs:
       - name: Lint (pyflakes)
         run: python -m pyflakes app/ scripts/
 
+      # The same job for the ~17,700 lines of browser code, which had no static
+      # checking at all until W6-6. package-lock.json is gitignored here, so
+      # this is `npm install`, not `npm ci`.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Node dev dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Lint (eslint)
+        run: npm run lint:js
+
       - name: Themes are generated, not hand-synced
         run: python scripts/build_themes.py --check

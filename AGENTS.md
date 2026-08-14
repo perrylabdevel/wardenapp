@@ -138,7 +138,8 @@ python -m app.main                    # start server (replaces stale instance)
 python -m app.main stop               # stop server
 python -m app.main status             # check server
 pytest -q                             # unit tests (also runs in CI on every push)
-python -m pyflakes app/ scripts/      # lint — CI keeps both clean
+python -m pyflakes app/ scripts/      # lint (Python) — CI keeps both clean
+npm run lint:js                       # lint (browser JS) — ESLint, correctness only
 PYTHONPATH=. python scripts/build_themes.py     # regenerate themes/boot.js + manifest.json after a palette edit
 PYTHONPATH=. python scripts/build_themes.py --check    # CI: fail if either is stale
 PYTHONPATH=. python scripts/derive_palette.py          # rewrite the derived palettes from their seeds
@@ -237,6 +238,11 @@ host. Host-specific keys when the Tailscale name or port differs:
   disabled/`opacity-50`/`cursor-not-allowed`/`title` body; the five `apply*Gate` helpers compute a
   reason and call it. Never write those four lines again — `cursor-not-allowed` must appear exactly
   once in `app/static/js/`, and `test_there_is_exactly_one_gate_painter` fails on a second copy.
+- **`npm run lint:js` before you push browser code.** ESLint 9, flat config in
+  `eslint.config.mjs`, in CI after pyflakes. It is scoped the way pyflakes is — correctness only,
+  no style — so a finding is a defect, not a preference. Add a rule only if it fails on code that
+  is *wrong*; `no-unmodified-loop-condition` was tried and rejected for firing on the
+  `while (!maxAttempts || attempt < maxAttempts)` retry shape, and the config records why.
 - **Tailwind is a vendored, scanned build** (`app/static/vendor/tailwind.css`, regenerated with
   `npm run build:css`). An arbitrary-value class that was not in the source when it was built —
   `min-h-[12rem]`, `max-w-[15rem]` — silently does nothing. Reuse a class already in the file, or

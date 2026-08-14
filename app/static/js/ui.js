@@ -601,10 +601,6 @@ function auditRowEffectiveActivityDays(row) {
   return auditRowDaysSinceCreated(row);
 }
 
-function isAuditRowRecentlyActive(row, staleDays = auditStaleThresholdDays) {
-  return auditRowStalenessLevel(row, staleDays) === null;
-}
-
 /** null = within threshold; mild | moderate | severe = past threshold. */
 function auditRowStalenessLevel(row, staleDays = auditStaleThresholdDays) {
   const category = row.category || row.status || "";

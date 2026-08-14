@@ -71,7 +71,7 @@ export async function waitForRecycleRestore(jobId, total) {
       const message = meta.issues?.[0]?.message || "AD recycle restore failed";
       throw new Error(`${message} (${done}/${max} — ${restored} restored, ${failed} failed)`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => { setTimeout(resolve, 2000); });
   }
 }
 

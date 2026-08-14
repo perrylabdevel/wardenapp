@@ -487,9 +487,39 @@ these are the workstream's own best evidence for it)*
       there are **seven** browser suites now, not six (`test_sync_health_browser.py`
       arrived after this was recorded), and the glob is what the guard counts so
       the number stays right on its own.
-- [ ] **W6-6** **There is no JavaScript linter.** CI runs `pyflakes` over `app/`
-      and `scripts/`, which is Python only, leaving ~7,000 lines of browser code
-      with no static checking beyond W6-4's hand-rolled checks.
+- [x] **W6-6** **Done 2026-08-13.** **There was no JavaScript linter.** CI ran
+      `pyflakes` over `app/` and `scripts/`, which is Python only, leaving what is
+      now ~17,700 lines of browser code with no static checking beyond W6-4's
+      hand-rolled checks.
+
+      ESLint 9, flat config in `eslint.config.mjs`, `npm run lint:js`, wired into
+      `tests.yml` after the pyflakes step. Deliberately the **JavaScript analogue
+      of pyflakes: correctness only, no style** — undefined names, unused
+      variables, duplicate keys, unsafe `finally`, `==` across types. Nothing
+      about quotes, semicolons or indentation, because this codebase has a house
+      style that reads well and a linter arguing with it is noise, and noise is
+      how a lint step stops being read.
+
+      It found 13 problems on first run, all fixed rather than suppressed:
+      four `setTimeout` promise executors returning a timer id, five pieces of
+      genuinely dead code (`isAuditRowRecentlyActive`, the write-only
+      `createTemplate` module state, an `emptiedNote` superseded when the confirm
+      dialog took a `notes` array, an unused `stopActivityPhaseTimer` import, an
+      unused event argument) — and **one real bug**: `dryCount` was computed in
+      both cloud-remediation handlers and never read, so a dry run of *more than
+      fifty* accounts rendered a rowless grid and reported nothing at all. That is
+      the same shape as the licensing `message` that no screen displayed. Both now
+      log the count.
+
+      One rule was tried and rejected, and the config says so: 
+      `no-unmodified-loop-condition` fires on `while (!maxAttempts || attempt < maxAttempts)`,
+      the retry shape used by the sync and licensing loops, where `attempt` is what
+      moves. A rule that fires on correct code is a rule people learn to skip past.
+
+      **What stops it coming back:** CI fails on a lint error, which is the guard.
+      The thing to watch instead is rules being added that argue about style —
+      the config carries the bar in a comment: a rule should fail on code that is
+      *wrong*, not on code written differently from how the rule's author writes.
 
       This is not hypothetical. `user-editor.js:1356` read
       `removeDeletedObject({… confirm: typed})` where `typed` was a local left

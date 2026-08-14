@@ -94,7 +94,6 @@ import {
   setDebugOutput,
   setActivityPhase,
   startActivityPhaseTimer,
-  stopActivityPhaseTimer,
   minimizeActivityPane,
   setAuditUiMode,
   setWorkspace,
@@ -1113,7 +1112,7 @@ async function waitForCloudRemediation(jobId, total, dryRun) {
       appendActivityLog(message, { level: "error" });
       throw new Error(message);
     }
-    await new Promise((resolve) => setTimeout(resolve, remediationPollMs(total)));
+    await new Promise((resolve) => { setTimeout(resolve, remediationPollMs(total)); });
   }
 }
 
@@ -1174,6 +1173,12 @@ async function handleCloudDelete(dryRun, button) {
         { level: failed ? "warning" : "success" },
       );
     } else {
+      // Over the row cap the grid has no rows to show, so the count is the
+      // whole report. It was being computed and dropped.
+      appendActivityLog(
+        `Soft-delete dry run ${result.job_id.slice(0, 8)}… — ${dryCount} account(s) would be soft-deleted. `
+        + "Open the job in Jobs for the per-account list.",
+      );
       displayAuditJobResult(full);
     }
     recordJob(full);
@@ -1293,6 +1298,10 @@ async function handleCloudRestore(dryRun, button) {
         { level: failed ? "warning" : "success" },
       );
     } else {
+      appendActivityLog(
+        `Restore dry run ${result.job_id.slice(0, 8)}… — ${dryCount} account(s) would be restored. `
+        + "Open the job in Jobs for the per-account list.",
+      );
       displayAuditJobResult(full);
     }
     recordJob(full);
@@ -2047,7 +2056,7 @@ function setupDropZone(zoneId, inputId, listId, emptyText, onFiles) {
 }
 
 function wireEvents() {
-  $("test-connection").addEventListener("click", (e) => {
+  $("test-connection").addEventListener("click", () => {
     checkAdConnection().catch(() => {});
   });
 

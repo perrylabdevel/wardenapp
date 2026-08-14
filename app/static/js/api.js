@@ -98,7 +98,7 @@ export async function waitForServerRestart(previousBootId, { timeoutMs = 120_000
       // listening. Also covers the socket being refused outright.
       sawDown = true;
     }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await new Promise((resolve) => { setTimeout(resolve, intervalMs); });
   }
   throw new Error("Server did not come back within the timeout.");
 }
@@ -460,7 +460,7 @@ function schedulerProgressLabel(snap) {
 }
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
 /** Client-side AD Connect wait with periodic status ticks for the import progress UI. */
