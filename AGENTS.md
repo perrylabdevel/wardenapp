@@ -233,8 +233,10 @@ host. Host-specific keys when the Tailscale name or port differs:
 - **Never commit** `.env` or audit files with real user data.
 - **Don't hide a gated button** — render it disabled with the gate named in its `title`
   (`applyAccountDeleteGate` in `app/static/js/ui.js`). An absent control looks like a broken build.
-- **Bump the `?v=` query** on any `app/static/js/*.js` you edit, in every importer and in
-  `index.html` — the UI is cached by that string, so a stale one ships old code.
+- **One gate painter.** `paintGate(button, reason, enabledTitle)` in `ui.js` owns the
+  disabled/`opacity-50`/`cursor-not-allowed`/`title` body; the five `apply*Gate` helpers compute a
+  reason and call it. Never write those four lines again — `cursor-not-allowed` must appear exactly
+  once in `app/static/js/`, and `test_there_is_exactly_one_gate_painter` fails on a second copy.
 - **Tailwind is a vendored, scanned build** (`app/static/vendor/tailwind.css`, regenerated with
   `npm run build:css`). An arbitrary-value class that was not in the source when it was built —
   `min-h-[12rem]`, `max-w-[15rem]` — silently does nothing. Reuse a class already in the file, or
@@ -245,6 +247,15 @@ host. Host-specific keys when the Tailscale name or port differs:
 ## Status (as of 2026-07-27)
 
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
+- **A staged import records its own sync.** The live import runs the AD Connect cycle from the
+  browser so the Activity pane can show progress, and nothing wrote the result back — so
+  `job.adsync` was `null` on **every** staged import, successful or not, and a report could not
+  answer "did AD Connect run for this batch?" a week later, which is exactly when licences are
+  found missing. `POST /api/jobs/{job_id}/adsync` takes a fixed set of scalars (not a passthrough:
+  a job report field is a contract), nests the wait the way the server-side path does so a report
+  reads one shape either way, and stamps `recorded_by: "client"` because a client-supplied field
+  should not be indistinguishable from an observed one. Best-effort at the call site — the accounts
+  exist by then, and a report field is not worth failing an import over.
 - **Import licensing tells you why it did not license.** Three faults made "the import did not give
   staff a licence" unreadable, and all three are worth not reintroducing. (1) `assign_licenses_for_job`
   was the one exit from that method with no top-level `message`, so a run where every row failed

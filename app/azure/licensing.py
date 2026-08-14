@@ -133,7 +133,20 @@ def resolve_sku(
         with_seats = [item for item in candidates if item["available_units"] > 0]
         pool = with_seats or candidates
         if len(pool) == 1:
-            return {**pool[0], "matched_by": "audience"}
+            chosen = {**pool[0], "matched_by": "audience"}
+            if len(candidates) > 1:
+                # Say that the seat count decided it. Routing around an
+                # exhausted subscription is the right answer and a silent one is
+                # not: the operator asked for "the faculty licence" and got a
+                # specific product, and the one they meant may be the empty one.
+                skipped = [item for item in candidates if item["sku_id"] != chosen["sku_id"]]
+                chosen["reason"] = (
+                    f"'{sku_name}' matched {len(candidates)} subscriptions and seats decided it: "
+                    f"chose {chosen['name']} ({chosen['available_units']} left) over "
+                    + ", ".join(f"{item['name']} ({item['available_units']} left)" for item in skipped)
+                    + f". Set licensing.{user_type}.sku_id to choose deliberately."
+                )
+            return chosen
         if len(pool) > 1:
             return {
                 "sku_id": "",
@@ -236,12 +249,27 @@ def assign_license_for_user(
         "sku_name": resolved["name"],
         "sku_matched_by": resolved["matched_by"],
     }
+    notes: list[str] = []
     if resolved["matched_by"] in {"audience", "sku_name_partial", "sku_id_unlisted"}:
-        chosen["sku_note"] = resolved.get(
-            "reason",
-            f"'{license_label}' was matched loosely to {resolved['name']} "
-            f"({resolved['part_number']}) - set licensing.{user_type}.sku_id to pin it",
+        notes.append(
+            resolved.get("reason")
+            or (
+                f"'{license_label}' was matched loosely to {resolved['name']} "
+                f"({resolved['part_number']}) - set licensing.{user_type}.sku_id to pin it"
+            )
         )
+    if resolved["part_number"] and resolved["available_units"] <= 0:
+        # Warned before the attempt rather than reported after it. A tenant can
+        # go negative when a subscription is reduced below what is already
+        # assigned, and then every row fails on a Graph refusal that says
+        # nothing about seats.
+        notes.append(
+            f"{resolved['name']} ({resolved['part_number']}) has "
+            f"{resolved['available_units']} seats left, so Entra will refuse new "
+            "assignments until seats are reclaimed or the subscription is raised."
+        )
+    if notes:
+        chosen["sku_note"] = " ".join(notes)
 
     if initial_wait_seconds > 0:
         time.sleep(initial_wait_seconds)

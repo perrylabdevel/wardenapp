@@ -208,3 +208,80 @@ def test_delete_job_removes_student_sso_artifacts(client, audit) -> None:
     assert response.status_code == 200
     assert not artifact_dir.exists()
     assert not audit.student_sso_zip_path(job.job_id).exists()
+
+
+# ---------- POST /api/jobs/{job_id}/adsync ----------
+
+
+def test_recording_a_sync_outcome_lands_on_the_import_job(client, audit) -> None:
+    """A staged import drives the sync from the browser, so the server never saw it.
+
+    `job.adsync` was null on every staged import, successful or not — which
+    makes "did AD Connect run for this batch?" unanswerable from the report a
+    week later, and that is exactly when it gets asked.
+    """
+    job = _save_job(audit)
+
+    response = client.post(
+        f"/api/jobs/{job.job_id}/adsync",
+        json={
+            "status": "started",
+            "policy_type": "Delta",
+            "target_host": "MVSU-AZURE.mvsu.edu",
+            "message": "Started Delta sync cycle.",
+            "attempts": 2,
+            "total_waited_seconds": 74.5,
+            "wait_status": "completed",
+            "wait_message": "AD Connect sync cycle finished",
+            "last_successful_sync": "2026-08-13T16:04:11Z",
+        },
+    )
+
+    assert response.status_code == 200
+    stored = audit.load_job(job.job_id)
+    assert stored.adsync["status"] == "started"
+    assert stored.adsync["attempts"] == 2
+    assert stored.adsync["target_host"] == "MVSU-AZURE.mvsu.edu"
+    # The wait is nested the way the server-side path writes it, so a report
+    # reads one shape whichever half of the app ran the sync.
+    assert stored.adsync["wait"]["status"] == "completed"
+    assert stored.adsync["wait"]["last_successful_sync"] == "2026-08-13T16:04:11Z"
+    # And it says where it came from, because a client-supplied field in a job
+    # report should not be indistinguishable from one the server observed.
+    assert stored.adsync["recorded_by"] == "client"
+
+
+def test_a_failed_sync_is_recorded_too(client, audit) -> None:
+    """The null case this fixes is a *failed* sync leaving no trace at all."""
+    job = _save_job(audit)
+
+    response = client.post(
+        f"/api/jobs/{job.job_id}/adsync",
+        json={
+            "status": "failed",
+            "message": "WinRM could not connect to MVSU-AZURE: 0x80090324",
+            "wait_status": "",
+        },
+    )
+
+    assert response.status_code == 200
+    stored = audit.load_job(job.job_id)
+    assert stored.adsync["status"] == "failed"
+    assert "0x80090324" in stored.adsync["message"]
+
+
+def test_a_dry_run_has_no_sync_outcome_to_record(client, audit) -> None:
+    job = _save_job(audit, dry_run=True)
+    response = client.post(f"/api/jobs/{job.job_id}/adsync", json={"status": "started"})
+    assert response.status_code == 400
+
+
+def test_only_import_jobs_carry_a_sync_outcome(client, audit) -> None:
+    job = _save_job(audit, run_type="ad_audit")
+    response = client.post(f"/api/jobs/{job.job_id}/adsync", json={"status": "started"})
+    assert response.status_code == 400
+
+
+def test_recording_a_sync_outcome_on_a_missing_job_is_404(client) -> None:
+    response = client.post("/api/jobs/does-not-exist/adsync", json={"status": "started"})
+    assert response.status_code == 404

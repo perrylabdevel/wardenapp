@@ -343,8 +343,8 @@ under light mode. Check all four before ticking.
 **Found after W4 closed** *(added 2026-08-09 — see the Enforcement rule above;
 these are the workstream's own best evidence for it)*
 
-- [ ] **W4-9** **The gate-paint body is written four times in `ui.js`**, plus a
-      fifth variant inline. `applySsoSendGate` (:126), `applyCommitGate` (:261),
+- [x] **W4-9** **Done 2026-08-13.** **The gate-paint body was written four times in
+      `ui.js`**, plus a fifth variant inline. `applySsoSendGate` (:126), `applyCommitGate` (:261),
       `applyPermissionGate` (:295) and `applyAccountDeleteGate` (:320) all end in
       the identical four lines — `disabled`, `opacity-50`, `cursor-not-allowed`,
       `title` — and `applyCommitGates` (:205, plural) repeats the same idea in its
@@ -357,6 +357,14 @@ these are the workstream's own best evidence for it)*
       neighbour. Ticking this without a guard buys a month. The guard is cheap —
       a test asserting that `cursor-not-allowed` appears exactly once in `ui.js`
       says "there is one painter" in a form that CI can read.
+
+      **Done as described.** `paintGate(button, reason, enabledTitle)` in `ui.js`;
+      all five call it, and `applyCommitGate` is now two lines. **What stops it
+      coming back:** `test_there_is_exactly_one_gate_painter` in
+      `tests/test_frontend_wiring.py`, which counts `cursor-not-allowed` across
+      every module under `app/static/js/` and requires exactly one, in `ui.js`.
+      It reads the whole tree rather than that one file, because the next copy is
+      as likely to be written in a new module as in this one.
 - [x] **W4-10** Checked — **not collapsing, and the reasoning is the point.**
       Fifteen handlers across `user-editor.js` and `app.js` share one
       choreography: build the payload → `confirmAction` → recurse on `DRY_RUN` →

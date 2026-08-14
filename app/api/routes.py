@@ -369,6 +369,26 @@ class UserCreateRequest(DryRunnable):
     assign_license: bool = False
 
 
+class JobAdsyncRequest(BaseModel):
+    """What a staged live import learned about the sync it ran.
+
+    Deliberately a fixed set of scalars rather than a passthrough of whatever
+    the client assembled: this lands in a job report that outlives the session,
+    and a report field is a contract. The client drives the wait itself so it can
+    show progress, which is why the server cannot record this on its own.
+    """
+
+    status: str = ""
+    policy_type: str = ""
+    target_host: str = ""
+    message: str = ""
+    attempts: int = 0
+    total_waited_seconds: float = 0.0
+    wait_status: str = ""
+    wait_message: str = ""
+    last_successful_sync: str = ""
+
+
 class AssignLicensesRequest(BaseModel):
     sync_completed: bool = False
     sync_wait: dict[str, Any] | None = None
@@ -1919,6 +1939,36 @@ def delete_job(job_id: str) -> dict[str, Any]:
     if not audit.delete_job(job_id):
         raise HTTPException(status_code=404, detail="Job not found")
     return {"job_id": job_id, "deleted": True}
+
+
+@router.post("/jobs/{job_id}/adsync")
+async def record_job_adsync(job_id: str, request: JobAdsyncRequest) -> dict[str, Any]:
+    """Attach a sync outcome to an import job.
+
+    A staged live import runs the sync from the browser so it can report
+    progress, and nothing wrote the result back — so `job.adsync` was null on
+    every staged import, successful or not, and a report could not answer "did
+    AD Connect run for this batch?" a week later. That is exactly the question
+    asked when licences are missing.
+    """
+    audit = _get_audit()
+    job = audit.load_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.run_type != "import":
+        raise HTTPException(status_code=400, detail="Only import jobs carry a sync outcome")
+    if job.dry_run:
+        raise HTTPException(status_code=400, detail="Dry-run jobs do not run a sync")
+
+    payload = request.model_dump()
+    wait = {
+        "status": payload.pop("wait_status", ""),
+        "message": payload.pop("wait_message", ""),
+        "last_successful_sync": payload.pop("last_successful_sync", ""),
+    }
+    job.adsync = {**payload, "recorded_by": "client", "wait": wait}
+    audit.save_job(job)
+    return _job_response(job, include_rows=False)
 
 
 @router.post("/jobs/{job_id}/assign-licenses")

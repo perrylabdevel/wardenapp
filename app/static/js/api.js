@@ -404,6 +404,32 @@ export async function assignJobLicenses(jobId, { syncCompleted = false, syncWait
   return parseJson(response);
 }
 
+/** Record a staged import's sync outcome on its job.
+ *
+ * The staged flow drives the sync from here so it can show progress, so the
+ * server never saw the result and `job.adsync` stayed null on every staged
+ * import. Best-effort: a report field is not worth failing an import over, and
+ * the accounts are already created by the time this runs.
+ */
+export async function recordJobAdsync(jobId, { syncStart, syncWait, attempts, totalWaitedSeconds } = {}) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/adsync`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      status: syncStart?.status || "",
+      policy_type: syncStart?.policy_type || "",
+      target_host: syncStart?.target_host || "",
+      message: syncStart?.message || "",
+      attempts: attempts || 0,
+      total_waited_seconds: totalWaitedSeconds || 0,
+      wait_status: syncWait?.status || "",
+      wait_message: syncWait?.message || "",
+      last_successful_sync: syncWait?.last_successful_sync || "",
+    }),
+  });
+  return parseJson(response);
+}
+
 export function parseAdSyncScheduler(status) {
   const raw = status?.scheduler;
   if (!raw) return {};

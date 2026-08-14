@@ -267,3 +267,45 @@ def test_a_usage_location_write_that_is_refused_names_the_missing_grant() -> Non
     assert result["status"] == "FAILED"
     assert "User.ReadWrite.All" in result["message"]
     graph.assign_license.assert_not_called()
+
+
+def test_seats_deciding_between_two_subscriptions_is_said_out_loud() -> None:
+    """Routing around an exhausted subscription is right, and silence is not.
+
+    The operator asked for "the faculty licence" and gets a specific product.
+    The one they meant may be the empty one.
+    """
+    from app.azure.licensing import resolve_sku
+
+    # Neither part number is in the built-in staff list, so resolution falls
+    # through to "the faculty one" — which is where seats get a say.
+    skus = [
+        _sku("a3-guid", "ENTERPRISEPACKPLUS_FACULTY", enabled=130, consumed=132),
+        _sku("a1plus-guid", "STANDARDWOFFPACK_IW_FACULTY", enabled=1155, consumed=811),
+    ]
+    resolved = resolve_sku(skus, user_type="staff", type_cfg={"sku_name": "Office A1 Faculty"})
+    assert resolved["sku_id"] == "a1plus-guid"
+    assert resolved["matched_by"] == "audience"
+    assert "seats decided it" in resolved["reason"]
+    assert "Office 365 A3 for faculty (-2 left)" in resolved["reason"]
+
+
+def test_a_subscription_with_no_seats_warns_before_the_attempt() -> None:
+    """A tenant goes negative when a subscription drops below what is assigned."""
+    graph = MagicMock()
+    graph.get_license_details.return_value = []
+    result = assign_license_for_user(
+        graph,
+        upn="zack.staff@mvsu.edu",
+        user_type="staff",
+        license_cfg={
+            "usage_location": "US",
+            "usage_location_settle_seconds": 0.01,
+            "staff": {"sku_name": "Office 365 A3 for faculty"},
+        },
+        subscribed_skus=[_sku("a3-guid", "ENTERPRISEPACKPLUS_FACULTY", enabled=130, consumed=132)],
+        wait_for_user=lambda upn, timeout, poll: {"id": "user-1", "usageLocation": "US"},
+    )
+    assert result["status"] == "ASSIGNED"
+    assert "-2 seats left" in result["sku_note"]
+    assert "refuse new assignments" in result["sku_note"]

@@ -435,6 +435,11 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/jobs/{job_id}/artifacts/{artifact_id}"): ARTIFACT_DOWNLOAD,
     ("DELETE", "/api/jobs/{job_id}"): JOB_DELETE,
     ("POST", "/api/jobs/{job_id}/assign-licenses"): LICENSE_MANAGE,
+    # Records the outcome of a sync the operator has already been allowed to
+    # run, onto the import job it belongs to. SYNC_TRIGGER rather than JOB_VIEW:
+    # nobody who could not have caused this sync should be able to write that it
+    # happened.
+    ("POST", "/api/jobs/{job_id}/adsync"): SYNC_TRIGGER,
     # --- roster licensing ---
     # Reading the tenant's subscriptions exposes what the institution buys and
     # how many seats are left, which is licensing information rather than

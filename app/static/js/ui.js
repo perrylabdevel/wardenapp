@@ -119,6 +119,30 @@ export function ssoSendBlockedReason() {
   return "";
 }
 
+/**
+ * Paint a gated control: disabled, dimmed, and carrying its reason on hover.
+ *
+ * The one painter. Five gates used to end in the identical four lines and only
+ * the computation of `reason` differed, which is the half worth reading — so
+ * the copies said nothing and drifted anyway: `applySsoSendGate` arrived with
+ * the SSO feature, written by copying a neighbour, a month after the last
+ * cleanup collapsed the other three (W4-9 in docs/CLEANUP-PLAN.md).
+ *
+ * An empty `reason` means the control is on offer, and it is repainted rather
+ * than left alone, so a gate that clears puts the button back.
+ *
+ * Never hides. A missing control is a mystery; a disabled one with a tooltip
+ * is an answer.
+ */
+export function paintGate(button, reason, enabledTitle = "") {
+  if (!button) return;
+  const blocked = Boolean(reason);
+  button.disabled = blocked;
+  button.classList.toggle("opacity-50", blocked);
+  button.classList.toggle("cursor-not-allowed", blocked);
+  button.title = reason || enabledTitle || "";
+}
+
 /** Show a live Send control in whatever state the gates leave it.
  *
  * Always a commit: unlike Delete and Enable there is no dry-run sibling calling
@@ -126,12 +150,8 @@ export function ssoSendBlockedReason() {
  */
 export function applySsoSendGate(button, enabledTitle) {
   if (!button) return;
-  const reason = ssoSendBlockedReason() || commitBlockedReason();
   button.classList.remove("hidden");
-  button.disabled = Boolean(reason);
-  button.classList.toggle("opacity-50", Boolean(reason));
-  button.classList.toggle("cursor-not-allowed", Boolean(reason));
-  button.title = reason || enabledTitle || "";
+  paintGate(button, ssoSendBlockedReason() || commitBlockedReason(), enabledTitle);
 }
 
 /**
@@ -212,9 +232,7 @@ export function applyCommitGates() {
     const button = document.getElementById(id);
     if (!button) continue;
     if (button.disabled && button.title) continue;
-    button.disabled = true;
-    button.classList.add("opacity-50", "cursor-not-allowed");
-    button.title = reason;
+    paintGate(button, reason);
   }
 }
 
@@ -262,12 +280,7 @@ export function commitBlockedReason() {
  * words.
  */
 export function applyCommitGate(button, enabledTitle = "") {
-  if (!button) return;
-  const reason = commitBlockedReason();
-  button.disabled = Boolean(reason);
-  button.classList.toggle("opacity-50", Boolean(reason));
-  button.classList.toggle("cursor-not-allowed", Boolean(reason));
-  button.title = reason || enabledTitle || "";
+  paintGate(button, commitBlockedReason(), enabledTitle);
 }
 
 /**
@@ -309,10 +322,7 @@ export function applyPermissionGate(
   const reason = hasPermission(permission)
     ? (commits ? commitBlockedReason() : "")
     : `Needs the ${permission} permission${roleHint ? ` (${roleHint})` : ""}.`;
-  button.disabled = Boolean(reason);
-  button.classList.toggle("opacity-50", Boolean(reason));
-  button.classList.toggle("cursor-not-allowed", Boolean(reason));
-  button.title = reason || enabledTitle;
+  paintGate(button, reason, enabledTitle);
 }
 
 /**
@@ -322,12 +332,12 @@ export function applyPermissionGate(
  */
 export function applyAccountDeleteGate(button, enabledTitle, { commits = false } = {}) {
   if (!button) return;
-  const reason = accountDeleteBlockedReason() || (commits ? commitBlockedReason() : "");
   button.classList.remove("hidden");
-  button.disabled = Boolean(reason);
-  button.classList.toggle("opacity-50", Boolean(reason));
-  button.classList.toggle("cursor-not-allowed", Boolean(reason));
-  button.title = reason || enabledTitle || "";
+  paintGate(
+    button,
+    accountDeleteBlockedReason() || (commits ? commitBlockedReason() : ""),
+    enabledTitle,
+  );
 }
 
 /* Status colours moved to js/tags.js, which derives a tone from the value and

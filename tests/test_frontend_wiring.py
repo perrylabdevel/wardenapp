@@ -460,3 +460,31 @@ def test_the_tag_tone_map_has_no_duplicate_keys() -> None:
     keys = re.findall(r"^\s{2}([A-Z][A-Z0-9_]*):", body, flags=re.M)
     duplicates = sorted({key for key in keys if keys.count(key) > 1})
     assert not duplicates, f"TAG_TONES declares these keys twice: {duplicates}"
+
+
+def test_there_is_exactly_one_gate_painter() -> None:
+    """W4-9's guard: the disabled/dimmed/tooltip body lives in one place.
+
+    Five gates in `ui.js` used to end in the identical four lines — `disabled`,
+    `opacity-50`, `cursor-not-allowed`, `title` — and only the computation of
+    `reason` differed, which is the half worth reading. The copies came back
+    once already: a cleanup collapsed three of them, and `applySsoSendGate`
+    arrived with the SSO feature a month later, written by copying a neighbour.
+    That is the correct instinct and still leaves a fourth copy, so discipline
+    is not the thing to rely on here.
+
+    `cursor-not-allowed` is the marker because it appears nowhere else in the
+    app and has no purpose except painting a blocked control.
+    """
+    js_dir = Path(__file__).resolve().parents[1] / "app/static/js"
+    offenders = {}
+    for path in sorted(js_dir.rglob("*.js")):
+        count = path.read_text(encoding="utf-8").count("cursor-not-allowed")
+        if count:
+            offenders[path.name] = count
+
+    assert offenders == {"ui.js": 1}, (
+        "the gate-paint body should exist exactly once, in ui.js's paintGate(); "
+        f"found {offenders}. Call paintGate(button, reason, enabledTitle) instead "
+        "of re-writing the four lines — see W4-9 in docs/CLEANUP-PLAN.md."
+    )

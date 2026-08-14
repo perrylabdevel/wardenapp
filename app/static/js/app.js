@@ -27,6 +27,7 @@ import {
   scanSyncHealth,
   healSyncErrors,
   runAdAudit,
+  recordJobAdsync,
   runImport,
   runRemediation,
   saveConfigSettings,
@@ -1721,6 +1722,22 @@ async function handleImport(dryRun, button) {
             + (syncResult.attempts > 1 ? ` (${syncResult.attempts} attempts)` : "")
             + ` — ${syncWait.progress || syncWait.last_successful_sync || "cycle finished"}`,
         );
+        // Write it onto the job. The sync runs from here so the pane can show
+        // progress, which is why the server never saw the outcome and every
+        // staged import's report read `adsync: null` — leaving "did AD Connect
+        // run for this batch?" unanswerable a week later, which is precisely
+        // when it gets asked. Best-effort: the accounts exist by now, and a
+        // report field is not worth failing the import over.
+        try {
+          await recordJobAdsync(data.job_id, {
+            syncStart,
+            syncWait,
+            attempts: syncResult.attempts,
+            totalWaitedSeconds: syncResult.total_waited_seconds,
+          });
+        } catch (recordErr) {
+          appendActivityLog(`Sync outcome not recorded on the job — ${recordErr.message}`, { level: "warning" });
+        }
       } else if (!syncAvailable) {
         // Not listed as a phase, so say it once in the log instead of leaving
         // the operator to wonder whether a sync was meant to happen.
