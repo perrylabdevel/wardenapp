@@ -488,3 +488,46 @@ def test_there_is_exactly_one_gate_painter() -> None:
         f"found {offenders}. Call paintGate(button, reason, enabledTitle) instead "
         "of re-writing the four lines — see W4-9 in docs/CLEANUP-PLAN.md."
     )
+
+
+def test_every_audit_mode_names_markup_that_exists() -> None:
+    """The AD Audit toolbar is a table, and the table has to match the page.
+
+    Seven modes accreted one per feature, and the toolbar was ten
+    `classList.toggle(id, mode !== x)` lines that had to be read together to
+    work out what any one mode showed. It is one entry per mode now — which
+    only helps if a mode naming a control group or a run button that no longer
+    exists fails here rather than rendering an empty source pane.
+    """
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    ui = (root / "app/static/js/ui.js").read_text(encoding="utf-8")
+    markup = (root / "app/static/index.html").read_text(encoding="utf-8")
+
+    table = ui.split("const AUDIT_MODES = {", 1)[1].split("\n};", 1)[0]
+    modes = re.findall(r"^  (\w+): \{(.*?)^  \},", table + "\n  },", flags=re.M | re.S)
+    assert modes, "AUDIT_MODES parsed as empty — has the table been renamed?"
+
+    # Every mode button on the page is a mode in the table, and vice versa.
+    buttons = set(re.findall(r'data-audit-mode="([^"]+)"', markup))
+    assert buttons == {name for name, _ in modes}, (
+        f"toolbar buttons {sorted(buttons)} do not match AUDIT_MODES "
+        f"{sorted(name for name, _ in modes)}"
+    )
+
+    groups = set(re.findall(r'id="audit-controls-([a-z]+)"', markup))
+    for name, body in modes:
+        control = re.search(r'controls: "([^"]*)"', body)
+        assert control, f"mode {name} names no control group"
+        assert control.group(1) in groups, (
+            f"mode {name} shows #audit-controls-{control.group(1)}, "
+            f"which is not in the markup (have: {sorted(groups)})"
+        )
+
+        run = re.search(r'runButton: "([^"]*)"', body)
+        assert run, f"mode {name} has no runButton entry"
+        if run.group(1):
+            assert f'id="{run.group(1)}"' in markup, (
+                f"mode {name} shows #{run.group(1)}, which is not in the markup"
+            )

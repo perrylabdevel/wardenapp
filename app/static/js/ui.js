@@ -1761,15 +1761,88 @@ let auditUiMode = "ad";
 let lastAuditJobId = "";
 let selectedAuditKeys = new Set();
 
-const AUDIT_MODE_HINTS = {
-  ad: "On-prem hygiene — duplicates, stale accounts, OU inventory",
-  cloud: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
-  recycle: "Deleted AD accounts in the Recycle Bin — full scan and restore",
-  cloud_alias: "Stale @onmicrosoft.com aliases — batch EXO fix",
-  sync: "AD Connect health — why sync is failing, and the repair that clears it",
-  license: "Bulk licensing — resolve a roster of campus IDs, then assign one license",
-  compare: "source CSV vs AD — missing accounts and ID/mail mismatches",
+/**
+ * The AD Audit workspace's modes, as data.
+ *
+ * Seven modes accreted one per feature over four weeks, and the toolbar became
+ * ten `classList.toggle(id, mode !== x)` lines that had to be read together to
+ * work out what any one mode showed. An eighth cost eight edits in five places
+ * and the compiler could not tell you if you missed one.
+ *
+ * Each entry says what the source pane looks like for that mode and nothing
+ * about what its actions *do* — the `getSelectedAuditRowsFor*` guards keep
+ * their own bespoke filtering, deliberately. That filtering is the
+ * safety-relevant part (which rows a remediation may touch, and why), and
+ * folding it into this table would move it into a config object where it reads
+ * worse and its reasons have nowhere to live. Same judgement as W4-10 in
+ * docs/CLEANUP-PLAN.md: collapse the boilerplate, not the variation.
+ *
+ * `controls` names the source-pane group to show; `runButton` the primary
+ * button, or "" when the mode's control group carries its own. `staleDays` is
+ * the scan's age threshold, which only the two hygiene scans read.
+ * `categories` is the filter vocabulary — null means open-ended, because a
+ * scan whose findings are named by the server must not be filtered to a list
+ * this file would keep stale.
+ */
+const AUDIT_MODES = {
+  ad: {
+    hint: "On-prem hygiene — duplicates, stale accounts, OU inventory",
+    controls: "scan",
+    runButton: "audit-run-btn",
+    staleDays: true,
+    categories: () => AUDIT_CATEGORIES_AD,
+  },
+  cloud: {
+    hint: "Cloud-only Entra accounts — stale sign-in, duplicates, soft-delete, restore",
+    controls: "scan",
+    runButton: "cloud-audit-btn",
+    staleDays: true,
+    categories: () => AUDIT_CATEGORIES_CLOUD,
+  },
+  recycle: {
+    hint: "Deleted AD accounts in the Recycle Bin — full scan and restore",
+    controls: "scan",
+    runButton: "recycle-audit-btn",
+    staleDays: false,
+    categories: () => AUDIT_CATEGORIES_RECYCLE,
+  },
+  cloud_alias: {
+    hint: "Stale @onmicrosoft.com aliases — batch EXO fix",
+    controls: "scan",
+    runButton: "cloud-alias-audit-btn",
+    staleDays: false,
+    categories: () => AUDIT_CATEGORIES_CLOUD_ALIAS,
+  },
+  sync: {
+    hint: "AD Connect health — why sync is failing, and the repair that clears it",
+    controls: "scan",
+    runButton: "sync-health-btn",
+    staleDays: false,
+    // Open vocabulary: `sync_errors.py` names a category per failure and Entra
+    // can report one Warden has no specific reading for. A fixed list here
+    // would hide exactly the finding nobody expected.
+    categories: () => null,
+  },
+  license: {
+    hint: "Bulk licensing — resolve a roster of campus IDs, then assign one license",
+    controls: "license",
+    runButton: "",
+    staleDays: false,
+    categories: () => null,
+  },
+  compare: {
+    hint: "source CSV vs AD — missing accounts and ID/mail mismatches",
+    controls: "compare",
+    runButton: "",
+    staleDays: false,
+    // Compare reads as an AD audit once it has run, which is why its
+    // remediation mode is "ad" rather than itself.
+    remediationMode: "ad",
+    categories: () => AUDIT_CATEGORIES_AD,
+  },
 };
+
+const AUDIT_CONTROL_GROUPS = ["scan", "license", "compare"];
 
 function auditRowKey(row) {
   return row.audit_row_key || row.distinguished_name || row.cloud_id || row.user_principal_name || "";
@@ -1865,14 +1938,7 @@ const AUDIT_CATEGORIES_COMPARE = new Set([
 ]);
 
 function auditCategoriesForMode(mode = auditRemediationMode) {
-  if (mode === "cloud") return AUDIT_CATEGORIES_CLOUD;
-  if (mode === "recycle") return AUDIT_CATEGORIES_RECYCLE;
-  if (mode === "cloud_alias") return AUDIT_CATEGORIES_CLOUD_ALIAS;
-  // The sync vocabulary is open: `sync_errors.py` names a category per failure
-  // and Entra can report one Warden has no specific reading for. Filtering the
-  // select to a fixed list here would hide exactly the finding nobody expected.
-  if (mode === "sync" || mode === "license") return null;
-  return AUDIT_CATEGORIES_AD;
+  return (AUDIT_MODES[mode] || AUDIT_MODES.ad).categories();
 }
 
 function auditSummaryBadgesForRunType(runType = "") {
@@ -2014,13 +2080,10 @@ export function getSelectedAuditRowsForSyncHeal() {
 }
 
 export function setAuditUiMode(mode) {
-  if (!["ad", "cloud", "recycle", "cloud_alias", "sync", "license", "compare"].includes(mode)) return;
+  const config = AUDIT_MODES[mode];
+  if (!config) return;
   auditUiMode = mode;
-  if (mode !== "compare") {
-    auditRemediationMode = mode;
-  } else {
-    auditRemediationMode = "ad";
-  }
+  auditRemediationMode = config.remediationMode || mode;
   updateAuditToolbar();
   updateAuditActionBar();
   updateAuditSelectionCount();
@@ -2032,31 +2095,36 @@ function updateAuditToolbar() {
     btn.classList.toggle("btn-primary", active);
     btn.classList.toggle("btn-secondary", !active);
   }
+  const config = AUDIT_MODES[auditUiMode] || AUDIT_MODES.ad;
+
   const hint = $("audit-mode-hint");
-  if (hint) hint.textContent = AUDIT_MODE_HINTS[auditUiMode] || "";
+  if (hint) hint.textContent = config.hint;
 
-  const scan = $("audit-controls-scan");
-  const compare = $("audit-controls-compare");
-  const license = $("audit-controls-license");
-  const isCompare = auditUiMode === "compare";
-  const isLicense = auditUiMode === "license";
-  scan?.classList.toggle("hidden", isCompare || isLicense);
-  compare?.classList.toggle("hidden", !isCompare);
-  if (compare) compare.classList.toggle("flex", isCompare);
-  license?.classList.toggle("hidden", !isLicense);
-  if (license) license.classList.toggle("flex", isLicense);
+  for (const group of AUDIT_CONTROL_GROUPS) {
+    const element = $(`audit-controls-${group}`);
+    if (!element) continue;
+    const shown = config.controls === group;
+    element.classList.toggle("hidden", !shown);
+    // The scan group is laid out by its own classes; the other two are flex
+    // columns that only exist while shown.
+    if (group !== "scan") element.classList.toggle("flex", shown);
+  }
 
-  const staleWrap = $("audit-stale-wrap");
-  staleWrap?.classList.toggle(
-    "hidden",
-    auditUiMode === "cloud_alias" || auditUiMode === "sync" || auditUiMode === "recycle" || isCompare || isLicense,
-  );
+  $("audit-stale-wrap")?.classList.toggle("hidden", !config.staleDays);
 
-  $("audit-run-btn")?.classList.toggle("hidden", auditUiMode !== "ad");
-  $("cloud-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud");
-  $("recycle-audit-btn")?.classList.toggle("hidden", auditUiMode !== "recycle");
-  $("cloud-alias-audit-btn")?.classList.toggle("hidden", auditUiMode !== "cloud_alias");
-  $("sync-health-btn")?.classList.toggle("hidden", auditUiMode !== "sync");
+  for (const [id, mode] of Object.entries(AUDIT_MODES)) {
+    if (!mode.runButton) continue;
+    $(mode.runButton)?.classList.toggle("hidden", id !== auditUiMode);
+  }
+}
+
+/** The registered modes, for the wiring test and for anything that enumerates them. */
+export function auditModeIds() {
+  return Object.keys(AUDIT_MODES);
+}
+
+export function auditModeConfig(mode) {
+  return AUDIT_MODES[mode] || null;
 }
 
 /**
