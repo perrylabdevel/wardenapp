@@ -80,8 +80,6 @@ import {
   getSelectedAuditRowsForCloudEnable,
   getSelectedAuditRowsForCloudAliasRemediation,
   getSelectedAuditRowsForSyncHeal,
-  getSelectedAuditRowsForLicensing,
-  getSelectedAuditRowsForGroupMove,
   setSyncHealCatalog,
   syncHealAction,
   appendActivityLog,
@@ -105,6 +103,15 @@ import {
   setLoadingLabel,
 } from "./ui.js";
 import { createActionTray } from "./action-tray.js";
+import {
+  getSelectedForAssign,
+  getSelectedForGroupMove,
+  initLicensingWorkspace,
+  loadLicensingSkus,
+  renderLicensingResults,
+  selectedSku,
+  skuById,
+} from "./licensing.js";
 import { clearLocalPreferences, initPreferences } from "./preferences.js";
 import { initPalette, registerCommands } from "./palette.js";
 import { initResizers, resetShellLayout } from "./resize.js";
@@ -156,6 +163,8 @@ const DEEP_LINK_WORKSPACES = {
   "user-editor": "user-editor",
   import: "import",
   audit: "audit",
+  licensing: "licensing",
+  licenses: "licensing",
   jobs: "jobs",
   settings: "settings",
 };
@@ -418,15 +427,19 @@ async function loadJobById(jobId) {
     // repairs, and the tray that runs them is the audit workspace's.
     || data.run_type === "sync_health"
     || data.run_type === "sync_heal"
-    // Licensing reports are findings, not planned users. Falling through to
-    // the import renderer put roster verdicts in a grid whose action column
-    // says CREATE - offering to create accounts that already exist.
-    || data.run_type === "license_roster"
-    || data.run_type === "license_assign"
-    || data.run_type === "license_group_move"
     || data.run_type === "ad_recycle_audit"
   ) {
     displayAuditJobResult(data);
+  } else if (
+    // A licensing report is worked where it was produced, which is no longer
+    // AD Audit. (It is also not the import renderer: roster verdicts in a grid
+    // whose action column says CREATE offers to create accounts that exist.)
+    data.run_type === "license_roster"
+    || data.run_type === "license_assign"
+    || data.run_type === "license_group_move"
+  ) {
+    setWorkspace("licensing");
+    renderLicensingResults(data);
   } else {
     setWorkspace("import");
     displayJobResult(data);
@@ -718,41 +731,8 @@ async function handleCloudAudit(button) {
  * of failures waiting to happen, and that is worth knowing before the upload
  * rather than after it.
  */
-let licenseSkus = [];
-
-async function loadLicensingSkus() {
-  const select = $("license-sku");
-  if (!select) return;
-  try {
-    const data = await fetchLicensingSkus();
-    licenseSkus = data.skus || [];
-    select.innerHTML = licenseSkus.length
-      ? '<option value="">Choose a license…</option>'
-      : '<option value="">No subscriptions found</option>';
-    for (const sku of licenseSkus) {
-      const option = document.createElement("option");
-      option.value = sku.sku_id;
-      option.textContent = `${sku.name} — ${sku.available_units} of ${sku.enabled_units} free`;
-      select.appendChild(option);
-    }
-  } catch (err) {
-    // Reader-tier accounts land here; the mode still renders and says why.
-    select.innerHTML = `<option value="">${String(err.message || err)}</option>`;
-  }
-  updateLicenseSeatHint();
-}
-
-function updateLicenseSeatHint() {
-  const hint = $("license-sku-seats");
-  const chosen = licenseSkus.find((sku) => sku.sku_id === $("license-sku")?.value);
-  if (!hint) return;
-  hint.textContent = chosen
-    ? `${chosen.part_number} · ${chosen.available_units} seat(s) available of ${chosen.enabled_units}`
-    : "";
-}
-
 async function handleLicensePreview(button) {
-  const sku = $("license-sku")?.value || "";
+  const sku = selectedSku();
   if (!sku) throw new Error("Choose the license to assign first.");
   const file = $("license-roster-file")?.files?.[0] || null;
   const rosterText = $("license-roster-text")?.value || "";
@@ -781,18 +761,18 @@ async function handleLicensePreview(button) {
       },
     );
     activeJobId = data.job_id;
-    displayAuditJobResult(data);
+    renderLicensingResults(data);
     recordJob(data);
   }, { loadingLabel: "Resolving roster…" });
 }
 
 async function handleLicenseAssign(dryRun, button, { replaceConflicting = false } = {}) {
-  const selected = getSelectedAuditRowsForLicensing();
+  const selected = getSelectedForAssign();
   if (!selected.length) throw new Error("Select at least one resolved roster row.");
-  const sku = $("license-sku")?.value || selected[0]?.sku_id || "";
+  const sku = selectedSku() || selected[0]?.sku_id || "";
   if (!sku) throw new Error("Choose the license to assign first.");
-  const label = licenseSkus.find((item) => item.sku_id === sku)?.name || "the chosen license";
-  const chosen = licenseSkus.find((item) => item.sku_id === sku);
+  const chosen = skuById(sku);
+  const label = chosen?.name || "the chosen license";
   const phrase = "ASSIGN";
 
   if (!dryRun) {
@@ -849,10 +829,10 @@ async function handleLicenseAssign(dryRun, button, { replaceConflicting = false 
       },
     );
     activeJobId = data.job_id;
-    displayAuditJobResult(data);
+    renderLicensingResults(data);
     recordJob(data);
     // Seats moved; the picker would otherwise keep showing the old count.
-    loadLicensingSkus().catch(() => {});
+    loadLicensingSkus(fetchLicensingSkus).catch(() => {});
   }, { loadingLabel: dryRun ? "Planning…" : "Assigning…" });
 }
 
@@ -865,7 +845,7 @@ async function handleLicenseAssign(dryRun, button, { replaceConflicting = false 
  * outcomes behind one confirmation.
  */
 async function handleLicenseGroupMove(dryRun, button) {
-  const selected = getSelectedAuditRowsForGroupMove();
+  const selected = getSelectedForGroupMove();
   if (!selected.length) throw new Error("Select roster rows the preview marked NEEDS GROUP MOVE.");
   const plan = selected[0]?.group_move || {};
   const phrase = "ASSIGN";
@@ -911,7 +891,7 @@ async function handleLicenseGroupMove(dryRun, button) {
       },
     );
     activeJobId = data.job_id;
-    displayAuditJobResult(data);
+    renderLicensingResults(data);
     recordJob(data);
   }, { loadingLabel: dryRun ? "Planning…" : "Writing…" });
 }
@@ -2147,15 +2127,38 @@ function wireEvents() {
     showToast(applied ? `${applied} row(s) set to ${action}` : reason, applied ? "success" : "warning");
   });
 
-  $("tab-import")?.addEventListener("click", () => goToWorkspace("import"));
-  $("tab-audit")?.addEventListener("click", () => goToWorkspace("audit"));
-  $("tab-user-editor")?.addEventListener("click", () => goToWorkspace("user-editor"));
-  $("tab-jobs")?.addEventListener("click", () => goToWorkspace("jobs"));
-  $("tab-settings")?.addEventListener("click", () => goToWorkspace("settings"));
+  // From the markup, not one hand-written line per tab. The licensing tab was
+  // added with a panel, a WORKSPACES entry and no click handler, and the
+  // symptom was a tab that highlighted nothing — which is the exact failure the
+  // workspace table was made declarative to stop.
+  for (const tab of document.querySelectorAll(".workspace-tab")) {
+    tab.addEventListener("click", () => goToWorkspace(tab.dataset.workspace || "import"));
+  }
   document.querySelectorAll(".audit-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
   });
   wireJobsDashboard();
+  // Licensing wires itself the first time it is opened: the subscription list
+  // is a Graph call, and an install that never licenses anything should not pay
+  // for it on every page load.
+  let licensingReady = false;
+  window.addEventListener("warden:workspace-licensing", () => {
+    if (licensingReady) return;
+    licensingReady = true;
+    initLicensingWorkspace({
+      tray: createActionTray({
+        trayId: "licensing-action-bar",
+        actionsId: "licensing-tray-actions",
+        modeId: "licensing-dry-run",
+      }),
+      actions: {
+        preview: (button) => handleLicensePreview(button),
+        assign: (dry, button, options) => handleLicenseAssign(dry, button, options).catch(toastError),
+        groupMove: (dry, button) => handleLicenseGroupMove(dry, button).catch(toastError),
+      },
+    });
+    loadLicensingSkus(fetchLicensingSkus).catch(() => {});
+  });
   window.addEventListener("warden:workspace-jobs", () => onJobsWorkspaceShown());
   window.addEventListener("warden:workspace-user-editor", () => onUserEditorWorkspaceShown());
   window.addEventListener("warden:workspace-settings", () => {
@@ -2285,33 +2288,6 @@ function wireEvents() {
       run: (dry, btn) => handleCloudDelete(dry, btn).catch(toastError),
     },
     {
-      id: "license-assign-replace",
-      label: "Replace & assign",
-      tone: "danger",
-      modes: ["license"],
-      title:
-        "Assign the chosen licence, removing a directly-assigned licence that Graph names as "
-        + "mutually exclusive. Never removes one inherited from a group.",
-      run: (dry, btn) =>
-        handleLicenseAssign(dry, btn, { replaceConflicting: true }).catch(toastError),
-    },
-    {
-      id: "license-group-move",
-      label: "Move licence group",
-      tone: "danger",
-      modes: ["license"],
-      title: "Write the attribute the membership rule reads, for rows the preview planned",
-      run: (dry, btn) => handleLicenseGroupMove(dry, btn).catch(toastError),
-    },
-    {
-      id: "license-assign",
-      label: "Assign license",
-      tone: "danger",
-      modes: ["license"],
-      title: "Assign the license chosen above to the selected roster rows",
-      run: (dry, btn) => handleLicenseAssign(dry, btn).catch(toastError),
-    },
-    {
       id: "alias-fix",
       label: "Fix aliases",
       tone: "danger",
@@ -2351,14 +2327,6 @@ function wireEvents() {
          falls back to the action id, which is still true. */
     });
 
-  $("license-sku")?.addEventListener("change", updateLicenseSeatHint);
-  $("license-preview-btn")?.addEventListener("click", (e) => {
-    handleLicensePreview(e.currentTarget).catch((err) => {
-      showToast(String(err), "error");
-      setDebugOutput({ error: String(err) });
-    });
-  });
-  loadLicensingSkus().catch(() => {});
 
   $("sync-health-btn")?.addEventListener("click", (e) => {
     handleSyncHealthScan(e.currentTarget).catch((err) => {
@@ -2462,7 +2430,6 @@ async function init() {
   // No type auto-detect here: a licence roster is a list of IDs, and which
   // licence it gets is the operator's choice above rather than something to
   // infer from the file.
-  setupDropZone("license-drop-zone", "license-roster-file", "license-file-name", "No file selected");
   wireEvents();
   wireUserEditor();
   wireNameLookup({

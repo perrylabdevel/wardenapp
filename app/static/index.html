@@ -120,6 +120,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               Users
             </button>
+            <button type="button" id="tab-licensing" class="btn btn-secondary workspace-tab" data-workspace="licensing">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M12 7V5a2 2 0 0 0-2-2H8"/><line x1="7" y1="13" x2="11" y2="13"/></svg>
+              Licensing
+            </button>
             <button type="button" id="tab-jobs" class="btn btn-secondary workspace-tab" data-workspace="jobs">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
               Jobs
@@ -414,7 +418,6 @@
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="recycle">Recycle</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud_alias">Aliases</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="sync">Sync health</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="license">Licenses</button>
               <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="compare">Compare</button>
               <p id="audit-mode-hint" class="ml-1 text-[11px] text-slate-500">On-prem hygiene scan</p>
             </div>
@@ -441,32 +444,6 @@
                   <input id="audit-search-base" type="text" class="field-input font-mono text-xs" readonly />
                 </div>
               </details>
-            </div>
-
-            <div id="audit-controls-license" class="hidden flex-col items-stretch gap-2">
-              <div class="min-w-0">
-                <label class="field-label" for="license-sku">License</label>
-                <select id="license-sku" class="field-input field-input-compact">
-                  <option value="">Loading subscriptions…</option>
-                </select>
-                <p id="license-sku-seats" class="mt-0.5 text-[11px] text-slate-500"></p>
-              </div>
-              <div class="min-w-0">
-                <label class="field-label" for="license-roster-file">Roster (CSV or TSV)</label>
-                <div id="license-drop-zone" class="drop-zone py-3">
-                  <input id="license-roster-file" type="file" accept=".csv,.tsv,.txt" class="sr-only" />
-                  <p class="text-xs text-slate-300">
-                    <span class="font-medium text-sky-400">Browse</span> or drop the roster
-                  </p>
-                  <p id="license-file-name" class="mt-0.5 max-w-full truncate text-[11px] text-slate-500">No file selected</p>
-                </div>
-              </div>
-              <div class="min-w-0">
-                <label class="field-label" for="license-roster-text">or paste campus IDs</label>
-                <textarea id="license-roster-text" rows="4" class="field-input font-mono text-xs" placeholder="202145017&#10;202146400"></textarea>
-              </div>
-              <button type="button" id="license-preview-btn" class="btn btn-primary" data-action="license-preview">Preview roster</button>
-              <p class="text-[11px] text-slate-500">Read-only. Resolves each ID to an account and reports what a license run would do.</p>
             </div>
 
             <div id="audit-controls-compare" class="hidden flex-col items-stretch gap-2">
@@ -1268,6 +1245,93 @@
           No inspector: the thing a job row opens is a person, and that lives in
           the Users workspace, which the row already links to.
         -->
+        <!-- Licensing: bring a roster, resolve it, give the accounts a licence.
+             Its own workspace rather than an AD Audit mode, because it is not an
+             audit — every audit mode reads the directory and offers a repair on
+             what it found, and this reads a spreadsheet somebody sent and writes
+             licences. Source + results with no inspector, like Jobs: the thing a
+             resolved row points at is a person, and that is the Users workspace. -->
+        <div id="workspace-licensing" class="hidden min-h-0 flex-1 flex-col">
+          <div id="licensing-shell" class="shell" data-inspector="none">
+            <section id="licensing-toolbar" class="panel shell-pane shell-source">
+              <button type="button" id="licensing-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="licensing-toolbar" title="Collapse the source pane">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+                <span class="sr-only">Collapse the source pane</span>
+              </button>
+              <span class="shell-pane-rail-label" aria-hidden="true">Roster</span>
+              <div class="shell-pane-body flex flex-col items-stretch gap-2 p-3">
+                <div class="min-w-0">
+                  <label class="field-label" for="license-sku">License</label>
+                  <select id="license-sku" class="field-input field-input-compact">
+                    <option value="">Loading subscriptions…</option>
+                  </select>
+                  <p id="license-sku-seats" class="mt-0.5 text-[11px] text-slate-500"></p>
+                </div>
+                <div class="min-w-0">
+                  <label class="field-label" for="license-roster-file">Roster (CSV or TSV)</label>
+                  <div id="license-drop-zone" class="drop-zone py-3">
+                    <input id="license-roster-file" type="file" accept=".csv,.tsv,.txt" class="sr-only" />
+                    <p class="text-xs text-slate-300">
+                      <span class="font-medium text-sky-400">Browse</span> or drop the roster
+                    </p>
+                    <p id="license-file-name" class="mt-0.5 max-w-full truncate text-[11px] text-slate-500">No file selected</p>
+                  </div>
+                </div>
+                <div class="min-w-0">
+                  <label class="field-label" for="license-roster-text">or paste campus IDs</label>
+                  <textarea id="license-roster-text" rows="4" class="field-input font-mono text-xs" placeholder="202145017&#10;202146400"></textarea>
+                </div>
+                <button type="button" id="license-preview-btn" class="btn btn-primary" data-action="license-preview">Preview roster</button>
+                <p class="text-[11px] text-slate-500">Read-only. Resolves each ID to an account and reports what a license run would do.</p>
+              </div>
+            </section>
+
+            <div id="licensing-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the source pane" title="Drag to resize · double-click to reset"></div>
+
+            <section id="licensing-results-panel" class="panel shell-results flex min-h-0 flex-1 flex-col">
+              <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
+                <h2 class="mr-1 text-sm font-semibold text-slate-200">Roster</h2>
+                <div id="licensing-summary" class="flex flex-wrap gap-1.5"></div>
+                <div class="ml-auto flex flex-wrap items-center gap-2">
+                  <select id="licensing-status-filter" class="field-input field-input-compact" aria-label="Filter by verdict">
+                    <option value="">All verdicts</option>
+                  </select>
+                  <input id="licensing-search-filter" type="search" placeholder="Search…" class="field-input field-input-compact w-40" aria-label="Search roster rows" />
+                  <details class="grid-col-menu">
+                    <summary class="btn btn-secondary text-xs">Columns</summary>
+                    <div id="licensing-column-menu" class="grid-col-menu-panel"></div>
+                  </details>
+                  <div id="licensing-report-links" class="flex flex-wrap gap-2"></div>
+                </div>
+              </div>
+
+              <div id="licensing-action-bar" class="hidden shrink-0 flex-wrap items-center gap-2 border-b border-amber-900/40 bg-amber-950/20 px-3 py-1.5 text-xs action-tray">
+                <span id="licensing-selection-count" class="font-medium text-amber-200/90">0 selected</span>
+                <label class="tray-mode" title="Plan and report without assigning anything">
+                  <input id="licensing-dry-run" type="checkbox" class="rounded border-slate-600 bg-slate-800" checked />
+                  <span>Dry run</span>
+                </label>
+                <div id="licensing-tray-actions" class="flex flex-wrap items-center gap-2"></div>
+                <a href="#" id="licensing-open-in-jobs" class="ml-auto text-[11px] text-sky-400 hover:text-sky-300 hidden">Open in Jobs</a>
+              </div>
+
+              <div class="table-wrap min-h-0 flex-1 overflow-auto">
+                <table id="licensing-table" class="w-full text-sm">
+                  <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500"></thead>
+                  <tbody class="divide-y divide-slate-800/80">
+                    <tr id="licensing-empty-state">
+                      <td colspan="11" class="px-3 py-14 text-center text-slate-500">
+                        <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><line x1="7" y1="13" x2="11" y2="13"/></svg>
+                        Choose a license and a roster, then preview — resolved rows appear here.
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
         <div id="workspace-jobs" class="hidden min-h-0 flex-1 flex-col">
           <div id="jobs-shell" class="shell">
           <aside id="jobs-source" class="panel shell-pane shell-source">

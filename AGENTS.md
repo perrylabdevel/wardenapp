@@ -296,7 +296,7 @@ host. Host-specific keys when the Tailscale name or port differs:
 - **AD Audit:** on-prem hygiene scan, CSV compare, move/disable remediation, optional M365 sign-in (Graph)
 - **Cloud audit:** full Entra scan for **cloud-only** accounts (stale sign-in, duplicates, disabled) plus recycle-bin **SOFT_DELETED** rows; Entra **soft-delete** / **restore** / **enable** via cloud remediation. Restore is recycle-bin only — a DISABLED account needs enable, not restore
 - **Bulk licensing (`transform/license_roster.py`, `services/license_service.py`):** a department
-  sends a spreadsheet of campus IDs and one license to give them. AD Audit → **Licenses** reads the
+  sends a spreadsheet of campus IDs and one license to give them. The **Licensing** workspace reads the
   ID column only (`extensionAttribute3`), in CSV, TSV or a bare pasted list, and previews before it
   writes: every ID resolves to `READY` / `ALREADY_ASSIGNED` / `NOT_FOUND` / `AMBIGUOUS` /
   `NO_CLOUD_USER`, and only the first two can be selected for a run. **Unusable lines are reported,
@@ -356,6 +356,17 @@ host. Host-specific keys when the Tailscale name or port differs:
   finished reaped the working directory out from under a run that had not started.
   "Already running" is now recognised on stdout as well as stderr, because the two hops report it
   differently and it is the same answer.
+- **Licensing is its own workspace (`licensing.js`), not an AD Audit mode.** It was the seventh
+  mode until 2026-08-13 and did not belong: every audit mode reads the directory and offers a
+  repair on what it found, and this reads a spreadsheet somebody sent and *writes licences*. The
+  give-away was in the markup — it was the one mode that did not use the scan toolbar, because it
+  was not scanning. Source + results, **no inspector**, the two-pane shape Jobs uses: every verdict
+  resolves to one prose `details` line meant to be read in the grid, and the thing a resolved row
+  points at is a person, which is Users. It owns its selection over the shared `grid.js` — the same
+  thing `jobs.js` and `directory.js` do. There is **no shared findings-panel abstraction** in this
+  app and this deliberately did not invent one: `grid.js` is the shared layer, and each screen owns
+  the selection and filters that mean something different on it. Licensing jobs opened from Jobs
+  land here. Covered by `tests/test_licensing_browser.py`.
 - **Settings UI:** operator-editable `config.yaml` fields
 - **User editor:** lookup (LDAP + Graph fallback for cloud-only), edit, proxy heal, rename, manual create, cloud check, EXO alias fix (WinRM + cert auth on MVSU-AZURE). Directory bulk actions: heal, disable, **enable + restore to a chosen OU**, delete, **send SSO document**. The account card's Lifecycle tab carries the same per-account writes — disable, enable + restore OU, delete — so a person reached through Find or a deep link does not have to be found again in a grid to act on. See [docs/USER-EDITOR.md](docs/USER-EDITOR.md).
 - **SSO document dispatch (`sso-dispatch.js`, `services/sso_dispatch_service.py`):** the

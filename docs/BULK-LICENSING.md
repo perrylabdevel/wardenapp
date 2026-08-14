@@ -1,6 +1,6 @@
 # Bulk licensing — a roster of campus IDs, one license
 
-**Where:** AD Audit workspace → **Licenses** mode
+**Where:** the **Licensing** workspace (its own tab)
 **Endpoints:** `GET /api/licensing/skus`, `POST /api/licensing/roster/preview`, `POST /api/licensing/assign`
 **Jobs:** `license_roster` (the preview), `license_assign` (the write)
 **Permission:** `license.manage` throughout; a live assign also needs `write.execute` and a typed `ASSIGN`
@@ -190,6 +190,19 @@ licensing:
 
 The `licensing.student` / `licensing.staff` SKUs are unrelated — those are the defaults the
 **import** path assigns. Roster licensing always uses the license chosen on screen.
+
+## Why it is not an AD Audit mode
+
+It was one until 2026-08-13, and it did not belong there. Every audit mode reads the
+directory, finds problems, and offers a repair on what it found; this reads a spreadsheet
+somebody sent and **writes licences** — the rows are not problems discovered, they are a
+request being fulfilled. The give-away was in the markup: it was the one mode that did not
+use the scan toolbar, because it was not scanning.
+
+The workspace is source + results with **no inspector**, the same two-pane shape as Jobs.
+Every verdict already resolves to one prose `details` line built to be read in the grid, and
+the thing a resolved row points at is a person — which is the Users workspace. A licensing
+job opened from Jobs lands here rather than in AD Audit.
 
 ## Reports
 

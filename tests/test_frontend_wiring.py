@@ -560,3 +560,25 @@ def test_every_workspace_tab_has_a_panel_and_an_entry() -> None:
         assert f'id="workspace-{name}"' in markup, (
             f"workspace '{name}' is registered but #workspace-{name} is not in the markup"
         )
+
+
+def test_workspace_tabs_are_wired_from_the_markup_not_one_by_one() -> None:
+    """A tab with a panel, a table entry and no click handler highlights nothing.
+
+    That happened: the Licensing tab shipped with everything except its
+    `addEventListener`, because the handlers were five hand-written lines that
+    named each workspace a sixth time. Wiring them from `.workspace-tab` makes
+    the markup the only list.
+    """
+    import re
+
+    app_js = (Path(__file__).resolve().parents[1] / "app/static/js/app.js").read_text(encoding="utf-8")
+    per_tab = re.findall(r'\$\("tab-[\w-]+"\)\?\.addEventListener\("click"', app_js)
+    assert not per_tab, (
+        f"{len(per_tab)} workspace tab(s) are wired by hand: {per_tab}. "
+        "Wire them from document.querySelectorAll('.workspace-tab') so adding a "
+        "workspace cannot forget one."
+    )
+    assert 'querySelectorAll(".workspace-tab")' in app_js, (
+        "nothing wires the workspace tabs from the markup"
+    )

@@ -1756,7 +1756,7 @@ export function updateFileList(files, targetId = "file-list", emptyText = "No fi
 let auditRows = [];
 let auditStaleThresholdDays = 365;
 let auditRemediationMode = "ad";
-/** Toolbar mode: ad | cloud | cloud_alias | compare */
+/** Toolbar mode — one of AUDIT_MODES. */
 let auditUiMode = "ad";
 let lastAuditJobId = "";
 let selectedAuditKeys = new Set();
@@ -1823,13 +1823,6 @@ const AUDIT_MODES = {
     // would hide exactly the finding nobody expected.
     categories: () => null,
   },
-  license: {
-    hint: "Bulk licensing — resolve a roster of campus IDs, then assign one license",
-    controls: "license",
-    runButton: "",
-    staleDays: false,
-    categories: () => null,
-  },
   compare: {
     hint: "source CSV vs AD — missing accounts and ID/mail mismatches",
     controls: "compare",
@@ -1842,7 +1835,7 @@ const AUDIT_MODES = {
   },
 };
 
-const AUDIT_CONTROL_GROUPS = ["scan", "license", "compare"];
+const AUDIT_CONTROL_GROUPS = ["scan", "compare"];
 
 function auditRowKey(row) {
   return row.audit_row_key || row.distinguished_name || row.cloud_id || row.user_principal_name || "";
@@ -1875,12 +1868,6 @@ const AUDIT_CATEGORIES_CLOUD = new Set([
 ]);
 
 const AUDIT_CATEGORIES_RECYCLE = new Set(["AD_DELETED"]);
-
-/** Preview verdicts a licence run may act on. Mirrors ASSIGNABLE_STATUSES. */
-const LICENSE_ASSIGNABLE = new Set(["READY", "ALREADY_ASSIGNED"]);
-
-/** Rows whose licence comes from a dynamic group: a different write entirely. */
-const LICENSE_GROUP_MOVE = new Set(["NEEDS_GROUP_MOVE"]);
 
 const AUDIT_CATEGORIES_CLOUD_ALIAS = new Set([
   "MISSPELLING",
@@ -1949,7 +1936,6 @@ function auditSummaryBadgesForRunType(runType = "") {
   }
   if (runType === "ad_compare") return AUDIT_CATEGORIES_COMPARE;
   if (runType === "sync_health" || runType === "sync_heal") return null;
-  if (runType === "license_roster" || runType === "license_assign") return null;
   if (
     runType === "ad_remediate"
     || runType === "ad_delete"
@@ -1980,13 +1966,6 @@ function isAuditRowSelectable(row) {
   // in `sync_errors.py` and this list would be the copy that goes stale.
   if (auditRemediationMode === "sync") {
     return Boolean((row.heal_actions || []).length);
-  }
-
-  // Licensing acts on what the preview resolved, and on nothing else: a row it
-  // could not match to one account has no cloud object to license, and ticking
-  // it would only produce a failure with the operator's name on it.
-  if (auditRemediationMode === "license") {
-    return LICENSE_ASSIGNABLE.has(category) || LICENSE_GROUP_MOVE.has(category);
   }
 
   if (auditRemediationMode === "cloud") {
@@ -2056,20 +2035,6 @@ export function getSelectedAuditRowsForCloudEnable() {
 
 export function getSelectedAuditRowsForCloudAliasRemediation() {
   if (auditRemediationMode !== "cloud_alias") return [];
-  return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
-}
-
-/** Roster rows that need an attribute written to change their licence group. */
-export function getSelectedAuditRowsForGroupMove() {
-  if (auditRemediationMode !== "license") return [];
-  return getSelectedAuditRows().filter((row) =>
-    LICENSE_GROUP_MOVE.has(row.status || row.category || ""),
-  );
-}
-
-/** Roster rows the preview resolved to a licensable account. */
-export function getSelectedAuditRowsForLicensing() {
-  if (auditRemediationMode !== "license") return [];
   return getSelectedAuditRows().filter((row) => isAuditRowSelectable(row));
 }
 
@@ -2300,6 +2265,10 @@ const WORKSPACES = {
   },
   "user-editor": {
     subtitle: "Browse, look up, and edit accounts — heal, rename, cloud alias fix, bulk actions",
+    notify: true,
+  },
+  licensing: {
+    subtitle: "Roster of campus IDs → resolve → assign a Microsoft 365 license",
     notify: true,
   },
   jobs: {
@@ -2968,9 +2937,6 @@ export function renderAuditResults(data) {
   } else if (data.run_type === "cloud_alias_audit" || data.run_type === "cloud_alias_batch_fix") {
     auditRemediationMode = "cloud_alias";
     auditUiMode = "cloud_alias";
-  } else if (data.run_type === "license_roster" || data.run_type === "license_assign") {
-    auditRemediationMode = "license";
-    auditUiMode = "license";
   } else if (data.run_type === "ad_recycle_audit") {
     auditRemediationMode = "recycle";
     auditUiMode = "recycle";
