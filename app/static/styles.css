@@ -848,6 +848,54 @@ body::before {
   border-color: rgba(56, 189, 248, 0.35);
   background: rgba(14, 165, 233, 0.1);
 }
+/* Job history as a table. The list used to be a stack of cards in a 240px pane
+   because that is what fits in 240px; with the width it is rows, and rows line
+   their fields up so two runs can be compared by eye without opening either. */
+.jobs-row { cursor: pointer; transition: background-color 0.12s ease; }
+.jobs-row:hover { background: var(--surface-hover); }
+.jobs-row-active { background: var(--accent-soft); }
+.jobs-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jobs-mode {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+}
+.jobs-mode-live {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.jobs-mode-dry { color: var(--text-faint); border-color: var(--border-strong); }
+/* Named rather than arbitrary Tailwind values: the vendored build is committed,
+   and a `max-w-[22rem]` that was never compiled into it silently does nothing.
+   test_every_arbitrary_tailwind_class_exists_in_the_vendored_build catches it. */
+.jobs-source-cell { max-width: 22rem; }
+.jobs-type-select { min-width: 9rem; }
+
+/* A row of controls above a workspace, as opposed to a column of them beside
+   it. Wraps rather than scrolls: unlike the tab strips these carry no reading
+   order, so a second line costs nothing. */
+.workspace-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.workspace-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
 .jobs-running-badge {
   display: inline-block;
   margin-left: 0.35rem;

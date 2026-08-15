@@ -565,23 +565,36 @@ def _show_jobs(page) -> None:
     page.wait_for_timeout(400)
 
 
-def test_jobs_filters_and_list_share_one_source_pane(page):
-    """Choosing a job is one step, so it is one pane.
+def test_the_job_list_is_the_jobs_workspace(page):
+    """Job history is a list, so the list gets the window.
 
-    The filters used to be a full-width band above everything, permanently
-    costing the report sheet that height whether or not anyone was filtering.
+    It used to be the source step: four filters stacked down a 240px pane with
+    the history crammed underneath them, while the report sheet held the other
+    two-thirds showing "Select a job" until something was clicked. The filters
+    are a toolbar over a full-width table now, and the report is a drawer.
     """
     _show_jobs(page)
-    source = page.locator("#jobs-source").bounding_box()
-    report = page.locator("#jobs-report-panel").bounding_box()
+    toolbar = page.locator("#workspace-jobs .workspace-toolbar").bounding_box()
+    listing = page.locator("#jobs-list-panel").bounding_box()
 
     assert page.locator("#jobs-filter-type").is_visible() is True
-    assert page.locator("#jobs-list").is_visible() is True
-    # Both are inside the one pane, and that pane is left of the sheet.
-    assert page.locator("#jobs-source #jobs-filter-type").count() == 1
-    assert page.locator("#jobs-source #jobs-list").count() == 1
-    assert source["x"] + source["width"] <= report["x"] + 1
-    assert report["height"] > 600, "the report sheet is still under a full-width filter band"
+    assert page.locator("#jobs-table").is_visible() is True
+    # Filters above the list, not beside it, and no source pane at all.
+    assert toolbar["y"] + toolbar["height"] <= listing["y"] + 1
+    assert page.locator("#jobs-source").count() == 0
+    assert page.locator("#jobs-shell > .shell-source").count() == 0
+    # The list has the width the report sheet used to reserve.
+    assert listing["width"] > 900, "the job list is not full width"
+
+
+def test_the_jobs_report_is_a_drawer_that_starts_closed(page):
+    """"Select a job to open its report sheet" was two-thirds of the window
+    saying nothing had been clicked yet. The drawer only exists once one has."""
+    _show_jobs(page)
+    assert page.locator("#jobs-report-panel").is_visible() is False
+    # The grip goes with the pane, same rule as every other inspector.
+    assert page.locator("#jobs-report-divider").is_visible() is False
+    assert page.locator("#jobs-detail-empty").count() == 0
 
 
 def test_the_old_jobs_divider_is_gone(page):
@@ -589,34 +602,29 @@ def test_the_old_jobs_divider_is_gone(page):
     _show_jobs(page)
     assert page.locator("#jobs-divider").count() == 0
     assert page.locator("#jobs-split").count() == 0
-    assert page.locator("#jobs-source-divider").count() == 1
-
-
-def test_collapsing_the_jobs_source_pane_gives_the_sheet_the_width(page):
-    _show_jobs(page)
-    before = _width(page, "#jobs-report-panel")
-
-    page.click("#jobs-source-toggle")
-    page.wait_for_timeout(400)
-
-    assert page.get_attribute("#jobs-source", "data-collapsed") == "true"
-    assert page.locator("#jobs-list").is_visible() is False
-    assert _width(page, "#jobs-report-panel") > before + 150
+    assert page.locator("#jobs-report-divider").count() == 1
 
 
 def test_each_workspace_keeps_its_own_collapsed_choice(page):
     """`warden.shell.<name>.*` — three shells, three sets of state."""
-    _show_jobs(page)
-    page.click("#jobs-source-toggle")
+    _show_findings(page)
+    page.click("#audit-source-toggle")
     page.wait_for_timeout(300)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true"
 
     page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('import')); void 0;")
     page.wait_for_timeout(300)
     assert page.get_attribute("#import-config", "data-collapsed") == "false"
 
-    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;")
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('settings')); void 0;")
     page.wait_for_timeout(300)
-    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false"
+    assert page.get_attribute("#settings-source", "data-collapsed") == "false"
+
+    # …and the one that was collapsed still is.
+    _show_findings(page)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true"
+    page.click("#audit-source-toggle")
+    page.wait_for_timeout(300)
 
 
 # --------------------------------------------------------------------------
@@ -806,9 +814,10 @@ def test_every_workspace_is_on_the_shell(page):
     ):
         assert page.locator(container).count() == 1, f"{container} is missing"
 
-    # A source pane where there is something to configure. Users is the one
-    # workspace with nothing — see test_users_has_no_source_pane.
-    for container in ("#import-shell", "#audit-shell", "#jobs-shell", "#settings-shell"):
+    # A source pane where there is something to configure. Users and Jobs have
+    # nothing — see test_users_has_no_source_pane and
+    # test_the_job_list_is_the_jobs_workspace.
+    for container in ("#import-shell", "#audit-shell", "#settings-shell"):
         assert page.locator(f"{container} > .shell-source").count() == 1, (
             f"{container} has no source pane"
         )
