@@ -122,6 +122,7 @@ import {
   markReportUnseen,
   toggleReportMenu,
 } from "./report-menu.js";
+import { initStatusMenus } from "./status-menu.js";
 import { initThemeManager } from "./theme-manager.js";
 import { initThemeEditor } from "./theme-editor.js";
 import { initDensity } from "./density.js";
@@ -2513,6 +2514,7 @@ async function init() {
   // the URL update and snapshot refresh that goToWorkspace does.
   initSidebar();
   initReportMenu({ onOpenJobsWorkspace: () => setWorkspace("jobs") });
+  initStatusMenus();
   initSystemRail();
   applyStartupDeepLink();
 

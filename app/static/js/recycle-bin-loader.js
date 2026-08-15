@@ -173,8 +173,8 @@ function setRecycleMode(active) {
   if (!panel || !btn) return;
   panel.classList.toggle("hidden", !active);
   panel.classList.toggle("flex", active);
-  btn.classList.toggle("btn-primary", active);
-  btn.classList.toggle("btn-secondary", !active);
+  btn.classList.toggle("workspace-tab-item-active", active);
+  btn.setAttribute("aria-selected", String(active));
   if (active) {
     for (const panelId of USER_EDITOR_PANELS) {
       const other = document.getElementById(panelId);
@@ -189,8 +189,8 @@ function setRecycleMode(active) {
       "user-editor-mode-duplicates",
     ]) {
       const otherBtn = document.getElementById(id);
-      otherBtn?.classList.remove("btn-primary");
-      otherBtn?.classList.add("btn-secondary");
+      otherBtn?.classList.remove("workspace-tab-item-active");
+      otherBtn?.setAttribute("aria-selected", "false");
     }
     $("user-editor-detail-column")?.classList.add("hidden");
     $("user-editor-detail-column")?.classList.remove("flex");

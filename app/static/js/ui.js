@@ -902,33 +902,43 @@ export function setDebugOutput(data) {
   }
 }
 
-export function setAdStatus(state, detail = "") {
-  const pill = $("ad-status-pill");
+/**
+ * Write one status chip's state and label.
+ *
+ * These two setters used to assign `className` and `textContent` outright. Both
+ * are now menu toggles carrying a caret and a label span, and either assignment
+ * would have thrown that markup away on the first status poll — the chip would
+ * lose its caret seconds after load and never get it back. So: swap only the
+ * state class, and write only into the label.
+ */
+function setStatusPill(id, labels, state, detail) {
+  const pill = $(id);
   if (!pill) return;
-  pill.className = `status-pill status-pill-${state}`;
-  const labels = {
+  for (const cls of [...pill.classList]) {
+    if (cls.startsWith("status-pill-") && cls !== "status-pill-menu") pill.classList.remove(cls);
+  }
+  pill.classList.add("status-pill", `status-pill-${state}`);
+  (pill.querySelector("[data-status-label]") || pill).textContent = labels[state] || labels.unknown;
+  if (detail) pill.title = detail;
+}
+
+export function setAdStatus(state, detail = "") {
+  setStatusPill("ad-status-pill", {
     ok: "AD: connected",
     error: "AD: error",
     unknown: "AD: unknown",
     checking: "AD: checking…",
-  };
-  pill.textContent = labels[state] || labels.unknown;
-  if (detail) pill.title = detail;
+  }, state, detail);
 }
 
 export function setAdSyncStatus(state, detail = "") {
-  const pill = $("adsync-status-pill");
-  if (!pill) return;
-  pill.className = `status-pill status-pill-${state}`;
-  const labels = {
+  setStatusPill("adsync-status-pill", {
     ok: "Sync: ready",
     error: "Sync: error",
     unknown: "Sync: —",
     checking: "Sync: checking…",
     running: "Sync: running…",
-  };
-  pill.textContent = labels[state] || labels.unknown;
-  if (detail) pill.title = detail;
+  }, state, detail);
 }
 
 /** Statuses the rows on screen actually carry. */
@@ -2064,15 +2074,13 @@ export function setAuditUiMode(mode) {
 function updateAuditToolbar() {
   for (const btn of document.querySelectorAll(".audit-mode-btn")) {
     const active = btn.dataset.auditMode === auditUiMode;
-    btn.classList.toggle("btn-primary", active);
-    btn.classList.toggle("btn-secondary", !active);
+    btn.classList.toggle("workspace-tab-item-active", active);
+    btn.setAttribute("aria-selected", String(active));
   }
   const config = AUDIT_MODES[auditUiMode] || AUDIT_MODES.ad;
 
-  const hint = $("audit-mode-hint");
-  if (hint) hint.textContent = config.hint;
-  // The mode hint is already the one-line description of what this scan reads.
-  // The header says the same thing about the workspace, so let the mode win.
+  // The mode hint is the one-line description of what this scan reads, and the
+  // header is the only place it is printed — see the note in the source pane.
   setWorkspaceSubtitle("audit", config.hint);
 
   for (const group of AUDIT_CONTROL_GROUPS) {

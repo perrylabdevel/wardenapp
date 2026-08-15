@@ -1632,8 +1632,11 @@ function setUserEditorMode(mode) {
     const panel = $(panelId);
     panel?.classList.toggle("hidden", !isActive);
     if (isFlex) panel?.classList.toggle("flex", isActive);
-    $(buttonId)?.classList.toggle("btn-primary", isActive);
-    $(buttonId)?.classList.toggle("btn-secondary", !isActive);
+    // Create is the one button in this list that is not a tab — it stays a
+    // primary button beside the strip, so its active state is the panel being
+    // open, not a tab underline it does not have.
+    $(buttonId)?.classList.toggle("workspace-tab-item-active", isActive);
+    $(buttonId)?.setAttribute("aria-selected", String(isActive));
   }
 
   // Create is a full-width form — its own two-column field layout does not
@@ -2040,14 +2043,12 @@ export function wireUserEditor() {
   usersShell = initShell({
     name: "users",
     containerId: "users-shell",
-    sourceId: "user-editor-source",
-    sourceDividerId: "user-editor-source-divider",
-    sourceToggleId: "user-editor-source-toggle",
+    // No source pane: the mode stack that filled it is a tab strip above the
+    // shell now, and nothing else in this workspace configures a scan from a
+    // left-hand column. initShell skips the source wiring when it has no ids.
     inspectorId: "user-editor-detail-column",
     inspectorDividerId: "user-editor-divider",
     inspectorCloseId: "user-editor-detail-close",
-    minSourcePx: 200,
-    maxSourcePx: 420,
     minInspectorPx: 380,
     maxInspectorPx: 760,
   });

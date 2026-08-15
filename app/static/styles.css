@@ -527,6 +527,104 @@ body::before {
 .status-pill-checking::before,
 .status-pill-running::before { animation: pulse-dot 1.2s ease-in-out infinite; }
 
+/* Workspace mode tabs.
+   A strip of modes over the grid they fill, replacing pill groups that wrapped
+   inside a 280px pane into rows whose shape carried no meaning. Underline
+   rather than filled buttons: these choose what the pane below shows, and a
+   filled primary button beside a filled primary run button was two different
+   promises in the same style. Scrolls rather than wraps — the reading order is
+   the point, so it stays one line at every width. */
+.workspace-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.15rem;
+  flex: none;
+  margin-bottom: 0.6rem;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.workspace-tab-item {
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.workspace-tab-item:hover { color: var(--text); background: var(--surface-subtle); }
+.workspace-tab-item-active,
+.workspace-tab-item-active:hover {
+  color: var(--accent-strong);
+  border-bottom-color: var(--accent-strong);
+  background: transparent;
+}
+.workspace-tab-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* A strip that carries one action alongside the views. The action keeps button
+   styling: it does not select a view, it starts one. */
+.workspace-tabs-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex: none;
+  margin-bottom: 0.6rem;
+}
+.workspace-tabs-row .workspace-tabs { flex: 1 1 auto; margin-bottom: 0; }
+.workspace-tabs-action { flex: none; margin-bottom: 0.25rem; }
+
+/* Recently opened accounts, as a row under the tabs rather than a block in a
+   pane. `hidden` has to win over the flex display, same pattern as the mode
+   panels. */
+.user-editor-recent { display: flex; flex: none; margin-bottom: 0.6rem; }
+.user-editor-recent.hidden { display: none; }
+
+/* A chip that opens its own verbs. The caret is the only thing that separates
+   it from the read-only chip beside it (operator identity), so it stays visible
+   rather than appearing on hover — a menu nobody knows is a menu is a label. */
+.status-menu { position: relative; display: inline-flex; }
+.status-pill-menu { cursor: pointer; padding-right: 0.4rem; }
+.status-pill-menu:hover { border-color: currentColor; }
+.status-pill-caret {
+  width: 0.7rem;
+  height: 0.7rem;
+  opacity: 0.65;
+  transition: transform 0.14s ease;
+}
+.status-pill-menu[aria-expanded="true"] .status-pill-caret { transform: rotate(180deg); }
+.status-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.4rem);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: max-content;
+  min-width: 13rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-md);
+}
+.status-menu-panel[hidden] { display: none; }
+.status-menu-panel .section-label { margin-bottom: 0.15rem; }
+.status-menu-item { width: 100%; justify-content: flex-start; }
+@media (prefers-reduced-motion: reduce) {
+  .status-pill-caret { transition: none; }
+}
+
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.7); }

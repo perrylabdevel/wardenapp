@@ -602,16 +602,44 @@ def _open_account(page) -> None:
     page.wait_for_timeout(700)
 
 
-def test_users_mode_buttons_are_the_source_pane(page):
-    """Directory, Find, Paste list, Create, Duplicate IDs all answer the same
-    question — which accounts — so they are the source step, not a toolbar."""
-    _show_users(page)
-    source = page.locator("#user-editor-source").bounding_box()
-    master = page.locator("#user-editor-master").bounding_box()
+def test_users_views_are_tabs_and_create_is_a_button(page):
+    """The five views are a tab strip over the grid; creating an account is not.
 
-    assert page.locator("#user-editor-source #user-editor-mode-directory").count() == 1
-    assert page.locator("#user-editor-source #user-editor-mode-duplicates").count() == 1
-    assert source["x"] + source["width"] <= master["x"] + 1
+    These six controls used to be one vertical stack in the source pane, styled
+    identically, holding three different kinds of thing: views, reports, and an
+    action that writes to AD. "+ Create user" sitting fourth in a list of places
+    to look was the tell. The views are tabs now and Create is a primary button
+    beside them, so the styling says which one leaves a mark on the directory.
+    """
+    _show_users(page)
+    tabs = page.locator("#workspace-user-editor .workspace-tabs")
+    assert tabs.count() == 1
+
+    for mode in ("directory", "find", "lookup", "duplicates", "recycle"):
+        assert tabs.locator(f"#user-editor-mode-{mode}").count() == 1, mode
+    # The action is in the row, but outside the tab list.
+    assert tabs.locator("#user-editor-mode-create").count() == 0
+    create = page.locator("#user-editor-mode-create")
+    assert "btn-primary" in (create.get_attribute("class") or "")
+
+    # The strip sits above the grid rather than beside it, and stays one line.
+    strip = tabs.bounding_box()
+    master = page.locator("#user-editor-master").bounding_box()
+    assert strip["y"] + strip["height"] <= master["y"] + 1
+    assert tabs.evaluate("el => el.scrollHeight <= el.clientHeight + 2")
+
+
+def test_users_has_no_source_pane(page):
+    """Nothing is left to configure from a left-hand column.
+
+    Every view here either fills the grid or is a form in the results area, so
+    once the mode stack became a tab strip the pane held only a "Recent" list
+    that is hidden until an account has been opened — an empty bordered column
+    on first load. The grid takes that width instead.
+    """
+    _show_users(page)
+    assert page.locator("#users-shell > .shell-source").count() == 0
+    assert page.locator("#user-editor-recent").is_visible() is False
 
 
 def test_the_detail_pane_is_absent_until_an_account_is_chosen(page):
@@ -718,11 +746,13 @@ def test_the_source_toggle_never_sits_on_the_pane_content(page):
 
     # Rectangles, not horizontal extent: a control that ends past the toggle's
     # left edge is fine as long as it sits below it, which most of them do.
+    # Users is absent: its source pane is gone, so there is no toggle to clear.
+    # Audit's first pane control is the stale-days field now that the mode
+    # buttons are a tab strip above the shell rather than the pane's first row.
     for show, content_sel, toggle_sel in (
         (_show_settings, "#settings-search", "#settings-source-toggle"),
-        (_show_findings, ".audit-mode-btn:last-of-type", "#audit-source-toggle"),
+        (_show_findings, "#audit-stale-days", "#audit-source-toggle"),
         (_show_preview, "#import-mode-paste", "#import-source-toggle"),
-        (_show_users, "#user-editor-mode-directory", "#user-editor-source-toggle"),
     ):
         show(page)
         content = page.locator(content_sel).bounding_box()
@@ -741,6 +771,10 @@ def test_every_workspace_is_on_the_shell(page):
         "#settings-shell",
     ):
         assert page.locator(container).count() == 1, f"{container} is missing"
+
+    # A source pane where there is something to configure. Users is the one
+    # workspace with nothing — see test_users_has_no_source_pane.
+    for container in ("#import-shell", "#audit-shell", "#jobs-shell", "#settings-shell"):
         assert page.locator(f"{container} > .shell-source").count() == 1, (
             f"{container} has no source pane"
         )
