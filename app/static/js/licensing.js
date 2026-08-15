@@ -22,7 +22,7 @@
 
 import { $, paintGate, showToast, updateFileList } from "./ui.js";
 import { initShell } from "./shell.js";
-import { tagHtml } from "./tags.js";
+import { tagHtml, toggleSelectFilter, toggleTextFilter } from "./tags.js";
 import { escapeHtml } from "./format.js";
 import {
   applySavedColumnOrder,
@@ -298,15 +298,41 @@ function render() {
   updateSelectionCount();
 }
 
+/**
+ * Verdict counts, as a way into the rows they count.
+ *
+ * Import and Audit both settled on the same contract — a count of a category is
+ * a filter for that category, and the badge is coloured by what the category
+ * means. This strip was the odd one out: inert spans, no colour, and the count
+ * printed after the label where the other two print it first. Three workspaces
+ * disagreeing about how to read a number.
+ *
+ * Only the verdicts some row on screen actually carries become buttons. A
+ * preview summary also reports parse failures for lines that never resolved to
+ * a row, and a filter for one of those would empty the grid.
+ */
 function renderSummary(summary) {
   const host = $("licensing-summary");
   if (!host) return;
   host.innerHTML = "";
+  const filterable = new Set(rows.map(rowStatus).filter(Boolean));
+
   for (const [key, count] of Object.entries(summary || {})) {
     if (!count) continue;
-    const badge = document.createElement("span");
-    badge.className = "summary-badge";
-    badge.textContent = `${key.replace(/_/g, " ")} ${count}`;
+    const clickable = filterable.has(key);
+    const badge = document.createElement(clickable ? "button" : "span");
+    badge.className = `summary-badge status-${key}${clickable ? " summary-badge-filter" : ""}`;
+    badge.textContent = `${count} ${key.replace(/_/g, " ").toLowerCase()}`;
+    if (clickable) {
+      badge.type = "button";
+      badge.title = `Show only ${key.replace(/_/g, " ").toLowerCase()} rows`;
+      badge.addEventListener("click", () => {
+        if (!toggleSelectFilter($("licensing-status-filter"), key)) {
+          toggleTextFilter($("licensing-search-filter"), key);
+        }
+        render();
+      });
+    }
     host.appendChild(badge);
   }
 }

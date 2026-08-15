@@ -689,6 +689,20 @@ body::before {
 .summary-badge.status-LICENSE_ASSIGNED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
 .summary-badge.status-LICENSE_FAILED { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
 
+/* Licensing verdicts. ASSIGNED and READY are already green above; these are the
+   rest of what a roster preview reports. "Already assigned" is deliberately
+   neutral rather than green — it is a row the run will not touch, not a
+   success — and the two ambiguity verdicts are amber because they are the ones
+   an operator has to resolve by hand before the run means anything. */
+.summary-badge.status-ASSIGNED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
+.summary-badge.status-ALREADY_ASSIGNED,
+.summary-badge.status-LICENSE_ALREADY_ASSIGNED { color: var(--text-dim); border-color: var(--border-strong); }
+.summary-badge.status-AMBIGUOUS_ID_MATCH,
+.summary-badge.status-AMBIGUOUS_PARSE,
+.summary-badge.status-MULTI_ON_LINE,
+.summary-badge.status-NAME_MATCHES_OTHER_ACCOUNT,
+.summary-badge.status-ONLY_MATCH_IN_EXCLUDED_OU { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
+
 .summary-badge.status-MISSING_EXT3 { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
 .summary-badge.status-OU_SUMMARY { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
 .summary-badge.status-AD_ONLY { color: var(--accent-alt); border-color: color-mix(in srgb, var(--accent-alt) 42%, var(--border-strong)); }
