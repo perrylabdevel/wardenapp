@@ -1650,10 +1650,14 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 }
 .shell-results { min-width: 0; }
 
-/* The source pane is a fixed-width column, not a share of the window: a scan
-   toolbar that grows with the monitor is not what "wider" means here. */
+/* The source pane is a near-fixed column, not a share of the window: a scan
+   toolbar that grows with the monitor is not what "wider" means here. The
+   clamp gives it a little room on a wide monitor without ever letting it
+   become a third of the window — 280px was tight enough that Import's form
+   had nowhere to put a DN. Both ends stay inside the drag limits in
+   shell.js (240–560px), and a saved drag width overrides this. */
 @media (min-width: 1024px) {
-  .shell-source { flex: 0 0 280px; width: 280px; }
+  .shell-source { flex: 0 0 clamp(280px, 22vw, 360px); width: clamp(280px, 22vw, 360px); }
   .shell-inspector { flex: 0 0 320px; width: 320px; }
 }
 
@@ -2355,13 +2359,21 @@ td:has(.grid-tag-row) { white-space: normal; }
   font-size: 13px;
 }
 .palette-item-active, .palette-item:hover { background: var(--accent-soft); }
+/* The kind is already the group heading directly above the row, so printing it
+   again on every line put "GO TO" on screen six times and "COMMAND" eight, and
+   spent a 4.6rem gutter doing it. It stays in the DOM — a screen reader reading
+   one option out of context still needs to hear what kind of thing it is — but
+   only the heading draws it. Same rules as .sr-only. */
 .palette-kind {
-  flex: none;
-  width: 4.6rem;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }
 .palette-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
 .palette-label { min-width: 0; overflow-wrap: anywhere; }

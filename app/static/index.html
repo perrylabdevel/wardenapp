@@ -275,7 +275,11 @@
               </label>
             </div>
 
-            <div>
+            <!-- min-w-0: the target OU below is a `truncate` line holding a full DN.
+                 Without it this grid cell takes its min-content width from that
+                 un-wrappable string (362px measured), the whole form stops fitting
+                 the source pane, and every control in it loses its right edge. -->
+            <div class="min-w-0">
               <label class="field-label" for="user-type">User type</label>
               <select id="user-type" class="field-input">
                 <option value="student">Student</option>

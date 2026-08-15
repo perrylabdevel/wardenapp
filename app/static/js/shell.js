@@ -72,6 +72,12 @@ export function initShell({
   inspectorCloseId,
   minSourcePx = 240,
   maxSourcePx = 560,
+  // How wide the source pane starts, as opposed to how narrow it may be
+  // dragged. These were one number, so every workspace opened at its own floor
+  // — the narrowest arrangement its controls tolerate rather than the one they
+  // read best in. Defaults to minSourcePx, so a workspace that has not been
+  // given a starting width behaves exactly as it did.
+  defaultSourcePx = minSourcePx,
   minInspectorPx = 260,
   maxInspectorPx = 620,
 } = {}) {
@@ -127,8 +133,9 @@ export function initShell({
   function applyDefaultSourceWidth() {
     if (!source || sourceCollapsed || !window.matchMedia(SPLIT_QUERY).matches) return;
     if (read(`warden.shell.${name}.source.cols`)) return;
-    source.style.flex = `0 0 ${minSourcePx}px`;
-    source.style.width = `${minSourcePx}px`;
+    const px = Math.min(Math.max(defaultSourcePx, minSourcePx), maxSourcePx);
+    source.style.flex = `0 0 ${px}px`;
+    source.style.width = `${px}px`;
   }
 
   /**

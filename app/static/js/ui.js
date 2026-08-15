@@ -1461,6 +1461,13 @@ export function initImportShell() {
     inspectorDividerId: "import-inspector-divider",
     inspectorCloseId: "import-inspector-close",
     minSourcePx: 260,
+    // Import has the most crowded source pane in the app: a drop zone, two
+    // selects, two wrapping checkbox labels and a three-button ladder. At the
+    // 260px floor every one of those buttons lands on its own row and the pilot
+    // naming label breaks across three lines. 320 fits Preview and Dry run side
+    // by side and leaves Live import on a line of its own, which is the reading
+    // the ladder wants anyway.
+    defaultSourcePx: 320,
     maxSourcePx: 520,
   });
   importShell?.onInspectorClose(() => clearInspectedImportRow());
@@ -2064,6 +2071,9 @@ function updateAuditToolbar() {
 
   const hint = $("audit-mode-hint");
   if (hint) hint.textContent = config.hint;
+  // The mode hint is already the one-line description of what this scan reads.
+  // The header says the same thing about the workspace, so let the mode win.
+  setWorkspaceSubtitle("audit", config.hint);
 
   for (const group of AUDIT_CONTROL_GROUPS) {
     const element = $(`audit-controls-${group}`);
@@ -2286,6 +2296,34 @@ export function workspaceIds() {
   return Object.keys(WORKSPACES);
 }
 
+/**
+ * The workspace whose subtitle is currently showing, and the per-workspace
+ * detail line that outranks it.
+ *
+ * A workspace subtitle that never moves is wrong as soon as the workspace has
+ * modes: switching AD Audit to Sync health left the header still promising
+ * "duplicates, stale accounts, OU inventory", which describes a different scan
+ * than the one the pane is set up to run. A mode that has something more
+ * specific to say registers it here; anything that does not falls back to the
+ * workspace line.
+ */
+let activeWorkspace = "import";
+const workspaceDetail = new Map();
+
+function renderSubtitle() {
+  const subtitle = $("app-subtitle");
+  if (!subtitle) return;
+  subtitle.textContent = workspaceDetail.get(activeWorkspace) || WORKSPACES[activeWorkspace].subtitle;
+}
+
+/** Set (or clear, with a falsy text) the mode detail line for one workspace. */
+export function setWorkspaceSubtitle(workspace, text) {
+  if (!WORKSPACES[workspace]) return;
+  if (text) workspaceDetail.set(workspace, text);
+  else workspaceDetail.delete(workspace);
+  if (workspace === activeWorkspace) renderSubtitle();
+}
+
 export function setWorkspace(workspace) {
   const active = WORKSPACES[workspace] ? workspace : "import";
 
@@ -2299,8 +2337,8 @@ export function setWorkspace(workspace) {
     element?.classList.toggle("flex", id === active);
   }
 
-  const subtitle = $("app-subtitle");
-  if (subtitle) subtitle.textContent = WORKSPACES[active].subtitle;
+  activeWorkspace = active;
+  renderSubtitle();
 
   if (WORKSPACES[active].notify) {
     window.dispatchEvent(new CustomEvent(`warden:workspace-${active}`));

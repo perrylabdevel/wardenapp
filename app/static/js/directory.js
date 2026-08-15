@@ -707,12 +707,16 @@ export async function onDirectoryShown() {
   try {
     await load();
   } catch (err) {
+    // Inline only, deliberately. This failure has a home — the grid that would
+    // have held the rows — and a toast on top of it says the same sentence
+    // twice, once in the place it belongs and once in a corner that times out.
+    // The toasts elsewhere in this file stay: they report actions the operator
+    // just took, which have no inline surface of their own.
     const body = $("ue-dir-sheet-body");
     if (body) {
       body.innerHTML = `<tr><td colspan="${COLUMNS.length}" class="px-3 py-10 text-center text-slate-500">`
         + `${escapeHtml(String(err))}</td></tr>`;
     }
-    showToast(String(err), "error");
   }
 }
 
