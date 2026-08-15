@@ -109,6 +109,15 @@ function unselectableReason(row) {
 export async function loadLicensingSkus(fetchSkus) {
   const select = $("license-sku");
   if (!select) return;
+  const error = $("license-sku-error");
+  const showError = (message) => {
+    if (!error) return;
+    error.textContent = message;
+    error.classList.toggle("hidden", !message);
+  };
+
+  showError("");
+  select.disabled = false;
   try {
     const data = await fetchSkus();
     skus = data.skus || [];
@@ -123,7 +132,14 @@ export async function loadLicensingSkus(fetchSkus) {
     }
   } catch (err) {
     // Reader-tier accounts land here; the workspace still renders and says why.
-    select.innerHTML = `<option value="">${String(err.message || err)}</option>`;
+    // The reason goes above the field as a banner: it used to be written in as
+    // the select's only option, which put an error sentence where a licence
+    // name goes and made it look like something you could choose. The field
+    // says it has nothing to offer; the banner says why.
+    skus = [];
+    select.innerHTML = '<option value="">No licenses available</option>';
+    select.disabled = true;
+    showError(String(err.message || err));
   }
   updateSeatHint();
 }

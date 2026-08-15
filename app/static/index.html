@@ -1326,6 +1326,14 @@
               </button>
               <span class="shell-pane-rail-label" aria-hidden="true">Roster</span>
               <div class="shell-pane-body flex flex-col items-stretch gap-2 p-3">
+                <!--
+                  The reason the licence list is empty belongs above the field,
+                  not inside it. A Graph misconfiguration used to be rendered as
+                  the selected option of this select — an error sentence sitting
+                  where a licence name goes, truncated at the pane edge, and
+                  reading as something you could pick.
+                -->
+                <p id="license-sku-error" class="hidden rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-red-200" role="alert"></p>
                 <div class="min-w-0">
                   <label class="field-label" for="license-sku">License</label>
                   <select id="license-sku" class="field-input field-input-compact">

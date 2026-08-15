@@ -65,6 +65,16 @@ let currentUser = null;
 let createPlan = null;
 let pilotPreviewRow = null;
 
+/**
+ * Whether the account pane is showing, as a fact this module owns.
+ *
+ * Read by `setUserEditorMode`, which has to hide the pane for Create and put it
+ * back afterwards. It cannot ask the DOM: Create has already hidden the column
+ * by the time the next mode switch runs, so the DOM only remembers the last
+ * thing Create did, not what the operator had open before it.
+ */
+let detailOpen = false;
+
 // Signature of the edit form as it was last loaded. Anything different means the
 // operator has typed changes that navigating away would silently discard.
 let editBaseline = null;
@@ -319,6 +329,7 @@ function populateForm(user) {
   detail?.classList.remove("hidden");
   // The pane itself is what appears — there is no "select an account"
   // placeholder to hide any more, because an empty pane is simply not shown.
+  detailOpen = true;
   usersShell?.openInspector();
 
   const cloudOnly = Boolean(user.cloud_only);
@@ -734,6 +745,7 @@ async function handleDeleteAccount(dryRun, button) {
         if (!dryRun) {
           currentUser = null;
           editBaseline = null;
+          detailOpen = false;
           $("user-editor-detail")?.classList.add("hidden");
           usersShell?.closeInspector({ notify: false });
         }
@@ -1221,6 +1233,7 @@ async function handleSearch(button) {
       usersShell?.closeInspector({ notify: false });
       currentUser = null;
       editBaseline = null;
+      detailOpen = false;
       const recycleHit = await probeRecycleBinForQuery(query);
       if (recycleHit) {
         showRecycleHint(recycleHit);
@@ -1639,15 +1652,26 @@ function setUserEditorMode(mode) {
     $(buttonId)?.setAttribute("aria-selected", String(isActive));
   }
 
-  // Create is a full-width form — its own two-column field layout does not
-  // survive being squeezed into half the workspace, so it takes the whole row.
+  // The account pane exists when there is an account in it, and not before.
+  //
+  // This used to be shown for every mode except Create, so switching tabs put an
+  // empty bordered column titled "Account" beside the grid — 320px of width
+  // spent saying nothing, which is the arrangement the shell was built to get
+  // rid of everywhere else. Create is still excluded outright: its two-column
+  // form does not survive being squeezed into half the workspace, so it takes
+  // the whole row whether or not an account was loaded earlier.
+  //
+  // `detailOpen` rather than `currentUser`: closing the pane with its X is a
+  // choice about the pane, not about the account, and a mode switch must not
+  // undo it. The account stays loaded and comes back with the next row opened.
+  const showDetail = active !== "create" && detailOpen;
   const detailColumn = $("user-editor-detail-column");
-  detailColumn?.classList.toggle("hidden", active === "create");
-  detailColumn?.classList.toggle("flex", active !== "create");
+  detailColumn?.classList.toggle("hidden", !showDetail);
+  detailColumn?.classList.toggle("flex", showDetail);
   // The splitter has nothing to split when the detail column is gone.
   const divider = $("user-editor-divider");
-  divider?.classList.toggle("hidden", active === "create");
-  divider?.classList.toggle("flex", active !== "create");
+  divider?.classList.toggle("hidden", !showDetail);
+  divider?.classList.toggle("flex", showDetail);
   if (active === "directory") onDirectoryShown();
   if (active === "duplicates") onDuplicatesShown();
   return true;
@@ -2051,6 +2075,13 @@ export function wireUserEditor() {
     inspectorCloseId: "user-editor-detail-close",
     minInspectorPx: 380,
     maxInspectorPx: 760,
+  });
+
+  // Closing the pane with its X is a choice about the pane, so a later mode
+  // switch has to respect it. The account stays loaded — reopening a row brings
+  // the pane straight back with it.
+  usersShell?.onInspectorClose(() => {
+    detailOpen = false;
   });
 
   initUserInspector();
