@@ -560,10 +560,20 @@
               <table id="audit-table" class="w-full text-sm">
                 <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500"></thead>
                 <tbody class="divide-y divide-slate-800/80">
+                  <!--
+                    The empty state carries the run button rather than
+                    describing one. It used to read "Choose a mode above and run
+                    a scan" at an operator who had already chosen the mode — the
+                    scan is named by the tab strip, so the only thing left to say
+                    is that it has not run yet, and the only thing left to offer
+                    is running it. The button clicks the mode's own run control,
+                    so there is one handler per scan, not two.
+                  -->
                   <tr id="audit-empty-state">
                     <td colspan="11" class="px-3 py-14 text-center text-slate-500">
                       <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                      Choose a mode above and run a scan — findings appear here.
+                      <p id="audit-empty-text" class="mb-3">No findings yet.</p>
+                      <button type="button" id="audit-empty-run" class="btn btn-primary">Run scan</button>
                     </td>
                   </tr>
                 </tbody>

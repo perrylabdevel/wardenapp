@@ -2099,6 +2099,36 @@ function updateAuditToolbar() {
     if (!mode.runButton) continue;
     $(mode.runButton)?.classList.toggle("hidden", id !== auditUiMode);
   }
+
+  updateAuditEmptyState(config);
+}
+
+/**
+ * Point the empty state at the scan that would fill it.
+ *
+ * The label is read off the mode's own run button rather than kept in a second
+ * list here: those two strings drifting apart is exactly the kind of thing
+ * nobody notices until the empty state offers a scan by the wrong name.
+ * Compare has no single run button — its controls are a file picker and a
+ * compare button in their own group — so it gets the sentence and no button.
+ */
+function updateAuditEmptyState(config) {
+  const text = $("audit-empty-text");
+  const button = $("audit-empty-run");
+  if (!text || !button) return;
+
+  const tab = document.querySelector(`.audit-mode-btn[data-audit-mode="${auditUiMode}"]`);
+  const name = tab?.textContent.trim() || "scan";
+  const runButton = config.runButton ? $(config.runButton) : null;
+
+  text.textContent = runButton
+    ? `${name} has not run yet.`
+    : `${name} has not run yet — choose a source CSV in the panel on the left.`;
+  button.classList.toggle("hidden", !runButton);
+  // Which button to forward the click to, so the handler needs no notion of the
+  // current mode and no second copy of the mode table.
+  button.dataset.runButton = config.runButton || "";
+  if (runButton) button.textContent = runButton.textContent.trim();
 }
 
 /** The registered modes, for the wiring test and for anything that enumerates them. */

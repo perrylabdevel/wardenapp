@@ -2138,6 +2138,13 @@ function wireEvents() {
   document.querySelectorAll(".audit-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => setAuditUiMode(btn.dataset.auditMode || "ad"));
   });
+  // The empty state's run button is the mode's own run button, clicked from
+  // where the operator is looking. Delegating rather than duplicating means the
+  // dry-run guards, permission gates and loading labels all still apply.
+  $("audit-empty-run")?.addEventListener("click", (event) => {
+    const target = event.currentTarget.dataset.runButton;
+    if (target) $(target)?.click();
+  });
   wireJobsDashboard();
   // Licensing wires itself the first time it is opened: the subscription list
   // is a Graph call, and an install that never licenses anything should not pay

@@ -247,6 +247,40 @@ def test_the_three_panes_share_one_row(page):
     assert results["width"] > source["width"] * 2
 
 
+def test_the_audit_empty_state_offers_the_scan_it_is_waiting_for(page):
+    """It used to read "Choose a mode above and run a scan" at someone who had
+    already chosen the mode.
+
+    The tab strip names the scan, so the only thing left to say is that it has
+    not run, and the only thing left to offer is running it. The button
+    forwards to the mode's own run control rather than carrying a second copy
+    of the handler, so its label is read off that button and cannot drift.
+    """
+    page.evaluate(
+        "import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;"
+    )
+    page.wait_for_timeout(400)
+
+    for mode, run_button in (
+        ("ad", "audit-run-btn"),
+        ("sync", "sync-health-btn"),
+        ("cloud", "cloud-audit-btn"),
+    ):
+        page.click(f'.audit-mode-btn[data-audit-mode="{mode}"]')
+        page.wait_for_timeout(200)
+        empty = page.locator("#audit-empty-run")
+        assert empty.is_visible(), mode
+        assert empty.get_attribute("data-run-button") == run_button, mode
+        assert empty.inner_text().strip() == page.locator(f"#{run_button}").inner_text().strip()
+        assert "has not run yet" in page.locator("#audit-empty-text").inner_text()
+
+    # Compare has no single run control — a file picker and a compare button in
+    # their own group — so it says so instead of offering a button that lies.
+    page.click('.audit-mode-btn[data-audit-mode="compare"]')
+    page.wait_for_timeout(200)
+    assert page.locator("#audit-empty-run").is_visible() is False
+
+
 def test_the_inspector_stays_shut_until_a_row_is_picked(page):
     _show_findings(page)
     assert page.locator("#audit-inspector").is_visible() is False
