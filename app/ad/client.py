@@ -944,6 +944,52 @@ class ADClient:
         )
         return True
 
+    def reset_user_password(
+        self,
+        user_dn: str,
+        password: str,
+        *,
+        force_change: bool = False,
+    ) -> None:
+        """Set a new password on an existing account.
+
+        The write itself is the same ``unicodePwd`` replace that a create does,
+        and it carries the same requirement: LDAPS, enforced in ``_set_password``
+        rather than here so a plaintext hop cannot happen by either path.
+
+        ``pwdLastSet`` is always written, and the value is the whole of the
+        "must they change it?" decision:
+
+        * ``0`` sets the must-change-at-next-sign-in flag;
+        * ``-1`` means "the password was set just now", which *clears* a
+          must-change flag left over from an earlier reset. Leaving the
+          attribute alone would keep that flag, so an operator who deliberately
+          did not tick the box would hand out a password AD then refuses to
+          accept unchanged — the opposite of what they chose.
+
+        Reads the object first, like ``enable_user_account``, so a mistyped DN
+        or a group is a clear refusal rather than an LDAP error from the modify.
+        """
+        dn = (user_dn or "").strip()
+        if not dn:
+            raise ValueError("distinguished_name is required")
+        if not password:
+            raise ValueError("password is required")
+
+        entry = self.search_one(
+            f"(&(objectClass=user)(distinguishedName={self._escape(dn)}))",
+            attributes=["userAccountControl"],
+        )
+        if not entry:
+            raise ValueError(f"{dn} is not a user object (or no longer exists)")
+
+        self._set_password(dn, password)
+        self._modify(
+            dn,
+            {"pwdLastSet": [(MODIFY_REPLACE, [0 if force_change else -1])]},
+            step="force password change" if force_change else "mark password as set",
+        )
+
     def delete_user_account(self, user_dn: str) -> None:
         """Delete a user object outright.
 

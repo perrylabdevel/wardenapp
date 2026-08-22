@@ -211,6 +211,7 @@ const COMMIT_BUTTON_IDS = [
   "ue-edit-btn",
   "ue-enable-btn",
   "ue-heal-btn",
+  "ue-password-btn",
   "ue-pilot-migrate-btn",
   "ue-rename-btn",
   "ue-sso-send-btn",

@@ -280,6 +280,21 @@ class UserRenameRequest(DryRunnable):
     run_adsync: bool = False
 
 
+class UserPasswordResetRequest(DryRunnable):
+    """A password reset for one on-prem account.
+
+    `new_password` is read in `custom` mode and is the only field in the API
+    that carries a credential inbound. It is passed straight to the service,
+    never returned, and never written to a job row or a report — see
+    `UserEditorService.reset_password`.
+    """
+
+    distinguished_name: str
+    mode: str = "formula"
+    new_password: str = ""
+    force_change: bool = False
+
+
 class UserCloudCheckRequest(BaseModel):
     distinguished_name: str = ""
     cloud_id: str = ""
@@ -882,6 +897,25 @@ async def rename_ad_user(request: UserRenameRequest) -> dict[str, Any]:
             heal_proxies=request.heal_proxies,
             keep_aliases=request.keep_aliases,
             run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/reset-password")
+async def reset_ad_user_password(request: UserPasswordResetRequest) -> dict[str, Any]:
+    """Set a new password on one account — the standard formula, or a typed one."""
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().reset_password,
+            request.distinguished_name,
+            dry_run=request.dry_run,
+            mode=request.mode,
+            new_password=request.new_password,
+            force_change=request.force_change,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

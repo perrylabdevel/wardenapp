@@ -218,6 +218,14 @@ user_editor:
   onmicrosoft_domain: mvsu.onmicrosoft.com
   allow_rename: true
   allow_proxy_heal: true
+  # Whether the Users workspace offers a password reset. Needs LDAPS — the
+  # unicodePwd write is refused over a plaintext connection, by AD and by
+  # Warden — so leave it off at an install still running on port 389.
+  allow_password_reset: true
+  # Floor for a *typed* password, checked before the request leaves for AD. The
+  # domain policy is still the authority on everything else; this only stops an
+  # obvious slip from becoming an LDAP error the operator has to decode.
+  password_min_length: 8
   # Cap on accounts per bulk action from the Users directory selection.
   bulk_max: 50
   allow_create: true
