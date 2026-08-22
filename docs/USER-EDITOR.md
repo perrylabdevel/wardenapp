@@ -13,6 +13,7 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 | Auth phone (MFA mobile) | Same Graph app + `UserAuthenticationMethod.ReadWrite.All` (application permission, admin consent) |
 | EXO alias fix (unattended) | `config.yaml` → `user_editor.exo` + certificate on MVSU-AZURE — see [DEPLOYMENT.md](DEPLOYMENT.md#exchange-online-app-only-certificate-auth) |
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
+| Password reset | LDAPS to a DC (`ad.use_ssl: true`, port 636) + `user_editor.allow_password_reset: true` + typed RESET in UI |
 | Send SSO document | Same Graph app + `Mail.Send` (granted, `helpdesk@mvsu.edu`) + `notifications.sso_document.enabled` + typed SEND in UI |
 
 ## Directory (browse)
@@ -219,6 +220,32 @@ the one it sent; a live delete closes the card, because there is nothing left to
 
 Deleting stays behind the `ad.delete` permission and `remediation.allow_account_delete: true`. When
 either is missing the button is visible but disabled, with the gate named on hover.
+
+### Reset password
+
+On the **Lifecycle** tab of the account card, under `user.password_reset` (Operator and above),
+`user_editor.allow_password_reset: true`, and a typed `RESET`. Writes a one-row
+`user_password_reset` job.
+
+| Control | What it does |
+|---------|--------------|
+| New password → Standard formula | Sets `{ID}@{FInitial}{LInitial}`, built server-side from this account's `extensionAttribute3`, `givenName` and `sn` — the same password an import would have generated |
+| New password → Type one instead… | Sets a password the operator types. Floor of `user_editor.password_min_length` characters; the domain policy decides everything else |
+| Require a change at next sign-in | On, writes `pwdLastSet: 0`. Off, writes `-1` — "set just now", which also clears a must-change flag an earlier reset left behind |
+| Dry-run reset / Reset password | Rehearse, then commit |
+
+**No password is ever displayed, returned, or stored.** The response is an ordinary job record, and
+the row says which mode ran and whether a change was forced — never the value. That is the same rule
+import follows for the passwords it generates, and it is why the formula mode exists: whoever is at
+the desk already knows the formula, so nothing has to be read back to them.
+
+Requires **LDAPS**. The `unicodePwd` write is refused over a plaintext connection by AD and by
+Warden alike, and the dry run says so rather than leaving it to be discovered on the commit.
+
+**Hybrid timing.** This writes on-prem only. Password hash sync carries it to Entra on the next
+cycle — usually a couple of minutes — and until then the cloud sign-in still wants the old password.
+Forcing a change at next sign-in is an *on-prem* prompt: a student who only ever signs in to M365
+never reaches it.
 
 ### Send SSO document
 

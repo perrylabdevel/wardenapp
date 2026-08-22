@@ -84,6 +84,9 @@ Warden started as a one-way CSV importer and now covers the full account lifecyc
 - Edit attributes with dry-run / live
 - On-prem proxy heal (preserves `x500`/`sip`; MOERA checked cloud-side)
 - Guided rename (identity + CN + proxy heal)
+- **Reset password** — the standard `{ID}@{FInitial}{LInitial}` rebuilt from the account, or a
+  typed one; optional change-at-next-sign-in. LDAPS only, typed confirmation, and no password
+  is ever displayed, returned, or written to the job
 - **Cloud check** — Entra alias drift vs on-prem
 - **Fix cloud alias** — stale `@mvsu.onmicrosoft.com` via Exchange Online (Canvas routing)
 - Deleted Entra object purge (opt-in, confirmed)

@@ -190,6 +190,8 @@ user_editor:
   onmicrosoft_domain: mvsu.onmicrosoft.com
   allow_rename: true
   allow_proxy_heal: true
+  allow_password_reset: true
+  password_min_length: 8
   bulk_max: 50
   allow_create: true
   cloud_check_enabled: true

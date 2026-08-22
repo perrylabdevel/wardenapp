@@ -1133,6 +1133,49 @@
                 </div>
 
                 <!--
+                  The help desk's most-asked question, on the account already
+                  open. Two modes, because those are the two honest answers to
+                  "what is it now?": the standard formula, which the person at
+                  the desk can already state, or a value the operator typed and
+                  therefore knows. Neither is ever displayed back — the server
+                  does not return one and no job row carries one.
+                -->
+                <div class="ue-onprem-only rounded-md border border-slate-800 bg-slate-950/40 p-3" data-ue-tab="lifecycle">
+                  <h3 class="mb-2 text-xs font-semibold text-slate-300">Reset password</h3>
+                  <p class="mb-2 text-xs text-slate-400">
+                    Sets a new password on this on-prem account. Password hash sync carries it to
+                    Entra on the next cycle, usually within a couple of minutes — until then the
+                    cloud sign-in still wants the old one.
+                  </p>
+                  <label class="field-label" for="ue-password-mode">New password</label>
+                  <select id="ue-password-mode" class="field-input field-input-compact" aria-label="Which password to set">
+                    <option value="formula">Standard formula — campus ID and initials</option>
+                    <option value="custom">Type one instead…</option>
+                  </select>
+                  <div id="ue-password-wrap" class="mt-2 hidden">
+                    <input id="ue-password-input" type="password" autocomplete="new-password" class="field-input font-mono text-xs" placeholder="New password" aria-label="New password to set" />
+                    <p class="mt-1 text-xs text-slate-500">
+                      Sent once, written to Active Directory, and stored nowhere. The domain password
+                      policy is what decides whether it is accepted.
+                    </p>
+                  </div>
+                  <label class="mt-2 flex items-start gap-2 text-xs text-slate-300">
+                    <input id="ue-password-force" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-800" />
+                    <span>
+                      Require a change at next sign-in
+                      <span class="mt-0.5 block text-xs text-slate-500">
+                        Off, the password stands as set. On, Windows asks for a new one at the next
+                        on-prem sign-in — which a student who only ever signs in to M365 never reaches.
+                      </span>
+                    </span>
+                  </label>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <button type="button" id="ue-password-dry-btn" class="btn btn-secondary">Dry-run reset</button>
+                    <button type="button" id="ue-password-btn" class="btn btn-danger">Reset password</button>
+                  </div>
+                </div>
+
+                <!--
                   The login-instruction handout, on demand. It used to leave
                   Warden only as an attachment to the create-time notice, so a
                   student who lost it had no path back to it at all.

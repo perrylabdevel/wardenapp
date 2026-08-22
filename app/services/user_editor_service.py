@@ -5,7 +5,13 @@ from typing import TYPE_CHECKING, Any
 from app.ad.client import ADClient
 from app.audit.logger import ImportJob
 from app.documents.student_sso import StudentSsoDocumentService
-from app.transform.names import build_email, build_sam_account_base, display_name, truncate_for_suffix
+from app.transform.names import (
+    build_email,
+    build_password,
+    build_sam_account_base,
+    display_name,
+    truncate_for_suffix,
+)
 from app.transform.proxy import (
     diff_proxy_addresses,
     expected_proxy_addresses,
@@ -1062,6 +1068,137 @@ class UserEditorService(ConfigBackedService):
                 self.audit.append_event(job, row)
 
         job.adsync = self._run_adsync_if_requested(run_adsync, dry_run)
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
+
+    def reset_password(
+        self,
+        user_dn: str,
+        *,
+        dry_run: bool,
+        mode: str = "formula",
+        new_password: str = "",
+        force_change: bool = False,
+    ) -> ImportJob:
+        """Set a new password on one on-prem account.
+
+        Two modes, because a help desk reset has two honest answers to "what is
+        the password now?":
+
+        * ``formula`` — the same ``{ID}@{FInitial}{LInitial}`` an import would
+          have generated, built here from the account's own attributes. Nobody
+          has to be told a value: whoever is standing at the desk already knows
+          the formula, and the account card shows the campus ID it uses.
+        * ``custom`` — a value the operator typed, and therefore one they
+          already know. It is read from the request, written to AD, and never
+          stored: no job row, no report, no response carries it, which is the
+          same rule import follows for the passwords it generates.
+
+        The password is never echoed back in either mode. The row records which
+        mode ran and whether a change was forced — enough to answer "who reset
+        this account, and when?" a month later, and nothing more.
+        """
+        self.reload_config()
+        self._editor_enabled()
+        if not self.editor_cfg.get("allow_password_reset", True):
+            raise ValueError(
+                "Password reset is disabled in config.yaml (user_editor.allow_password_reset)."
+            )
+        if not (user_dn or "").strip():
+            raise ValueError("distinguished_name is required")
+
+        source = "custom" if str(mode or "").strip().lower() == "custom" else "formula"
+        minimum = int(self.editor_cfg.get("password_min_length", 8) or 0)
+
+        with self._ad_client() as client:
+            before = client.get_user_detail(user_dn)
+            if source == "custom":
+                # Length is the only rule checked here on purpose. The domain
+                # password policy is the real authority and it lives in AD, so
+                # a second opinion about complexity would either duplicate it or
+                # contradict it; a refusal from the directory comes back named
+                # (`_format_ldap_error` calls out `unwillingToPerform`) and is a
+                # better answer than a guess.
+                password = new_password or ""
+                if len(password) < minimum:
+                    raise ValueError(
+                        f"A typed password must be at least {minimum} characters."
+                    )
+            else:
+                campus_id = (before.get("extension_attribute3") or "").strip()
+                given = (before.get("given_name") or "").strip()
+                surname = (before.get("surname") or "").strip()
+                if not (campus_id and given and surname):
+                    raise ValueError(
+                        "The standard password is built from this account's campus ID "
+                        "(extensionAttribute3), given name and surname, and at least one "
+                        "of them is empty. Fill them in, or type a password instead."
+                    )
+                try:
+                    password = build_password(campus_id, given, surname)
+                except IndexError as exc:
+                    # A name that survives `strip()` but has no letters in it —
+                    # `build_password` indexes the first initial and there is
+                    # none. A refusal naming the account beats an IndexError
+                    # travelling out of a route as a 502.
+                    raise ValueError(
+                        "This account's given name or surname has no initial to build "
+                        "the standard password from. Type a password instead."
+                    ) from exc
+
+            job = self.audit.create_job(
+                dry_run=dry_run,
+                source_files=[],
+                run_type="user_password_reset",
+                target_ou="",
+            )
+            row: dict[str, Any] = {
+                "action": "RESET_PASSWORD",
+                "distinguished_name": user_dn,
+                "display_name": before.get("display_name", ""),
+                "sam_account_name": before.get("sam_account_name", ""),
+                "user_principal_name": before.get("user_principal_name", ""),
+                "mail": before.get("mail", ""),
+                "extension_attribute3": before.get("extension_attribute3", ""),
+                # What was set, never the value that was set.
+                "password_source": source,
+                "force_change": bool(force_change),
+                "messages": [],
+            }
+            described = (
+                "a typed password"
+                if source == "custom"
+                else "the standard password built from the campus ID and initials"
+            )
+            change_note = (
+                "must be changed at next sign-in"
+                if force_change
+                else "stays as set — no change is forced"
+            )
+
+            if dry_run:
+                row["status"] = "DRY_PASSWORD_RESET"
+                row["messages"] = [f"Would set {described}; it {change_note}."]
+                # LDAPS is what makes the live write possible at all, and the
+                # rehearsal is where an operator should find out it is missing
+                # — not on the commit, with the person waiting at the desk.
+                if not getattr(getattr(client.connection, "server", None), "ssl", True):
+                    row["messages"].append(
+                        "This connection is not LDAPS, so the live reset would be refused. "
+                        "Set ad.use_ssl: true and port 636."
+                    )
+            else:
+                try:
+                    client.reset_user_password(user_dn, password, force_change=force_change)
+                    row["status"] = "PASSWORD_RESET"
+                    row["messages"] = [f"Set {described}; it {change_note}."]
+                except Exception as exc:
+                    row["status"] = "FAILED"
+                    row["messages"] = [str(exc)]
+
+            self.audit.append_event(job, row)
+
         self.audit.summarize(job)
         self.audit.save_job(job)
         return job

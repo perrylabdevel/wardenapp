@@ -196,10 +196,16 @@ _READER_PERMISSIONS = frozenset(
 # * AUDIT_EXPORT — the per-job CSV reports are REPORT_VIEW and stay available, so
 #   a learner sees the full output of their own rehearsal. This permission is the
 #   bulk index export, which walks everyone's history out of the building.
-# * USER_UNLOCK and USER_PASSWORD_RESET — these carry no route today, so granting
-#   them would grant nothing now; the objection is what happens later. Neither
-#   has a preview mode to build, so the route that eventually carries them will
-#   be a live write with no dry run, and it would arrive already in this role.
+# * USER_UNLOCK — carries no route today, so granting it would grant nothing
+#   now; the objection is what happens later. It has no preview mode to build,
+#   so the route that eventually carries it will be a live write with no dry
+#   run, and it would arrive already in this role.
+# * USER_PASSWORD_RESET — this one does have a route now, and the route does
+#   have a dry run, so the original objection no longer applies to it. It stays
+#   out anyway, and for a different reason: a rehearsal of a reset shows the
+#   operator only what they already chose, so there is nothing here to learn
+#   from, while the grant itself is the one in this catalog that stands between
+#   a training account and somebody's credentials.
 _OBSERVER_PERMISSIONS = _READER_PERMISSIONS | {
     IMPORT_PREVIEW,
     IMPORT_EXECUTE,
@@ -367,6 +373,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/heal-proxies"): USER_UPDATE,
     ("POST", "/api/ad/users/bulk-heal-proxies"): USER_UPDATE,
     ("POST", "/api/ad/users/rename"): USER_RENAME,
+    ("POST", "/api/ad/users/reset-password"): USER_PASSWORD_RESET,
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
@@ -467,6 +474,10 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/remediate/cloud"): "CONFIRM",
     ("POST", "/api/ad/users/remove-deleted-object"): "PURGE",
     ("POST", "/api/ad/users/delete"): "DELETE",
+    # Not destructive to the object, destructive to the person's access: the
+    # old password is gone the moment this runs, and whoever is mid-session
+    # somewhere finds out at the next sign-in. Same gate as the rest.
+    ("POST", "/api/ad/users/reset-password"): "RESET",
     ("POST", "/api/ad/recycle-bin/restore"): "RESTORE",
     # Not destructive to the directory — destructive to inboxes. A batch of mail
     # cannot be recalled, so the same typed gate applies, dry run included.

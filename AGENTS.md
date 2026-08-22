@@ -166,6 +166,11 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/users/enable-cloud` (set `accountEnabled: true` on Entra accounts; `entra.enable`; refuses accounts synced from on-prem, since AD Connect would revert it. Distinct from RESTORE, which is recycle-bin only)
 - `POST /api/ad/users/enable` (re-enable AD accounts and optionally move them to a chosen OU; `user.enable`; clears the ACCOUNTDISABLE bit rather than writing 512, so other userAccountControl flags survive. Writes an `ad_enable` job)
 - `POST /api/ad/users/delete` (delete AD user objects; `ad.delete` + `remediation.allow_account_delete` + typed `DELETE`; offered from the Directory selection bar, the Duplicate IDs tab, the import duplicate picker, and the Jobs report grid on `ad_audit`/`ad_compare`/`ad_remediate` reports. Writes an `ad_delete` job, exported in the remediation CSV shape)
+- `POST /api/ad/users/reset-password` (set one on-prem account's password; `user.password_reset` +
+  typed `RESET` + `user_editor.allow_password_reset`. `mode: formula` rebuilds
+  `{ID}@{FInitial}{LInitial}` server-side from the account's own attributes; `mode: custom` takes a
+  typed one. Needs LDAPS. No password is returned, logged, or written to the `user_password_reset`
+  job — the row records the mode and whether `pwdLastSet` forced a change)
 - `POST /api/notifications/sso-document` (email the student SSO handout on demand — one account or a
   selection; `notification.send` + typed `SEND` + `notifications.sso_document.enabled` for a live
   send. `address_mode` is `campus` / `personal` / `custom`; a dry run resolves addresses and sends

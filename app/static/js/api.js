@@ -905,6 +905,35 @@ export async function renameAdUser({
   return parseJson(response);
 }
 
+/**
+ * Reset one account's password.
+ *
+ * `newPassword` is only read in `custom` mode, travels on this one request, and
+ * comes back in nothing: the response is an ordinary job record, and the job's
+ * row says which mode ran rather than what was set.
+ */
+export async function resetAdUserPassword({
+  distinguishedName,
+  mode = "formula",
+  newPassword = "",
+  forceChange = false,
+  dryRun = true,
+  confirm = "RESET",
+} = {}) {
+  const response = await fetch("/api/ad/users/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({
+      distinguished_name: distinguishedName,
+      mode,
+      new_password: newPassword,
+      force_change: forceChange,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function migrateStudentPilot({ distinguishedName, dryRun, runAdsync = false }) {
   const response = await fetch("/api/ad/users/migrate-student-pilot", {
     method: "POST",

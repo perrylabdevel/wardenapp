@@ -26,6 +26,7 @@ import {
   planAdUserCreate,
   removeDeletedObject,
   renameAdUser,
+  resetAdUserPassword,
   runRemediation,
   searchAdUsers,
   setAuthPhone,
@@ -386,6 +387,8 @@ function populateForm(user) {
  * * the MFA phone — a number typed for someone else, one click from being
  *   written onto this account's Entra record, and anyone holding that number
  *   can then complete this person's MFA;
+ * * the reset password — a value typed for someone else, one click from being
+ *   set on this account, and displayed nowhere, so nothing gives it away;
  * * the restore OU — the previous account's destination, applied to this one;
  * * keep-stale-aliases — a per-account judgement about that account's proxies.
  *
@@ -412,6 +415,16 @@ function resetAccountActionInputs() {
   if (enableOu) enableOu.value = "";
   const keepStale = $("ue-keep-stale-aliases");
   if (keepStale) keepStale.checked = false;
+  // A password typed for the last person is the worst of these to leave armed:
+  // one click sets it on whoever is on screen now, and nothing displays it, so
+  // there is no way to notice it is still there. Back to the standard formula.
+  const passwordMode = $("ue-password-mode");
+  if (passwordMode) passwordMode.value = "formula";
+  const passwordInput = $("ue-password-input");
+  if (passwordInput) passwordInput.value = "";
+  $("ue-password-wrap")?.classList.add("hidden");
+  const forceChange = $("ue-password-force");
+  if (forceChange) forceChange.checked = false;
 }
 
 function resetPilotPanel(user) {
@@ -601,6 +614,16 @@ function renderLifecyclePanel(user) {
     $("ue-delete-btn"),
     `Delete ${who} from Active Directory — cannot be undone`,
   );
+
+  applyPermissionGate($("ue-password-dry-btn"), "user.password_reset", {
+    enabledTitle: `Rehearse resetting ${who}'s password — writes nothing`,
+    roleHint: "Operator and above",
+  });
+  applyPermissionGate($("ue-password-btn"), "user.password_reset", {
+    enabledTitle: `Set a new password on ${who}`,
+    roleHint: "Operator and above",
+    commits: true,
+  });
 
   applyPermissionGate($("ue-cloud-diagnose-btn"), "sync.view", {
     enabledTitle: "Ask AD Connect on the sync host why this object has not exported",
@@ -1306,6 +1329,69 @@ async function handleHeal(dryRun, button) {
     });
     return data;
   }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
+}
+
+/**
+ * Reset the loaded account's password.
+ *
+ * The confirm dialog names the mode rather than the value, because there is no
+ * value to name: in formula mode nothing was typed, and in custom mode showing
+ * it back would put a live credential on a screen at a help desk.
+ */
+async function handleResetPassword(dryRun, button) {
+  if (!currentUser?.distinguished_name) throw new Error("Load a user first.");
+  const mode = $("ue-password-mode")?.value === "custom" ? "custom" : "formula";
+  const newPassword = mode === "custom" ? ($("ue-password-input")?.value || "") : "";
+  if (mode === "custom" && !newPassword) throw new Error("Type a password, or switch back to the standard formula.");
+  const forceChange = Boolean($("ue-password-force")?.checked);
+  const who = currentUser.display_name || currentUser.sam_account_name || "this account";
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Reset ${who}'s password`,
+      tier: "high",
+      intent: "The current password stops working immediately. Sessions already signed in keep running until they expire.",
+      diff: [
+        {
+          label: "New password",
+          from: "current password",
+          to: mode === "custom" ? "the password typed above" : "the standard formula",
+        },
+        {
+          label: "At next sign-in",
+          from: "—",
+          to: forceChange ? "must be changed" : "stays as set",
+        },
+      ],
+      phrase: "RESET",
+      confirmLabel: "Reset password",
+      dryRunLabel: "Dry-run instead",
+    });
+    if (choice === DRY_RUN) return handleResetPassword(true, button);
+    if (choice !== CONFIRMED) return;
+  }
+  await withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: `Reset ${who}'s password`,
+      dryRun,
+      activeLabel: dryRun ? "Simulating…" : "Resetting…",
+      work: () => resetAdUserPassword({
+        distinguishedName: currentUser.distinguished_name,
+        mode,
+        newPassword,
+        forceChange,
+        dryRun,
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        // Clear the box on the way out rather than on the way in: a typed
+        // password has done its job the moment the request returns, and a
+        // second click would otherwise re-send it at whoever is loaded then.
+        const input = $("ue-password-input");
+        if (input && !dryRun) input.value = "";
+      },
+    });
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Resetting…" });
 }
 
 async function handleRename(dryRun, button) {
@@ -2171,6 +2257,15 @@ export function wireUserEditor() {
   });
   $("ue-sso-send-btn")?.addEventListener("click", (e) => {
     handleSendSsoDocument(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-password-mode")?.addEventListener("change", (e) => {
+    $("ue-password-wrap")?.classList.toggle("hidden", e.currentTarget.value !== "custom");
+  });
+  $("ue-password-dry-btn")?.addEventListener("click", (e) => {
+    handleResetPassword(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-password-btn")?.addEventListener("click", (e) => {
+    handleResetPassword(false, e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   $("ue-rename-dry-btn")?.addEventListener("click", (e) => {
     handleRename(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
