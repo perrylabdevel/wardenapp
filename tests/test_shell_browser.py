@@ -247,6 +247,40 @@ def test_the_three_panes_share_one_row(page):
     assert results["width"] > source["width"] * 2
 
 
+def test_the_audit_empty_state_offers_the_scan_it_is_waiting_for(page):
+    """It used to read "Choose a mode above and run a scan" at someone who had
+    already chosen the mode.
+
+    The tab strip names the scan, so the only thing left to say is that it has
+    not run, and the only thing left to offer is running it. The button
+    forwards to the mode's own run control rather than carrying a second copy
+    of the handler, so its label is read off that button and cannot drift.
+    """
+    page.evaluate(
+        "import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;"
+    )
+    page.wait_for_timeout(400)
+
+    for mode, run_button in (
+        ("ad", "audit-run-btn"),
+        ("sync", "sync-health-btn"),
+        ("cloud", "cloud-audit-btn"),
+    ):
+        page.click(f'.audit-mode-btn[data-audit-mode="{mode}"]')
+        page.wait_for_timeout(200)
+        empty = page.locator("#audit-empty-run")
+        assert empty.is_visible(), mode
+        assert empty.get_attribute("data-run-button") == run_button, mode
+        assert empty.inner_text().strip() == page.locator(f"#{run_button}").inner_text().strip()
+        assert "has not run yet" in page.locator("#audit-empty-text").inner_text()
+
+    # Compare has no single run control — a file picker and a compare button in
+    # their own group — so it says so instead of offering a button that lies.
+    page.click('.audit-mode-btn[data-audit-mode="compare"]')
+    page.wait_for_timeout(200)
+    assert page.locator("#audit-empty-run").is_visible() is False
+
+
 def test_the_inspector_stays_shut_until_a_row_is_picked(page):
     _show_findings(page)
     assert page.locator("#audit-inspector").is_visible() is False
@@ -531,23 +565,36 @@ def _show_jobs(page) -> None:
     page.wait_for_timeout(400)
 
 
-def test_jobs_filters_and_list_share_one_source_pane(page):
-    """Choosing a job is one step, so it is one pane.
+def test_the_job_list_is_the_jobs_workspace(page):
+    """Job history is a list, so the list gets the window.
 
-    The filters used to be a full-width band above everything, permanently
-    costing the report sheet that height whether or not anyone was filtering.
+    It used to be the source step: four filters stacked down a 240px pane with
+    the history crammed underneath them, while the report sheet held the other
+    two-thirds showing "Select a job" until something was clicked. The filters
+    are a toolbar over a full-width table now, and the report is a drawer.
     """
     _show_jobs(page)
-    source = page.locator("#jobs-source").bounding_box()
-    report = page.locator("#jobs-report-panel").bounding_box()
+    toolbar = page.locator("#workspace-jobs .workspace-toolbar").bounding_box()
+    listing = page.locator("#jobs-list-panel").bounding_box()
 
     assert page.locator("#jobs-filter-type").is_visible() is True
-    assert page.locator("#jobs-list").is_visible() is True
-    # Both are inside the one pane, and that pane is left of the sheet.
-    assert page.locator("#jobs-source #jobs-filter-type").count() == 1
-    assert page.locator("#jobs-source #jobs-list").count() == 1
-    assert source["x"] + source["width"] <= report["x"] + 1
-    assert report["height"] > 600, "the report sheet is still under a full-width filter band"
+    assert page.locator("#jobs-table").is_visible() is True
+    # Filters above the list, not beside it, and no source pane at all.
+    assert toolbar["y"] + toolbar["height"] <= listing["y"] + 1
+    assert page.locator("#jobs-source").count() == 0
+    assert page.locator("#jobs-shell > .shell-source").count() == 0
+    # The list has the width the report sheet used to reserve.
+    assert listing["width"] > 900, "the job list is not full width"
+
+
+def test_the_jobs_report_is_a_drawer_that_starts_closed(page):
+    """"Select a job to open its report sheet" was two-thirds of the window
+    saying nothing had been clicked yet. The drawer only exists once one has."""
+    _show_jobs(page)
+    assert page.locator("#jobs-report-panel").is_visible() is False
+    # The grip goes with the pane, same rule as every other inspector.
+    assert page.locator("#jobs-report-divider").is_visible() is False
+    assert page.locator("#jobs-detail-empty").count() == 0
 
 
 def test_the_old_jobs_divider_is_gone(page):
@@ -555,34 +602,29 @@ def test_the_old_jobs_divider_is_gone(page):
     _show_jobs(page)
     assert page.locator("#jobs-divider").count() == 0
     assert page.locator("#jobs-split").count() == 0
-    assert page.locator("#jobs-source-divider").count() == 1
-
-
-def test_collapsing_the_jobs_source_pane_gives_the_sheet_the_width(page):
-    _show_jobs(page)
-    before = _width(page, "#jobs-report-panel")
-
-    page.click("#jobs-source-toggle")
-    page.wait_for_timeout(400)
-
-    assert page.get_attribute("#jobs-source", "data-collapsed") == "true"
-    assert page.locator("#jobs-list").is_visible() is False
-    assert _width(page, "#jobs-report-panel") > before + 150
+    assert page.locator("#jobs-report-divider").count() == 1
 
 
 def test_each_workspace_keeps_its_own_collapsed_choice(page):
     """`warden.shell.<name>.*` — three shells, three sets of state."""
-    _show_jobs(page)
-    page.click("#jobs-source-toggle")
+    _show_findings(page)
+    page.click("#audit-source-toggle")
     page.wait_for_timeout(300)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true"
 
     page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('import')); void 0;")
     page.wait_for_timeout(300)
     assert page.get_attribute("#import-config", "data-collapsed") == "false"
 
-    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('audit')); void 0;")
+    page.evaluate("import('/static/js/ui.js').then((m) => m.setWorkspace('settings')); void 0;")
     page.wait_for_timeout(300)
-    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "false"
+    assert page.get_attribute("#settings-source", "data-collapsed") == "false"
+
+    # …and the one that was collapsed still is.
+    _show_findings(page)
+    assert page.get_attribute("#audit-toolbar", "data-collapsed") == "true"
+    page.click("#audit-source-toggle")
+    page.wait_for_timeout(300)
 
 
 # --------------------------------------------------------------------------
@@ -602,16 +644,44 @@ def _open_account(page) -> None:
     page.wait_for_timeout(700)
 
 
-def test_users_mode_buttons_are_the_source_pane(page):
-    """Directory, Find, Paste list, Create, Duplicate IDs all answer the same
-    question — which accounts — so they are the source step, not a toolbar."""
-    _show_users(page)
-    source = page.locator("#user-editor-source").bounding_box()
-    master = page.locator("#user-editor-master").bounding_box()
+def test_users_views_are_tabs_and_create_is_a_button(page):
+    """The five views are a tab strip over the grid; creating an account is not.
 
-    assert page.locator("#user-editor-source #user-editor-mode-directory").count() == 1
-    assert page.locator("#user-editor-source #user-editor-mode-duplicates").count() == 1
-    assert source["x"] + source["width"] <= master["x"] + 1
+    These six controls used to be one vertical stack in the source pane, styled
+    identically, holding three different kinds of thing: views, reports, and an
+    action that writes to AD. "+ Create user" sitting fourth in a list of places
+    to look was the tell. The views are tabs now and Create is a primary button
+    beside them, so the styling says which one leaves a mark on the directory.
+    """
+    _show_users(page)
+    tabs = page.locator("#workspace-user-editor .workspace-tabs")
+    assert tabs.count() == 1
+
+    for mode in ("directory", "find", "lookup", "duplicates", "recycle"):
+        assert tabs.locator(f"#user-editor-mode-{mode}").count() == 1, mode
+    # The action is in the row, but outside the tab list.
+    assert tabs.locator("#user-editor-mode-create").count() == 0
+    create = page.locator("#user-editor-mode-create")
+    assert "btn-primary" in (create.get_attribute("class") or "")
+
+    # The strip sits above the grid rather than beside it, and stays one line.
+    strip = tabs.bounding_box()
+    master = page.locator("#user-editor-master").bounding_box()
+    assert strip["y"] + strip["height"] <= master["y"] + 1
+    assert tabs.evaluate("el => el.scrollHeight <= el.clientHeight + 2")
+
+
+def test_users_has_no_source_pane(page):
+    """Nothing is left to configure from a left-hand column.
+
+    Every view here either fills the grid or is a form in the results area, so
+    once the mode stack became a tab strip the pane held only a "Recent" list
+    that is hidden until an account has been opened — an empty bordered column
+    on first load. The grid takes that width instead.
+    """
+    _show_users(page)
+    assert page.locator("#users-shell > .shell-source").count() == 0
+    assert page.locator("#user-editor-recent").is_visible() is False
 
 
 def test_the_detail_pane_is_absent_until_an_account_is_chosen(page):
@@ -718,11 +788,13 @@ def test_the_source_toggle_never_sits_on_the_pane_content(page):
 
     # Rectangles, not horizontal extent: a control that ends past the toggle's
     # left edge is fine as long as it sits below it, which most of them do.
+    # Users is absent: its source pane is gone, so there is no toggle to clear.
+    # Audit's first pane control is the stale-days field now that the mode
+    # buttons are a tab strip above the shell rather than the pane's first row.
     for show, content_sel, toggle_sel in (
         (_show_settings, "#settings-search", "#settings-source-toggle"),
-        (_show_findings, ".audit-mode-btn:last-of-type", "#audit-source-toggle"),
+        (_show_findings, "#audit-stale-days", "#audit-source-toggle"),
         (_show_preview, "#import-mode-paste", "#import-source-toggle"),
-        (_show_users, "#user-editor-mode-directory", "#user-editor-source-toggle"),
     ):
         show(page)
         content = page.locator(content_sel).bounding_box()
@@ -741,6 +813,11 @@ def test_every_workspace_is_on_the_shell(page):
         "#settings-shell",
     ):
         assert page.locator(container).count() == 1, f"{container} is missing"
+
+    # A source pane where there is something to configure. Users and Jobs have
+    # nothing — see test_users_has_no_source_pane and
+    # test_the_job_list_is_the_jobs_workspace.
+    for container in ("#import-shell", "#audit-shell", "#settings-shell"):
         assert page.locator(f"{container} > .shell-source").count() == 1, (
             f"{container} has no source pane"
         )

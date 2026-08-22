@@ -61,8 +61,60 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
         </div>
-        <span id="ad-status-pill" class="status-pill status-pill-unknown" title="Active Directory">AD: checking…</span>
-        <span id="adsync-status-pill" class="status-pill status-pill-unknown" title="Azure AD Connect">Sync: —</span>
+        <!--
+          The directory and sync verbs live behind the chip that already reports
+          their state. They were a "Directory" and an "Azure AD Connect" section
+          of the sidebar: five buttons of infrastructure action stacked under six
+          navigation buttons, so the one column that answers "where am I" also
+          answered "what can I do to the forest". Reading a red AD chip and then
+          hunting the sidebar for Test connection was the whole problem — the
+          chip is where that question is asked, so it is where the answer goes.
+          Every one of these is still in the command palette by the same name.
+        -->
+        <div class="status-menu">
+          <button type="button" id="ad-status-pill" class="status-pill status-pill-menu status-pill-unknown"
+                  aria-expanded="false" aria-haspopup="true" aria-controls="ad-status-menu"
+                  data-menu-toggle="ad-status-menu" title="Active Directory">
+            <span data-status-label>AD: checking…</span>
+            <svg class="status-pill-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="ad-status-menu" class="status-menu-panel" role="menu" aria-label="Directory actions" hidden>
+            <h2 class="section-label">Directory</h2>
+            <button type="button" id="test-connection" class="btn btn-secondary status-menu-item" data-action="test-connection">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+              Test connection
+            </button>
+            <button type="button" id="discover-ous" class="btn btn-secondary status-menu-item" data-action="discover-ous">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><path d="M3 7h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              Discover OUs
+            </button>
+          </div>
+        </div>
+
+        <div class="status-menu">
+          <button type="button" id="adsync-status-pill" class="status-pill status-pill-menu status-pill-unknown"
+                  aria-expanded="false" aria-haspopup="true" aria-controls="adsync-status-menu"
+                  data-menu-toggle="adsync-status-menu" title="Azure AD Connect">
+            <span data-status-label>Sync: —</span>
+            <svg class="status-pill-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="adsync-status-menu" class="status-menu-panel" role="menu" aria-label="Azure AD Connect actions" hidden>
+            <h2 class="section-label">Azure AD Connect</h2>
+            <button type="button" id="adsync-status" class="btn btn-secondary status-menu-item" data-action="adsync-status">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+              Sync status
+            </button>
+            <button type="button" id="adsync-delta" class="btn btn-secondary status-menu-item" data-action="adsync-delta">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              Force delta sync
+            </button>
+            <button type="button" id="adsync-initial" class="btn btn-secondary status-menu-item" data-action="adsync-initial">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              Force full sync
+            </button>
+          </div>
+        </div>
+
         <span id="operator-identity" class="status-pill status-pill-unknown" title="Signed-in operator"></span>
 
         <!--
@@ -134,41 +186,17 @@
             </button>
           </div>
         </div>
-        <div>
-          <h2 class="section-label mb-2">Directory</h2>
-          <div class="flex flex-col gap-1.5">
-            <button type="button" id="test-connection" class="btn btn-secondary" data-action="test-connection">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-              Test connection
-            </button>
-            <button type="button" id="discover-ous" class="btn btn-secondary" data-action="discover-ous">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><path d="M3 7h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-              Discover OUs
-            </button>
-          </div>
-        </div>
-        <div>
-          <h2 class="section-label mb-2">Azure AD Connect</h2>
-          <div class="flex flex-col gap-1.5">
-            <button type="button" id="adsync-status" class="btn btn-secondary" data-action="adsync-status">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-              Sync status
-            </button>
-            <button type="button" id="adsync-delta" class="btn btn-secondary" data-action="adsync-delta">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-              Force delta sync
-            </button>
-            <button type="button" id="adsync-initial" class="btn btn-secondary" data-action="adsync-initial">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-              Force full sync
-            </button>
-          </div>
-        </div>
         <!--
-          Report history used to sit here, taking the sidebar's whole remaining
-          height in every workspace to show four entries, and duplicating the
-          Jobs list wholesale in the one workspace that already had it. It is a
-          menu on the top bar now — see js/report-menu.js.
+          Two things used to sit here and no longer do.
+
+          Report history took the sidebar's whole remaining height in every
+          workspace to show four entries, and duplicated the Jobs list wholesale
+          in the one workspace that already had it. It is a menu on the top bar
+          now — see js/report-menu.js.
+
+          The Directory and Azure AD Connect verbs moved to the status chips that
+          report their state — see the header. What is left in this column is
+          navigation, which is what a sidebar is for.
         -->
         <p class="sidebar-hint text-[11px] leading-relaxed text-slate-600">
           Long-running steps use the <span class="text-slate-500">Activity</span> bar (minimize/expand; Clear when finished).
@@ -275,7 +303,11 @@
               </label>
             </div>
 
-            <div>
+            <!-- min-w-0: the target OU below is a `truncate` line holding a full DN.
+                 Without it this grid cell takes its min-content width from that
+                 un-wrappable string (362px measured), the whole form stops fitting
+                 the source pane, and every control in it loses its right edge. -->
+            <div class="min-w-0">
               <label class="field-label" for="user-type">User type</label>
               <select id="user-type" class="field-input">
                 <option value="student">Student</option>
@@ -404,6 +436,23 @@
           The other four follow the same frame — see js/shell.js.
         -->
         <div id="workspace-audit" class="hidden min-h-0 flex-1 flex-col">
+          <!--
+            The six scans, as one horizontal strip over the findings they
+            produce. They were six equal pills inside the 280px source pane,
+            which wrapped them into a 2-2-1-1 staircase: the rows meant nothing,
+            the order was whatever the width happened to give, and the group
+            re-flowed as the pane was dragged. Here they sit in a fixed reading
+            order — on-prem first, then cloud, then sync, then compare — above
+            the grid each one fills.
+          -->
+          <nav class="workspace-tabs" aria-label="Audit scan">
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="ad" aria-selected="true">AD audit</button>
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="cloud" aria-selected="false">Cloud</button>
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="cloud_alias" aria-selected="false">Aliases</button>
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="recycle" aria-selected="false">Recycle bin</button>
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="sync" aria-selected="false">Sync health</button>
+            <button type="button" class="workspace-tab-item audit-mode-btn" data-audit-mode="compare" aria-selected="false">Compare to CSV</button>
+          </nav>
           <div id="audit-shell" class="shell" data-inspector="closed">
           <section id="audit-toolbar" class="panel shell-pane shell-source">
             <button type="button" id="audit-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="audit-toolbar" title="Collapse the source pane">
@@ -412,15 +461,11 @@
             </button>
             <span class="shell-pane-rail-label" aria-hidden="true">Source</span>
             <div class="shell-pane-body shell-pane-body-pad">
-            <div class="mb-2 flex flex-wrap items-center gap-1.5">
-              <button type="button" class="btn btn-primary audit-mode-btn" data-audit-mode="ad">AD audit</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud">Cloud</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="recycle">Recycle</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="cloud_alias">Aliases</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="sync">Sync health</button>
-              <button type="button" class="btn btn-secondary audit-mode-btn" data-audit-mode="compare">Compare</button>
-              <p id="audit-mode-hint" class="ml-1 text-[11px] text-slate-500">On-prem hygiene scan</p>
-            </div>
+            <!-- The mode picker moved to a tab strip above the shell, and the
+                 sentence describing the chosen scan is the header subtitle now.
+                 Printing it here as well put the same sentence on screen twice,
+                 a hand's width apart. The tab strip names the mode directly
+                 above this pane, so nothing here is left unlabelled. -->
 
             <div id="audit-controls-scan" class="flex flex-col items-stretch gap-2">
               <div id="audit-stale-wrap">
@@ -515,10 +560,20 @@
               <table id="audit-table" class="w-full text-sm">
                 <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500"></thead>
                 <tbody class="divide-y divide-slate-800/80">
+                  <!--
+                    The empty state carries the run button rather than
+                    describing one. It used to read "Choose a mode above and run
+                    a scan" at an operator who had already chosen the mode — the
+                    scan is named by the tab strip, so the only thing left to say
+                    is that it has not run yet, and the only thing left to offer
+                    is running it. The button clicks the mode's own run control,
+                    so there is one handler per scan, not two.
+                  -->
                   <tr id="audit-empty-state">
                     <td colspan="11" class="px-3 py-14 text-center text-slate-500">
                       <svg class="empty-illustration" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                      Choose a mode above and run a scan — findings appear here.
+                      <p id="audit-empty-text" class="mb-3">No findings yet.</p>
+                      <button type="button" id="audit-empty-run" class="btn btn-primary">Run scan</button>
                     </td>
                   </tr>
                 </tbody>
@@ -560,34 +615,45 @@
           meantime.
         -->
         <div id="workspace-user-editor" class="hidden min-h-0 flex-1 flex-col">
-          <div id="users-shell" class="shell" data-inspector="closed">
-          <aside id="user-editor-source" class="panel shell-pane shell-source">
-            <button type="button" id="user-editor-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="user-editor-source" title="Collapse the source pane">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-              <span class="sr-only">Collapse the source pane</span>
-            </button>
-            <span class="shell-pane-rail-label" aria-hidden="true">Source</span>
-            <div class="shell-pane-body p-3">
-              <div class="flex flex-col items-stretch gap-1.5">
-                <button type="button" id="user-editor-mode-directory" class="btn btn-primary user-editor-mode-btn">Directory</button>
-                <button type="button" id="user-editor-mode-find" class="btn btn-secondary user-editor-mode-btn">Find user</button>
-                <button type="button" id="user-editor-mode-lookup" class="btn btn-secondary user-editor-mode-btn">Paste list</button>
-                <button type="button" id="user-editor-mode-create" class="btn btn-secondary user-editor-mode-btn">+ Create user</button>
-                <button type="button" id="user-editor-mode-duplicates" class="btn btn-secondary user-editor-mode-btn" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
-                <button type="button" id="user-editor-mode-recycle" class="btn btn-secondary user-editor-mode-btn" title="Search deleted AD accounts (on-prem Recycle Bin)">Recycle bin</button>
-              </div>
-
-              <div id="user-editor-recent" class="mt-3 hidden flex-col gap-1.5">
-                <span class="text-[11px] uppercase tracking-wide text-slate-500">Recent</span>
-                <div id="user-editor-recent-list" class="flex flex-wrap gap-1.5"></div>
-              </div>
-            </div>
-          </aside>
-
-          <div id="user-editor-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the source pane" title="Drag to resize · double-click to reset">
-            <span class="pane-resizer-grip" aria-hidden="true"></span>
+          <!--
+            Five views as tabs, and the one action as a button.
+            This was a six-button vertical stack in the source pane holding three
+            different kinds of thing in the same styling: views (Directory, Find
+            user, Paste list), reports (Duplicate IDs, Recycle bin) and an action
+            that creates an account. "+ Create user" sitting fourth in a list of
+            places to look was the tell. It keeps its id and its handler; only
+            where it sits and what it looks like have changed.
+          -->
+          <div class="workspace-tabs-row">
+            <nav class="workspace-tabs" aria-label="Users view">
+              <button type="button" id="user-editor-mode-directory" class="workspace-tab-item user-editor-mode-btn workspace-tab-item-active" aria-selected="true">Directory</button>
+              <button type="button" id="user-editor-mode-find" class="workspace-tab-item user-editor-mode-btn" aria-selected="false">Find user</button>
+              <button type="button" id="user-editor-mode-lookup" class="workspace-tab-item user-editor-mode-btn" aria-selected="false">Paste list</button>
+              <button type="button" id="user-editor-mode-duplicates" class="workspace-tab-item user-editor-mode-btn" aria-selected="false" title="Campus IDs carried by more than one AD account">Duplicate IDs</button>
+              <button type="button" id="user-editor-mode-recycle" class="workspace-tab-item user-editor-mode-btn" aria-selected="false" title="Search deleted AD accounts (on-prem Recycle Bin)">Recycle bin</button>
+            </nav>
+            <button type="button" id="user-editor-mode-create" class="btn btn-primary workspace-tabs-action">+ Create user</button>
           </div>
 
+          <!--
+            Recently opened accounts. Was the second half of the source pane;
+            with the mode stack gone it was the only thing left in a 200px
+            column, so the pane was an empty bordered rectangle whenever nobody
+            had opened an account yet. It reads as a row of chips under the tabs
+            and costs no width at all when empty.
+          -->
+          <div id="user-editor-recent" class="user-editor-recent hidden items-center gap-2">
+            <span class="text-[11px] uppercase tracking-wide text-slate-500">Recent</span>
+            <div id="user-editor-recent-list" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
+          <!--
+            No source pane. Every view here either fills the grid (Directory,
+            Duplicate IDs, Recycle bin) or is a form in the results area itself
+            (Find user, Paste list, Create user) — there is nothing left to
+            configure in a left-hand column, so the grid takes that width.
+          -->
+          <div id="users-shell" class="shell" data-inspector="closed">
             <div id="user-editor-master" class="shell-results flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
           <section id="user-editor-directory-panel" class="panel flex min-h-0 flex-1 flex-col p-3 lg:p-4" style="min-height: 320px;">
             <div class="mb-2 flex flex-wrap items-center gap-2">
@@ -1260,6 +1326,14 @@
               </button>
               <span class="shell-pane-rail-label" aria-hidden="true">Roster</span>
               <div class="shell-pane-body flex flex-col items-stretch gap-2 p-3">
+                <!--
+                  The reason the licence list is empty belongs above the field,
+                  not inside it. A Graph misconfiguration used to be rendered as
+                  the selected option of this select — an error sentence sitting
+                  where a licence name goes, truncated at the pane edge, and
+                  reading as something you could pick.
+                -->
+                <p id="license-sku-error" class="hidden rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-red-200" role="alert"></p>
                 <div class="min-w-0">
                   <label class="field-label" for="license-sku">License</label>
                   <select id="license-sku" class="field-input field-input-compact">
@@ -1332,70 +1406,86 @@
           </div>
         </div>
 
+        <!--
+          Jobs is a list, so the list is the workspace.
+
+          It used to be the source step: four filters stacked down a 240px pane
+          with the history crammed underneath them, while the report sheet held
+          the other two-thirds of the window showing "Select a job" until
+          something was clicked. Now the filters are a toolbar over a full-width
+          table and the report is a drawer that appears with the job in it —
+          the same shape the Users inspector already has.
+
+          Compare reads better this way too: picking A and B needs the list on
+          screen, and it used to be the narrow thing while the diff had the
+          width. Now the list keeps the width and the diff opens beside it.
+        -->
         <div id="workspace-jobs" class="hidden min-h-0 flex-1 flex-col">
-          <div id="jobs-shell" class="shell">
-          <aside id="jobs-source" class="panel shell-pane shell-source">
-            <button type="button" id="jobs-source-toggle" class="shell-pane-toggle" aria-expanded="true" aria-controls="jobs-source" title="Collapse the source pane">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-              <span class="sr-only">Collapse the source pane</span>
-            </button>
-            <span class="shell-pane-rail-label" aria-hidden="true">Jobs</span>
-            <div class="shell-pane-body p-3">
-          <section class="shrink-0">
-            <h2 class="mb-1.5 text-sm font-semibold text-slate-200">Jobs</h2>
-            <div class="mb-2 flex flex-wrap items-center gap-1.5">
+          <div class="workspace-toolbar">
+            <div class="workspace-toolbar-group">
+              <label class="sr-only" for="jobs-filter-type">Type</label>
+              <select id="jobs-filter-type" class="field-input field-input-compact jobs-type-select" aria-label="Filter by job type">
+                <option value="">All types</option>
+              </select>
+              <label class="sr-only" for="jobs-filter-mode">Mode</label>
+              <select id="jobs-filter-mode" class="field-input field-input-compact" aria-label="Filter by run mode">
+                <option value="">All modes</option>
+                <option value="live">Live</option>
+                <option value="dry">Dry-run</option>
+              </select>
+              <label class="sr-only" for="jobs-filter-q">Search jobs</label>
+              <input id="jobs-filter-q" type="search" class="field-input field-input-compact w-56" placeholder="Job id, file, OU, summary…" />
+              <label class="flex items-center gap-1.5 text-xs text-slate-400">
+                <input id="jobs-show-previews" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+                Previews
+              </label>
+              <label class="flex items-center gap-1.5 text-xs text-slate-400">
+                <input id="jobs-show-syncs" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+                AD sync jobs
+              </label>
+            </div>
+            <div class="workspace-toolbar-group ml-auto">
+              <p id="jobs-snapshot" class="text-[11px] text-slate-500">Loading history…</p>
               <button type="button" id="jobs-compare-btn" class="btn btn-secondary text-xs">Compare</button>
               <button type="button" id="jobs-refresh-btn" class="btn btn-secondary text-xs">Refresh</button>
               <button type="button" id="jobs-export-index-btn" class="btn btn-secondary text-xs" title="Download the filtered job list as CSV">Export list</button>
             </div>
-            <div class="flex flex-col items-stretch gap-2">
-              <div>
-                <label class="field-label" for="jobs-filter-type">Type</label>
-                <select id="jobs-filter-type" class="field-input min-w-[10rem]">
-                  <option value="">All types</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label" for="jobs-filter-mode">Mode</label>
-                <select id="jobs-filter-mode" class="field-input">
-                  <option value="">All</option>
-                  <option value="live">Live</option>
-                  <option value="dry">Dry-run</option>
-                </select>
-              </div>
-              <div class="min-w-0">
-                <label class="field-label" for="jobs-filter-q">Search jobs</label>
-                <input id="jobs-filter-q" type="search" class="field-input" placeholder="Job id, file, OU, summary…" />
-              </div>
-              <label class="mb-1 flex items-center gap-1.5 text-xs text-slate-400">
-                <input id="jobs-show-previews" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
-                Show previews
-              </label>
-              <label class="mb-1 flex items-center gap-1.5 text-xs text-slate-400">
-                <input id="jobs-show-syncs" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
-                Show AD sync jobs
-              </label>
-            </div>
-            <p id="jobs-snapshot" class="mt-2 text-[11px] text-slate-500">Loading history…</p>
-          </section>
-
-          <!-- The list is the rest of the source step, so it shares the pane
-               with the filters that narrow it and scrolls on its own. -->
-          <div id="jobs-list" class="min-h-0 flex-1 overflow-y-auto space-y-1">
-            <p class="px-2 py-3 text-center text-[11px] text-slate-600">Loading…</p>
-          </div>
-            </div>
-          </aside>
-
-          <div id="jobs-source-divider" class="pane-resizer pane-resizer-split-lg" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the job list pane" title="Drag to resize · double-click to reset">
-            <span class="pane-resizer-grip" aria-hidden="true"></span>
           </div>
 
-            <section id="jobs-report-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div id="jobs-shell" class="shell" data-inspector="closed">
+            <section id="jobs-list-panel" class="panel shell-results flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div class="table-wrap min-h-0 flex-1 overflow-auto">
+                <table id="jobs-table" class="w-full text-sm">
+                  <thead class="sticky top-0 z-10 bg-slate-900 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th class="px-3 py-2 font-medium">Finished</th>
+                      <th class="px-3 py-2 font-medium">Type</th>
+                      <th class="px-3 py-2 font-medium">Mode</th>
+                      <th class="px-3 py-2 font-medium">Source</th>
+                      <th class="px-3 py-2 font-medium">Result</th>
+                      <th class="px-3 py-2 text-right font-medium">Rows</th>
+                    </tr>
+                  </thead>
+                  <tbody id="jobs-list" class="divide-y divide-slate-800/80">
+                    <tr><td colspan="6" class="px-3 py-10 text-center text-[11px] text-slate-600">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <div id="jobs-report-divider" class="pane-resizer pane-resizer-split-lg shell-inspector-divider hidden" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the report drawer" title="Drag to resize · double-click to reset">
+              <span class="pane-resizer-grip" aria-hidden="true"></span>
+            </div>
+
+            <section id="jobs-report-panel" class="panel shell-pane shell-inspector hidden flex min-h-0 min-w-0 flex-col overflow-hidden">
+              <button type="button" id="jobs-report-close" class="shell-pane-close" title="Close the report (Esc)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                <span class="sr-only">Close the report</span>
+              </button>
               <div class="shell-pane-body shell-pane-body-pad flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <div id="jobs-detail-empty" class="flex flex-1 items-center justify-center text-sm text-slate-500">
-                Select a job to open its report sheet.
-              </div>
+              <!-- "Select a job to open its report sheet" used to live here, in a
+                   panel that held two-thirds of the window whether or not a job
+                   was selected. The drawer only exists once one is. -->
               <div id="jobs-compare" class="hidden min-h-0 flex-1 flex-col gap-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
                   <h3 class="text-sm font-semibold text-slate-100">Compare jobs</h3>

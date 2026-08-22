@@ -156,6 +156,8 @@ let runningPollTimer = null;
 let compareMode = false;
 let compareIds = [];
 let jobsAppConfig = null;
+/** The shell, so the report drawer can be opened and closed by name. */
+let jobsShell = null;
 
 async function ensureJobsConfig() {
   if (!jobsAppConfig) {
@@ -186,6 +188,19 @@ function runTypeLabel(job) {
   if (type === "sync_heal") return job.dry_run ? "Sync heal (dry run)" : "Sync heal";
   if (type === "import") return job.dry_run ? "Dry-run import" : "Live import";
   return type || "Job";
+}
+
+/**
+ * The run type with the mode left out of it.
+ *
+ * `runTypeLabel` folds the mode into the name — "Live import", "AD delete (dry
+ * run)" — which is right where it is the only label there is. The job table has
+ * a Mode column beside it, so using it there printed the mode twice in adjacent
+ * cells. Everywhere else keeps the fuller label.
+ */
+function runTypeName(job) {
+  if (job?.run_type === "import") return "Import";
+  return runTypeLabel(job).replace(/\s*\((dry run)\)$/i, "");
 }
 
 function formatWhen(iso) {
@@ -326,15 +341,21 @@ function renderJobList() {
   const jobs = filteredJobs();
   renderSnapshot();
   if (!jobs.length) {
-    el.innerHTML = '<p class="theme-text-faint px-2 py-3 text-center text-[11px]">No jobs match filters.</p>';
+    // Whether there are no jobs or no matches is a real difference: one is a
+    // filter to loosen, the other is a history that has not happened yet.
+    const message = allJobs.length
+      ? "No jobs match these filters."
+      : "No jobs recorded yet — every run in every workspace lands here.";
+    el.innerHTML = `<tr><td colspan="6" class="px-3 py-10 text-center text-[11px] theme-text-faint">${message}</td></tr>`;
     return;
   }
   el.innerHTML = "";
   for (const job of jobs) {
-    const btn = document.createElement("button");
-    btn.type = "button";
+    const row = document.createElement("tr");
     const active = !compareMode && job.job_id === selectedJobId;
-    btn.className = `jobs-list-item${active ? " jobs-list-item-active" : ""}`;
+    row.className = `jobs-row${active ? " jobs-row-active" : ""}`;
+    row.tabIndex = 0;
+    row.dataset.jobId = job.job_id;
     const files = (job.source_files || []).join(", ") || job.target_ou || "—";
     const compareIndex = compareIds.indexOf(job.job_id);
     const compareBadge = compareMode && compareIndex >= 0
@@ -343,23 +364,33 @@ function renderJobList() {
     const runningBadge = isJobRunning(job)
       ? '<span class="jobs-running-badge">running</span>'
       : "";
-    btn.innerHTML = `
-      <div class="flex items-center justify-between gap-2">
-        <span class="theme-text text-[11px] font-semibold">${compareBadge}${escapeHtml(runTypeLabel(job))}${runningBadge}</span>
-        <span class="theme-text-faint text-[10px]">${escapeHtml(formatWhen(job.created_at))}</span>
-      </div>
-      <p class="theme-text-dim mt-0.5 text-[10px]">${escapeHtml(compactSummary(job.summary))}</p>
-      <p class="theme-text-faint mt-0.5 truncate text-[10px]" title="${escapeHtml(files)}">${escapeHtml(files)}</p>
-      <p class="theme-text-faint mt-0.5 text-[10px]">${Number(job.row_count || 0)} rows</p>
+    // A live run reads louder than a dry run, because only one of them changed
+    // the directory — the column used to be a word in the same grey as the rest.
+    const mode = job.dry_run
+      ? '<span class="jobs-mode jobs-mode-dry">Dry-run</span>'
+      : '<span class="jobs-mode jobs-mode-live">Live</span>';
+    row.innerHTML = `
+      <td class="px-3 py-2 whitespace-nowrap theme-text-dim text-[11px]">${escapeHtml(formatWhen(job.created_at))}</td>
+      <td class="px-3 py-2 whitespace-nowrap theme-text text-xs font-medium">${compareBadge}${escapeHtml(runTypeName(job))}${runningBadge}</td>
+      <td class="px-3 py-2 whitespace-nowrap">${mode}</td>
+      <td class="px-3 py-2 jobs-source-cell truncate theme-text-faint text-[11px]" title="${escapeHtml(files)}">${escapeHtml(files)}</td>
+      <td class="px-3 py-2 theme-text-dim text-[11px]">${escapeHtml(compactSummary(job.summary))}</td>
+      <td class="px-3 py-2 text-right tabular-nums theme-text-faint text-[11px]">${Number(job.row_count || 0)}</td>
     `;
-    btn.addEventListener("click", () => {
+    const choose = () => {
       if (compareMode) {
         toggleCompareSelection(job.job_id);
         return;
       }
       openJob(job.job_id).catch((err) => showToast(String(err), "error"));
+    };
+    row.addEventListener("click", choose);
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      choose();
     });
-    el.appendChild(btn);
+    el.appendChild(row);
   }
 }
 
@@ -812,11 +843,10 @@ async function openJob(jobId) {
   sessionStorage.setItem("jobs.selectedJobId", jobId);
   renderJobList();
 
-  const empty = $("jobs-detail-empty");
   const detail = $("jobs-detail");
-  empty?.classList.add("hidden");
   detail?.classList.remove("hidden");
   detail?.classList.add("flex");
+  jobsShell?.openInspector();
 
   selectedMeta = await fetchJob(jobId, { includeRows: false });
   $("jobs-detail-title").textContent = runTypeLabel(selectedMeta);
@@ -854,7 +884,8 @@ function closeJobDetail() {
   const detail = $("jobs-detail");
   detail?.classList.add("hidden");
   detail?.classList.remove("flex");
-  $("jobs-detail-empty")?.classList.remove("hidden");
+  jobsShell?.closeInspector({ notify: false });
+  renderJobList();
 }
 
 async function deleteSelectedJob() {
@@ -913,13 +944,14 @@ function setCompareMode(on) {
   $("jobs-compare-btn")?.classList.toggle("workspace-tab-active", compareMode);
   const comparePanel = $("jobs-compare");
   const detail = $("jobs-detail");
-  const empty = $("jobs-detail-empty");
   if (compareMode) {
     detail?.classList.add("hidden");
     detail?.classList.remove("flex");
-    empty?.classList.add("hidden");
     comparePanel?.classList.remove("hidden");
     comparePanel?.classList.add("flex");
+    // The diff shares the drawer with the report sheet, and the list keeps the
+    // width — which is what picking A and B needs on screen anyway.
+    jobsShell?.openInspector();
     renderComparePanel();
   } else {
     comparePanel?.classList.add("hidden");
@@ -928,7 +960,7 @@ function setCompareMode(on) {
       detail?.classList.remove("hidden");
       detail?.classList.add("flex");
     } else {
-      empty?.classList.remove("hidden");
+      jobsShell?.closeInspector({ notify: false });
     }
   }
   renderJobList();
@@ -1513,17 +1545,28 @@ export async function openJobInJobsWorkspace(jobId) {
 }
 
 export function wireJobsDashboard() {
-  // Jobs has no inspector: the thing a report row opens is a person, and that
-  // is the Users workspace, which the row already links to. The shell supports
-  // two panes for exactly this case.
-  initShell({
+  // The job list is the workspace, and the report is the drawer over it. No
+  // source pane: the filters are a toolbar above the shell, because a job list
+  // narrowed by four controls does not need a column of its own to hold them.
+  //
+  // The drawer is wider than the other inspectors. A report sheet is a table of
+  // rows plus a summary strip, and compare puts two runs side by side in it —
+  // neither reads at the 320px an account record is happy with.
+  jobsShell = initShell({
     name: "jobs",
     containerId: "jobs-shell",
-    sourceId: "jobs-source",
-    sourceDividerId: "jobs-source-divider",
-    sourceToggleId: "jobs-source-toggle",
-    minSourcePx: 240,
-    maxSourcePx: 520,
+    inspectorId: "jobs-report-panel",
+    inspectorDividerId: "jobs-report-divider",
+    inspectorCloseId: "jobs-report-close",
+    minInspectorPx: 420,
+    maxInspectorPx: 1100,
+  });
+
+  // Closing the drawer is "I am done with this job", so it clears the selection
+  // — otherwise the list would keep a row highlighted with nothing open.
+  jobsShell?.onInspectorClose(() => {
+    if (compareMode) setCompareMode(false);
+    else closeJobDetail();
   });
 
   $("jobs-refresh-btn")?.addEventListener("click", () => {
