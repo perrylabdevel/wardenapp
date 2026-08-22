@@ -59,4 +59,4 @@ jobs:
         run: npm run lint:js
 
       - name: Themes are generated, not hand-synced
-        run: python scripts/build_themes.py --check
+        run: PYTHONPATH=. python scripts/build_themes.py --check
