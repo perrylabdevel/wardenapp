@@ -903,33 +903,43 @@ export function setDebugOutput(data) {
   }
 }
 
-export function setAdStatus(state, detail = "") {
-  const pill = $("ad-status-pill");
+/**
+ * Write one status chip's state and label.
+ *
+ * These two setters used to assign `className` and `textContent` outright. Both
+ * are now menu toggles carrying a caret and a label span, and either assignment
+ * would have thrown that markup away on the first status poll — the chip would
+ * lose its caret seconds after load and never get it back. So: swap only the
+ * state class, and write only into the label.
+ */
+function setStatusPill(id, labels, state, detail) {
+  const pill = $(id);
   if (!pill) return;
-  pill.className = `status-pill status-pill-${state}`;
-  const labels = {
+  for (const cls of [...pill.classList]) {
+    if (cls.startsWith("status-pill-") && cls !== "status-pill-menu") pill.classList.remove(cls);
+  }
+  pill.classList.add("status-pill", `status-pill-${state}`);
+  (pill.querySelector("[data-status-label]") || pill).textContent = labels[state] || labels.unknown;
+  if (detail) pill.title = detail;
+}
+
+export function setAdStatus(state, detail = "") {
+  setStatusPill("ad-status-pill", {
     ok: "AD: connected",
     error: "AD: error",
     unknown: "AD: unknown",
     checking: "AD: checking…",
-  };
-  pill.textContent = labels[state] || labels.unknown;
-  if (detail) pill.title = detail;
+  }, state, detail);
 }
 
 export function setAdSyncStatus(state, detail = "") {
-  const pill = $("adsync-status-pill");
-  if (!pill) return;
-  pill.className = `status-pill status-pill-${state}`;
-  const labels = {
+  setStatusPill("adsync-status-pill", {
     ok: "Sync: ready",
     error: "Sync: error",
     unknown: "Sync: —",
     checking: "Sync: checking…",
     running: "Sync: running…",
-  };
-  pill.textContent = labels[state] || labels.unknown;
-  if (detail) pill.title = detail;
+  }, state, detail);
 }
 
 /** Statuses the rows on screen actually carry. */
@@ -1462,6 +1472,13 @@ export function initImportShell() {
     inspectorDividerId: "import-inspector-divider",
     inspectorCloseId: "import-inspector-close",
     minSourcePx: 260,
+    // Import has the most crowded source pane in the app: a drop zone, two
+    // selects, two wrapping checkbox labels and a three-button ladder. At the
+    // 260px floor every one of those buttons lands on its own row and the pilot
+    // naming label breaks across three lines. 320 fits Preview and Dry run side
+    // by side and leaves Live import on a line of its own, which is the reading
+    // the ladder wants anyway.
+    defaultSourcePx: 320,
     maxSourcePx: 520,
   });
   importShell?.onInspectorClose(() => clearInspectedImportRow());
@@ -2058,13 +2075,14 @@ export function setAuditUiMode(mode) {
 function updateAuditToolbar() {
   for (const btn of document.querySelectorAll(".audit-mode-btn")) {
     const active = btn.dataset.auditMode === auditUiMode;
-    btn.classList.toggle("btn-primary", active);
-    btn.classList.toggle("btn-secondary", !active);
+    btn.classList.toggle("workspace-tab-item-active", active);
+    btn.setAttribute("aria-selected", String(active));
   }
   const config = AUDIT_MODES[auditUiMode] || AUDIT_MODES.ad;
 
-  const hint = $("audit-mode-hint");
-  if (hint) hint.textContent = config.hint;
+  // The mode hint is the one-line description of what this scan reads, and the
+  // header is the only place it is printed — see the note in the source pane.
+  setWorkspaceSubtitle("audit", config.hint);
 
   for (const group of AUDIT_CONTROL_GROUPS) {
     const element = $(`audit-controls-${group}`);
@@ -2082,6 +2100,36 @@ function updateAuditToolbar() {
     if (!mode.runButton) continue;
     $(mode.runButton)?.classList.toggle("hidden", id !== auditUiMode);
   }
+
+  updateAuditEmptyState(config);
+}
+
+/**
+ * Point the empty state at the scan that would fill it.
+ *
+ * The label is read off the mode's own run button rather than kept in a second
+ * list here: those two strings drifting apart is exactly the kind of thing
+ * nobody notices until the empty state offers a scan by the wrong name.
+ * Compare has no single run button — its controls are a file picker and a
+ * compare button in their own group — so it gets the sentence and no button.
+ */
+function updateAuditEmptyState(config) {
+  const text = $("audit-empty-text");
+  const button = $("audit-empty-run");
+  if (!text || !button) return;
+
+  const tab = document.querySelector(`.audit-mode-btn[data-audit-mode="${auditUiMode}"]`);
+  const name = tab?.textContent.trim() || "scan";
+  const runButton = config.runButton ? $(config.runButton) : null;
+
+  text.textContent = runButton
+    ? `${name} has not run yet.`
+    : `${name} has not run yet — choose a source CSV in the panel on the left.`;
+  button.classList.toggle("hidden", !runButton);
+  // Which button to forward the click to, so the handler needs no notion of the
+  // current mode and no second copy of the mode table.
+  button.dataset.runButton = config.runButton || "";
+  if (runButton) button.textContent = runButton.textContent.trim();
 }
 
 /** The registered modes, for the wiring test and for anything that enumerates them. */
@@ -2287,6 +2335,34 @@ export function workspaceIds() {
   return Object.keys(WORKSPACES);
 }
 
+/**
+ * The workspace whose subtitle is currently showing, and the per-workspace
+ * detail line that outranks it.
+ *
+ * A workspace subtitle that never moves is wrong as soon as the workspace has
+ * modes: switching AD Audit to Sync health left the header still promising
+ * "duplicates, stale accounts, OU inventory", which describes a different scan
+ * than the one the pane is set up to run. A mode that has something more
+ * specific to say registers it here; anything that does not falls back to the
+ * workspace line.
+ */
+let activeWorkspace = "import";
+const workspaceDetail = new Map();
+
+function renderSubtitle() {
+  const subtitle = $("app-subtitle");
+  if (!subtitle) return;
+  subtitle.textContent = workspaceDetail.get(activeWorkspace) || WORKSPACES[activeWorkspace].subtitle;
+}
+
+/** Set (or clear, with a falsy text) the mode detail line for one workspace. */
+export function setWorkspaceSubtitle(workspace, text) {
+  if (!WORKSPACES[workspace]) return;
+  if (text) workspaceDetail.set(workspace, text);
+  else workspaceDetail.delete(workspace);
+  if (workspace === activeWorkspace) renderSubtitle();
+}
+
 export function setWorkspace(workspace) {
   const active = WORKSPACES[workspace] ? workspace : "import";
 
@@ -2300,8 +2376,8 @@ export function setWorkspace(workspace) {
     element?.classList.toggle("flex", id === active);
   }
 
-  const subtitle = $("app-subtitle");
-  if (subtitle) subtitle.textContent = WORKSPACES[active].subtitle;
+  activeWorkspace = active;
+  renderSubtitle();
 
   if (WORKSPACES[active].notify) {
     window.dispatchEvent(new CustomEvent(`warden:workspace-${active}`));

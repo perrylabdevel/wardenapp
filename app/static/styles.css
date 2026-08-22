@@ -527,6 +527,104 @@ body::before {
 .status-pill-checking::before,
 .status-pill-running::before { animation: pulse-dot 1.2s ease-in-out infinite; }
 
+/* Workspace mode tabs.
+   A strip of modes over the grid they fill, replacing pill groups that wrapped
+   inside a 280px pane into rows whose shape carried no meaning. Underline
+   rather than filled buttons: these choose what the pane below shows, and a
+   filled primary button beside a filled primary run button was two different
+   promises in the same style. Scrolls rather than wraps — the reading order is
+   the point, so it stays one line at every width. */
+.workspace-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.15rem;
+  flex: none;
+  margin-bottom: 0.6rem;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.workspace-tab-item {
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.workspace-tab-item:hover { color: var(--text); background: var(--surface-subtle); }
+.workspace-tab-item-active,
+.workspace-tab-item-active:hover {
+  color: var(--accent-strong);
+  border-bottom-color: var(--accent-strong);
+  background: transparent;
+}
+.workspace-tab-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* A strip that carries one action alongside the views. The action keeps button
+   styling: it does not select a view, it starts one. */
+.workspace-tabs-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex: none;
+  margin-bottom: 0.6rem;
+}
+.workspace-tabs-row .workspace-tabs { flex: 1 1 auto; margin-bottom: 0; }
+.workspace-tabs-action { flex: none; margin-bottom: 0.25rem; }
+
+/* Recently opened accounts, as a row under the tabs rather than a block in a
+   pane. `hidden` has to win over the flex display, same pattern as the mode
+   panels. */
+.user-editor-recent { display: flex; flex: none; margin-bottom: 0.6rem; }
+.user-editor-recent.hidden { display: none; }
+
+/* A chip that opens its own verbs. The caret is the only thing that separates
+   it from the read-only chip beside it (operator identity), so it stays visible
+   rather than appearing on hover — a menu nobody knows is a menu is a label. */
+.status-menu { position: relative; display: inline-flex; }
+.status-pill-menu { cursor: pointer; padding-right: 0.4rem; }
+.status-pill-menu:hover { border-color: currentColor; }
+.status-pill-caret {
+  width: 0.7rem;
+  height: 0.7rem;
+  opacity: 0.65;
+  transition: transform 0.14s ease;
+}
+.status-pill-menu[aria-expanded="true"] .status-pill-caret { transform: rotate(180deg); }
+.status-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.4rem);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: max-content;
+  min-width: 13rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-md);
+}
+.status-menu-panel[hidden] { display: none; }
+.status-menu-panel .section-label { margin-bottom: 0.15rem; }
+.status-menu-item { width: 100%; justify-content: flex-start; }
+@media (prefers-reduced-motion: reduce) {
+  .status-pill-caret { transition: none; }
+}
+
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.7); }
@@ -590,6 +688,20 @@ body::before {
 
 .summary-badge.status-LICENSE_ASSIGNED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
 .summary-badge.status-LICENSE_FAILED { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border-strong)); }
+
+/* Licensing verdicts. ASSIGNED and READY are already green above; these are the
+   rest of what a roster preview reports. "Already assigned" is deliberately
+   neutral rather than green — it is a row the run will not touch, not a
+   success — and the two ambiguity verdicts are amber because they are the ones
+   an operator has to resolve by hand before the run means anything. */
+.summary-badge.status-ASSIGNED { color: var(--success); border-color: color-mix(in srgb, var(--success) 42%, var(--border-strong)); }
+.summary-badge.status-ALREADY_ASSIGNED,
+.summary-badge.status-LICENSE_ALREADY_ASSIGNED { color: var(--text-dim); border-color: var(--border-strong); }
+.summary-badge.status-AMBIGUOUS_ID_MATCH,
+.summary-badge.status-AMBIGUOUS_PARSE,
+.summary-badge.status-MULTI_ON_LINE,
+.summary-badge.status-NAME_MATCHES_OTHER_ACCOUNT,
+.summary-badge.status-ONLY_MATCH_IN_EXCLUDED_OU { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
 
 .summary-badge.status-MISSING_EXT3 { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 42%, var(--border-strong)); }
 .summary-badge.status-OU_SUMMARY { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
@@ -736,6 +848,54 @@ body::before {
   border-color: rgba(56, 189, 248, 0.35);
   background: rgba(14, 165, 233, 0.1);
 }
+/* Job history as a table. The list used to be a stack of cards in a 240px pane
+   because that is what fits in 240px; with the width it is rows, and rows line
+   their fields up so two runs can be compared by eye without opening either. */
+.jobs-row { cursor: pointer; transition: background-color 0.12s ease; }
+.jobs-row:hover { background: var(--surface-hover); }
+.jobs-row-active { background: var(--accent-soft); }
+.jobs-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jobs-mode {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+}
+.jobs-mode-live {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.jobs-mode-dry { color: var(--text-faint); border-color: var(--border-strong); }
+/* Named rather than arbitrary Tailwind values: the vendored build is committed,
+   and a `max-w-[22rem]` that was never compiled into it silently does nothing.
+   test_every_arbitrary_tailwind_class_exists_in_the_vendored_build catches it. */
+.jobs-source-cell { max-width: 22rem; }
+.jobs-type-select { min-width: 9rem; }
+
+/* A row of controls above a workspace, as opposed to a column of them beside
+   it. Wraps rather than scrolls: unlike the tab strips these carry no reading
+   order, so a second line costs nothing. */
+.workspace-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.workspace-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
 .jobs-running-badge {
   display: inline-block;
   margin-left: 0.35rem;
@@ -1650,10 +1810,14 @@ html[data-resolved-mode="dark"] #audit-table tbody tr.audit-row-stale-severe:hov
 }
 .shell-results { min-width: 0; }
 
-/* The source pane is a fixed-width column, not a share of the window: a scan
-   toolbar that grows with the monitor is not what "wider" means here. */
+/* The source pane is a near-fixed column, not a share of the window: a scan
+   toolbar that grows with the monitor is not what "wider" means here. The
+   clamp gives it a little room on a wide monitor without ever letting it
+   become a third of the window — 280px was tight enough that Import's form
+   had nowhere to put a DN. Both ends stay inside the drag limits in
+   shell.js (240–560px), and a saved drag width overrides this. */
 @media (min-width: 1024px) {
-  .shell-source { flex: 0 0 280px; width: 280px; }
+  .shell-source { flex: 0 0 clamp(280px, 22vw, 360px); width: clamp(280px, 22vw, 360px); }
   .shell-inspector { flex: 0 0 320px; width: 320px; }
 }
 
@@ -2355,13 +2519,21 @@ td:has(.grid-tag-row) { white-space: normal; }
   font-size: 13px;
 }
 .palette-item-active, .palette-item:hover { background: var(--accent-soft); }
+/* The kind is already the group heading directly above the row, so printing it
+   again on every line put "GO TO" on screen six times and "COMMAND" eight, and
+   spent a 4.6rem gutter doing it. It stays in the DOM — a screen reader reading
+   one option out of context still needs to hear what kind of thing it is — but
+   only the heading draws it. Same rules as .sr-only. */
 .palette-kind {
-  flex: none;
-  width: 4.6rem;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }
 .palette-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
 .palette-label { min-width: 0; overflow-wrap: anywhere; }
