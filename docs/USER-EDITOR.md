@@ -231,8 +231,13 @@ On the **Lifecycle** tab of the account card, under `user.password_reset` (Opera
 |---------|--------------|
 | New password → Standard formula | Sets `{ID}@{FInitial}{LInitial}`, built server-side from this account's `extensionAttribute3`, `givenName` and `sn` — the same password an import would have generated |
 | New password → Type one instead… | Sets a password the operator types. Floor of `user_editor.password_min_length` characters; the domain policy decides everything else |
+| Dice icon in the password box | Fills in a generated 12-character password and reveals it. Five consonant-vowel syllables then two digits — `Faroralepi46` — so it survives being read down a phone line. No `0`/`1` (they are `O`/`l` on a note), no `q`, no symbols; capital, lower-case and digit is three of AD's four character classes. Drawn from `crypto.getRandomValues`, ~39 bits — sized for a credential that is handed over once, not one that guards an account for a year |
 | Require a change at next sign-in | On, writes `pwdLastSet: 0`. Off, writes `-1` — "set just now", which also clears a must-change flag an earlier reset left behind |
 | Dry-run reset / Reset password | Rehearse, then commit |
+
+The generated one is *shown* — deliberately, and only in the box the operator is about to submit:
+a password nobody has seen is one nobody can pass on. It is masked again as soon as the account
+changes or the reset commits, and it is never returned by the server or written to the job.
 
 **No password is ever displayed, returned, or stored.** The response is an ordinary job record, and
 the row says which mode ran and whether a change was forced — never the value. That is the same rule

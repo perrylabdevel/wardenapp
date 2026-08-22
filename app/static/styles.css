@@ -465,6 +465,37 @@ body::before {
   font-size: 0.75rem;
 }
 
+/* ---------- Field carrying a small action inside its own box ---------- */
+/* The generate button on the password field. Positioned rather than laid out
+   beside the input because the two read as one control, and the input reserves
+   the room with padding so a 12-character value never runs under the icon.
+   Written here rather than as Tailwind utilities because the vendored build has
+   no `absolute` or `relative` — an unscanned class is silently nothing. */
+.field-with-action { position: relative; display: block; }
+.field-with-action .field-input { padding-right: 2.1rem; }
+.field-action {
+  position: absolute;
+  top: 50%;
+  right: 0.35rem;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-faint);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.field-action svg { width: 0.85rem; height: 0.85rem; }
+.field-action:hover { color: var(--accent); background: var(--accent-soft); }
+.field-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--accent);
+}
+
 /* ---------- Drop zone ---------- */
 .drop-zone {
   display: flex;

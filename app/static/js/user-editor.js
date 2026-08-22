@@ -432,7 +432,12 @@ function resetAccountActionInputs() {
   const passwordMode = $("ue-password-mode");
   if (passwordMode) passwordMode.value = "formula";
   const passwordInput = $("ue-password-input");
-  if (passwordInput) passwordInput.value = "";
+  if (passwordInput) {
+    passwordInput.value = "";
+    // Back to dots as well as empty: a generated password reveals the field,
+    // and that must not outlive the account it was generated for.
+    passwordInput.type = "password";
+  }
   $("ue-password-wrap")?.classList.add("hidden");
   const forceChange = $("ue-password-force");
   if (forceChange) forceChange.checked = false;
@@ -1344,6 +1349,87 @@ async function handleHeal(dryRun, button) {
   }, { loadingLabel: dryRun ? "Dry running…" : "Healing…" });
 }
 
+// Alphabets for the generated password, chosen for a credential that gets read
+// down a phone line before it gets typed.
+//
+// `q` is out because it wants a `u` after it and the generator does not know
+// that. `0` and `1` are out because they are `O` and `l` to anyone reading a
+// sticky note; dropping them is also what lets the letters keep `o` and `l`,
+// since with the digits gone there is nothing left to confuse them with. No
+// symbols at all: they are the part people get wrong out loud, and Active
+// Directory's default policy asks for three of its four character classes —
+// upper, lower and digit is three.
+const PASSWORD_CONSONANTS = "bcdfghjklmnprstvwxyz";
+const PASSWORD_VOWELS = "aeiou";
+const PASSWORD_DIGITS = "23456789";
+
+/**
+ * A uniform index into an alphabet, from the CSPRNG rather than `Math.random`.
+ *
+ * `Math.random` is seeded predictably enough to reconstruct, and this value
+ * becomes somebody's password. The rejection loop is the other half: `% n` over
+ * the whole 32-bit range would hand the first `2^32 % n` letters a slightly
+ * larger share, so values in the short tail are drawn again rather than folded.
+ */
+function randomIndex(limit) {
+  const ceiling = Math.floor(0xffffffff / limit) * limit;
+  const buffer = new Uint32Array(1);
+  let value;
+  do {
+    crypto.getRandomValues(buffer);
+    [value] = buffer;
+  } while (value >= ceiling);
+  return value % limit;
+}
+
+function pick(alphabet) {
+  return alphabet[randomIndex(alphabet.length)];
+}
+
+/**
+ * Twelve characters: five consonant-vowel syllables, then two digits.
+ *
+ * Pronounceable on purpose — "Tomifekano47" survives being spoken, written on a
+ * note and typed by someone who is flustered, and a random-ASCII string of the
+ * same length does not. That is the whole trade: this is a temporary credential
+ * whose job is to be transmitted accurately once.
+ *
+ * Roughly 39 bits of entropy (100 syllables ^ 5, times 64 digit pairs). Less
+ * than a passphrase and far more than anything a person picks under pressure,
+ * which is the alternative it actually competes with. It is sized for a
+ * password that gets used and replaced, not one that guards an account for a
+ * year — which is what the "require a change at next sign-in" box is for.
+ *
+ * Capitalising the first letter is what supplies the uppercase class, and the
+ * first character is always a consonant, so the capital is never `I` or `O`.
+ */
+export function generateFriendlyPassword() {
+  let syllables = "";
+  for (let i = 0; i < 5; i += 1) {
+    syllables += pick(PASSWORD_CONSONANTS) + pick(PASSWORD_VOWELS);
+  }
+  const digits = pick(PASSWORD_DIGITS) + pick(PASSWORD_DIGITS);
+  return syllables.charAt(0).toUpperCase() + syllables.slice(1) + digits;
+}
+
+/**
+ * Fill the password box with a generated value, and reveal it.
+ *
+ * Revealing is not a convenience here, it is the point. In the typed case the
+ * operator already knows what they entered and the dots cost them nothing; a
+ * generated password nobody has seen is one nobody can pass on, so a masked
+ * field would make the button useless. It goes back to dots when the account
+ * changes or the reset commits — see `resetAccountActionInputs`.
+ */
+function handleGeneratePassword() {
+  const input = $("ue-password-input");
+  if (!input) return;
+  input.value = generateFriendlyPassword();
+  input.type = "text";
+  input.focus();
+  input.select();
+}
+
 /**
  * Reset the loaded account's password.
  *
@@ -1400,7 +1486,10 @@ async function handleResetPassword(dryRun, button) {
         // password has done its job the moment the request returns, and a
         // second click would otherwise re-send it at whoever is loaded then.
         const input = $("ue-password-input");
-        if (input && !dryRun) input.value = "";
+        if (input && !dryRun) {
+          input.value = "";
+          input.type = "password";
+        }
       },
     });
     return data;
@@ -2292,6 +2381,9 @@ export function wireUserEditor() {
   });
   $("ue-password-mode")?.addEventListener("change", (e) => {
     $("ue-password-wrap")?.classList.toggle("hidden", e.currentTarget.value !== "custom");
+  });
+  $("ue-password-generate-btn")?.addEventListener("click", () => {
+    handleGeneratePassword();
   });
   $("ue-password-dry-btn")?.addEventListener("click", (e) => {
     handleResetPassword(true, e.currentTarget).catch((err) => showToast(String(err), "error"));
