@@ -1219,10 +1219,22 @@
                     <option value="custom">Type one instead…</option>
                   </select>
                   <div id="ue-password-wrap" class="mt-2 hidden">
-                    <input id="ue-password-input" type="password" autocomplete="new-password" class="field-input font-mono text-xs" placeholder="New password" aria-label="New password to set" />
+                    <div class="field-with-action">
+                      <input id="ue-password-input" type="password" autocomplete="new-password" class="field-input font-mono text-xs" placeholder="New password" aria-label="New password to set" />
+                      <button type="button" id="ue-password-generate-btn" class="field-action" title="Generate a 12-character password that reads cleanly down a phone line">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="3" y="3" width="18" height="18" rx="3"/>
+                          <circle cx="8.5" cy="8.5" r="1.15" fill="currentColor" stroke="none"/>
+                          <circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/>
+                          <circle cx="15.5" cy="15.5" r="1.15" fill="currentColor" stroke="none"/>
+                        </svg>
+                        <span class="sr-only">Generate a password</span>
+                      </button>
+                    </div>
                     <p class="mt-1 text-xs text-slate-500">
                       Sent once, written to Active Directory, and stored nowhere. The domain password
-                      policy is what decides whether it is accepted.
+                      policy is what decides whether it is accepted. The dice fills in a generated
+                      one and shows it, so you can read it back before you commit.
                     </p>
                   </div>
                   <label class="mt-2 flex items-start gap-2 text-xs text-slate-300">
