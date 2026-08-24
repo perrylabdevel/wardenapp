@@ -102,6 +102,7 @@ import {
   withLoading,
   setLoadingLabel,
 } from "./ui.js";
+import { accountRailCommands } from "./account-actions.js";
 import { createActionTray } from "./action-tray.js";
 import {
   getSelectedForAssign,
@@ -2459,6 +2460,10 @@ async function init() {
   const clicks = (id) => () => document.getElementById(id)?.click();
   const exists = (id) => () => Boolean(document.getElementById(id));
   registerCommands([
+    // The account rail's own entries, from the registry that renders it — one
+    // definition, two surfaces. `available` keeps them out of the list when no
+    // account is open, or when the action does not apply to the one that is.
+    ...accountRailCommands(),
     { label: "Refresh the shared snapshot", hint: "", run: clicks("rail-snapshot-refresh") },
     { label: "Test the AD connection", run: clicks("test-connection") },
     { label: "Discover OUs", run: clicks("discover-ous") },

@@ -49,6 +49,7 @@ import {
   ssoSendFromAddress,
   withLoading,
 } from "./ui.js";
+import { renderAccountRail } from "./account-actions.js";
 import { onDirectoryShown, wireDirectory } from "./directory.js";
 import { registerRestoreOuSelect } from "./restore-ou.js";
 import {
@@ -369,6 +370,9 @@ function populateForm(user) {
   resetPilotPanel(user);
   resetAccountActionInputs();
   renderLifecyclePanel(user);
+  // After renderLifecyclePanel, never before: the rail mirrors the gates that
+  // call applies, so rendering it first would copy last account's answers.
+  renderAccountRail(user);
   resetCloudCheck();
 
   // Re-baseline after every load, including the reloads that follow a live

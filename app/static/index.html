@@ -992,6 +992,14 @@
                 <p id="user-editor-subtitle" class="mt-1 font-mono text-xs text-slate-500"></p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
+                <!--
+                  The account action rail. Built by account-actions.js from a
+                  registry rather than written here, because which icons apply
+                  is a property of the account: a cloud-only record has no
+                  on-prem verbs, and a disabled one is offered Enable in place
+                  of Disable.
+                -->
+                <div id="ue-action-rail" class="action-rail" role="group" aria-label="Actions for this account"></div>
                 <button type="button" id="ue-copy-link-btn" class="btn btn-secondary text-xs" title="Copy a link that opens this account directly">Copy link</button>
                 <button type="button" id="ue-use-template-btn" class="btn btn-secondary text-xs">Use as template</button>
                 <span id="user-editor-enabled-pill" class="status-pill status-pill-unknown">—</span>

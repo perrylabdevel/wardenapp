@@ -405,6 +405,42 @@ def test_commit_gate_list_names_real_buttons() -> None:
     assert unknown == [], f"COMMIT_BUTTON_IDS names buttons not in index.html: {unknown}"
 
 
+def test_every_account_rail_action_names_a_real_button() -> None:
+    """The rail acts by clicking the control that owns the action.
+
+    A typo in `owns:` would produce an icon that renders, gates itself against a
+    button that is not there, and silently does nothing when clicked — the same
+    class of failure `test_commit_gate_list_names_real_buttons` exists to catch.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    source = (JS_DIR / "account-actions.js").read_text(encoding="utf-8")
+
+    owned = re.findall(r'^\s*owns:\s*"([\w-]+)"', source, re.M)
+    assert owned, "the account action registry did not parse — `owns:` moved"
+    missing = sorted(button for button in owned if f'id="{button}"' not in html)
+    assert missing == [], f"account-actions.js names buttons not in index.html: {missing}"
+
+
+def test_the_account_rail_cannot_reach_the_api_layer() -> None:
+    """The rule the rail rests on, enforced rather than remembered.
+
+    Every write in Warden has one path, and that path carries the permission
+    gate, the dry-run sibling and the typed confirmation. The rail is safe
+    because it clicks that path rather than calling past it — and the only thing
+    keeping the next edit honest is that this module cannot reach `api.js` at
+    all. If it ever imports one, an icon can become a second way to write and
+    nothing else in the suite would notice.
+    """
+    source = (JS_DIR / "account-actions.js").read_text(encoding="utf-8")
+    imports = [target for _, target in IMPORT_RE.findall(source)]
+    imports += DEFAULT_IMPORT_RE.findall(source)
+    imports += BARE_IMPORT_RE.findall(source)
+    assert "./api.js" not in imports, (
+        "account-actions.js imports api.js — a rail entry can now write to the "
+        "directory without passing the control that owns the action"
+    )
+
+
 def test_every_screen_that_reads_the_sso_controls_also_clears_them() -> None:
     """A dispatch form that is read but never reset carries an address forward.
 

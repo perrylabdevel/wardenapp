@@ -221,6 +221,41 @@ the one it sent; a live delete closes the card, because there is nothing left to
 Deleting stays behind the `ad.delete` permission and `remediation.allow_account_delete: true`. When
 either is missing the button is visible but disabled, with the gate named on hover.
 
+### Account action rail
+
+Eight icons in the account card header, visible from every tab. They are the same actions the
+card already offers — what changed is that finding them no longer requires knowing which tab they
+were filed under.
+
+| Icon | Action | Behaviour |
+|------|--------|-----------|
+| Key | Reset password | Fires the reset with the standard formula |
+| Envelope | Send SSO document | Fires a send to the campus mailbox |
+| Power | Disable **or** Enable | Whichever applies — the card knows the account's state |
+| Wrench | Heal proxy addresses | Fires the heal |
+| Cloud | Check the cloud object | Runs the read-only Entra comparison |
+| Phone | Authentication phone | **Opens** the panel — a number has to be typed first |
+| Tag | Rename account | **Opens** the panel — a name has to be typed first |
+| Bin | Delete account | Fires the delete |
+
+**An icon clicks the control that owns the action; it never reimplements it.** Every write has one
+path, and that path carries the permission gate, the dry-run sibling and the typed confirmation —
+so firing an icon opens the same consent dialog, with the same phrase to type and the same
+"Dry-run instead" escape. The rail cannot become a second way in because it has no way of its own:
+`app/static/js/account-actions.js` imports nothing from `api.js`, and a test asserts it never will.
+
+Two icons open a panel instead of firing, and that is structural rather than a policy: a rename
+with no given name and surname, or an auth-phone write with no number, is not an action — the
+handler refuses it before any dialog opens.
+
+**Gates are mirrored, not re-derived.** A rail button reads `disabled` and the tooltip reason off
+the button it owns, so it is right by construction and stays right when a gate changes. An action
+that does not *apply* is not rendered at all — a cloud-only record gets only the cloud check and
+the auth phone — but an action you simply lack the permission for renders disabled with the reason
+on hover, because an absent control looks like a broken build.
+
+Every rail entry is also a command-palette entry, from the same registry.
+
 ### Reset password
 
 On the **Lifecycle** tab of the account card, under `user.password_reset` (Operator and above),
