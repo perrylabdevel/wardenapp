@@ -66,6 +66,16 @@ function tabsPresent() {
     .map((name) => ({ name, label: seen.get(`label:${name}`) || name }));
 }
 
+/**
+ * Make one tab the visible one.
+ *
+ * Exported for the account action rail: two of its icons open a panel rather
+ * than firing, and a panel on a hidden tab is not opened by scrolling to it.
+ */
+export function showUserTab(name) {
+  showTab(name);
+}
+
 function showTab(name) {
   activeTab = name;
   for (const panel of panels()) {

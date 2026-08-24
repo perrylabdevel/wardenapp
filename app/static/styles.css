@@ -465,6 +465,43 @@ body::before {
   font-size: 0.75rem;
 }
 
+/* ---------- Account action rail ---------- */
+/* The verbs for one account, as icons in its header. Sized against the status
+   pill beside it rather than against .btn: these are glyphs, and a row of eight
+   at button height would out-weigh the account's own name. */
+.action-rail { display: flex; align-items: center; gap: 0.1rem; flex-wrap: wrap; }
+.action-rail-btn {
+  width: 1.85rem;
+  height: 1.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-dim);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.action-rail-btn svg { width: 0.95rem; height: 0.95rem; }
+.action-rail-btn:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+.action-rail-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--accent);
+}
+/* The one that cannot be undone reads differently at rest, not only on hover —
+   a glyph you have to hover to identify as destructive is identified too late. */
+.action-rail-btn-danger { color: var(--danger); }
+.action-rail-btn-danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: rgba(248, 113, 133, 0.14);
+}
+.action-rail-sep {
+  width: 1px;
+  height: 1.05rem;
+  background: var(--border-strong);
+  margin: 0 0.25rem;
+}
+
 /* ---------- Field carrying a small action inside its own box ---------- */
 /* The generate button on the password field. Positioned rather than laid out
    beside the input because the two read as one control, and the input reserves
