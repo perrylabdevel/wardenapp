@@ -24,10 +24,21 @@
  * when a gate changes — a second copy of that logic would be a second thing to
  * get wrong, and it would drift silently.
  *
- * Two actions cannot fire, and it is not a policy choice: `rename` needs a
- * given name and surname, `authPhone` needs a number, and their handlers refuse
- * an empty form before any dialog opens. There is no action to perform until
- * someone types, so those icons open the panel and put the cursor in the field.
+ * **An icon fires only when the action means exactly one thing.** Where the
+ * panel carries choices, firing would silently pick one — and the choice is
+ * usually the reason someone opened the panel at all. A reset is typed as often
+ * as it is generated from the formula; an SSO handout says "your password has
+ * not changed" unless told otherwise, which is wrong in the very case that
+ * follows a reset; an enable has to be told which OU to restore into. So those
+ * open their panel, scroll it in, and put the cursor on the first choice.
+ *
+ * That leaves three that fire, and they fire because there is nothing to
+ * decide: disable always disables and moves to the DISABLED OU, delete takes no
+ * options at all, and the cloud check only reads.
+ *
+ * Rename and the auth phone would have to open regardless — their handlers
+ * refuse an empty form before any dialog appears, so there is no action to fire
+ * until somebody types.
  */
 
 import { paintGate } from "./ui.js";
@@ -57,28 +68,30 @@ const onPrem = (user) => !user?.cloud_only;
  * The rail, in reading order: the account's own lifecycle, then repairs and
  * reads, then the one that ends it.
  *
- * `owns` is the id of the control that performs the action. `mode` is `fire`
- * unless the action structurally cannot run without typed input.
+ * `owns` is the id of the control that performs the action. `mode` is `jump`
+ * wherever the owning panel carries a choice, and `fire` only where it does not.
  */
 export const ACCOUNT_ACTIONS = [
   {
     id: "password",
     label: "Reset password",
-    verb: "Reset this account's password",
+    verb: "Reset this account's password — opens the panel",
     icon: ICONS.key,
     owns: "ue-password-btn",
-    mode: "fire",
+    mode: "jump",
     tab: "lifecycle",
+    focus: "ue-password-mode",
     applies: onPrem,
   },
   {
     id: "sso",
     label: "Send SSO document",
-    verb: "Email this account's login handout",
+    verb: "Email this account's login handout — opens the panel",
     icon: ICONS.envelope,
     owns: "ue-sso-send-btn",
-    mode: "fire",
+    mode: "jump",
     tab: "lifecycle",
+    focus: "ue-sso-mode",
     applies: onPrem,
   },
   {
@@ -98,21 +111,23 @@ export const ACCOUNT_ACTIONS = [
   {
     id: "enable",
     label: "Enable account",
-    verb: "Put this account back into service",
+    verb: "Put this account back into service — opens the panel",
     icon: ICONS.power,
     owns: "ue-enable-btn",
-    mode: "fire",
+    mode: "jump",
     tab: "lifecycle",
+    focus: "ue-enable-ou",
     applies: (user) => onPrem(user) && user?.enabled === false,
   },
   {
     id: "heal",
     label: "Heal proxy addresses",
-    verb: "Rewrite proxyAddresses to the expected set",
+    verb: "Rewrite proxyAddresses to the expected set — opens the panel",
     icon: ICONS.wrench,
     owns: "ue-heal-btn",
-    mode: "fire",
+    mode: "jump",
     tab: "mail",
+    focus: "ue-keep-stale-aliases",
     applies: onPrem,
   },
   {
@@ -126,8 +141,6 @@ export const ACCOUNT_ACTIONS = [
     applies: () => true,
   },
   {
-    // Jump, not fire: `set_auth_phone` needs a number and the handler refuses an
-    // empty box before any dialog opens.
     id: "authPhone",
     label: "Authentication phone",
     verb: "Set the Entra MFA phone — opens the panel",
@@ -139,8 +152,6 @@ export const ACCOUNT_ACTIONS = [
     applies: () => true,
   },
   {
-    // Jump for the same reason: a rename with no given name and surname is not
-    // an action, it is an error message.
     id: "rename",
     label: "Rename account",
     verb: "Rename this account — opens the panel",
@@ -183,9 +194,13 @@ function runAction(action) {
 
   if (action.mode === "jump") {
     showUserTab(action.tab);
+    // The first control the operator has to answer, not the button at the
+    // bottom of the panel — and never the live button itself, which would put
+    // a destructive write one Enter away from a navigation.
+    const target = $(action.focus) || owner;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    owner.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-    ($(action.focus) || owner).focus();
+    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    target.focus();
     return;
   }
 

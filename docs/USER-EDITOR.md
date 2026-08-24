@@ -229,14 +229,18 @@ were filed under.
 
 | Icon | Action | Behaviour |
 |------|--------|-----------|
-| Key | Reset password | Fires the reset with the standard formula |
-| Envelope | Send SSO document | Fires a send to the campus mailbox |
-| Power | Disable **or** Enable | Whichever applies — the card knows the account's state |
-| Wrench | Heal proxy addresses | Fires the heal |
-| Cloud | Check the cloud object | Runs the read-only Entra comparison |
-| Phone | Authentication phone | **Opens** the panel — a number has to be typed first |
-| Tag | Rename account | **Opens** the panel — a name has to be typed first |
-| Bin | Delete account | Fires the delete |
+| Key | Reset password | **Opens** the panel, on the mode select |
+| Envelope | Send SSO document | **Opens** the panel, on the recipient select |
+| Power | Disable | **Fires** — disable and move to the DISABLED OU |
+| Power | Enable | **Opens** the panel, on the restore-to-OU select |
+| Wrench | Heal proxy addresses | **Opens** the panel |
+| Cloud | Check the cloud object | **Fires** the read-only Entra comparison |
+| Phone | Authentication phone | **Opens** the panel, on the number field |
+| Tag | Rename account | **Opens** the panel, on the given-name field |
+| Bin | Delete account | **Fires** — typed `DELETE` still required |
+
+Disable and Enable share a slot: the card knows the account's state, so the rail offers the move
+that applies and never the other one.
 
 **An icon clicks the control that owns the action; it never reimplements it.** Every write has one
 path, and that path carries the permission gate, the dry-run sibling and the typed confirmation —
@@ -244,9 +248,18 @@ so firing an icon opens the same consent dialog, with the same phrase to type an
 "Dry-run instead" escape. The rail cannot become a second way in because it has no way of its own:
 `app/static/js/account-actions.js` imports nothing from `api.js`, and a test asserts it never will.
 
-Two icons open a panel instead of firing, and that is structural rather than a policy: a rename
-with no given name and surname, or an auth-phone write with no number, is not an action — the
-handler refuses it before any dialog opens.
+**An icon fires only where the action means exactly one thing.** Firing accepts every default in
+the owning panel, and where that panel carries a choice, the choice is usually why someone opened
+it: a reset is typed as often as it is built from the formula, an SSO handout says *"your password
+has not changed"* unless told otherwise — wrong in exactly the case that follows a reset — and an
+enable has to be told which OU to restore into. Those open their panel, scroll it into view and put
+the cursor on the first choice. Only disable, delete and the cloud check fire, because none of them
+has anything to decide.
+
+Rename and the authentication phone would open regardless: their handlers refuse an empty form
+before any dialog appears, so there is no action to fire until somebody types.
+
+A jump never focuses the live button — that would leave a write one Enter away from a navigation.
 
 **Gates are mirrored, not re-derived.** A rail button reads `disabled` and the tooltip reason off
 the button it owns, so it is right by construction and stays right when a gate changes. An action
