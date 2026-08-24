@@ -760,6 +760,9 @@ async function handleDeleteAccount(dryRun, button) {
         "Disable instead if you may want it back.",
       ],
       phrase: "DELETE",
+      // Never skipped by the admin opt-out. That toggle is for confirmations of
+      // things that can be done again; this one cannot be undone from Warden.
+      suppressible: false,
       confirmLabel: "Delete account",
       dryRunLabel: "Dry-run instead",
     });
@@ -1656,6 +1659,9 @@ async function handleRemoveDeleted(item, button) {
     rows: [{ label, detail: item.user_principal_name || item.id || "", tone: "crit" }],
     notes: ["This cannot be undone. The addresses become available for reuse immediately."],
     phrase: "PURGE",
+    // Never skipped by the admin opt-out. That toggle is for confirmations of
+    // things that can be done again; this one cannot be undone from Warden.
+    suppressible: false,
     confirmLabel: "Purge permanently",
   });
   if (choice !== CONFIRMED) {

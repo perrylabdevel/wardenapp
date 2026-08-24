@@ -364,11 +364,25 @@ def test_the_discard_guard_is_never_skipped(page):
 
 
 def test_the_user_editor_marks_both_discard_guards_unsuppressible(page):
-    """The property above only holds if the call sites actually pass the flag."""
+    """The property above only holds if the call sites actually pass the flag.
+
+    Named rather than counted. This began as a count of `suppressible: false` in
+    the module, which broke the moment the delete and purge confirmations earned
+    the flag too — a test that fails when a *second* dangerous thing is made safe
+    is a test measuring the wrong quantity. What matters is that these two
+    specific guards still carry it; whether anything else does is
+    `test_an_irreversible_confirmation_is_never_suppressible`'s question.
+    """
     source = (STATIC_ROOT / "static" / "js" / "user-editor.js").read_text(encoding="utf-8")
-    assert source.count("suppressible: false") == 2, (
-        "a discard guard lost its suppressible: false, or a third one appeared unmarked"
-    )
+    for title in ('title: "Discard unsaved changes"', 'title: "Discard the create form"'):
+        start = source.find(title)
+        assert start != -1, f"the discard guard {title} is gone"
+        # The flag has to be inside this call, not merely somewhere after it.
+        call_end = source.find("});", start)
+        assert "suppressible: false" in source[start:call_end], (
+            f"{title} lost its suppressible: false — confirming it destroys typed "
+            "work with no job and no undo, so the admin toggle must not skip it"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -237,7 +237,7 @@ were filed under.
 | Cloud | Check the cloud object | **Fires** the read-only Entra comparison |
 | Phone | Authentication phone | **Opens** the panel, on the number field |
 | Tag | Rename account | **Opens** the panel, on the given-name field |
-| Bin | Delete account | **Fires** — typed `DELETE` still required |
+| Bin | Delete account | **Fires** — the `DELETE` dialog always appears, even for an admin |
 
 Disable and Enable share a slot: the card knows the account's state, so the rail offers the move
 that applies and never the other one.
@@ -260,6 +260,13 @@ Rename and the authentication phone would open regardless: their handlers refuse
 before any dialog appears, so there is no action to fire until somebody types.
 
 A jump never focuses the live button — that would leave a write one Enter away from a navigation.
+
+**Delete always asks.** `confirmations.suppress_for_admins` lets an admin skip consent dialogs, and
+that is right for a disable or a heal — both can simply be done again. It is the wrong answer for a
+delete: with the dialog skipped the client sends the typed phrase itself, so the only human gate on
+destroying an account would be the click that started it. Every confirmation for something that
+cannot be undone — the six `DELETE` paths and the `PURGE` — is marked `suppressible: false` and
+renders whatever the setting says. A test asserts it stays that way.
 
 **Gates are mirrored, not re-derived.** A rail button reads `disabled` and the tooltip reason off
 the button it owns, so it is right by construction and stays right when a gate changes. An action
