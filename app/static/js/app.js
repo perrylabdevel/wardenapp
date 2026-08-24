@@ -1108,6 +1108,9 @@ async function handleCloudDelete(dryRun, button) {
       intent: "Accounts move to Entra's Deleted users and are recoverable for about 30 days.",
       rows: accountRows(selected, { tone: "crit" }),
       phrase: "DELETE",
+      // Never skipped by the admin opt-out. That toggle is for confirmations of
+      // things that can be done again; this one cannot be undone from Warden.
+      suppressible: false,
       confirmLabel: `Soft-delete ${selected.length}`,
       dryRunLabel: "Dry-run instead",
     });

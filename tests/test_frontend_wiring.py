@@ -405,6 +405,57 @@ def test_commit_gate_list_names_real_buttons() -> None:
     assert unknown == [], f"COMMIT_BUTTON_IDS names buttons not in index.html: {unknown}"
 
 
+#: Typed phrases whose action cannot be undone from Warden. Recovery, where it
+#: exists at all, means the AD Recycle Bin and somebody's afternoon.
+IRREVERSIBLE_PHRASES = ("DELETE", "PURGE")
+
+
+def _confirm_action_calls(source: str) -> list[str]:
+    """Every `confirmAction({...})` argument object in a module, as text."""
+    calls = []
+    for match in re.finditer(r"confirmAction\(\{", source):
+        start = match.end() - 1
+        depth = 0
+        for index in range(start, len(source)):
+            if source[index] == "{":
+                depth += 1
+            elif source[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    calls.append(source[start:index + 1])
+                    break
+    return calls
+
+
+def test_an_irreversible_confirmation_is_never_suppressible() -> None:
+    """The admin opt-out must not reach a dialog for something undoable.
+
+    `confirmations.suppress_for_admins` answers CONFIRMED without rendering, so
+    an admin at an install that has it on gets no dialog at all. That is the
+    point of the setting for a disable or a heal — both of which can simply be
+    done again. It is the wrong answer for a delete: with the dialog skipped the
+    client sends the typed phrase itself, and the only human gate on destroying
+    an account is the click that started it.
+
+    This became load-bearing when the account action rail put delete in the card
+    header. A buried red button that deletes on one click is a bad affordance; a
+    header icon that does is a different kind of thing entirely.
+    """
+    offenders: list[str] = []
+    for path in _modules():
+        source = path.read_text(encoding="utf-8")
+        for call in _confirm_action_calls(source):
+            if not any(f'phrase: "{p}"' in call for p in IRREVERSIBLE_PHRASES):
+                continue
+            if "suppressible: false" not in call:
+                title = re.search(r"title: ([^\n]*)", call)
+                offenders.append(f"{_key(path)}: {title.group(1) if title else call[:60]}")
+    assert offenders == [], (
+        "these confirmations gate an action that cannot be undone, but the "
+        "admin opt-out can skip them: " + "; ".join(offenders)
+    )
+
+
 def test_every_account_rail_action_names_a_real_button() -> None:
     """The rail acts by clicking the control that owns the action.
 

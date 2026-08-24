@@ -615,6 +615,9 @@ async function runBulkDelete(dryRun, button) {
         "Disable instead if you may want them back.",
       ],
       phrase: "DELETE",
+      // Never skipped by the admin opt-out. That toggle is for confirmations of
+      // things that can be done again; this one cannot be undone from Warden.
+      suppressible: false,
       confirmLabel: `Delete ${chosen.length}`,
     });
     if (choice !== CONFIRMED) return;

@@ -900,6 +900,9 @@ async function deleteSelectedJob() {
     intent: "The report and its CSV files are removed from data/audit. Directory objects are untouched.",
     rows: [{ label, detail: selectedMeta.job_id, tone: "crit" }],
     phrase: "DELETE",
+    // Never skipped by the admin opt-out. That toggle is for confirmations of
+    // things that can be done again; this one cannot be undone from Warden.
+    suppressible: false,
     confirmLabel: "Delete report",
   });
   if (choice !== CONFIRMED) return;
@@ -1177,6 +1180,9 @@ async function runCloudDeleteFromJobs(dryRun) {
       intent: "Accounts move to Entra's Deleted users and are recoverable for about 30 days.",
       rows: accountRows(rows, { tone: "crit" }),
       phrase: "DELETE",
+      // Never skipped by the admin opt-out. That toggle is for confirmations of
+      // things that can be done again; this one cannot be undone from Warden.
+      suppressible: false,
       confirmLabel: `Soft-delete ${rows.length}`,
     });
     if (choice !== CONFIRMED) return;
@@ -1455,6 +1461,9 @@ async function runAdDeleteFromJobs(dryRun) {
         "Disable instead if you may want them back.",
       ],
       phrase: "DELETE",
+      // Never skipped by the admin opt-out. That toggle is for confirmations of
+      // things that can be done again; this one cannot be undone from Warden.
+      suppressible: false,
       confirmLabel: `Delete ${rows.length}`,
     });
     if (choice !== CONFIRMED) return;
