@@ -1474,7 +1474,8 @@ class UserEditorService(ConfigBackedService):
             planned_row.setdefault("messages", []).append(
                 f"The ID puts '{collision}' inside the generated password, which Active "
                 "Directory's complexity rule refuses — a password may not contain the "
-                "account's own name. Use an ID without the person's name in it."
+                "account's own name. Set a password below, or use an ID without the "
+                "person's name in it."
             )
 
         can_create = (
@@ -1495,6 +1496,7 @@ class UserEditorService(ConfigBackedService):
         dry_run: bool = True,
         run_adsync: bool = False,
         assign_license: bool = False,
+        password: str = "",
     ) -> ImportJob:
         self.reload_config()
         self._editor_enabled()
@@ -1518,6 +1520,31 @@ class UserEditorService(ConfigBackedService):
 
         import_service = ImportService()
         planned_users = dicts_to_planned_users([planned_row])
+
+        # An operator-chosen password, for the manual path only.
+        #
+        # `dicts_to_planned_users` regenerates `{ID}@{FInitial}{LInitial}` and
+        # never trusts a password from the client — that rule exists for import,
+        # where the rows come from a spreadsheet and nobody is looking at them
+        # one at a time, and it stays exactly as it was. This overrides the
+        # result afterwards rather than reaching into it.
+        #
+        # It exists because the formula cannot serve every account. A vendor or
+        # contractor whose ID carries their own name — `VENDOR:hailey.estrada` —
+        # produces a password containing the sAMAccountName, which AD's
+        # complexity rule refuses at any length. Before this there was no way to
+        # create that account at all.
+        #
+        # Same handling as the reset's typed password: read from the request,
+        # written to AD, stored nowhere. `PlannedUser.to_dict()` omits it, so no
+        # job row, report or response carries the value.
+        chosen = (password or "").strip()
+        if chosen:
+            minimum = int(self.editor_cfg.get("password_min_length", 8) or 0)
+            if len(chosen) < minimum:
+                raise ValueError(f"A typed password must be at least {minimum} characters.")
+            planned_users[0].password = chosen
+
         job = import_service.execute_import(
             planned_users,
             source_files=["manual"],

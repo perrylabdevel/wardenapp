@@ -1122,7 +1122,14 @@ export async function planAdUserCreate(payload) {
   return parseJson(response);
 }
 
-export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicense }) {
+/**
+ * Create one account.
+ *
+ * `password` overrides the generated `{ID}@{Initials}` when the operator typed
+ * one. It travels on this request and comes back in nothing — the response is
+ * an ordinary job record, and `PlannedUser.to_dict()` omits the value.
+ */
+export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicense, password = "" }) {
   const response = await fetch("/api/ad/users/create", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1131,6 +1138,7 @@ export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicens
       dry_run: dryRun,
       run_adsync: runAdsync,
       assign_license: assignLicense,
+      password,
     }),
   });
   return parseJson(response);

@@ -379,9 +379,18 @@ class UserPlanCreateRequest(BaseModel):
 
 
 class UserCreateRequest(DryRunnable):
+    """A manual single-account create.
+
+    `password` overrides the generated `{ID}@{FInitial}{LInitial}` for this one
+    create. It is the only way to make an account whose ID contains its own name
+    — AD refuses such a password however long it is. Passed straight through,
+    never returned, never written to the job.
+    """
+
     planned_row: dict[str, Any]
     run_adsync: bool = False
     assign_license: bool = False
+    password: str = ""
 
 
 class JobAdsyncRequest(BaseModel):
@@ -1114,6 +1123,7 @@ async def create_ad_user(request: UserCreateRequest) -> dict[str, Any]:
             dry_run=request.dry_run,
             run_adsync=request.run_adsync,
             assign_license=request.assign_license,
+            password=request.password,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -141,10 +141,23 @@ function pendingEditDiff() {
   return diff;
 }
 
+//: Every text field in the create form. Named once because two things read it —
+//: "is this dirty?" and "clear it" — and a field in one list but not the other
+//: is either unsaved work nobody is warned about or a value that outlives the
+//: form. The password belongs in both: it is typed work, and it must not carry
+//: over to whoever is created next.
+const CREATE_FIELD_IDS = [
+  "ue-create-given",
+  "ue-create-surname",
+  "ue-create-id",
+  "ue-create-ucid",
+  "ue-create-mail-override",
+  "ue-create-password",
+];
+
 function isCreateDirty() {
   if ($("user-editor-create-panel")?.classList.contains("hidden")) return false;
-  return ["ue-create-given", "ue-create-surname", "ue-create-id", "ue-create-ucid", "ue-create-mail-override"]
-    .some((id) => ($(id)?.value || "").trim());
+  return CREATE_FIELD_IDS.some((id) => ($(id)?.value || "").trim());
 }
 
 /** Put the edit fields back to the loaded account's values, without re-fetching. */
@@ -159,10 +172,14 @@ function revertEditForm() {
 }
 
 function clearCreateForm() {
-  for (const id of ["ue-create-given", "ue-create-surname", "ue-create-id", "ue-create-ucid", "ue-create-mail-override"]) {
+  for (const id of CREATE_FIELD_IDS) {
     const control = $(id);
     if (control) control.value = "";
   }
+  // Back to dots as well as empty: generating reveals the field, and that must
+  // not outlive the account it was generated for.
+  const password = $("ue-create-password");
+  if (password) password.type = "password";
 }
 
 /** True when it is safe to navigate away — prompts only if edits would be lost.
@@ -2218,6 +2235,7 @@ async function handleCreateLive(button) {
         dryRun: false,
         runAdsync,
         assignLicense,
+        password: $("ue-create-password")?.value || "",
       });
       const created = result.rows?.[0];
       const status = created?.status || (result.summary?.CREATED ? "CREATED" : created?.status);
@@ -2394,6 +2412,16 @@ export function wireUserEditor() {
   });
   $("ue-password-generate-btn")?.addEventListener("click", () => {
     handleGeneratePassword();
+  });
+  $("ue-create-password-generate-btn")?.addEventListener("click", () => {
+    const input = $("ue-create-password");
+    if (!input) return;
+    input.value = generateFriendlyPassword();
+    // Revealed for the same reason the reset panel reveals: a generated
+    // password nobody has read is one nobody can hand over.
+    input.type = "text";
+    input.focus();
+    input.select();
   });
   $("ue-password-dry-btn")?.addEventListener("click", (e) => {
     handleResetPassword(true, e.currentTarget).catch((err) => showToast(String(err), "error"));

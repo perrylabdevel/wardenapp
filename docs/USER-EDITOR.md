@@ -221,6 +221,25 @@ the one it sent; a live delete closes the card, because there is nothing left to
 Deleting stays behind the `ad.delete` permission and `remediation.allow_account_delete: true`. When
 either is missing the button is visible but disabled, with the gate named on hover.
 
+### Creating an account the formula cannot serve
+
+**Password (optional)** on the create form. Blank uses the standard
+`{ID}@{FirstInitial}{LastInitial}`, which is what every import does and what nearly every create
+should. Typing one overrides it for that single create, and the dice generates a readable
+twelve-character password the same way the reset panel does.
+
+It exists for one real case. Warden derives the first password from the campus ID, so an ID that
+carries the person's own name — a vendor or contractor keyed as `VENDOR:jane.doe` — produces a
+password containing the `sAMAccountName`. Active Directory's complexity rule refuses that **at any
+length**, so before this the account simply could not be created. The create preview names the
+collision when it sees one and points at this field.
+
+The typed password is sent once, written to AD and stored nowhere: `PlannedUser.to_dict()` omits it,
+so no job row, report or response carries the value. **Import is unchanged** — `dicts_to_planned_users`
+still regenerates the password and still refuses one from the client, because import rows come from
+a spreadsheet nobody reads one at a time. The override applies only to the single-account form,
+where a human is looking at what they typed.
+
 ### Account action rail
 
 Eight icons in the account card header, visible from every tab. They are the same actions the
