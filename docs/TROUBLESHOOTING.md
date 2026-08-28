@@ -17,6 +17,34 @@
 
 Full rollout troubleshooting: [SETUP-GUIDE.md](SETUP-GUIDE.md#troubleshooting).
 
+## A create or password reset fails with `WILL_NOT_PERFORM` (0000052D)
+
+```
+set password: the password was refused by the domain password policy …
+(… 0000052D: SvcErr: DSID-031A126C, problem 5003 (WILL_NOT_PERFORM), data 0)
+```
+
+`0000052D` is Active Directory's code for **the password did not satisfy the policy**. The write
+itself reached the DC and was refused; the connection, the rights and the OU are all fine.
+
+Warden builds an account's first password as `{ID}@{FirstInitial}{LastInitial}` — so
+`201247742@AK` for Ashley Kingsbury. Things to check, in the order they usually turn out to be
+the cause:
+
+1. **The ID is short.** A three-digit ID makes a six-character password. `net accounts` on a DC
+   prints the domain minimum; anything shorter is refused.
+2. **A fine-grained password policy (PSO)** applies to the target OU with a higher minimum than
+   the domain default. `Get-ADUserResultantPasswordPolicy` on the account, or
+   `Get-ADFineGrainedPasswordPolicy -Filter *`, shows which one wins.
+3. **Complexity.** The formula gives a digit, a symbol and a capital — three of AD's four classes,
+   which satisfies the default rule. A custom password filter on the DC can ask for more.
+
+**Nothing is left behind by the failure.** `create_user` deletes the half-made object and re-raises,
+so a create that dies at the password step leaves no disabled account in the target OU.
+
+The typed-password path in the Users workspace has its own floor
+(`user_editor.password_min_length`), and the dice generates twelve characters, so neither hits this.
+
 ## Port 8080 already in use
 
 ```
