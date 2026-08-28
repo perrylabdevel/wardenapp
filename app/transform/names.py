@@ -129,5 +129,50 @@ def build_password(student_id: str, first_name: str, last_name: str) -> str:
     return f"{student_id.strip()}@{first_initial}{last_initial}"
 
 
+#: How AD splits a display name before checking it against a password: commas,
+#: periods, dashes, underscores, `#`, spaces and tabs.
+_IDENTITY_DELIMITERS = re.compile(r"[,.\-_#\t ]+")
+
+#: Tokens shorter than this are ignored by the rule, so "Jo" never trips it.
+_IDENTITY_MIN_TOKEN = 3
+
+
+def password_identity_conflict(
+    password: str,
+    *,
+    sam_account_name: str = "",
+    display_name_value: str = "",
+) -> str:
+    """The part of the account's own name that AD will find in its password.
+
+    Windows password complexity is not only about length and character classes.
+    It also refuses any password containing the account's sAMAccountName, or a
+    three-character-or-longer token of its display name — and it refuses it with
+    the same `0000052D` it uses for a password that is merely too short, which
+    is why this is worth detecting rather than guessing at afterwards.
+
+    It bites here because Warden derives a first password from the campus ID.
+    A numeric ID can never collide, but an ID like `VENDOR:hailey.estrada`
+    contains the very name the account is about to be given, so the password is
+    refused every time and the create dies at the last step.
+
+    Returns the offending text, or "" when nothing collides. Empty when
+    complexity is switched off at the domain too, of course — this predicts the
+    default rule, it does not read the policy.
+    """
+    haystack = (password or "").casefold()
+    if not haystack:
+        return ""
+
+    sam = (sam_account_name or "").strip()
+    if len(sam) >= _IDENTITY_MIN_TOKEN and sam.casefold() in haystack:
+        return sam
+
+    for token in _IDENTITY_DELIMITERS.split(display_name_value or ""):
+        if len(token) >= _IDENTITY_MIN_TOKEN and token.casefold() in haystack:
+            return token
+    return ""
+
+
 def display_name(first_name: str, last_name: str) -> str:
     return f"{normalize_name(first_name)} {normalize_name(last_name)}".strip()

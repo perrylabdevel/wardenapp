@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import ssl
 import uuid
 from dataclasses import dataclass
@@ -172,6 +173,78 @@ USER_DETAIL_ATTRS = [
     "lastLogonTimestamp",
     "pwdLastSet",
 ]
+
+
+#: What Active Directory's error codes mean, in the words of someone who has to
+#: fix them. AD reports a refusal as `unwillingToPerform` and buries the reason
+#: in an eight-digit hex code inside the message — `0000052D` and the rest — so
+#: without this an operator sees "LDAPUnwillingToPerformResult - 53" and has to
+#: go and look the number up.
+AD_ERROR_HINTS: dict[str, str] = {
+    "525": "the account does not exist",
+    "52D": (
+        "the password was refused by the domain password policy. Warden builds an "
+        "account's first password as {ID}@{FirstInitial}{LastInitial}, so check the "
+        "ID first, in this order: (1) does it contain the person's own name? "
+        "complexity refuses any password holding the sAMAccountName or a 3+ "
+        "character piece of the display name, so an ID like VENDOR:hailey.estrada "
+        "can never work; (2) is it short enough to put the password under the "
+        "minimum length; (3) does a fine-grained password policy on the target OU "
+        "raise that minimum above the domain default"
+    ),
+    "52E": "the bind credentials are wrong — check AD_BIND_USER and AD_BIND_PASSWORD in .env",
+    "530": "the bind account may not sign in at this time of day",
+    "531": "the bind account may not sign in from this host",
+    "532": "the bind account's password has expired",
+    "533": "the bind account is disabled",
+    "701": "the bind account has expired",
+    "773": "the bind account must change its password before it can be used",
+    "775": "the account is locked out",
+}
+
+#: AD writes the code two ways, and both turn up in practice.
+#:
+#: A refused *modify* leads with it:
+#:   `0000052D: SvcErr: DSID-031A126C, problem 5003 (WILL_NOT_PERFORM), data 0`
+#: A refused *bind* hides it at the end instead:
+#:   `80090308: LdapErr: DSID-0C09042A, comment: AcceptSecurityContext error, data 52e, v1db1`
+#:
+#: Order matters. The modify form ends in a literal `data 0`, so reading `data`
+#: first would throw away the real code and answer with nothing.
+_AD_ERROR_CODES = (
+    re.compile(r"\b0000([0-9A-F]{4})\b", re.IGNORECASE),
+    re.compile(r"\bdata\s+([0-9A-F]{1,4})\b", re.IGNORECASE),
+)
+
+
+def explain_ldap_failure(step: str, message: str) -> str:
+    """Turn an LDAP refusal into a sentence that names the fix.
+
+    Keeps the original text on the end rather than replacing it: the hint is a
+    reading of the error, and the error itself is what gets pasted into a search
+    or a ticket when the reading turns out to be wrong.
+    """
+    # `str()` rather than trusting the caller: this reads whatever ldap3 or a
+    # connection result happened to hold, and a non-string there should degrade
+    # to a slightly ugly message rather than a TypeError on the error path.
+    text = str(message or "").strip() or "unknown error"
+
+    hint = ""
+    for pattern in _AD_ERROR_CODES:
+        match = pattern.search(text)
+        if not match:
+            continue
+        hint = AD_ERROR_HINTS.get(match.group(1).lstrip("0").upper() or "0", "")
+        if hint:
+            break
+
+    if not hint and "insufficientAccessRights" in text:
+        hint = (
+            "the bind account lacks the rights this change needs on that object — "
+            "for a password that is 'Reset Password' on the target OU"
+        )
+
+    return f"{step}: {hint} ({text})" if hint else f"{step}: {text}"
 
 
 class ADClient:
@@ -1048,18 +1121,18 @@ class ADClient:
         except LDAPAttributeError as exc:
             raise RuntimeError(f"{step}: {exc}") from exc
         except LDAPOperationResult as exc:
-            raise RuntimeError(f"{step}: {exc}") from exc
+            # The branch above is unreachable for a server-side refusal — the
+            # connection is built with raise_exceptions=True, so ldap3 throws
+            # rather than returning False — which is why the explanation has to
+            # be built here as well. It used to live only up there, and every
+            # real failure arrived as the raw ldap3 repr instead.
+            raise RuntimeError(explain_ldap_failure(step, str(exc))) from exc
 
     def _format_ldap_error(self, step: str) -> str:
         result = self.connection.result
         description = result.get("description", "unknown error")
         message = (result.get("message") or "").strip()
-        if description == "unwillingToPerform" and step == "set password":
-            return (
-                f"{step}: password rejected by domain policy or insufficient rights "
-                f"({message or description})"
-            )
-        return f"{step}: {message or description}"
+        return explain_ldap_failure(step, message or description)
 
     def _set_password(self, user_dn: str, password: str) -> None:
         if not self.connection.server.ssl:

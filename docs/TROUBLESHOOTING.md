@@ -17,6 +17,42 @@
 
 Full rollout troubleshooting: [SETUP-GUIDE.md](SETUP-GUIDE.md#troubleshooting).
 
+## A create or password reset fails with `WILL_NOT_PERFORM` (0000052D)
+
+```
+set password: the password was refused by the domain password policy …
+(… 0000052D: SvcErr: DSID-031A126C, problem 5003 (WILL_NOT_PERFORM), data 0)
+```
+
+`0000052D` is Active Directory's code for **the password did not satisfy the policy**. The write
+itself reached the DC and was refused; the connection, the rights and the OU are all fine.
+
+Warden builds an account's first password as `{ID}@{FirstInitial}{LastInitial}` — so
+`201247742@AK` for Ashley Kingsbury. **Check the ID**, in this order:
+
+1. **Does the ID contain the person's own name?** This is the one that catches people, because it
+   has nothing to do with length. Complexity refuses any password containing the account's
+   `sAMAccountName`, or a three-character-or-longer token of its display name — AD splits the
+   display name on commas, periods, dashes, underscores, `#`, spaces and tabs. So an ID like
+   `VENDOR:hailey.estrada` builds `VENDOR:hailey.estrada@HE`, which contains the sAMAccountName
+   `hailey.estrada` in full, and **can never be accepted** however long it is. Use an ID without the
+   name in it — `VENDOR-4821`. The create preview names this before the write is attempted.
+2. **Is the ID short?** A three-digit ID makes a six-character password. `net accounts` on a DC
+   prints the domain minimum; anything shorter is refused.
+3. **Is there a fine-grained password policy (PSO)** on the target OU with a higher minimum than
+   the domain default? `Get-ADUserResultantPasswordPolicy` on the account, or
+   `Get-ADFineGrainedPasswordPolicy -Filter *`, shows which one wins.
+
+The character-class half of complexity is not usually the problem: the formula gives a digit, a
+symbol and a capital, which is three of AD's four classes and satisfies the default rule. A custom
+password filter on the DC can ask for more.
+
+**Nothing is left behind by the failure.** `create_user` deletes the half-made object and re-raises,
+so a create that dies at the password step leaves no disabled account in the target OU.
+
+The typed-password path in the Users workspace has its own floor
+(`user_editor.password_min_length`), and the dice generates twelve characters, so neither hits this.
+
 ## Port 8080 already in use
 
 ```

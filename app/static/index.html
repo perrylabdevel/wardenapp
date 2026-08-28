@@ -939,6 +939,34 @@
                 <input id="ue-create-mail-override" type="email" class="field-input mt-2 hidden font-mono text-xs" placeholder="name@mvsu.edu" />
               </div>
               <div class="lg:col-span-2">
+                <!--
+                  The way to create an account the formula cannot serve. A
+                  vendor whose ID carries their own name produces a password
+                  containing the sAMAccountName, and AD refuses that at any
+                  length — so without this the account cannot be made at all.
+                -->
+                <label class="field-label" for="ue-create-password">Password (optional)</label>
+                <div class="field-with-action">
+                  <input id="ue-create-password" type="password" autocomplete="new-password" class="field-input font-mono text-xs" placeholder="Leave blank to use {ID}@{Initials}" aria-label="Password for the new account" />
+                  <button type="button" id="ue-create-password-generate-btn" class="field-action" title="Generate a 12-character password that reads cleanly down a phone line">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="3"/>
+                      <circle cx="8.5" cy="8.5" r="1.15" fill="currentColor" stroke="none"/>
+                      <circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/>
+                      <circle cx="15.5" cy="15.5" r="1.15" fill="currentColor" stroke="none"/>
+                    </svg>
+                    <span class="sr-only">Generate a password</span>
+                  </button>
+                </div>
+                <p class="mt-1 text-xs text-slate-500">
+                  Blank uses the standard <code class="text-sky-400/90">{ID}@{FirstInitial}{LastInitial}</code>.
+                  Set one when the ID contains the person's own name — a vendor ID like
+                  <code class="text-sky-400/90">VENDOR:jane.doe</code> — because Active Directory refuses a
+                  password containing the account's own name whatever its length. Sent once, written to AD,
+                  stored nowhere.
+                </p>
+              </div>
+              <div class="lg:col-span-2">
                 <p class="text-xs text-slate-500">Target OU comes from Settings → <code class="text-sky-400/90">ous.student</code> or <code class="text-sky-400/90">ous.staff</code>.</p>
               </div>
             </form>
