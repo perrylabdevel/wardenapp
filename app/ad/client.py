@@ -183,11 +183,14 @@ USER_DETAIL_ATTRS = [
 AD_ERROR_HINTS: dict[str, str] = {
     "525": "the account does not exist",
     "52D": (
-        "the password was refused by the domain password policy. Length is the "
-        "usual cause, and complexity and history are enforced here too. Warden "
-        "builds an account's first password as {ID}@{FirstInitial}{LastInitial}, "
-        "so a short ID makes a short password — check the ID, then check whether "
-        "a fine-grained password policy applies to the target OU"
+        "the password was refused by the domain password policy. Warden builds an "
+        "account's first password as {ID}@{FirstInitial}{LastInitial}, so check the "
+        "ID first, in this order: (1) does it contain the person's own name? "
+        "complexity refuses any password holding the sAMAccountName or a 3+ "
+        "character piece of the display name, so an ID like VENDOR:hailey.estrada "
+        "can never work; (2) is it short enough to put the password under the "
+        "minimum length; (3) does a fine-grained password policy on the target OU "
+        "raise that minimum above the domain default"
     ),
     "52E": "the bind credentials are wrong — check AD_BIND_USER and AD_BIND_PASSWORD in .env",
     "530": "the bind account may not sign in at this time of day",

@@ -10,6 +10,7 @@ from app.transform.names import (
     build_password,
     build_sam_account_base,
     display_name,
+    password_identity_conflict,
     truncate_for_suffix,
 )
 from app.transform.proxy import (
@@ -1456,6 +1457,26 @@ class UserEditorService(ConfigBackedService):
             student_identity_pilot=student_identity_pilot,
         )
         planned_row = planned[0] if planned else {}
+
+        # Say it in the preview rather than at the domain controller. The first
+        # password is derived from the ID, so an ID carrying the person's own
+        # name — `VENDOR:hailey.estrada` — puts the sAMAccountName inside the
+        # password, and AD's complexity rule refuses that with the same 0000052D
+        # it uses for a password that is too short. The create then dies at its
+        # last step and rolls the object back, which is a slow and confusing way
+        # to be told to type a different ID.
+        collision = password_identity_conflict(
+            build_password(sid, fname, lname),
+            sam_account_name=planned_row.get("sam_account_name", ""),
+            display_name_value=planned_row.get("display_name", ""),
+        )
+        if collision:
+            planned_row.setdefault("messages", []).append(
+                f"The ID puts '{collision}' inside the generated password, which Active "
+                "Directory's complexity rule refuses — a password may not contain the "
+                "account's own name. Use an ID without the person's name in it."
+            )
+
         can_create = (
             planned_row.get("action") == "CREATE"
             and planned_row.get("status") not in {"DUPLICATE_ID", "FAILED"}

@@ -144,3 +144,126 @@ def test_a_create_that_fails_at_the_password_removes_the_half_made_object() -> N
         )
 
     assert client.connection.delete.called, "the disabled object was left in AD"
+
+
+# ---------------------------------------------------------------------------
+# the cause behind the reported failure: an ID carrying the account's own name
+# ---------------------------------------------------------------------------
+
+
+class TestPasswordIdentityConflict:
+    """AD refuses a password containing the account's own name.
+
+    Reported case: the operator created a vendor account with the ID
+    `VENDOR:hailey.estrada`. Warden derives the first password from the ID, so
+    the password became `VENDOR:hailey.estrada@HE` — which contains the
+    sAMAccountName `hailey.estrada` in full. Complexity refuses that every time,
+    with the same 0000052D it uses for a password that is merely too short. At
+    23 characters, length was never the problem.
+    """
+
+    def test_the_reported_id_is_caught(self) -> None:
+        from app.transform.names import build_password, password_identity_conflict
+
+        password = build_password("VENDOR:hailey.estrada", "Holly", "Estrada")
+        assert password_identity_conflict(
+            password,
+            sam_account_name="hailey.estrada",
+            display_name_value="Hailey Estrada",
+        ) == "hailey.estrada"
+
+    def test_the_braced_variant_is_caught_too(self) -> None:
+        """`{VENDOR:hailey.estrada}` was the operator's first attempt."""
+        from app.transform.names import build_password, password_identity_conflict
+
+        password = build_password("{VENDOR:hailey.estrada}", "Holly", "Estrada")
+        assert password_identity_conflict(
+            password, sam_account_name="hailey.estrada", display_name_value="Hailey Estrada"
+        )
+
+    def test_a_campus_id_never_collides(self) -> None:
+        from app.transform.names import build_password, password_identity_conflict
+
+        password = build_password("201247742", "Holly", "Estrada")
+        assert password_identity_conflict(
+            password, sam_account_name="hailey.estrada", display_name_value="Hailey Estrada"
+        ) == ""
+
+    def test_a_vendor_id_without_the_name_is_fine(self) -> None:
+        """The fix the operator can apply today, with no code change."""
+        from app.transform.names import build_password, password_identity_conflict
+
+        password = build_password("VENDOR-4821", "Holly", "Estrada")
+        assert password_identity_conflict(
+            password, sam_account_name="hailey.estrada", display_name_value="Hailey Estrada"
+        ) == ""
+
+    def test_a_display_name_token_counts_even_without_the_sam(self) -> None:
+        """AD splits the display name and checks every token of three or more."""
+        from app.transform.names import password_identity_conflict
+
+        assert password_identity_conflict(
+            "estrada-2026@HE", sam_account_name="h.estrada99", display_name_value="Hailey Estrada"
+        ) == "Estrada"
+
+    def test_a_two_letter_name_is_below_the_rule(self) -> None:
+        """AD ignores tokens shorter than three characters, and so does this."""
+        from app.transform.names import password_identity_conflict
+
+        assert password_identity_conflict(
+            "vendor-jo-1@JW", sam_account_name="", display_name_value="Jo Wu"
+        ) == ""
+
+    def test_the_match_ignores_case(self) -> None:
+        from app.transform.names import password_identity_conflict
+
+        assert password_identity_conflict(
+            "XX-HAILEY.ESTRADA@HE", sam_account_name="hailey.estrada", display_name_value=""
+        ) == "hailey.estrada"
+
+    def test_an_empty_password_conflicts_with_nothing(self) -> None:
+        from app.transform.names import password_identity_conflict
+
+        assert password_identity_conflict("", sam_account_name="hailey.estrada") == ""
+
+
+def test_the_create_preview_warns_before_the_domain_controller_does(monkeypatch) -> None:
+    """The point of the check: say it in the preview, not at the last LDAP step.
+
+    Without this the operator gets a create that builds the object, fails at
+    `set password`, rolls the object back, and reports a policy error that does
+    not name which rule was broken.
+    """
+    import app.services.import_service as import_module
+    from app.services import user_editor_service as module
+
+    service = module.UserEditorService.__new__(module.UserEditorService)
+    service.config = {}
+    service.reload_config = lambda: None
+    service.editor_cfg = {"enabled": True, "allow_create": True}
+
+    planned = {
+        "action": "CREATE",
+        "status": "CREATE",
+        "sam_account_name": "hailey.estrada",
+        "display_name": "Hailey Estrada",
+        "messages": ["UCID missing in CSV — extensionAttribute9 will not be set"],
+    }
+    # `plan_manual_create` imports ImportService inside the function, so the
+    # module it reaches for is the one to replace.
+    import_service = MagicMock()
+    import_service.preview_rows.return_value = ([planned], [])
+    monkeypatch.setattr(import_module, "ImportService", lambda *a, **k: import_service)
+
+    result = service.plan_manual_create(
+        user_type="staff",
+        given_name="Holly",
+        surname="Estrada",
+        student_id="VENDOR:hailey.estrada",
+    )
+
+    messages = " ".join(result["planned_row"]["messages"])
+    assert "hailey.estrada" in messages
+    assert "complexity" in messages
+    # The pre-existing warning is kept, not replaced.
+    assert "UCID missing" in messages
