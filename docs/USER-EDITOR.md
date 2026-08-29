@@ -48,6 +48,27 @@ use the arrow keys (hold shift for bigger steps).
 The same grip appears in two other places: between the **sidebar and the workspace** (double-click
 resets it to the default width), and in **Jobs**, between the job list and the report sheet.
 
+### Export CSV
+
+**Export CSV** in the Directory toolbar downloads **every account the current filters match** — not
+the page on screen, and not only the ticked rows. The columns are the ones the grid shows, in the
+same order, plus the distinguished name on the end, because a CSV is for work outside Warden and
+the DN is what identifies an account to everything else that will touch it.
+
+- It reads the **cached scan the grid is already showing** and never forces a refresh, so the file
+  and the screen agree and a download cannot become a full LDAP sweep. Hit **Refresh** first if you
+  want current data.
+- `Enabled` is written `Yes`/`No` rather than Python's `True`/`False`, and an empty value is empty
+  rather than the word `None`.
+- The file is UTF-8 with a BOM, so Excel opens accented names correctly without an import step.
+- Needs the **`user.export`** permission (Operator and above). It is deliberately separate from
+  `user.browse`: paging a grid and walking every account out of the building as a spreadsheet are
+  different disclosures, and an install may want the first without the second. When it is missing
+  the button is visible but disabled, with the reason on hover.
+
+Ticked rows still have **Copy TSV**, which is the right tool for pasting a handful of accounts into
+a mail or a ticket.
+
 ### Bulk actions
 
 Tick rows (or the header box to take the whole page) and a selection bar appears. The selection is

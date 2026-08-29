@@ -60,6 +60,11 @@ SYNC_TRIGGER = "sync.trigger"
 # to limit the damage. Admin-tier for that reason.
 SYNC_HEAL = "sync.heal"
 AUDIT_EXPORT = "audit.export"
+# Downloading the directory as a file. Separate from USER_BROWSE, on the same
+# reasoning that separated USER_BROWSE from USER_VIEW: paging a grid and walking
+# every account out of the building as a spreadsheet are different disclosures,
+# and an install may well want the first without the second.
+USER_EXPORT = "user.export"
 
 # "May turn a plan into a change." Unlike every other entry in this catalog it
 # gates no route of its own — for almost every mutating feature the dry run and
@@ -132,6 +137,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         SYNC_TRIGGER,
         SYNC_HEAL,
         AUDIT_EXPORT,
+        USER_EXPORT,
         WRITE_EXECUTE,
         ARTIFACT_DOWNLOAD,
         ENTRA_RESTORE,
@@ -230,6 +236,7 @@ _OPERATOR_PERMISSIONS = _OBSERVER_PERMISSIONS | {
     # operator who may import must also be able to trigger the sync it needs.
     SYNC_TRIGGER,
     AUDIT_EXPORT,
+    USER_EXPORT,
 }
 
 DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -344,6 +351,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/sessions/revoke-all"): ROLE_MANAGE,
     # --- directory reads ---
     ("GET", "/api/ad/users/directory"): USER_BROWSE,
+    ("GET", "/api/ad/users/directory/export"): USER_EXPORT,
     # Same shape as a directory browse: a read over the shared scan, grouped.
     ("GET", "/api/ad/users/duplicate-ids"): USER_BROWSE,
     ("GET", "/api/snapshot"): USER_BROWSE,
@@ -522,6 +530,10 @@ COMMITTING_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/api/jobs/{job_id}/artifacts/{artifact_id}",
     ): "SSO packets carry initial passwords",
+    (
+        "GET",
+        "/api/ad/users/directory/export",
+    ): "Walks the whole directory out of the building",
 }
 
 #: Path prefixes served as static assets: the app shell, not application data.

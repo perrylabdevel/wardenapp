@@ -8,6 +8,7 @@
 import {
   bulkHealAdUserProxies,
   deleteAdAccounts,
+  directoryExportUrl,
   enableAdAccounts,
   fetchAdDirectory,
   runRemediation,
@@ -784,6 +785,24 @@ export function wireDirectory({ onSelect } = {}) {
   wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
   $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
   $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
+  // Gated twice on purpose. Permissions arrive from `/api/auth/me` after the
+  // page wires itself, so a gate applied only here would paint before the
+  // answer and leave the button enabled for someone who may not use it.
+  const gateExport = () => applyPermissionGate($("ue-dir-export-btn"), "user.export", {
+    enabledTitle: "Download every account matching these filters as CSV",
+    roleHint: "Operator and above",
+  });
+  gateExport();
+  window.addEventListener("warden:identity-configured", gateExport);
+  $("ue-dir-export-btn")?.addEventListener("click", () => {
+    // Navigate rather than fetch: the attachment header only becomes a saved
+    // file if the browser goes to the URL. Same idiom as the Jobs index export.
+    window.location.href = directoryExportUrl({
+      ...currentFilters(),
+      sort: sortKey,
+      order: sortOrder,
+    });
+  });
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);
 

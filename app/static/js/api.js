@@ -694,6 +694,36 @@ export async function assignJobLicensesUntilComplete(jobId, {
   throw new Error(`License assignment did not complete after ${attempt} attempt(s).`);
 }
 
+/**
+ * The URL that downloads the filtered directory as CSV.
+ *
+ * A URL rather than a fetch: the browser has to navigate to it for the
+ * `Content-Disposition` attachment to become a saved file, which is the same
+ * idiom `jobsIndexExportUrl` uses. Takes the browse filters and none of the
+ * paging — the file is every match, not the page on screen.
+ */
+export function directoryExportUrl({
+  q = "",
+  status = "all",
+  userType = "all",
+  ou = "",
+  staleDays = null,
+  missing = "",
+  sort = "display_name",
+  order = "asc",
+  includeNonPerson = false,
+  includeExcludedOus = false,
+} = {}) {
+  const params = new URLSearchParams({ status, user_type: userType, sort, order });
+  if (q) params.set("q", q);
+  if (ou) params.set("ou", ou);
+  if (staleDays) params.set("stale_days", String(staleDays));
+  if (missing) params.set("missing", missing);
+  if (includeNonPerson) params.set("include_non_person", "true");
+  if (includeExcludedOus) params.set("include_excluded_ous", "true");
+  return `/api/ad/users/directory/export?${params.toString()}`;
+}
+
 export async function fetchAdDirectory({
   q = "",
   status = "all",

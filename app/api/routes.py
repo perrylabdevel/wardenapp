@@ -705,6 +705,48 @@ def update_my_preferences(request: PreferenceUpdateRequest) -> dict[str, Any]:
     }
 
 
+@router.get("/ad/users/directory/export")
+def export_ad_directory(
+    q: str = Query(default=""),
+    status: str = Query(default="all"),
+    user_type: str = Query(default="all"),
+    ou: str = Query(default=""),
+    stale_days: int | None = Query(default=None, ge=0),
+    missing: str = Query(default=""),
+    sort: str = Query(default="display_name"),
+    order: str = Query(default="asc"),
+    include_non_person: bool = Query(default=False),
+    include_excluded_ous: bool = Query(default=False),
+) -> StreamingResponse:
+    """The filtered directory as CSV — every match, not the page on screen.
+
+    Takes the browse filters and none of its paging. No `refresh`: an export
+    reads the cached scan the grid is showing, so the file and the screen agree.
+    """
+    service = get_directory_service()
+    filters = build_directory_filters(
+        q=q,
+        status=status,
+        user_type=user_type,
+        ou=ou,
+        stale_days=stale_days,
+        missing=missing,
+    )
+    csv_text = service.export_csv(
+        filters=filters,
+        sort=sort,
+        order=order,
+        include_non_person=include_non_person,
+        include_excluded_ous=include_excluded_ous,
+    )
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return StreamingResponse(
+        io.BytesIO(csv_text.encode("utf-8-sig")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="warden-directory-{stamp}.csv"'},
+    )
+
+
 @router.get("/ad/users/directory")
 async def list_ad_directory(
     q: str = Query(default=""),
