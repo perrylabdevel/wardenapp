@@ -8,6 +8,8 @@ See docs/FUTURE-USERS-DIRECTORY.md.
 """
 from __future__ import annotations
 
+import csv
+import io
 from typing import Any
 
 from app.ad.user_record import ADUserRecord, filter_excluded_ous
@@ -32,6 +34,42 @@ from app.services.base import ConfigBackedService
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
+
+
+#: What a directory CSV contains, in the order the grid shows it.
+#:
+#: The same columns and the same labels, so a file and the screen it was taken
+#: from agree — `test_frontend_wiring.py` asserts the two lists have not
+#: drifted. `distinguished_name` is appended because a CSV is for work outside
+#: Warden, and the DN is what identifies an account to every other tool that
+#: will touch it.
+EXPORT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("display_name", "Display name"),
+    ("sam_account_name", "SAM"),
+    ("mail", "Mail"),
+    ("user_principal_name", "UPN"),
+    ("extension_attribute3", "ID (ext3)"),
+    ("user_type", "Type"),
+    ("ou", "OU"),
+    ("enabled", "Enabled"),
+    ("last_sign_in", "Last sign-in"),
+    ("when_created", "Created"),
+    ("distinguished_name", "Distinguished name"),
+)
+
+
+def _csv_value(value: Any) -> str:
+    """One cell, written for a spreadsheet rather than for a parser.
+
+    `enabled` is a bool on the row and reads as `True`/`False` through `str()`,
+    which is Python leaking into a file someone opens in Excel. Booleans become
+    Yes/No; a missing value becomes empty rather than the string "None".
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return str(value)
 
 
 class DirectoryService(ConfigBackedService):
@@ -176,6 +214,89 @@ class DirectoryService(ConfigBackedService):
             "facets": build_facets(all_rows),
             "ou_dns": ou_dn_index(users),
         }
+
+    def export_rows(
+        self,
+        *,
+        filters: DirectoryFilters | None = None,
+        sort: str = DEFAULT_SORT,
+        order: str = "asc",
+        include_non_person: bool = False,
+        include_excluded_ous: bool = False,
+        search_base: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Every row the filters match, unpaged.
+
+        `list_users` caps a page at ``MAX_LIMIT``, and an export that stopped at
+        500 accounts without saying so would be worse than no export at all. So
+        this asks for the whole matched set by paging once with a limit of the
+        total — the same scan, filter and sort, so a file and the screen it came
+        from cannot disagree.
+
+        Never refreshes. An export is a read of what the operator is looking at;
+        re-scanning would let the file differ from the grid, and would put a
+        full LDAP sweep behind a button that reads as a download.
+        """
+        first = self.list_users(
+            filters=filters,
+            sort=sort,
+            order=order,
+            offset=0,
+            limit=MAX_LIMIT,
+            include_non_person=include_non_person,
+            include_excluded_ous=include_excluded_ous,
+            refresh=False,
+            search_base=search_base,
+        )
+        rows = list(first["rows"])
+        total = int(first["total"])
+        while len(rows) < total:
+            page = self.list_users(
+                filters=filters,
+                sort=sort,
+                order=order,
+                offset=len(rows),
+                limit=MAX_LIMIT,
+                include_non_person=include_non_person,
+                include_excluded_ous=include_excluded_ous,
+                refresh=False,
+                search_base=search_base,
+            )
+            batch = page["rows"]
+            if not batch:
+                # The scan cache expired mid-export and the set shrank. Stop
+                # rather than spin: a short file is recoverable, a hung request
+                # holding a worker thread is not.
+                break
+            rows.extend(batch)
+        return rows
+
+    def export_csv(
+        self,
+        *,
+        filters: DirectoryFilters | None = None,
+        sort: str = DEFAULT_SORT,
+        order: str = "asc",
+        include_non_person: bool = False,
+        include_excluded_ous: bool = False,
+        search_base: str | None = None,
+    ) -> str:
+        """The matched rows as CSV, in the column order the grid shows."""
+        rows = self.export_rows(
+            filters=filters,
+            sort=sort,
+            order=order,
+            include_non_person=include_non_person,
+            include_excluded_ous=include_excluded_ous,
+            search_base=search_base,
+        )
+
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\r\n")
+        writer.writerow([label for _, label in EXPORT_COLUMNS])
+        for row in rows:
+            writer.writerow([_csv_value(row.get(key)) for key, _ in EXPORT_COLUMNS])
+        return buffer.getvalue()
 
 
     def find_users(

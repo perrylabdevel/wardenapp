@@ -456,6 +456,33 @@ def test_an_irreversible_confirmation_is_never_suppressible() -> None:
     )
 
 
+def test_the_directory_export_columns_match_the_grid() -> None:
+    """A CSV that disagrees with the screen it was taken from is a bug report.
+
+    The grid's columns live in `directory.js` and the export's in
+    `directory_service.py`, and there is no way to derive one from the other at
+    runtime — so the two lists are checked against each other here. The export
+    additionally carries the distinguished name, because a CSV is for work
+    outside Warden and the DN is what identifies an account to everything else.
+    """
+    from app.services.directory_service import EXPORT_COLUMNS
+
+    source = (JS_DIR / "directory.js").read_text(encoding="utf-8")
+    block = source[source.index("const COLUMNS = ["):]
+    block = block[: block.index("];")]
+    grid = re.findall(r'\["(\w+)",\s*"([^"]+)"\]', block)
+    assert grid, "the grid column list did not parse — COLUMNS moved or changed shape"
+
+    exported = [(key, label) for key, label in EXPORT_COLUMNS]
+    assert exported[: len(grid)] == grid, (
+        "the directory export columns have drifted from the grid's:\n"
+        f"  grid:   {grid}\n  export: {exported[: len(grid)]}"
+    )
+    assert exported[len(grid):] == [("distinguished_name", "Distinguished name")], (
+        "the export may add the DN on the end and nothing else without a decision"
+    )
+
+
 def test_every_account_rail_action_names_a_real_button() -> None:
     """The rail acts by clicking the control that owns the action.
 

@@ -162,6 +162,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/ad/sync/status`, `POST /api/ad/sync?policy_type=delta|initial`
 - `POST /api/ad/audit` (full AD scan; `?refresh=true` bypasses cache), `POST /api/ad/compare`, `POST /api/ad/remediate` (on-prem move/disable)
 - `GET /api/ad/users/directory` (browsable/filterable AD grid; reuses the shared TTL scan cache; `user.browse`)
+- `GET /api/ad/users/directory/export` (the filtered directory as CSV — every match, not a page; `user.export`, Operator and above, separate from `user.browse`. Reads the cached scan and never refreshes, so the file matches the grid. Columns mirror the grid's, plus the DN)
 - `POST /api/ad/users/bulk-heal-proxies` (proxy heal across a directory selection; one `user_heal` job, `user_editor.bulk_max` cap)
 - `POST /api/ad/users/enable-cloud` (set `accountEnabled: true` on Entra accounts; `entra.enable`; refuses accounts synced from on-prem, since AD Connect would revert it. Distinct from RESTORE, which is recycle-bin only)
 - `POST /api/ad/users/enable` (re-enable AD accounts and optionally move them to a chosen OU; `user.enable`; clears the ACCOUNTDISABLE bit rather than writing 512, so other userAccountControl flags survive. Writes an `ad_enable` job)
