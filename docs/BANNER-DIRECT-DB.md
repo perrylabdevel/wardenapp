@@ -36,6 +36,14 @@ read through `get_settings()`; no other file needs to know them.
 |---|---|---|
 | Easy Connect | `host.mvsu.edu:1521/BANTEST` | Nothing to install; use this first |
 | TNS alias | `BANTEST` | Requires `TNS_ADMIN` pointed at `tnsnames.ora` |
+| Full descriptor | `(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=…)(PORT=1521))(CONNECT_DATA=(SID=…)))` | Use when the name you have is a **SID**, not a service |
+
+The Easy Connect form after the `/` is a **service name**. If it is rejected with
+`DPY-6001: Service "…" is not registered with the listener`, the listener was
+reached and only that name is wrong — get the real one from `lsnrctl services` on
+the database host, from a `tnsnames.ora` that already works, or from the DBA. A
+name that turns out to be a SID needs the descriptor form above; thin mode cannot
+infer one from the other.
 
 The driver is `oracledb` in **thin mode** — no Oracle Instant Client, no
 `ORACLE_HOME`. It is in `requirements.txt`; `pip install -r requirements.txt`
@@ -76,7 +84,15 @@ returns the user or the password.
 
 ## The Oracle account
 
-Ask the DBA for a dedicated, least-privilege account. It needs exactly:
+Ask the DBA for a dedicated, least-privilege account — **not** `BANINST1`. The
+Banner owner schema can write every table in the product, so a mistake in this
+code, or anyone who reads the password out of `.env`, reaches far past the one
+column Warden maintains. It also makes the writes unattributable: Warden stamps
+`GOREMAL_USER_ID` from Oracle's `USER`, so every row it posts would read
+`BANINST1` — indistinguishable from any other Banner process — where a dedicated
+name makes Warden's writes greppable in an audit.
+
+The account needs exactly:
 
 ```sql
 grant select on saturn.spriden to warden_int;

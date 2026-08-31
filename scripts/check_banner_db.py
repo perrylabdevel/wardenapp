@@ -83,6 +83,39 @@ def check_grants(cursor) -> list[str]:
     return problems
 
 
+# The driver's own message names the failure precisely; these add the next move,
+# which is otherwise a search away and different for each one.
+_HINTS = {
+    "DPY-6001": (
+        "The listener is up and answering — only the service name is wrong.\n"
+        "  Ask the DBA for the service name, or run `lsnrctl services` on the database\n"
+        "  host, or read it from a client that already connects (tnsnames.ora).\n"
+        "  If the name you have is a SID rather than a service, BANNER_DB_DSN takes a\n"
+        "  full descriptor instead of host:port/service:\n"
+        "    BANNER_DB_DSN=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=<host>)(PORT=1521))(CONNECT_DATA=(SID=<sid>)))"
+    ),
+    "DPY-6005": (
+        "Nothing answered on that host and port. Check the host and port in\n"
+        "  BANNER_DB_DSN, and that a firewall between this server and the database\n"
+        "  allows the connection."
+    ),
+    "ORA-01017": (
+        "The database was reached; the username or password is wrong.\n"
+        "  Note that an Oracle password set with quotes is case-sensitive."
+    ),
+    "ORA-28000": "The account is locked. The DBA has to unlock it.",
+    "ORA-28001": "The password has expired. The DBA has to reset it.",
+}
+
+
+def _connection_hint(message: str) -> str:
+    # DPY-6005 wraps the specific cause, so prefer the more precise code.
+    for code in ("DPY-6001", "ORA-01017", "ORA-28000", "ORA-28001", "DPY-6005"):
+        if code in message:
+            return f"{code}: {_HINTS[code]}"
+    return ""
+
+
 def main() -> int:
     service = BannerEmailService()
     backend = service.backend()
@@ -108,6 +141,9 @@ def main() -> int:
         connection = client._connect()
     except BannerOracleError as exc:
         print(f"\nConnection FAILED: {exc}")
+        hint = _connection_hint(str(exc))
+        if hint:
+            print(f"\n{hint}")
         return 2
 
     try:
