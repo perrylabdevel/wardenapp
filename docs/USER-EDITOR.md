@@ -15,6 +15,7 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
 | Password reset | LDAPS to a DC (`ad.use_ssl: true`, port 636) + `user_editor.allow_password_reset: true` + typed RESET in UI |
 | Send SSO document | Same Graph app + `Mail.Send` (granted, `helpdesk@mvsu.edu`) + `notifications.sso_document.enabled` + typed SEND in UI |
+| Post email to Banner | `.env` — `BANNER_DB_DSN`, `BANNER_DB_USER`, `BANNER_DB_PASSWORD`, `BANNER_DB_EMAIL_CODE` — see [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md) |
 
 ## Directory (browse)
 
@@ -400,6 +401,46 @@ automatic create-time notice remains off. See
 
 Updates identity attributes, heals on-prem proxies, renames CN. Derives SAM/UPN/mail from `names.py`. Audit: `run_type: user_rename`.
 
+### Post email to Banner (SIS)
+
+**Mail & proxies** tab, on the account card. Writes the address onto the student's
+Banner record, matched on the campus ID (`extensionAttribute3`) via `SPRIDEN`.
+Audit: `run_type: banner_email_update`.
+
+The panel appears only when the install has Banner access configured
+(`BANNER_DB_*` in `.env` — see [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md)) and the
+account is not cloud-only. An account with **no campus ID** shows why it cannot
+act instead of an unusable button: with no ID there is nothing to match a Banner
+person on.
+
+The header names what the post is aimed at — the email code and the database —
+because this is the one action in the card that writes to a system other than AD,
+and pointing it at PROD instead of TEST looks identical from here otherwise.
+
+**Dry-run post** first; it is the only way to arm the live button. The plan shows:
+
+| Row | Read it for |
+|---|---|
+| Banner PIDM | That the ID resolved to one person, and the right one |
+| Current address | What Banner has on this email code today |
+| Would become | The address being posted |
+| Made inactive | A different address under the same code that this post ends |
+| Loses preferred flag | An address, **possibly under another email code**, that the preferred flag moves off |
+
+That last row is the one to read even when everything else looks routine: Banner
+keeps one preferred address per person, so posting a preferred `SCH` address takes
+the flag off whatever holds it now — which may be an address this post does not
+otherwise touch.
+
+**Editing the address after a dry-run disarms the post.** The plan on screen was
+computed for the address that was in the box when it ran; which row would be ended
+and which loses the flag can both differ for another address, so the dry-run has
+to be re-run. A completed post disarms it the same way, because the row it
+described is no longer the row in Banner.
+
+Live posting needs `user.update` **and** `write.execute`, and a typed `POST`. An
+Observer can rehearse the whole thing and cannot commit it.
+
 ### Cloud check (Entra ID)
 
 Read-only Graph comparison plus optional **Exchange Online mailbox verification** (when EXO WinRM is configured). EXO is authoritative for routing; Graph `proxyAddresses` may lag after a fix.
@@ -564,6 +605,8 @@ POST /api/ad/users/link-sync-anchor
 POST /api/ad/users/diagnose-sync
 POST /api/ad/users/remove-deleted-object
 POST /api/notifications/sso-document
+GET  /api/banner/student-email/status
+POST /api/banner/student-email
 ```
 
 ## Config (`config.yaml`)

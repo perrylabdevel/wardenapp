@@ -193,7 +193,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/jobs` (`limit` up to 5000, `offset`), `GET /api/jobs/stats` (counts by type, FAILED, running ids, last 24h/7d), `GET /api/jobs/export` (job-index CSV; `run_type`/`mode`/`q` filters)
 - `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`, `DELETE /api/jobs/{job_id}` (409 while running; only removes that job's files under `data/audit/`)
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
-- `GET /api/banner/student-email/status` (`server.view`), `POST /api/banner/student-email`, `POST /api/banner/student-email/batch` — post a student's institutional email into Banner `GOREMAL`, keyed on the Banner ID (`user.update`; `write.execute` to leave dry-run; batch is confirm-gated, 500 rows). Writes over a direct Oracle connection when `BANNER_DB_*` is set in `.env`, else the legacy ORDS client. **No UI calls these yet.** See [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md)
+- `GET /api/banner/student-email/status` (`server.view`), `POST /api/banner/student-email`, `POST /api/banner/student-email/batch` — post a student's institutional email into Banner `GOREMAL`, keyed on the Banner ID (`user.update`; `write.execute` to leave dry-run; batch is confirm-gated, 500 rows). Writes over a direct Oracle connection when `BANNER_DB_*` is set in `.env`, else the legacy ORDS client. Posted from the account card's Mail tab (single account); batch is API-only. See [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md)
 
 ## Development workflow
 

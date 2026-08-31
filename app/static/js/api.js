@@ -1105,6 +1105,29 @@ export async function linkSyncAnchor({ distinguishedName = "", cloudId = "", dry
   return parseJson(response);
 }
 
+/**
+ * Whether this install can post student IDs to Banner, and how it is aimed.
+ * The account card hides the whole panel when this says `unconfigured`, so an
+ * install without Banner access is not offered a button that cannot work.
+ */
+export async function fetchBannerEmailStatus() {
+  const response = await fetch("/api/banner/student-email/status");
+  return parseJson(response);
+}
+
+export async function postBannerStudentEmail({ studentId, emailAddress, dryRun }) {
+  const response = await fetch("/api/banner/student-email", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      student_id: studentId,
+      email_address: emailAddress,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",

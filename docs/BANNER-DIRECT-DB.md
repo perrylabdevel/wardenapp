@@ -186,5 +186,8 @@ the usual CSV/JSON reports under `/api/jobs/{job_id}/report/...`.
   used; `Warden` would be more truthful about the origin and is a one-line
   change in `.env`).
 - **The Oracle account and grants** above, in TEST first.
-- **No UI yet.** The endpoints are live and permission-gated, but nothing in the
-  Warden interface calls them — posting is API-only until a screen is built.
+- **A least-privilege Oracle account.** TEST currently connects as `BANINST1`; see
+  *The Oracle account* above for why that should not be what reaches production.
+- **Batch posting has no UI.** The account card's Mail tab posts one student at a
+  time (see [USER-EDITOR.md](USER-EDITOR.md#post-email-to-banner-sis));
+  `/api/banner/student-email/batch` is API-only.

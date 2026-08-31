@@ -209,12 +209,15 @@ personal-address column. Staff support needs an upstream Banner/Argos change fir
   `app/server_process.py` still matches the legacy `argos-ad-importer` string when
   detecting a running instance, so an install in a not-yet-renamed checkout directory
   is still recognized. Drop it once every install directory is renamed.
-- **Banner ID posting has no UI.** `/api/banner/student-email` and its batch sibling are
-  live, permission-gated and audited, but nothing in the Warden interface calls them —
-  posting is API-only until a screen is built. Still pending from the DBA: confirmation of
-  `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp,
-  and the least-privilege Oracle account itself (grants listed in
-  [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md)).
+- **Banner ID posting — single-account UI shipped, batch is still API-only.** The account
+  card's Mail tab posts one student (dry-run gated, typed `POST`, audited);
+  `/api/banner/student-email/batch` has no screen. Still pending from the DBA: confirmation
+  of `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp
+  (`Banner` today, from the reference statement), and a **least-privilege Oracle account** —
+  TEST currently connects as `BANINST1`, the Banner owner schema, which can write every
+  table in the product and makes Warden's rows indistinguishable from any other process,
+  since `GOREMAL_USER_ID` is stamped from Oracle's `USER`. Grants in
+  [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md).
 - **`agent/banner-student-email-api` needs the rename applied** when it merges — it was
   branched before the rebrand and still carries `Argos` naming (including a
   `## Argos configuration` section in its DBA handoff doc).

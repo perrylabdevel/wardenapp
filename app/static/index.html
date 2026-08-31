@@ -1114,6 +1114,40 @@
                   </div>
                 </div>
 
+                <div id="ue-banner-panel" class="ue-onprem-only accent-alt-panel hidden rounded-md p-3" data-ue-tab="mail">
+                  <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <h3 class="accent-alt-heading text-xs font-semibold">Post email to Banner (SIS)</h3>
+                    <span id="ue-banner-target" class="text-xs text-slate-500">—</span>
+                  </div>
+                  <p class="mb-2 text-xs text-slate-400">Writes this address onto the student's Banner record, matched on the campus ID. Banner is the system of record and AD is downstream of it, so dry-run first and read the plan.</p>
+                  <p id="ue-banner-blocked" class="mb-2 hidden text-xs feedback-warning"></p>
+                  <div id="ue-banner-form" class="grid gap-2">
+                    <label class="grid gap-1 text-xs text-slate-400">
+                      Campus ID (Banner ID)
+                      <input id="ue-banner-id" type="text" class="input font-mono" readonly aria-readonly="true" />
+                    </label>
+                    <label class="grid gap-1 text-xs text-slate-400">
+                      Address to post
+                      <input id="ue-banner-email" type="email" class="input font-mono" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="flex flex-wrap gap-2">
+                      <button type="button" id="ue-banner-dry-btn" class="btn btn-secondary">Dry-run post</button>
+                      <button type="button" id="ue-banner-post-btn" class="btn btn-danger" disabled>Post to Banner</button>
+                    </div>
+                  </div>
+                  <div id="ue-banner-preview" class="mt-3 hidden border-t border-slate-800 pt-3 text-xs">
+                    <p id="ue-banner-status" class="mb-2 text-slate-300"></p>
+                    <dl class="grid gap-1.5">
+                      <div><dt class="text-slate-500">Banner PIDM</dt><dd id="ue-banner-pidm" class="font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Email code</dt><dd id="ue-banner-code" class="font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Current address</dt><dd id="ue-banner-old" class="break-all font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Would become</dt><dd id="ue-banner-new" class="break-all font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Made inactive</dt><dd id="ue-banner-superseded" class="break-all font-mono text-slate-300">—</dd></div>
+                      <div><dt class="text-slate-500">Loses preferred flag</dt><dd id="ue-banner-preferred" class="break-all font-mono text-slate-300">—</dd></div>
+                    </dl>
+                  </div>
+                </div>
+
                 <div class="rounded-md border border-sky-500/30 bg-sky-500/5 p-3" data-ue-tab="cloud" data-ue-tab-label="Cloud">
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <h3 class="text-xs font-semibold text-sky-200">Cloud check (Entra ID)</h3>
