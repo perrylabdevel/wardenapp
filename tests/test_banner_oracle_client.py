@@ -17,19 +17,61 @@ CONFIG = BannerOracleConfig(
 
 
 class FakeCursor:
+    """Answers the two reads and reports a row count for each write.
+
+    The counts are modelled rather than stubbed, against the same `goremal`
+    fixture the reads come from, so the client's row-count guard is exercised by
+    every test instead of being skipped as "driver reported nothing".
+    """
+
     def __init__(self, connection):
         self.connection = connection
+        self.rowcount = -1
 
     def execute(self, statement, binds=None):
         binds = dict(binds or {})
-        self.connection.statements.append((" ".join(statement.split()), binds))
-        lowered = statement.lower()
+        normalized = " ".join(statement.split())
+        self.connection.statements.append((normalized, binds))
+        lowered = normalized.lower()
         if "from spriden" in lowered:
             self._rows = self.connection.spriden
-        elif lowered.startswith("select") and "from goremal" in lowered:
+            self.rowcount = -1
+            return
+        if lowered.startswith("select") and "from goremal" in lowered:
             self._rows = self.connection.goremal
-        else:
-            self._rows = []
+            self.rowcount = -1
+            return
+
+        self._rows = []
+        override = self.connection.force_rowcount
+        self.rowcount = override if override is not None else self._modelled_rowcount(lowered, binds)
+
+    def _modelled_rowcount(self, lowered, binds):
+        code = str(binds.get("email_code", "")).upper()
+        address = str(binds.get("email_address", "")).lower()
+        rows = [
+            {
+                "code": str(row[0] or "").upper(),
+                "address": str(row[1] or "").lower(),
+                "status": str(row[2] or "").upper(),
+                "preferred": str(row[3] or "").upper(),
+            }
+            for row in self.connection.goremal
+        ]
+        if lowered.startswith("insert"):
+            return 1
+        if "goremal_status_ind = 'i'" in lowered:
+            return len([
+                r for r in rows
+                if r["code"] == code and r["address"] != address and r["status"] != "I"
+            ])
+        if "goremal_preferred_ind = 'n'" in lowered and "not (" in lowered:
+            return len([
+                r for r in rows
+                if r["preferred"] == "Y" and not (r["code"] == code and r["address"] == address)
+            ])
+        # The target-row update, matched the way the client matches it.
+        return len([r for r in rows if r["code"] == code and r["address"] == address])
 
     def fetchall(self):
         return self._rows
@@ -39,9 +81,12 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, spriden, goremal):
+    def __init__(self, spriden, goremal, force_rowcount=None):
         self.spriden = spriden
         self.goremal = goremal
+        # None means "model it"; set a number to simulate a database that
+        # disagrees with the plan, or -1 for a driver that reports nothing.
+        self.force_rowcount = force_rowcount
         self.statements = []
         self.commits = 0
         self.rollbacks = 0
@@ -60,8 +105,8 @@ class FakeConnection:
         self.closed = True
 
 
-def build(spriden=((123456,),), goremal=()):
-    connection = FakeConnection(list(spriden), list(goremal))
+def build(spriden=((123456,),), goremal=(), force_rowcount=None):
+    connection = FakeConnection(list(spriden), list(goremal), force_rowcount=force_rowcount)
     client = BannerOracleClient(CONFIG, connection_factory=lambda: connection)
     return client, connection
 
@@ -313,3 +358,87 @@ def test_dry_run_reports_every_row_the_person_has():
         "campus@mvsu.edu",
         "old@mvsu.edu",
     }
+
+
+def test_a_write_that_hits_more_rows_than_planned_is_rolled_back():
+    # The target-row update matches on upper(address) while GOREMAL's unique
+    # index is on the raw column, so a person carrying two case variants of one
+    # address under one code has two rows where the plan assumed one. Whatever
+    # the cause, a count that disagrees with the plan means the plan no longer
+    # describes the database.
+    client, connection = build(
+        goremal=[("SCH", "celeste.brown@mvsu.edu", "I", "N")],
+        force_rowcount=2,
+    )
+
+    with pytest.raises(BannerOracleError, match="affected 2 Banner row"):
+        client.update_student_email(
+            student_id="200293426",
+            email_address="celeste.brown@mvsu.edu",
+            dry_run=False,
+            requested_by="operator@mvsu.edu",
+            request_id="req-1",
+        )
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+def test_a_write_that_hits_no_rows_is_rolled_back_too():
+    # The mirror case: the row the plan was computed against is gone, so the
+    # update quietly changes nothing and would otherwise report success.
+    client, connection = build(
+        goremal=[("SCH", "celeste.brown@mvsu.edu", "I", "N")],
+        force_rowcount=0,
+    )
+
+    with pytest.raises(BannerOracleError, match="affected 0 Banner row"):
+        client.update_student_email(
+            student_id="200293426",
+            email_address="celeste.brown@mvsu.edu",
+            dry_run=False,
+            requested_by="operator@mvsu.edu",
+            request_id="req-1",
+        )
+
+    assert connection.commits == 0
+
+
+def test_a_driver_that_reports_no_row_count_still_commits():
+    # An unknown count is not a wrong one; inventing a failure from it would
+    # block writes that are fine.
+    client, connection = build(force_rowcount=-1)
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["status"] == "UPDATED"
+    assert connection.commits == 1
+
+
+def test_ending_several_previous_addresses_expects_all_of_them():
+    # The multi-row statements are checked against the plan's count, not against
+    # one: two active SCH addresses means two rows ended, and that is correct.
+    client, connection = build(
+        goremal=[
+            ("SCH", "old.one@mvsu.edu", "A", "N"),
+            ("SCH", "old.two@mvsu.edu", "A", "N"),
+        ],
+    )
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert sorted(result["superseded_emails"]) == ["old.one@mvsu.edu", "old.two@mvsu.edu"]
+    assert connection.commits == 1
+    assert connection.rollbacks == 0

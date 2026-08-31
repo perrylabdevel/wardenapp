@@ -154,6 +154,37 @@ Outcomes per row: `INSERT` (new address), `UPDATE` (address on file, being
 reactivated or taking the preferred flag), `NO_CHANGE` (already the active,
 preferred `SCH` address — nothing is sent).
 
+### How many rows a post touches
+
+Every statement is bounded to **one PIDM**, so a post can never reach another
+person. Within that person, the count varies by statement:
+
+| Statement | Rows | Bounded by |
+|---|---|---|
+| Insert the new address | exactly 1 | — |
+| Update the address already on file | exactly 1 | pidm + code + address |
+| End other active rows under that code | 0..N | pidm + code |
+| Move the preferred flag off other rows | 0..N | pidm |
+
+The last two are *meant* to touch several rows — that is what "one active
+address per code" and "one preferred address per person" require.
+
+Each statement's row count is checked against what the dry-run's plan predicted,
+and **a mismatch rolls the whole post back** rather than committing. Two things
+make that worth doing rather than assuming:
+
+- The target-row update matches on `upper(goremal_email_address)`, while
+  `GOREMAL`'s unique index is on the raw column — so a person carrying both
+  `A.Name@mvsu.edu` and `a.name@mvsu.edu` under one code has two rows where the
+  plan assumed one.
+- The plan comes from a read taken moments earlier with no lock held, so another
+  session can change `GOREMAL` in between. A count that no longer matches means
+  the plan no longer describes the database, which is when to stop rather than
+  write anyway.
+
+A driver that reports no row count at all is treated as unknown, not wrong, and
+the post proceeds — an unknown count is not evidence of a problem.
+
 ## Dry-run
 
 Dry-run is the default and is enforced the same way as every other live write in

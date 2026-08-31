@@ -147,8 +147,49 @@ class BannerOracleClient:
 
     # --- writes ----------------------------------------------------------
 
+    @staticmethod
+    def _execute_checked(
+        cursor: Any,
+        statement: str,
+        binds: dict[str, Any],
+        *,
+        expected: int,
+        what: str,
+    ) -> None:
+        """Run one statement and make the database confirm how many rows it hit.
+
+        Every statement here is bounded to a single PIDM, so none can reach
+        another person. Within that person the counts are still worth proving
+        rather than assuming, for two reasons.
+
+        The first is a real ambiguity: the target-row UPDATE matches on
+        `upper(address)`, but GOREMAL's unique index is on the raw column, so a
+        person carrying both `A.Name@` and `a.name@` under one code has two rows
+        where this code expects one. Decades of hand-entered data is where that
+        turns up.
+
+        The second is concurrency. The plan comes from a read taken moments
+        earlier with no lock held, so another session can change GOREMAL in
+        between. A count that no longer matches the plan means the plan no
+        longer describes the database — which is exactly when to stop, not to
+        write anyway. Either way the caller rolls back.
+        """
+        cursor.execute(statement, binds)
+        affected = getattr(cursor, "rowcount", None)
+        # Some drivers report no count; an unknown count is not a wrong one, and
+        # inventing a failure from it would block writes that are fine.
+        if affected is None or affected < 0:
+            return
+        if affected != expected:
+            raise BannerOracleError(
+                f"Refusing to commit: {what} affected {affected} Banner row(s) where the "
+                f"plan expected {expected}. The row this was computed against is not the "
+                "row in Banner now — re-run the dry-run and look at the person's rows."
+            )
+
     def _update_row(self, cursor: Any, pidm: int, email_address: str) -> None:
-        cursor.execute(
+        self._execute_checked(
+            cursor,
             "update goremal set goremal_status_ind = 'A', "
             "goremal_preferred_ind = :preferred_ind, "
             "goremal_disp_web_ind = :disp_web_ind, "
@@ -165,10 +206,13 @@ class BannerOracleClient:
                 "email_code": self.config.email_type_code,
                 "email_address": email_address,
             },
+            expected=1,
+            what="the address update",
         )
 
     def _insert_row(self, cursor: Any, pidm: int, email_address: str) -> None:
-        cursor.execute(
+        self._execute_checked(
+            cursor,
             "insert into goremal ("
             "goremal_pidm, goremal_emal_code, goremal_email_address, goremal_status_ind, "
             "goremal_preferred_ind, goremal_activity_date, goremal_user_id, "
@@ -183,10 +227,15 @@ class BannerOracleClient:
                 "disp_web_ind": self.config.disp_web_ind,
                 "data_origin": self.config.data_origin,
             },
+            expected=1,
+            what="the new address row",
         )
 
-    def _deactivate_other_rows(self, cursor: Any, pidm: int, email_address: str) -> None:
-        cursor.execute(
+    def _deactivate_other_rows(
+        self, cursor: Any, pidm: int, email_address: str, *, expected: int
+    ) -> None:
+        self._execute_checked(
+            cursor,
             "update goremal set goremal_status_ind = 'I', goremal_preferred_ind = 'N', "
             "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
             "where goremal_pidm = :pidm and goremal_emal_code = :email_code "
@@ -197,13 +246,18 @@ class BannerOracleClient:
                 "email_code": self.config.email_type_code,
                 "email_address": email_address,
             },
+            expected=expected,
+            what="ending the previous address(es)",
         )
 
-    def _clear_other_preferred(self, cursor: Any, pidm: int, email_address: str) -> None:
+    def _clear_other_preferred(
+        self, cursor: Any, pidm: int, email_address: str, *, expected: int
+    ) -> None:
         # Banner keeps one preferred address per person across every email code,
         # so the flag has to come off the others in the same transaction as the
         # row that takes it on.
-        cursor.execute(
+        self._execute_checked(
+            cursor,
             "update goremal set goremal_preferred_ind = 'N', "
             "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
             "where goremal_pidm = :pidm and goremal_preferred_ind = 'Y' "
@@ -214,6 +268,8 @@ class BannerOracleClient:
                 "email_code": self.config.email_type_code,
                 "email_address": email_address,
             },
+            expected=expected,
+            what="moving the preferred flag",
         )
 
     # --- the operation ---------------------------------------------------
@@ -293,9 +349,13 @@ class BannerOracleClient:
                     else:
                         self._update_row(cursor, pidm, email_address)
                     if self.config.deactivate_other_rows and superseded:
-                        self._deactivate_other_rows(cursor, pidm, email_address)
+                        self._deactivate_other_rows(
+                            cursor, pidm, email_address, expected=len(superseded)
+                        )
                     if self.config.preferred_ind == "Y":
-                        self._clear_other_preferred(cursor, pidm, email_address)
+                        self._clear_other_preferred(
+                            cursor, pidm, email_address, expected=len(preferred_cleared)
+                        )
                     connection.commit()
 
                 if dry_run:
