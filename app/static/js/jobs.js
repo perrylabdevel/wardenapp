@@ -1678,8 +1678,35 @@ async function runBannerPostFromJobs(dryRun) {
   const parts = [`${summary.insert} new`, `${summary.update} updated`, `${summary.noChange} unchanged`];
   if (summary.failed) parts.push(`${summary.failed} failed`);
   setActivityPhase("run", summary.failed ? "warn" : "done", parts.join(" · "));
+
+  // The plan, where the operator is rather than in a report they have to
+  // navigate to: the rows that carry a side effect, and the ones that failed.
+  // Everything else is in the job.
+  for (const row of data.rows || []) {
+    for (const ended of row.superseded_emails || []) {
+      appendActivityLog(`${row.student_id}: ends ${ended}`);
+    }
+    for (const moved of row.preferred_cleared || []) {
+      appendActivityLog(`${row.student_id}: preferred flag moves off ${moved}`);
+    }
+    if (row.status === "FAILED") {
+      appendActivityLog(`${row.student_id}: ${row.message || "failed"}`, { level: "error" });
+    }
+  }
+
   await refreshJobsList();
-  if (data.job_id) await openJob(data.job_id);
+  if (dryRun) {
+    // Deliberately does not open the new report, unlike every other action
+    // here. Opening a job clears the row selection and replaces the report on
+    // screen — which is the selection this dry run just armed the Post button
+    // for, so navigating would throw the plan away at the moment it became
+    // useful. The job is in the list to read whenever; re-selecting the same
+    // rows afterwards re-arms the button without re-running it, because the
+    // plan is keyed to the rows rather than to the screen.
+    appendActivityLog(`Full plan: job ${data.job_id} — Post to Banner is now armed.`);
+  } else if (data.job_id) {
+    await openJob(data.job_id);
+  }
 }
 
 async function assignLicensesFromJobs(button) {

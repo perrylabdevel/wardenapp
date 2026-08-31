@@ -647,9 +647,20 @@ being sound as the report ages and accounts are renamed underneath it. **A repor
 or more old says so in the confirmation** and points at the Directory, which reads a
 current scan, for anything that may have moved since.
 
-Otherwise it behaves exactly as the Directory action does: the dry-run is required, the
-live button arms only for the selection it was run against, changing the selection
-disarms it, and the result opens as its own `banner_email_update` job.
+The dry-run **stays on the import report** rather than opening the job it just made,
+which is the one place this differs from every other action here. Opening a job clears
+the row selection, and that selection is what arms **Post to Banner** — so navigating
+would throw the plan away at the moment it became useful. The counts, the rows that end
+an address or move a preferred flag, and any failures are written to the activity pane
+where you are; the full report is in the job list to open whenever. Re-selecting the same
+rows after reading it re-arms the button without re-running the dry-run, because the plan
+is keyed to the rows rather than to the screen.
+
+A live post does open its report — the arming is spent, and the report is the record.
+
+Otherwise it behaves as the Directory action does: the dry-run is required, the live
+button arms only for the selection it was run against, and changing the selection
+disarms it.
 
 ### Purge deleted Entra object
 
