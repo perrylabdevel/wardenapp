@@ -209,9 +209,9 @@ personal-address column. Staff support needs an upstream Banner/Argos change fir
   `app/server_process.py` still matches the legacy `argos-ad-importer` string when
   detecting a running instance, so an install in a not-yet-renamed checkout directory
   is still recognized. Drop it once every install directory is renamed.
-- **Banner ID posting — single-account UI shipped, batch is still API-only.** The account
-  card's Mail tab posts one student (dry-run gated, typed `POST`, audited);
-  `/api/banner/student-email/batch` has no screen. Still pending from the DBA: confirmation
+- **Banner ID posting — shipped, unproven against a live batch.** Single posts (account
+  card's Mail tab) and batches (Directory selection bar) are both on screen, dry-run
+  gated and audited; neither has run live beyond a test student. Pending from the DBA: confirmation
   of `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp
   (`Banner` today, from the reference statement), and a **least-privilege Oracle account** —
   TEST currently connects as `BANINST1`, the Banner owner schema, which can write every

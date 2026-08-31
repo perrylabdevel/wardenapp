@@ -525,7 +525,7 @@ function bannerPreviewMatches() {
  * flag — was computed for a different address and may not hold for this one.
  */
 function syncBannerPostButton() {
-  const button = $("ue-banner-post-btn");
+  const button = $("ue-banner-btn");
   if (!button) return;
   const armed = bannerPreviewMatches();
   button.disabled = !armed;
@@ -2658,7 +2658,7 @@ export function wireUserEditor() {
   $("ue-banner-dry-btn")?.addEventListener("click", (e) => {
     handleBannerDryRun(e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
-  $("ue-banner-post-btn")?.addEventListener("click", (e) => {
+  $("ue-banner-btn")?.addEventListener("click", (e) => {
     handleBannerPost(e.currentTarget).catch((err) => showToast(String(err), "error"));
   });
   // Editing the address disarms the post: the plan on screen was computed for

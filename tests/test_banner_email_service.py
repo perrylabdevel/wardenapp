@@ -92,3 +92,43 @@ def test_the_normalized_id_and_address_are_what_reach_the_backend(service, monke
     assert client.calls[0]["student_id"] == "200293426"
     assert client.calls[0]["email_address"] == "celeste.brown@mvsu.edu"
     assert client.calls[0]["dry_run"] is True
+
+
+def test_a_campus_id_twice_in_one_batch_is_sent_once(service, monkeypatch):
+    # Duplicate campus IDs are a known condition in this directory — the Users
+    # workspace has a whole tab for them — so a directory selection can carry
+    # two AD accounts claiming one Banner person. The second must not overwrite
+    # what the first just posted.
+    client = StubClient({"status": "DRY_RUN", "changed": True, "action": "INSERT"})
+    monkeypatch.setattr(BannerEmailService, "build_client", lambda self: client)
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+
+    job = service.update_student_emails(
+        [
+            {"student_id": "200293426", "email_address": "celeste.brown@mvsu.edu"},
+            {"student_id": "200293426", "email_address": "c.brown@mvsu.edu"},
+        ],
+        dry_run=True,
+    )
+
+    assert len(client.calls) == 1
+    assert job.rows[1]["status"] == "DUPLICATE_REQUEST"
+    assert job.rows[1]["changed"] is False
+
+
+def test_one_bad_row_does_not_stop_the_batch(service, monkeypatch):
+    client = StubClient({"status": "DRY_RUN", "changed": True, "action": "INSERT"})
+    monkeypatch.setattr(BannerEmailService, "build_client", lambda self: client)
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+
+    job = service.update_student_emails(
+        [
+            {"student_id": "200293426", "email_address": "someone@gmail.com"},
+            {"student_id": "200293427", "email_address": "celeste.brown@mvsu.edu"},
+        ],
+        dry_run=True,
+    )
+
+    assert job.rows[0]["status"] == "FAILED"
+    assert "domain" in job.rows[0]["message"].lower()
+    assert job.rows[1]["status"] == "DRY_RUN"

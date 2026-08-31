@@ -84,6 +84,7 @@ half-ticked rather than on or off.
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
 | SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login instructions |
+| Dry-run Banner post / Post to Banner | Writes each selected account's mail address onto its Banner record, matched on the campus ID |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
@@ -123,6 +124,44 @@ typed `DELETE`. When either of the first two is missing, the button stays on scr
 says which gate is in the way — hover it. Prefer disable: it is reversible and takes the account out
 of import lookups just as effectively.
 
+#### Post to Banner (SIS)
+
+Only appears when the install has Banner access configured — see
+[BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md). The label beside it names the email code
+and the database it is aimed at, because this is the one bulk action that writes to a
+system other than AD.
+
+There is no address to type: each account posts **its own** `mail`, since a batch has
+no single address. Two kinds of account are dropped rather than sent, and the
+confirmation says how many of each — an account with **no campus ID** cannot be matched
+to a Banner person, and one with **no mail** has nothing to post. Both are ordinary in
+an unfiltered selection, and sending either would fail the whole request at the API's
+field validation, taking the postable accounts down with it.
+
+**The dry-run is required, not optional.** The live button stays disabled until a
+dry-run has run for exactly this selection, and changing the selection disarms it again.
+Every other bulk action can be judged from the grid; this one cannot — what a post
+disturbs in Banner (an address it ends, a preferred flag it moves off another email
+code) is not on screen anywhere until the dry-run reads it. The confirmation then
+carries the aggregate: how many rows are new, updated, or already correct, how many
+students have an address being ended, and how many have a preferred flag moving.
+
+Both halves send the typed `CONFIRM` the route requires; only the live half asks you to
+type it. The dry-run opens its job report, which is where the per-student plan is —
+read that, not just the counts.
+
+Two batch conditions worth expecting:
+
+- **A campus ID appearing twice** (see the Duplicate IDs tab) is posted once. The second
+  row is recorded `DUPLICATE_REQUEST` and sent nowhere, so two AD accounts claiming one
+  Banner person cannot race each other.
+- **A row that fails** — an address outside the allowed domains, an ID with no active
+  Banner person — is recorded `FAILED` and the rest of the batch still runs.
+
+Because the addresses come off the grid, they are only as fresh as the scan cache
+(`ad_audit.scan_cache_seconds`, default 600). **Refresh** first if the selection follows
+a rename or a heal.
+
 Two limits worth knowing: `user_editor.bulk_max` (default 50) caps a batch, and a bulk heal
 **never keeps stale aliases** — that is a per-account judgement, so it stays in the single-user
 panel where you can see the addresses first.
@@ -134,7 +173,8 @@ Browsing therefore also warms the cache for the next audit.
 
 Browsing requires the `user.browse` permission (Reader and above by default). Each bulk action
 carries its own permission on top of that — `user.update` to heal, `user.disable` to disable,
-`user.enable` to re-enable, `ad.delete` to delete, `notification.send` to email the SSO handout —
+`user.enable` to re-enable, `ad.delete` to delete, `notification.send` to email the SSO handout,
+`user.update` (plus `write.execute` to leave dry-run) to post to Banner —
 enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
@@ -607,6 +647,7 @@ POST /api/ad/users/remove-deleted-object
 POST /api/notifications/sso-document
 GET  /api/banner/student-email/status
 POST /api/banner/student-email
+POST /api/banner/student-email/batch
 ```
 
 ## Config (`config.yaml`)

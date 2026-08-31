@@ -11,6 +11,8 @@ import {
   directoryExportUrl,
   enableAdAccounts,
   fetchAdDirectory,
+  fetchBannerEmailStatus,
+  postBannerStudentEmailBatch,
   runRemediation,
 } from "./api.js";
 import { CONFIRMED, accountRows, confirmAction, showCopyFallback } from "./confirm-dialog.js";
@@ -335,6 +337,9 @@ function renderSelectionBar() {
     $("ue-dir-sso-send-btn"),
     "Email the SSO handout to the selected accounts",
   );
+  // Last, because it reads the current selection to decide whether the live
+  // button is still armed by the dry-run that was run for it.
+  syncBannerBatchControls();
 }
 
 function selectedRows() {
@@ -343,6 +348,9 @@ function selectedRows() {
 
 function clearSelection() {
   selected.clear();
+  // The Banner plan describes the accounts that were selected, so it goes with
+  // them — the same reason the SSO destination below does.
+  bannerBatchPreview = null;
   // The bulk bar's options describe the batch that was selected, so they go
   // with it. Keeping a typed address across a cleared selection is how the
   // *next* batch inherits the last one's destination.
@@ -680,6 +688,251 @@ async function runBulkSsoDispatch(dryRun, button) {
   });
 }
 
+// ---------- Banner (SIS) batch post ----------
+
+// What /api/banner/student-email/status answered, or null. The controls stay
+// hidden until it says this install can post at all.
+let bannerStatus = null;
+// The dry-run the live button is armed by: the selection it was run for, and
+// the counts read off its rows.
+let bannerBatchPreview = null;
+
+/**
+ * What a Banner post would send for this selection, and what it cannot.
+ *
+ * Two kinds of account are dropped rather than sent. An account with no campus
+ * ID has nothing to match a Banner person on; one with no mail has nothing to
+ * post. Both are ordinary in a directory selection — an unfiltered page carries
+ * plenty of each — and sending either would fail the whole request at the API's
+ * own field validation, taking the accounts that *were* postable down with it.
+ */
+function bannerBatchRows(chosen) {
+  const rows = [];
+  const noId = [];
+  const noMail = [];
+  for (const row of chosen) {
+    const studentId = String(row.extension_attribute3 || "").trim();
+    const emailAddress = String(row.mail || "").trim().toLowerCase();
+    if (!studentId) {
+      noId.push(row);
+      continue;
+    }
+    if (!emailAddress) {
+      noMail.push(row);
+      continue;
+    }
+    rows.push({ student_id: studentId.toUpperCase(), email_address: emailAddress });
+  }
+  return { rows, noId, noMail };
+}
+
+/** The selection a preview belongs to, as the pairs it would actually post. */
+function bannerBatchSignature(rows) {
+  return rows
+    .map((row) => `${row.student_id}=${row.email_address}`)
+    .sort()
+    .join("|");
+}
+
+function bannerBatchArmed() {
+  if (!bannerBatchPreview) return false;
+  const { rows } = bannerBatchRows(selectedRows().filter((row) => row.distinguished_name));
+  return rows.length > 0 && bannerBatchSignature(rows) === bannerBatchPreview.signature;
+}
+
+/**
+ * Show the Banner controls, and arm the live one only behind a matching dry-run.
+ *
+ * The single-account panel enforces the same rule, and a batch needs it more,
+ * not less: the grid shows AD, and what a post disturbs in Banner — an address
+ * it ends, a preferred flag it moves — is not on screen anywhere until the
+ * dry-run reports it. Changing the selection therefore disarms the button,
+ * because the plan was computed for different people.
+ */
+function syncBannerBatchControls() {
+  const group = $("ue-dir-banner-group");
+  const separator = $("ue-dir-banner-sep");
+  const configured = Boolean(bannerStatus?.configured);
+  group?.classList.toggle("hidden", !configured);
+  group?.classList.toggle("flex", configured);
+  separator?.classList.toggle("hidden", !configured);
+  if (!configured) return;
+
+  const label = $("ue-dir-banner-label");
+  if (label) {
+    label.textContent = `Banner ${bannerStatus.email_type_code || "?"}`;
+    label.title =
+      `Posts each selected account's mail address to Banner as its `
+      + `${bannerStatus.email_type_code || "student"} email, matched on the campus ID `
+      + `(${bannerStatus.dsn || bannerStatus.endpoint_url || "Banner"}).`;
+  }
+
+  applyPermissionGate($("ue-dir-banner-dry-btn"), "user.update", {
+    enabledTitle: "Show what posting the selected accounts would do in Banner — writes nothing",
+    roleHint: "Observer and above",
+  });
+
+  const live = $("ue-dir-banner-btn");
+  if (!live) return;
+  if (!bannerBatchArmed()) {
+    live.disabled = true;
+    live.title = "Run the Banner dry-run for this selection first";
+    return;
+  }
+  applyPermissionGate(live, "user.update", {
+    enabledTitle: "Write the selected accounts' addresses onto their Banner records",
+    roleHint: "Observer and above",
+    commits: true,
+  });
+}
+
+async function loadBannerStatus() {
+  try {
+    bannerStatus = await fetchBannerEmailStatus();
+  } catch {
+    bannerStatus = null;
+  }
+  syncBannerBatchControls();
+}
+
+/** The counts that make an aggregate plan readable, off the dry-run's rows. */
+function summarizeBannerRows(jobRows) {
+  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [], movesPreferred: [] };
+  for (const row of jobRows) {
+    if (row.status === "FAILED") summary.failed += 1;
+    else if (row.banner_action === "INSERT") summary.insert += 1;
+    else if (row.banner_action === "UPDATE") summary.update += 1;
+    // A backend that reports no action still reports whether it changed
+    // anything; counting that as "already correct" would understate the write.
+    else if (row.changed) summary.update += 1;
+    else summary.noChange += 1;
+    for (const ended of row.superseded_emails || []) {
+      summary.ends.push(`${row.student_id}: ${ended}`);
+    }
+    for (const moved of row.preferred_cleared || []) {
+      summary.movesPreferred.push(`${row.student_id}: ${moved}`);
+    }
+  }
+  return summary;
+}
+
+function bannerSkipNotes({ noId, noMail }) {
+  const notes = [];
+  if (noId.length) {
+    notes.push(
+      `${noId.length} selected account${noId.length === 1 ? " has" : "s have"} no campus ID and `
+      + "cannot be matched in Banner — skipped.",
+    );
+  }
+  if (noMail.length) {
+    notes.push(
+      `${noMail.length} selected account${noMail.length === 1 ? " has" : "s have"} no mail address `
+      + "to post — skipped.",
+    );
+  }
+  return notes;
+}
+
+/**
+ * Post every selected account's mail address to Banner, matched on campus ID.
+ *
+ * The addresses come off the grid rather than being typed, because a batch has
+ * no single address to type — the whole point is that each account carries its
+ * own. That makes the grid's freshness part of the write: the rows are as new
+ * as the scan cache, so a stale one posts an address the account no longer has.
+ * The dry-run is what closes that gap, since it reads Banner and reports the
+ * plan per student before anything is written.
+ */
+async function runBulkBannerPost(dryRun, button) {
+  const chosen = requireSelection();
+  const { rows, noId, noMail } = bannerBatchRows(chosen);
+  const skipped = bannerSkipNotes({ noId, noMail });
+
+  if (!rows.length) {
+    throw new Error(
+      "None of the selected accounts can be posted to Banner: "
+      + (skipped.join(" ") || "no campus ID and mail address between them."),
+    );
+  }
+  const cap = Number(bannerStatus?.max_batch_rows || 500);
+  if (rows.length > cap) {
+    throw new Error(`A Banner batch is limited to ${cap} rows; ${rows.length} are selected.`);
+  }
+
+  if (!dryRun) {
+    if (!bannerBatchArmed()) {
+      throw new Error("Run the Banner dry-run for this selection first.");
+    }
+    const plan = bannerBatchPreview.summary;
+    const notes = [
+      "Banner is the system of record; AD reads downstream of it.",
+      ...skipped,
+    ];
+    if (plan.ends.length) {
+      notes.push(`Ends an address already on file for ${plan.ends.length} student(s).`);
+    }
+    if (plan.movesPreferred.length) {
+      notes.push(
+        `Moves the preferred flag for ${plan.movesPreferred.length} student(s) — Banner keeps `
+        + "one preferred address per person.",
+      );
+    }
+    if (plan.failed) {
+      notes.push(`${plan.failed} row(s) failed the dry-run and will fail again.`);
+    }
+    const choice = await confirmAction({
+      title: `Post ${rows.length} address${rows.length === 1 ? "" : "es"} to Banner`,
+      tier: "high",
+      intent:
+        `${plan.insert} new ${bannerStatus?.email_type_code || "student"} row(s), `
+        + `${plan.update} updated, ${plan.noChange} already correct.`,
+      rows: accountRows(
+        chosen.filter((row) => row.extension_attribute3 && row.mail),
+        { tone: "warn" },
+      ),
+      notes,
+      phrase: "CONFIRM",
+      confirmLabel: `Post ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "Banner post (dry run)" : "Post to Banner",
+      dryRun,
+      activeLabel: dryRun ? "Checking Banner…" : "Posting to Banner…",
+      work: () => postBannerStudentEmailBatch({ rows, dryRun, confirm: "CONFIRM" }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+      },
+    });
+    const summary = summarizeBannerRows(data.rows || []);
+    if (dryRun) {
+      bannerBatchPreview = { signature: bannerBatchSignature(rows), summary };
+      const detail = [
+        `${summary.insert} new`,
+        `${summary.update} updated`,
+        `${summary.noChange} unchanged`,
+        ...(summary.failed ? [`${summary.failed} failed`] : []),
+      ].join(", ");
+      showToast(`Banner dry-run: ${detail}. Read the report before posting.`, "info");
+    } else {
+      // The write makes its own plan stale — those rows are no longer the rows
+      // in Banner — so the next live run needs a fresh dry-run.
+      bannerBatchPreview = null;
+      const posted = summary.insert + summary.update;
+      showToast(
+        `Posted ${posted} to Banner`
+        + (summary.failed ? `, ${summary.failed} failed — see the report` : ""),
+        summary.failed ? "error" : "success",
+      );
+    }
+    syncBannerBatchControls();
+    return data;
+  }, { loadingLabel: dryRun ? "Checking Banner…" : "Posting…" });
+}
+
 async function copySelectionTsv() {
   const chosen = requireSelection();
   const cols = columns();
@@ -785,6 +1038,11 @@ export function wireDirectory({ onSelect } = {}) {
   wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
   $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
   $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
+  $("ue-dir-banner-dry-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(true, btn)));
+  $("ue-dir-banner-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(false, btn)));
+  // Asked once: whether Banner is reachable is a property of the install, not
+  // of the selection. The controls stay hidden until it answers.
+  loadBannerStatus();
   // Gated twice on purpose. Permissions arrive from `/api/auth/me` after the
   // page wires itself, so a gate applied only here would paint before the
   // answer and leave the button enabled for someone who may not use it.

@@ -1128,6 +1128,22 @@ export async function postBannerStudentEmail({ studentId, emailAddress, dryRun }
   return parseJson(response);
 }
 
+/**
+ * Post a batch of student email rows to Banner.
+ *
+ * The typed phrase goes with the dry run too, exactly as it does for the SSO
+ * handout: the route is confirmation-gated for both, and here "rehearse" and
+ * "write 50 rows into the system of record" differ by one boolean.
+ */
+export async function postBannerStudentEmailBatch({ rows = [], dryRun = true, confirm = "CONFIRM" }) {
+  const response = await fetch("/api/banner/student-email/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({ rows, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function fixCloudAlias({ distinguishedName = "", cloudId = "", dryRun }) {
   const response = await fetch("/api/ad/users/fix-cloud-alias", {
     method: "POST",

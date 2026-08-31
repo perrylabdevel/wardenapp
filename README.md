@@ -265,9 +265,9 @@ See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
 - **Enable sign-in.** The security layer is merged but ships **off by default**; it must be
   turned on before any off-site access (see Access control above).
 - **Banner ID posting** — writing a student's institutional email into Banner `GOREMAL`
-  runs over a direct Oracle connection, and the account card's Mail tab posts one student
-  at a time. The **batch** endpoint still has no screen, and the DBA has yet to confirm the
-  email code and supply a least-privilege Oracle account. See
+  runs over a direct Oracle connection, from the account card (one student) or the
+  Directory selection bar (a batch). Neither has run live beyond a test student, and the
+  DBA has yet to confirm the email code and supply a least-privilege Oracle account. See
   [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md).
 - **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare,
   non-person filter Phases 3-4, name-lookup disambiguation).

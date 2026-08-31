@@ -739,6 +739,12 @@
               </div>
               <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
               <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
+              <span id="ue-dir-banner-sep" class="hidden text-slate-600">|</span>
+              <div id="ue-dir-banner-group" class="hidden flex-wrap items-center gap-2">
+                <span id="ue-dir-banner-label" class="text-[11px] text-slate-400"></span>
+                <button type="button" id="ue-dir-banner-dry-btn" class="btn btn-secondary text-xs">Dry-run Banner post</button>
+                <button type="button" id="ue-dir-banner-btn" class="btn btn-danger text-xs" disabled>Post to Banner</button>
+              </div>
               <span class="text-slate-600">|</span>
               <button type="button" id="ue-dir-copy-btn" class="btn btn-secondary text-xs">Copy TSV</button>
               <button type="button" id="ue-dir-clear-selection-btn" class="btn btn-secondary ml-auto text-xs">Clear</button>
@@ -1132,7 +1138,7 @@
                     </label>
                     <div class="flex flex-wrap gap-2">
                       <button type="button" id="ue-banner-dry-btn" class="btn btn-secondary">Dry-run post</button>
-                      <button type="button" id="ue-banner-post-btn" class="btn btn-danger" disabled>Post to Banner</button>
+                      <button type="button" id="ue-banner-btn" class="btn btn-danger" disabled>Post to Banner</button>
                     </div>
                   </div>
                   <div id="ue-banner-preview" class="mt-3 hidden border-t border-slate-800 pt-3 text-xs">

@@ -174,7 +174,7 @@ Unchanged from the ORDS design — the backend swap is invisible to callers:
 |---|---|---|
 | `GET` | `/api/banner/student-email/status` | `server.view` |
 | `POST` | `/api/banner/student-email` | `user.update` (+ `write.execute` to go live) |
-| `POST` | `/api/banner/student-email/batch` | `user.update`, confirm-gated, 500 rows max |
+| `POST` | `/api/banner/student-email/batch` | `user.update`, typed `CONFIRM`, 500 rows max |
 
 Each call returns a normal Warden job: per-row status, before/after address, and
 the usual CSV/JSON reports under `/api/jobs/{job_id}/report/...`.
@@ -188,6 +188,6 @@ the usual CSV/JSON reports under `/api/jobs/{job_id}/report/...`.
 - **The Oracle account and grants** above, in TEST first.
 - **A least-privilege Oracle account.** TEST currently connects as `BANINST1`; see
   *The Oracle account* above for why that should not be what reaches production.
-- **Batch posting has no UI.** The account card's Mail tab posts one student at a
-  time (see [USER-EDITOR.md](USER-EDITOR.md#post-email-to-banner-sis));
-  `/api/banner/student-email/batch` is API-only.
+- **A first live batch.** Single posts and batches are both on screen now (the account
+  card's Mail tab, and the Directory selection bar); run a small batch against TEST
+  before either is pointed at production.
