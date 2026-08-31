@@ -69,7 +69,16 @@ python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
 ```
 
 That reports the resolved PIDM, the action it would take (`INSERT`, `UPDATE` or
-`NO_CHANGE`), the address currently on that email code, and any row it would end.
+`NO_CHANGE`), the address currently on that email code, any row it would end,
+any row that would **lose the preferred flag**, and then every `GOREMAL` row the
+person has today with its status and preferred indicators.
+
+The preferred line is worth reading even when the action is a plain `INSERT` with
+nothing superseded: with `BANNER_DB_PREFERRED_IND=Y` the write moves that flag off
+whatever holds it, which may be an address under a completely different email code
+that this write does not otherwise touch. Cross-check the printed rows against
+`GOAEMAL` on the same instance before the first live post.
+
 Exit codes: `0` fine, `1` a grant is missing or the ID failed, `2` not configured
 or could not connect.
 

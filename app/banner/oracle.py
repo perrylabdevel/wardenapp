@@ -255,6 +255,20 @@ class BannerOracleClient:
                     if row["email_address"].lower() != email_address.lower()
                     and row["status_ind"] != "I"
                 ]
+                # Rows under *other* codes that hold the preferred flag today and
+                # would lose it. Reported separately from `superseded` because
+                # they are a different surprise: an address this write does not
+                # otherwise touch, under a code nobody asked about.
+                preferred_cleared = [
+                    f"{row['email_code']} {row['email_address']}"
+                    for row in rows
+                    if self.config.preferred_ind == "Y"
+                    and row["preferred_ind"] == "Y"
+                    and not (
+                        row["email_code"] == email_code
+                        and row["email_address"].lower() == email_address.lower()
+                    )
+                ]
                 old_email = superseded[0] if superseded else (match or {}).get("email_address", "")
 
                 if match is None:
@@ -304,7 +318,11 @@ class BannerOracleClient:
                     "request_id": request_id,
                     "requested_by": requested_by,
                     "superseded_emails": superseded,
-                    "message": _plan_message(action, dry_run, email_code, superseded),
+                    "preferred_cleared": preferred_cleared,
+                    "existing_rows": rows,
+                    "message": _plan_message(
+                        action, dry_run, email_code, superseded, preferred_cleared
+                    ),
                 }
             finally:
                 _quietly(cursor.close)
@@ -318,7 +336,13 @@ class BannerOracleClient:
             _quietly(connection.close)
 
 
-def _plan_message(action: str, dry_run: bool, email_code: str, superseded: list[str]) -> str:
+def _plan_message(
+    action: str,
+    dry_run: bool,
+    email_code: str,
+    superseded: list[str],
+    preferred_cleared: list[str],
+) -> str:
     if action == "NO_CHANGE":
         return f"Banner already carries this address as the active {email_code} email."
     verb = "would add" if dry_run else "added"
@@ -328,6 +352,12 @@ def _plan_message(action: str, dry_run: bool, email_code: str, superseded: list[
     if superseded:
         ended = "would be" if dry_run else "was"
         message += f" The previous {email_code} address ({', '.join(superseded)}) {ended} made inactive."
+    if preferred_cleared:
+        moved = "would move off" if dry_run else "moved off"
+        message += (
+            f" The preferred flag {moved} {', '.join(preferred_cleared)}, because Banner "
+            "keeps one preferred address per person."
+        )
     if dry_run:
         message += " No Banner data was changed."
     return message

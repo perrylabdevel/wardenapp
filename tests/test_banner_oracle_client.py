@@ -240,3 +240,76 @@ def test_driver_failure_rolls_back_and_is_wrapped():
             request_id="req-1",
         )
     assert connection.rollbacks == 1
+
+
+def test_dry_run_reports_the_preferred_flag_it_would_move():
+    # The person's SCH row is absent but a CAMP row holds preferred today. The
+    # write does not otherwise touch CAMP, so an operator reading only
+    # `superseded` would not see this coming.
+    client, connection = build(goremal=[("CAMP", "campus@mvsu.edu", "A", "Y")])
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=True,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["superseded_emails"] == []
+    assert result["preferred_cleared"] == ["CAMP campus@mvsu.edu"]
+    assert "preferred flag would move off CAMP campus@mvsu.edu" in result["message"]
+    assert dml(connection) == []
+
+
+def test_no_preferred_flag_to_move_when_the_target_already_holds_it():
+    client, _ = build(goremal=[("SCH", "celeste.brown@mvsu.edu", "I", "Y")])
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=True,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["preferred_cleared"] == []
+
+
+def test_preferred_flag_is_left_alone_when_the_install_does_not_set_it():
+    config = BannerOracleConfig(
+        dsn="d", user="u", password="p", email_type_code="SCH", preferred_ind="N"
+    )
+    connection = FakeConnection([(123456,)], [("CAMP", "campus@mvsu.edu", "A", "Y")])
+    client = BannerOracleClient(config, connection_factory=lambda: connection)
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["preferred_cleared"] == []
+    statements = [statement for statement, _ in dml(connection)]
+    assert not any("not (" in statement for statement in statements)
+
+
+def test_dry_run_reports_every_row_the_person_has():
+    client, _ = build(
+        goremal=[("CAMP", "campus@mvsu.edu", "A", "Y"), ("SCH", "old@mvsu.edu", "A", "N")]
+    )
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=True,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert {row["email_address"] for row in result["existing_rows"]} == {
+        "campus@mvsu.edu",
+        "old@mvsu.edu",
+    }

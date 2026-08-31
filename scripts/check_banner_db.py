@@ -182,7 +182,18 @@ def main() -> int:
         _print_row("Current address", result["old_email"] or "(none on this code)")
         _print_row("Would become", result["new_email"])
         _print_row("Superseded", ", ".join(result["superseded_emails"]) or "(none)")
+        # A row under another code losing the preferred flag is the side effect
+        # least likely to be expected, so it is printed even when empty.
+        _print_row("Loses preferred flag", ", ".join(result["preferred_cleared"]) or "(none)")
         print(f"  {result['message']}")
+
+        existing = result["existing_rows"]
+        print(f"\n  Every GOREMAL row this person has today ({len(existing)}):")
+        if not existing:
+            print("    (none)")
+        for row in sorted(existing, key=lambda item: (item["email_code"], item["email_address"])):
+            flags = f"status {row['status_ind'] or '?'}, preferred {row['preferred_ind'] or '?'}"
+            print(f"    {row['email_code']:<6} {row['email_address']:<44} {flags}")
 
     if problems:
         print(f"\n{len(problems)} grant(s) missing — see docs/BANNER-DIRECT-DB.md for the GRANT statements.")
