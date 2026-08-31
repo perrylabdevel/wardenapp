@@ -9,9 +9,11 @@ import {
   fetchJobHistory,
   fetchJobRows,
   fetchJobStats,
+  fetchBannerEmailStatus,
   jobExportUrl,
   jobsIndexExportUrl,
   remediateCloud,
+  postBannerStudentEmailBatch,
   remediateCloudAlias,
   runRemediation,
 } from "./api.js";
@@ -151,6 +153,10 @@ let pageLimit = 100;
 let sortKey = "";
 let sortOrder = "asc";
 let selectedKeys = new Set();
+// What /api/banner/student-email/status answered, or null; and the dry-run the
+// live button is armed by, with the selection it was run for.
+let bannerStatus = null;
+let bannerPostPreview = null;
 let rowFilterTimer = null;
 let runningPollTimer = null;
 let compareMode = false;
@@ -672,6 +678,23 @@ function updateActionVisibility() {
     "jobs-action-assign-licenses-btn",
     type === "import" && !selectedMeta?.dry_run && (selectedMeta?.summary?.CREATED || 0) > 0,
   );
+  // Same gate as assign-licenses, and for the same reason: only a live import
+  // that created accounts has addresses AD actually holds. A dry run's rows
+  // describe accounts that were never made, and posting those to the system of
+  // record would invent students.
+  const bannerRows = Boolean(bannerStatus?.configured)
+    && type === "import"
+    && !selectedMeta?.dry_run
+    && (selectedMeta?.summary?.CREATED || 0) > 0;
+  show("jobs-action-banner-dry-btn", bannerRows);
+  show("jobs-action-banner-btn", bannerRows);
+  if (bannerRows) {
+    applyPermissionGate($("jobs-action-banner-dry-btn"), "user.update", {
+      enabledTitle: "Show what posting the selected rows would do in Banner — writes nothing",
+      roleHint: "Observer and above",
+    });
+    syncBannerPostButton();
+  }
   const countEl = $("jobs-selection-count");
   if (countEl) countEl.textContent = `${selectedKeys.size} selected`;
 }
@@ -1487,6 +1510,178 @@ async function runAdDeleteFromJobs(dryRun) {
   if (data.job_id) await openJob(data.job_id);
 }
 
+// ---------- Banner (SIS) post, from a live import report ----------
+
+async function loadBannerStatus() {
+  try {
+    bannerStatus = await fetchBannerEmailStatus();
+  } catch {
+    bannerStatus = null;
+  }
+  updateActionVisibility();
+}
+
+/**
+ * The rows of this report that can be posted, and why the others cannot.
+ *
+ * Only `CREATED` rows qualify. A live import's other outcome is `FAILED`, whose
+ * address was never written to AD — posting it would put an address into the
+ * system of record for an account that does not exist.
+ */
+function bannerPostRows(selection) {
+  const rows = [];
+  const notCreated = [];
+  const incomplete = [];
+  for (const row of selection) {
+    if (String(row.status || "").toUpperCase() !== "CREATED") {
+      notCreated.push(row);
+      continue;
+    }
+    const studentId = String(row.extension_attribute3 || row.student_id || "").trim();
+    const emailAddress = String(row.mail || "").trim().toLowerCase();
+    if (!studentId || !emailAddress) {
+      incomplete.push(row);
+      continue;
+    }
+    rows.push({ student_id: studentId.toUpperCase(), email_address: emailAddress });
+  }
+  return { rows, notCreated, incomplete };
+}
+
+function bannerPostSignature(rows) {
+  return rows.map((row) => `${row.student_id}=${row.email_address}`).sort().join("|");
+}
+
+function bannerPostArmed() {
+  if (!bannerPostPreview) return false;
+  const { rows } = bannerPostRows(selectedRowsOnPage());
+  return rows.length > 0 && bannerPostSignature(rows) === bannerPostPreview.signature;
+}
+
+function syncBannerPostButton() {
+  const live = $("jobs-action-banner-btn");
+  if (!live) return;
+  if (!bannerPostArmed()) {
+    live.disabled = true;
+    live.title = "Run the Banner dry-run for this selection first";
+    return;
+  }
+  applyPermissionGate(live, "user.update", {
+    enabledTitle: "Write the selected rows' addresses onto their Banner records",
+    roleHint: "Observer and above",
+    commits: true,
+  });
+}
+
+/** Whole days since the job ran, or null when the timestamp will not parse. */
+function jobAgeDays(meta) {
+  const created = Date.parse(meta?.created_at || "");
+  if (Number.isNaN(created)) return null;
+  return Math.floor((Date.now() - created) / 86400000);
+}
+
+/**
+ * Post the addresses this import wrote, straight off the report that wrote them.
+ *
+ * This is the workflow the Banner integration exists for: an import creates
+ * accounts, and Banner is what does not yet know their addresses. Reaching them
+ * meant re-finding the same students in the Directory.
+ *
+ * The addresses come from the report rather than from a fresh read, and that is
+ * sound only because of what a `CREATED` row is: the address Warden itself just
+ * wrote to AD. It stops being sound as the report ages and accounts get renamed
+ * underneath it, so the confirmation says how old the job is and points at the
+ * Directory, which reads a scan cache measured in minutes, for anything older.
+ */
+async function runBannerPostFromJobs(dryRun) {
+  const selection = selectedRowsOnPage();
+  if (!selection.length) throw new Error("Select rows on this page first.");
+  const { rows, notCreated, incomplete } = bannerPostRows(selection);
+  if (!rows.length) {
+    throw new Error(
+      "None of the selected rows can be posted: only CREATED rows carry an address that "
+      + "reached AD, and each needs a campus ID and a mail address.",
+    );
+  }
+
+  const skipped = [];
+  if (notCreated.length) {
+    skipped.push(`${notCreated.length} row(s) are not CREATED and were skipped.`);
+  }
+  if (incomplete.length) {
+    skipped.push(`${incomplete.length} CREATED row(s) lack a campus ID or mail and were skipped.`);
+  }
+
+  if (!dryRun) {
+    if (!bannerPostArmed()) throw new Error("Run the Banner dry-run for this selection first.");
+    const plan = bannerPostPreview.summary;
+    const ageDays = jobAgeDays(selectedMeta);
+    const notes = [
+      "Banner is the system of record; AD reads downstream of it.",
+      ...skipped,
+    ];
+    if (plan.ends.length) {
+      notes.push(`Ends an address already on file for ${plan.ends.length} student(s).`);
+    }
+    if (plan.movesPreferred.length) {
+      notes.push(`Moves the preferred flag for ${plan.movesPreferred.length} student(s).`);
+    }
+    if (ageDays !== null && ageDays >= 1) {
+      notes.push(
+        `This report is ${ageDays} day(s) old. The addresses are as the import left them — `
+        + "if any account has been renamed since, post from the Directory instead, which "
+        + "reads a current scan.",
+      );
+    }
+    const choice = await confirmAction({
+      title: `Post ${rows.length} address${rows.length === 1 ? "" : "es"} to Banner`,
+      tier: "high",
+      intent:
+        `${plan.insert} new ${bannerStatus?.email_type_code || "student"} row(s), `
+        + `${plan.update} updated, ${plan.noChange} already correct.`,
+      rows: accountRows(
+        selection.filter((row) => String(row.status || "").toUpperCase() === "CREATED"),
+        { tone: "warn" },
+      ),
+      notes,
+      phrase: "CONFIRM",
+      confirmLabel: `Post ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return;
+  }
+
+  resetActivityPane(dryRun ? "Jobs · Banner dry-run" : "Jobs · post to Banner", [
+    { id: "run", label: dryRun ? "Check Banner" : "Post to Banner" },
+  ]);
+  setActivityPhase("run", "active", `${rows.length} student(s)…`);
+  const data = await postBannerStudentEmailBatch({ rows, dryRun, confirm: "CONFIRM" });
+
+  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [], movesPreferred: [] };
+  for (const row of data.rows || []) {
+    if (row.status === "FAILED") summary.failed += 1;
+    else if (row.banner_action === "INSERT") summary.insert += 1;
+    else if (row.banner_action === "UPDATE") summary.update += 1;
+    else if (row.changed) summary.update += 1;
+    else summary.noChange += 1;
+    for (const ended of row.superseded_emails || []) summary.ends.push(ended);
+    for (const moved of row.preferred_cleared || []) summary.movesPreferred.push(moved);
+  }
+
+  if (dryRun) {
+    bannerPostPreview = { signature: bannerPostSignature(rows), summary };
+  } else {
+    // The write makes its own plan stale, so the next live run needs a new one.
+    bannerPostPreview = null;
+  }
+  syncBannerPostButton();
+
+  const parts = [`${summary.insert} new`, `${summary.update} updated`, `${summary.noChange} unchanged`];
+  if (summary.failed) parts.push(`${summary.failed} failed`);
+  setActivityPhase("run", summary.failed ? "warn" : "done", parts.join(" · "));
+  await refreshJobsList();
+  if (data.job_id) await openJob(data.job_id);
+}
+
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
   const licenceChoice = await confirmAction({
@@ -1683,7 +1878,11 @@ export function wireJobsDashboard() {
   });
   bindAction("jobs-action-sso-dry-btn", () => runSsoDispatchFromJobs(true));
   bindAction("jobs-action-sso-send-btn", () => runSsoDispatchFromJobs(false));
+  bindAction("jobs-action-banner-dry-btn", () => runBannerPostFromJobs(true));
+  bindAction("jobs-action-banner-btn", () => runBannerPostFromJobs(false));
   bindAction("jobs-action-assign-licenses-btn", (btn) => assignLicensesFromJobs(btn));
+  // Asked once: whether Banner is reachable is a property of the install.
+  loadBannerStatus();
 }
 
 export function onJobsWorkspaceShown() {

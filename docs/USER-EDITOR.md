@@ -126,6 +126,10 @@ of import lookups just as effectively.
 
 #### Post to Banner (SIS)
 
+Also available on a **live import report** in the Jobs workspace — see
+[Post to Banner from an import report](#post-to-banner-from-an-import-report) below.
+
+
 Only appears when the install has Banner access configured — see
 [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md). The label beside it names the email code
 and the database it is aimed at, because this is the one bulk action that writes to a
@@ -621,6 +625,31 @@ Uses `IsExchangeCloudManaged` → `Set-Mailbox -EmailAddresses` → hand authori
 Audit: `run_type: user_cloud_fix`.
 
 **Verified live (2026-07-08):** A'Kayla Smith — dry-run job `f896d280`, live fix `df5a26dc` / `eba5fd64` — plan `+ smtp:alyssa.smith@mvsu.onmicrosoft.com`, `− smtp:alyssa.smtih@mvsu.onmicrosoft.com`, status `FIXED` via WinRM.
+
+### Post to Banner from an import report
+
+Jobs workspace, on the report of a **live import that created accounts**. The buttons
+appear only there: same gate as **Assign licenses**, and for the same reason. A dry-run
+import's rows describe accounts that were never made, so posting them would invent
+students in the system of record.
+
+This is the workflow the Banner integration exists for — an import creates accounts, and
+Banner is what does not yet know their addresses. Before this, reaching them meant
+re-finding the same students in the Directory.
+
+Only **`CREATED`** rows are posted. A live import's other outcome is `FAILED`, whose
+address never reached AD; the confirmation says how many rows were skipped and why. Tick
+the whole page and the failures drop out on their own.
+
+The addresses come from the report rather than from a fresh read of AD. That is sound
+because of what a `CREATED` row is — the address Warden itself just wrote — and it stops
+being sound as the report ages and accounts are renamed underneath it. **A report a day
+or more old says so in the confirmation** and points at the Directory, which reads a
+current scan, for anything that may have moved since.
+
+Otherwise it behaves exactly as the Directory action does: the dry-run is required, the
+live button arms only for the selection it was run against, changing the selection
+disarms it, and the result opens as its own `banner_email_update` job.
 
 ### Purge deleted Entra object
 

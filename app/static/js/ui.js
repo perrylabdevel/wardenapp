@@ -190,6 +190,7 @@ const COMMIT_BUTTON_IDS = [
   "jobs-action-ad-disable-btn",
   "jobs-action-ad-enable-btn",
   "jobs-action-ad-restore-btn",
+  "jobs-action-banner-btn",
   "jobs-action-alias-fix-btn",
   "jobs-action-cloud-delete-btn",
   "jobs-action-cloud-enable-btn",

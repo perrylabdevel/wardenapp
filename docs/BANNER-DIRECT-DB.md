@@ -201,6 +201,14 @@ in dry-run until a posted row looks right in `SOAIDEN`/`GOAEMAL`.
 
 Unchanged from the ORDS design — the backend swap is invisible to callers:
 
+Three places reach them:
+
+| Screen | Scope |
+|---|---|
+| Account card → **Mail & proxies** | One student, address editable |
+| Directory → selection bar | Any selection, each account posts its own `mail` |
+| Jobs → a **live import** report | The accounts that import just created |
+
 | Method | Path | Permission |
 |---|---|---|
 | `GET` | `/api/banner/student-email/status` | `server.view` |
