@@ -42,6 +42,7 @@ deploy/                WinSW service files + Tailscale Serve / firewall / verifi
 .env                   AD_BIND_*, AZURE_* (never commit — copy per host)
 scripts/retry_import.py   CLI retry loop for batch imports
 scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
+scripts/check_banner_db.py Preflight the Banner Oracle connection — grants, and a dry-run for one Banner ID; writes nothing
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
 scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
@@ -148,6 +149,7 @@ PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
 PYTHONPATH=. python scripts/check_graph_permissions.py [upn]   # decode Graph token roles, probe phoneMethods
+PYTHONPATH=. python scripts/check_banner_db.py [banner-id] [email]  # Banner Oracle preflight: grants + dry-run, no writes
 PYTHONPATH=. python scripts/read_entra_audit.py --hours 4 --target UPN --verbose   # Entra audit triage
 ```
 

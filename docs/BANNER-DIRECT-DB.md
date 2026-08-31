@@ -41,7 +41,31 @@ The driver is `oracledb` in **thin mode** — no Oracle Instant Client, no
 `ORACLE_HOME`. It is in `requirements.txt`; `pip install -r requirements.txt`
 picks it up.
 
-Confirm the wiring without touching data:
+## Confirming it works
+
+Before the server is involved at all, run the preflight from the repo root. It
+connects, checks each grant separately, and writes nothing:
+
+```bash
+PYTHONPATH=. python scripts/check_banner_db.py
+```
+
+It prints the DSN, the database it reached, the Oracle user (which is what lands
+in `GOREMAL_USER_ID`), and an OK/MISSING line per privilege. Give it a real
+Banner ID to add a full dry-run — the same code path a live post takes, stopping
+short of the DML — and read the plan before trusting anything:
+
+```bash
+PYTHONPATH=. python scripts/check_banner_db.py 200293426
+PYTHONPATH=. python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
+```
+
+That reports the resolved PIDM, the action it would take (`INSERT`, `UPDATE` or
+`NO_CHANGE`), the address currently on that email code, and any row it would end.
+Exit codes: `0` fine, `1` a grant is missing or the ID failed, `2` not configured
+or could not connect.
+
+With the server running, the same wiring is visible over HTTP:
 
 ```http
 GET /api/banner/student-email/status

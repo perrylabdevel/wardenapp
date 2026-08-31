@@ -1,0 +1,140 @@
+"""Verify the Banner Oracle connection before anything is posted to GOREMAL.
+
+Reads BANNER_DB_* from .env, connects, and checks each grant Warden needs. With
+a Banner ID it also runs a full dry-run — the same code path a live post takes,
+stopping short of the DML — so the plan for a real student can be read before
+anyone trusts the endpoints.
+
+    PYTHONPATH=. python scripts/check_banner_db.py                # connection + grants
+    PYTHONPATH=. python scripts/check_banner_db.py 200293426      # + what that ID resolves to
+    PYTHONPATH=. python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
+
+Nothing here writes. The dry-run rolls back, and the grant probes are SELECTs
+plus one INSERT/UPDATE parse that is never executed.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from app.banner.oracle import BannerOracleClient, BannerOracleError
+from app.services.banner_email_service import BannerEmailService
+
+
+def _print_row(label: str, value: object) -> None:
+    print(f"  {label:<26} {value}")
+
+
+def check_grants(cursor) -> list[str]:
+    """Probe each privilege separately so a failure names the missing grant."""
+    problems: list[str] = []
+
+    probes = [
+        ("select on SPRIDEN", "select count(*) from spriden where 1 = 0"),
+        ("select on GOREMAL", "select count(*) from goremal where 1 = 0"),
+    ]
+    for label, statement in probes:
+        try:
+            cursor.execute(statement)
+            cursor.fetchall()
+            print(f"  OK      {label}")
+        except Exception as exc:
+            problems.append(label)
+            print(f"  MISSING {label}: {str(exc).strip().splitlines()[0]}")
+
+    # INSERT and UPDATE are checked by parsing a statement rather than running
+    # one: Oracle resolves privileges at parse time, so a missing grant raises
+    # ORA-01031 here without any row being touched.
+    for label, statement in (
+        ("insert on GOREMAL", "insert into goremal (goremal_pidm) values (:pidm)"),
+        ("update on GOREMAL", "update goremal set goremal_status_ind = 'A' where 1 = 0"),
+    ):
+        try:
+            cursor.parse(statement)
+            print(f"  OK      {label}")
+        except Exception as exc:
+            first = str(exc).strip().splitlines()[0]
+            # A parse can fail on the deliberately-incomplete column list rather
+            # than on privileges; only the privilege error is a real finding.
+            if "ORA-01031" in first or "ORA-00942" in first:
+                problems.append(label)
+                print(f"  MISSING {label}: {first}")
+            else:
+                print(f"  OK      {label} (parsed; {first})")
+    return problems
+
+
+def main() -> int:
+    service = BannerEmailService()
+    backend = service.backend()
+
+    print(f"Backend:               {backend}")
+    if backend != "oracle":
+        print()
+        print("Warden is not configured for the direct Oracle path.")
+        print("Set BANNER_DB_DSN, BANNER_DB_USER, BANNER_DB_PASSWORD and")
+        print("BANNER_DB_EMAIL_CODE in .env. See docs/BANNER-DIRECT-DB.md.")
+        return 2
+
+    config = service._oracle_config()
+    _print_row("DSN", config.dsn)
+    _print_row("User", config.user)
+    _print_row("Email code", config.email_type_code)
+    _print_row("Preferred / web / origin", f"{config.preferred_ind} / {config.disp_web_ind} / {config.data_origin}")
+    _print_row("End other rows", config.deactivate_other_rows)
+    _print_row("Allowed domains", ", ".join(sorted(service.allowed_domains)) or "(none configured)")
+
+    client = BannerOracleClient(config)
+    try:
+        connection = client._connect()
+    except BannerOracleError as exc:
+        print(f"\nConnection FAILED: {exc}")
+        return 2
+
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "select user, sys_context('userenv', 'db_name'), "
+            "to_char(sysdate, 'YYYY-MM-DD HH24:MI:SS') from dual"
+        )
+        oracle_user, db_name, now = cursor.fetchall()[0]
+        print(f"\nConnected to {db_name} as {oracle_user} at {now}")
+        print("GOREMAL_USER_ID on every row Warden writes will read:", str(oracle_user)[:30])
+
+        print("\nPrivileges Warden needs:")
+        problems = check_grants(cursor)
+        cursor.close()
+    finally:
+        connection.close()
+
+    student_id = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+    if student_id:
+        email = sys.argv[2].strip() if len(sys.argv) > 2 else "preflight@example.invalid"
+        print(f"\nDry-run for Banner ID {student_id} -> {email}:")
+        try:
+            result = client.update_student_email(
+                student_id=student_id,
+                email_address=email,
+                dry_run=True,
+                requested_by="check_banner_db.py",
+                request_id="preflight",
+            )
+        except BannerOracleError as exc:
+            print(f"  FAILED: {exc}")
+            return 1
+        _print_row("PIDM", result["pidm"])
+        _print_row("Action", result["action"])
+        _print_row("Current address", result["old_email"] or "(none on this code)")
+        _print_row("Would become", result["new_email"])
+        _print_row("Superseded", ", ".join(result["superseded_emails"]) or "(none)")
+        print(f"  {result['message']}")
+
+    if problems:
+        print(f"\n{len(problems)} grant(s) missing — see docs/BANNER-DIRECT-DB.md for the GRANT statements.")
+        return 1
+    print("\nBanner Oracle access looks correct.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
