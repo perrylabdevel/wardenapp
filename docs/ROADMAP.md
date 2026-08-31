@@ -210,8 +210,8 @@ personal-address column. Staff support needs an upstream Banner/Argos change fir
   detecting a running instance, so an install in a not-yet-renamed checkout directory
   is still recognized. Drop it once every install directory is renamed.
 - **Banner ID posting — shipped, unproven against a live batch.** Single posts (account card's
-  Mail tab), batches (Directory selection bar) and post-import posting (a live import's
-  Jobs report) are all on screen, dry-run gated and audited; none has run live beyond a
+  Mail tab), batches (Directory selection bar) and posting from a job report (any live job
+  that set a student's address) are all on screen, dry-run gated and audited; none has run live beyond a
   test student. Pending from the DBA: confirmation
   of `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp
   (`Banner` today, from the reference statement), and a **least-privilege Oracle account** —

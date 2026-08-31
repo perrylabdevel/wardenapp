@@ -441,6 +441,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/jobs/stats"): JOB_VIEW,
     ("GET", "/api/jobs/{job_id}"): JOB_VIEW,
     ("GET", "/api/jobs/{job_id}/rows"): JOB_VIEW,
+    ("GET", "/api/jobs/{job_id}/banner-candidates"): JOB_VIEW,
     ("GET", "/api/jobs/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/report/{report_type}"): REPORT_VIEW,

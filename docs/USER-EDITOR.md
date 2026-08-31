@@ -127,7 +127,7 @@ of import lookups just as effectively.
 #### Post to Banner (SIS)
 
 Also available on a **live import report** in the Jobs workspace — see
-[Post to Banner from an import report](#post-to-banner-from-an-import-report) below.
+[Post to Banner from a job report](#post-to-banner-from-a-job-report) below.
 
 
 Only appears when the install has Banner access configured — see
@@ -626,20 +626,26 @@ Audit: `run_type: user_cloud_fix`.
 
 **Verified live (2026-07-08):** A'Kayla Smith — dry-run job `f896d280`, live fix `df5a26dc` / `eba5fd64` — plan `+ smtp:alyssa.smith@mvsu.onmicrosoft.com`, `− smtp:alyssa.smtih@mvsu.onmicrosoft.com`, status `FIXED` via WinRM.
 
-### Post to Banner from an import report
+### Post to Banner from a job report
 
-Jobs workspace, on the report of a **live import that created accounts**. The buttons
-appear only there: same gate as **Assign licenses**, and for the same reason. A dry-run
-import's rows describe accounts that were never made, so posting them would invent
-students in the system of record.
+Jobs workspace, on the report of any **live** job that gave a student their campus
+identity: `import`, `user_create`, `user_edit`, `user_rename`, `user_pilot_migration`. A
+rename changes the address Banner needs just as much as an import does, and the account
+behind it may have been created years earlier.
 
-This is the workflow the Banner integration exists for — an import creates accounts, and
-Banner is what does not yet know their addresses. Before this, reaching them meant
-re-finding the same students in the Directory.
+Dry runs are excluded, and refused by the API as well: their rows describe accounts that
+were never written, so posting them would invent students in the system of record.
 
-Only **`CREATED`** rows are posted. A live import's other outcome is `FAILED`, whose
-address never reached AD; the confirmation says how many rows were skipped and why. Tick
-the whole page and the failures drop out on their own.
+**Which rows qualify is the server's answer, not a status you have to know.**
+`GET /api/jobs/{job_id}/banner-candidates` returns the job's postable identities using the
+same classification that builds its student-emails roster CSV — so `CREATED`, `UPDATED`,
+`LINKED`, `MIGRATED` and completed `READY` rows all count, while failures, non-students
+and rows with no ID or address do not. Tick the whole page and the rest drop out on their
+own; the confirmation says how many were skipped.
+
+The error *"none of the selected rows can be posted"* means the selection and the job's
+candidate set do not overlap — it names how many candidates the job has, so a mismatch is
+diagnosable rather than flat.
 
 The addresses come from the report rather than from a fresh read of AD. That is sound
 because of what a `CREATED` row is — the address Warden itself just wrote — and it stops
@@ -688,6 +694,7 @@ POST /api/notifications/sso-document
 GET  /api/banner/student-email/status
 POST /api/banner/student-email
 POST /api/banner/student-email/batch
+GET  /api/jobs/{job_id}/banner-candidates
 ```
 
 ## Config (`config.yaml`)

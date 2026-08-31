@@ -207,7 +207,7 @@ Three places reach them:
 |---|---|
 | Account card → **Mail & proxies** | One student, address editable |
 | Directory → selection bar | Any selection, each account posts its own `mail` |
-| Jobs → a **live import** report | The accounts that import just created |
+| Jobs → any **live** identity job's report | The students an import, create, edit, rename or migration gave an address |
 
 | Method | Path | Permission |
 |---|---|---|

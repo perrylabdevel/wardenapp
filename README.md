@@ -266,8 +266,8 @@ See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
   turned on before any off-site access (see Access control above).
 - **Banner ID posting** — writing a student's institutional email into Banner `GOREMAL`
   runs over a direct Oracle connection, from the account card (one student), the
-  Directory selection bar (a batch), or a live import's report (the accounts it just
-  created). Neither has run live beyond a test student, and the
+  Directory selection bar (a batch), or the report of any live job that set a
+  student's address (import, create, edit, rename, migration). Neither has run live beyond a test student, and the
   DBA has yet to confirm the email code and supply a least-privilege Oracle account. See
   [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md).
 - **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare,

@@ -1129,6 +1129,18 @@ export async function postBannerStudentEmail({ studentId, emailAddress, dryRun }
 }
 
 /**
+ * Which of a job's rows describe a student identity that reached AD.
+ *
+ * Asked of the server rather than worked out from `status` in the browser: the
+ * rule spans status, run type and whether the row is a student at all, and a
+ * second copy of it here would drift from the one behind the roster CSV.
+ */
+export async function fetchJobBannerCandidates(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/banner-candidates`);
+  return parseJson(response);
+}
+
+/**
  * Post a batch of student email rows to Banner.
  *
  * The typed phrase goes with the dry run too, exactly as it does for the SSO

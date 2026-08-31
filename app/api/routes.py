@@ -19,6 +19,7 @@ from app.audit.logger import (
     report_details,
     report_route_name,
 )
+from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.preferences.store import (
@@ -1933,6 +1934,49 @@ def export_jobs_index(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="jobs-index.csv"'},
     )
+
+
+@router.get("/jobs/{job_id}/banner-candidates")
+def get_job_banner_candidates(job_id: str) -> dict[str, Any]:
+    """Which of a job's rows describe a student identity that reached AD.
+
+    The rule is not "status == CREATED". A live import also reports `UPDATED`,
+    `LINKED` and `READY`, and an account whose address was set by a rename or a
+    pilot migration is exactly as much a Banner candidate as one an import made.
+    Getting that wrong reads to an operator as "Warden refuses to post accounts
+    it created", which is the bug this endpoint exists to stop repeating.
+
+    So the answer comes from `student_email_entries` — the same classification
+    behind each job's student-emails roster CSV — rather than from a status list
+    written out a second time in the browser, where it would drift.
+
+    A dry run is refused outright: its rows describe accounts that were planned
+    and never written, and posting those would invent students in Banner.
+    """
+    meta = _get_audit().load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    run_type = str(meta.get("run_type") or "")
+    dry_run = bool(meta.get("dry_run"))
+    payload: dict[str, Any] = {
+        "job_id": job_id,
+        "run_type": run_type,
+        "dry_run": dry_run,
+        "eligible": run_type in STUDENT_EMAIL_RUN_TYPES and not dry_run,
+        "candidates": [],
+    }
+    if not payload["eligible"]:
+        return payload
+
+    job = _get_audit().load_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    payload["candidates"] = [
+        {"student_id": number, "email_address": email}
+        for number, email in student_email_entries(job.rows, run_type=run_type)
+    ]
+    return payload
 
 
 @router.get("/jobs/{job_id}/rows")

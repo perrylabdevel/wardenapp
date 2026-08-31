@@ -10,6 +10,7 @@ import {
   fetchJobRows,
   fetchJobStats,
   fetchBannerEmailStatus,
+  fetchJobBannerCandidates,
   jobExportUrl,
   jobsIndexExportUrl,
   remediateCloud,
@@ -157,6 +158,16 @@ let selectedKeys = new Set();
 // live button is armed by, with the selection it was run for.
 let bannerStatus = null;
 let bannerPostPreview = null;
+// Mirrors STUDENT_EMAIL_RUN_TYPES in app/audit/student_emails.py — the jobs that
+// give a student their campus identity. Only decides whether the buttons show;
+// which rows qualify is the server's answer, not this list's.
+const BANNER_JOB_RUN_TYPES = new Set([
+  "import",
+  "user_create",
+  "user_edit",
+  "user_rename",
+  "user_pilot_migration",
+]);
 let rowFilterTimer = null;
 let runningPollTimer = null;
 let compareMode = false;
@@ -678,14 +689,15 @@ function updateActionVisibility() {
     "jobs-action-assign-licenses-btn",
     type === "import" && !selectedMeta?.dry_run && (selectedMeta?.summary?.CREATED || 0) > 0,
   );
-  // Same gate as assign-licenses, and for the same reason: only a live import
-  // that created accounts has addresses AD actually holds. A dry run's rows
-  // describe accounts that were never made, and posting those to the system of
-  // record would invent students.
+  // Any live job that gave a student their campus identity, not just an import
+  // that created accounts: a rename or a pilot migration changes the address
+  // Banner needs just as much, and an import reports UPDATED and LINKED rows
+  // beside its CREATED ones. The server decides which rows actually qualify —
+  // see fetchJobBannerCandidates — this only decides whether to offer the
+  // buttons at all. A dry run is excluded here and refused there.
   const bannerRows = Boolean(bannerStatus?.configured)
-    && type === "import"
-    && !selectedMeta?.dry_run
-    && (selectedMeta?.summary?.CREATED || 0) > 0;
+    && BANNER_JOB_RUN_TYPES.has(type)
+    && !selectedMeta?.dry_run;
   show("jobs-action-banner-dry-btn", bannerRows);
   show("jobs-action-banner-btn", bannerRows);
   if (bannerRows) {
@@ -1522,30 +1534,58 @@ async function loadBannerStatus() {
 }
 
 /**
- * The rows of this report that can be posted, and why the others cannot.
+ * The campus ID on a report row, wherever this report keeps it.
  *
- * Only `CREATED` rows qualify. A live import's other outcome is `FAILED`, whose
- * address was never written to AD — posting it would put an address into the
- * system of record for an account that does not exist.
+ * The same precedence as `student_number` in app/audit/student_identity.py: an
+ * edit or rename row carries the account under `after` or `plan.new`, so
+ * reading the top level alone would miss every row on those reports.
  */
-function bannerPostRows(selection) {
-  const rows = [];
-  const notCreated = [];
-  const incomplete = [];
-  for (const row of selection) {
-    if (String(row.status || "").toUpperCase() !== "CREATED") {
-      notCreated.push(row);
-      continue;
+function rowCampusId(row) {
+  const sources = [row, row?.after, row?.plan?.new, row?.plan, row?.before];
+  for (const source of sources) {
+    for (const key of ["extension_attribute3", "student_id"]) {
+      const value = String(source?.[key] || "").trim();
+      if (value) return value.toUpperCase();
     }
-    const studentId = String(row.extension_attribute3 || row.student_id || "").trim();
-    const emailAddress = String(row.mail || "").trim().toLowerCase();
-    if (!studentId || !emailAddress) {
-      incomplete.push(row);
-      continue;
-    }
-    rows.push({ student_id: studentId.toUpperCase(), email_address: emailAddress });
   }
-  return { rows, notCreated, incomplete };
+  return "";
+}
+
+/**
+ * The selected rows that can be posted, matched against the server's answer.
+ *
+ * `candidates` is the job's postable set, decided by the same classification
+ * that builds its student-emails roster — status, run type and whether the row
+ * is a student at all. Matching the selection against it, rather than filtering
+ * on `status` here, is what stopped this offering only CREATED rows and
+ * refusing accounts an import had legitimately updated or linked.
+ *
+ * The address comes from the candidate rather than the row, because the server
+ * resolved it through the same precedence as the ID.
+ */
+function bannerPostRows(selection, candidates) {
+  const byId = new Map((candidates || []).map((item) => [
+    String(item.student_id || "").toUpperCase(),
+    item,
+  ]));
+  const rows = [];
+  const excluded = [];
+  const seen = new Set();
+  for (const row of selection) {
+    const id = rowCampusId(row);
+    const candidate = id ? byId.get(id) : null;
+    if (!candidate) {
+      excluded.push(row);
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      student_id: candidate.student_id,
+      email_address: String(candidate.email_address || "").toLowerCase(),
+    });
+  }
+  return { rows, excluded };
 }
 
 function bannerPostSignature(rows) {
@@ -1554,7 +1594,9 @@ function bannerPostSignature(rows) {
 
 function bannerPostArmed() {
   if (!bannerPostPreview) return false;
-  const { rows } = bannerPostRows(selectedRowsOnPage());
+  // Against the candidate set the preview was built with: re-fetching here
+  // would make a synchronous render wait on the network.
+  const { rows } = bannerPostRows(selectedRowsOnPage(), bannerPostPreview.candidates);
   return rows.length > 0 && bannerPostSignature(rows) === bannerPostPreview.signature;
 }
 
@@ -1596,20 +1638,31 @@ function jobAgeDays(meta) {
 async function runBannerPostFromJobs(dryRun) {
   const selection = selectedRowsOnPage();
   if (!selection.length) throw new Error("Select rows on this page first.");
-  const { rows, notCreated, incomplete } = bannerPostRows(selection);
+
+  const answer = await fetchJobBannerCandidates(selectedJobId);
+  if (!answer.eligible) {
+    throw new Error(
+      answer.dry_run
+        ? "This is a dry run — its rows describe accounts that were never created."
+        : `A ${answer.run_type || "job"} report carries no student identities to post.`,
+    );
+  }
+  const { rows, excluded } = bannerPostRows(selection, answer.candidates);
   if (!rows.length) {
     throw new Error(
-      "None of the selected rows can be posted: only CREATED rows carry an address that "
-      + "reached AD, and each needs a campus ID and a mail address.",
+      `None of the ${selection.length} selected row(s) can be posted. This job has `
+      + `${answer.candidates.length} postable student identit${answer.candidates.length === 1 ? "y" : "ies"} — `
+      + "a row is excluded when it did not complete, is not a student, or has no campus ID "
+      + "and address. Try selecting the whole page.",
     );
   }
 
   const skipped = [];
-  if (notCreated.length) {
-    skipped.push(`${notCreated.length} row(s) are not CREATED and were skipped.`);
-  }
-  if (incomplete.length) {
-    skipped.push(`${incomplete.length} CREATED row(s) lack a campus ID or mail and were skipped.`);
+  if (excluded.length) {
+    skipped.push(
+      `${excluded.length} selected row(s) were skipped: not a completed student identity in `
+      + "this job, or no campus ID and address on the row.",
+    );
   }
 
   if (!dryRun) {
@@ -1640,7 +1693,7 @@ async function runBannerPostFromJobs(dryRun) {
         `${plan.insert} new ${bannerStatus?.email_type_code || "student"} row(s), `
         + `${plan.update} updated, ${plan.noChange} already correct.`,
       rows: accountRows(
-        selection.filter((row) => String(row.status || "").toUpperCase() === "CREATED"),
+        selection.filter((row) => !excluded.includes(row)),
         { tone: "warn" },
       ),
       notes,
@@ -1668,7 +1721,11 @@ async function runBannerPostFromJobs(dryRun) {
   }
 
   if (dryRun) {
-    bannerPostPreview = { signature: bannerPostSignature(rows), summary };
+    bannerPostPreview = {
+      signature: bannerPostSignature(rows),
+      summary,
+      candidates: answer.candidates,
+    };
   } else {
     // The write makes its own plan stale, so the next live run needs a new one.
     bannerPostPreview = null;
