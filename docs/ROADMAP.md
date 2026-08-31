@@ -72,16 +72,21 @@ design.
 - **Session and CSRF cookies** are renamed, so existing sessions are invalidated on
   upgrade — operators sign in again once.
 
-### `agent/banner-student-email-api` — Banner ORDS email API, **blocked on the DBA**
+### `agent/banner-student-email-api` — Banner ORDS email API, **superseded**
 
 Complete application-side implementation: `app/banner/` (client, models),
 `app/services/banner_email_service.py`, `app/api/banner_routes.py`, an OpenAPI contract,
 and a 708-line Oracle/ORDS SQL package.
 
-Blocked externally, not by us. The shipped `MVSU_BANNER_EMAIL_IMPL` package is a
-**fail-closed adapter stub that raises until the DBA implements two procedures**. Also
-awaiting DBA confirmation of the email type code and the allowed-domain whitelist.
-See [BANNER-STUDENT-EMAIL-API.md](BANNER-STUDENT-EMAIL-API.md) on that branch.
+It sat blocked externally for months: the shipped `MVSU_BANNER_EMAIL_IMPL` package is a
+**fail-closed adapter stub that raises until the DBA implements two procedures**, and that
+never happened. The DBA instead granted direct `GOREMAL` access, so **posting the ID
+number to Banner now runs over a direct Oracle connection** (`app/banner/oracle.py`) and no
+longer waits on ORDS. See [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md).
+
+The ORDS client stays in the tree and stays supported — `BannerEmailService.backend()`
+picks direct Oracle when `BANNER_DB_*` is set and falls back to ORDS otherwise — so an
+install whose DBA later prefers the REST boundary needs no code change.
 
 ### `claude/draft-pr-review-implement-4c2nni` — redundant, safe to delete
 
@@ -204,6 +209,12 @@ personal-address column. Staff support needs an upstream Banner/Argos change fir
   `app/server_process.py` still matches the legacy `argos-ad-importer` string when
   detecting a running instance, so an install in a not-yet-renamed checkout directory
   is still recognized. Drop it once every install directory is renamed.
+- **Banner ID posting has no UI.** `/api/banner/student-email` and its batch sibling are
+  live, permission-gated and audited, but nothing in the Warden interface calls them —
+  posting is API-only until a screen is built. Still pending from the DBA: confirmation of
+  `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp,
+  and the least-privilege Oracle account itself (grants listed in
+  [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md)).
 - **`agent/banner-student-email-api` needs the rename applied** when it merges — it was
   branched before the rebrand and still carries `Argos` naming (including a
   `## Argos configuration` section in its DBA handoff doc).

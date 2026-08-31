@@ -1,0 +1,141 @@
+# Banner student email — direct Oracle write
+
+Warden can post a student's institutional email address into Banner's `GOREMAL`
+table, keyed on the Banner ID already carried on every Argos export row.
+
+This supersedes the ORDS design in
+[BANNER-STUDENT-EMAIL-API.md](BANNER-STUDENT-EMAIL-API.md), which stayed blocked
+on the DBA implementing an adapter package. That path still works and is still
+supported; it is simply no longer the one MVSU is waiting on.
+
+## Where the connection properties go
+
+**`.env`, in the repository root, on the server.** That file is listed in
+`.gitignore` and has never been committed — it is where every other Warden
+credential already lives (the AD bind password, the Azure client secret). Copy
+the block from `.env.example` into it and fill in the real values:
+
+```ini
+BANNER_DB_DSN=banner-test.mvsu.edu:1521/BANTEST
+BANNER_DB_USER=warden_int
+BANNER_DB_PASSWORD=...
+BANNER_DB_EMAIL_CODE=SCH
+BANNER_DB_PREFERRED_IND=Y
+BANNER_DB_DISP_WEB_IND=Y
+BANNER_DB_DATA_ORIGIN=Banner
+BANNER_DB_DEACTIVATE_OTHER_ROWS=true
+```
+
+Nothing else needs editing. `config.yaml` **is** committed, so do not put the
+password there. The settings are declared in `app/config.py` (`banner_db_*`) and
+read through `get_settings()`; no other file needs to know them.
+
+`BANNER_DB_DSN` accepts either form:
+
+| Form | Example | Notes |
+|---|---|---|
+| Easy Connect | `host.mvsu.edu:1521/BANTEST` | Nothing to install; use this first |
+| TNS alias | `BANTEST` | Requires `TNS_ADMIN` pointed at `tnsnames.ora` |
+
+The driver is `oracledb` in **thin mode** — no Oracle Instant Client, no
+`ORACLE_HOME`. It is in `requirements.txt`; `pip install -r requirements.txt`
+picks it up.
+
+Confirm the wiring without touching data:
+
+```http
+GET /api/banner/student-email/status
+```
+
+It reports `"backend": "oracle"` and echoes the DSN and email code. It never
+returns the user or the password.
+
+## The Oracle account
+
+Ask the DBA for a dedicated, least-privilege account. It needs exactly:
+
+```sql
+grant select on saturn.spriden to warden_int;
+grant select, insert, update on general.goremal to warden_int;
+```
+
+No `DBA`, no `BANINST1`, no other table. Warden's writes are attributed in
+Banner by `GOREMAL_USER_ID`, which is set from Oracle's `USER` — so this account
+name is what appears on the row, and giving it a recognizable name is worth
+doing. The operator who requested the change is recorded separately in Warden's
+own job audit.
+
+## What actually runs
+
+The reference statement the DBA supplied is:
+
+```sql
+insert into goremal(GOREMAL_PIDM, GOREMAL_EMAL_CODE, GOREMAL_EMAIL_ADDRESS,
+                    GOREMAL_STATUS_IND, GOREMAL_PREFERRED_IND,
+                    GOREMAL_ACTIVITY_DATE, GOREMAL_USER_ID,
+                    GOREMAL_DISP_WEB_IND, GOREMAL_DATA_ORIGIN)
+select spriden_pidm, 'SCH', 'celeste.brown@mvsu.edu', 'A', 'Y', sysdate, USER, 'Y', 'Banner'
+  from spriden
+ where spriden_change_ind is NULL and spriden_ID = '200293426';
+```
+
+`app/banner/oracle.py` runs that, with three deliberate differences:
+
+1. **Every value is a bind variable.** An address or ID pasted out of a
+   spreadsheet must not be able to close a quote and become SQL.
+2. **The PIDM is resolved first, in its own query.** The `select ... from
+   spriden` form inserts zero rows for an unknown ID and reports success;
+   Warden instead fails the row with *"No active Banner person has ID …"*. An ID
+   that resolves to more than one PIDM is refused rather than guessed at.
+3. **An address already on file under that code is updated, not re-inserted.**
+   `GOREMAL` is uniquely indexed on (PIDM, code, address), so re-running the raw
+   insert raises `ORA-00001` where an operator expects a no-op.
+
+Beyond the reference statement, two housekeeping updates run in the same
+transaction:
+
+- Any **other active row under the same email code** is set to `'I'`, so `SCH`
+  resolves to exactly one address. Turn this off with
+  `BANNER_DB_DEACTIVATE_OTHER_ROWS=false`.
+- When `BANNER_DB_PREFERRED_IND=Y`, the preferred flag is cleared on the
+  person's **other** rows. Banner keeps one preferred address per person, so the
+  flag has to come off the old row as it goes on the new one.
+
+Outcomes per row: `INSERT` (new address), `UPDATE` (address on file, being
+reactivated or taking the preferred flag), `NO_CHANGE` (already the active,
+preferred `SCH` address — nothing is sent).
+
+## Dry-run
+
+Dry-run is the default and is enforced the same way as every other live write in
+Warden: `dry_run` comes from `DryRunnable`, and an account without
+`write.execute` can rehearse a Banner post but not perform one. A dry-run does
+the two reads, reports the exact action it would take against the row it found,
+and rolls back without any DML.
+
+Because Banner is the system of record and AD is downstream of it, a wrong write
+here is heavier than a wrong write in AD. Point `BANNER_DB_DSN` at TEST and stay
+in dry-run until a posted row looks right in `SOAIDEN`/`GOAEMAL`.
+
+## Endpoints
+
+Unchanged from the ORDS design — the backend swap is invisible to callers:
+
+| Method | Path | Permission |
+|---|---|---|
+| `GET` | `/api/banner/student-email/status` | `server.view` |
+| `POST` | `/api/banner/student-email` | `user.update` (+ `write.execute` to go live) |
+| `POST` | `/api/banner/student-email/batch` | `user.update`, confirm-gated, 500 rows max |
+
+Each call returns a normal Warden job: per-row status, before/after address, and
+the usual CSV/JSON reports under `/api/jobs/{job_id}/report/...`.
+
+## Still pending
+
+- **DBA confirmation of `SCH`** as the email code Warden may maintain, and of the
+  `GOREMAL_DATA_ORIGIN` value to stamp (`Banner` is what the reference statement
+  used; `Warden` would be more truthful about the origin and is a one-line
+  change in `.env`).
+- **The Oracle account and grants** above, in TEST first.
+- **No UI yet.** The endpoints are live and permission-gated, but nothing in the
+  Warden interface calls them — posting is API-only until a screen is built.

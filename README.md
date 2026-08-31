@@ -264,8 +264,11 @@ See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
 
 - **Enable sign-in.** The security layer is merged but ships **off by default**; it must be
   turned on before any off-site access (see Access control above).
-- **`agent/banner-student-email-api`** — Banner ORDS student email API, application side
-  complete, **blocked on the DBA** implementing the fail-closed adapter stub.
+- **Banner ID posting has no UI.** Writing a student's institutional email into Banner
+  `GOREMAL` now runs over a direct Oracle connection and is no longer blocked on the DBA's
+  ORDS adapter, but it is **API-only** — `/api/banner/student-email` works, no screen calls
+  it. Connection properties go in `.env`; setup and the remaining DBA confirmations are in
+  [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md).
 - **Deferred polish** inside shipped features (Jobs column menu, mixed-batch compare,
   non-person filter Phases 3-4, name-lookup disambiguation).
 - **Student identity pilot broad rollout** — gated on pilot results, not on engineering.

@@ -1,0 +1,340 @@
+"""Direct Oracle path for writing a student's institutional email into Banner.
+
+This is the second of two backends behind `BannerEmailService`. The first,
+`app/banner/client.py`, posts to an ORDS endpoint the DBA has to build; it stayed
+blocked on that work for months. This one is what the DBA actually handed us:
+permission to write `GOREMAL` ourselves from a dedicated Oracle account, keyed on
+`SPRIDEN_ID` — the same ID number already carried on every Argos export row.
+
+The reference statement we were given is:
+
+    insert into goremal(GOREMAL_PIDM, GOREMAL_EMAL_CODE, GOREMAL_EMAIL_ADDRESS,
+                        GOREMAL_STATUS_IND, GOREMAL_PREFERRED_IND,
+                        GOREMAL_ACTIVITY_DATE, GOREMAL_USER_ID,
+                        GOREMAL_DISP_WEB_IND, GOREMAL_DATA_ORIGIN)
+    select spriden_pidm, 'SCH', '<address>', 'A', 'Y', sysdate, USER, 'Y', 'Banner'
+      from spriden
+     where spriden_change_ind is NULL and spriden_ID = '<id>'
+
+What runs below is that statement with three differences, each deliberate:
+
+* Every value is a bind variable. An email address or ID pasted from a
+  spreadsheet must never be able to close a quote and become SQL.
+* The PIDM is resolved and checked first, in its own query. The `select ... from
+  spriden` form silently inserts zero rows for an unknown ID and reports success;
+  we would rather say "no active Banner person with that ID".
+* An address already on file for that email code is updated rather than inserted.
+  `GOREMAL` is uniquely indexed on (PIDM, code, address), so a re-run of the raw
+  insert raises ORA-00001 instead of being the no-op an operator expects.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
+
+# Banner's own column widths; a value longer than these is rejected here rather
+# than truncated by Oracle or bounced back as a driver error.
+MAX_EMAIL_LENGTH = 128
+MAX_USER_ID_LENGTH = 30
+
+
+@dataclass(frozen=True)
+class BannerOracleConfig:
+    dsn: str
+    user: str
+    password: str
+    # GOREMAL_EMAL_CODE. 'SCH' at MVSU; there is no safe default, so the service
+    # requires it to be set explicitly.
+    email_type_code: str
+    # GOREMAL_PREFERRED_IND. Banner allows one preferred address per person, so
+    # when this is 'Y' the write also clears the flag on the person's other rows.
+    preferred_ind: str = "Y"
+    # GOREMAL_DISP_WEB_IND and GOREMAL_DATA_ORIGIN from the reference statement.
+    disp_web_ind: str = "Y"
+    data_origin: str = "Banner"
+    # Rows carrying the same email code but a different address are marked
+    # inactive, so the code resolves to exactly one active address afterwards.
+    deactivate_other_rows: bool = True
+
+
+class BannerOracleError(RuntimeError):
+    def __init__(self, message: str, *, oracle_code: str = "") -> None:
+        super().__init__(message)
+        self.oracle_code = oracle_code
+
+
+class _Connection(Protocol):  # the slice of a DB-API connection we use
+    def cursor(self) -> Any: ...
+    def commit(self) -> None: ...
+    def rollback(self) -> None: ...
+    def close(self) -> None: ...
+
+
+ConnectionFactory = Callable[[], _Connection]
+
+
+def _oracledb_connection_factory(config: BannerOracleConfig) -> ConnectionFactory:
+    def connect() -> _Connection:
+        try:
+            import oracledb  # imported lazily: an install with no Banner access never needs it
+        except ImportError as exc:  # pragma: no cover - depends on the install
+            raise BannerOracleError(
+                "The oracledb driver is not installed. Run: pip install oracledb"
+            ) from exc
+
+        try:
+            return oracledb.connect(user=config.user, password=config.password, dsn=config.dsn)
+        except Exception as exc:  # oracledb.Error and anything the driver wraps
+            raise BannerOracleError(f"Could not connect to Banner Oracle: {exc}") from exc
+
+    return connect
+
+
+class BannerOracleClient:
+    """Reads SPRIDEN/GOREMAL and writes one student's email row.
+
+    `update_student_email` mirrors `BannerEmailApiClient.update_student_email` —
+    same arguments, same result keys — so `BannerEmailService` can hold either
+    backend without knowing which one it has.
+    """
+
+    def __init__(
+        self,
+        config: BannerOracleConfig,
+        *,
+        connection_factory: ConnectionFactory | None = None,
+    ) -> None:
+        self.config = config
+        self._connect = connection_factory or _oracledb_connection_factory(config)
+
+    # --- reads -----------------------------------------------------------
+
+    @staticmethod
+    def _resolve_pidm(cursor: Any, student_id: str) -> int:
+        # spriden_change_ind is null selects the current name/ID record; the
+        # non-null rows are superseded history and must not be matched.
+        cursor.execute(
+            "select distinct spriden_pidm from spriden "
+            "where spriden_change_ind is null and spriden_id = :student_id",
+            {"student_id": student_id},
+        )
+        rows = cursor.fetchall()
+        if not rows:
+            raise BannerOracleError(f"No active Banner person has ID {student_id}.")
+        if len(rows) > 1:
+            raise BannerOracleError(
+                f"Banner ID {student_id} resolves to {len(rows)} PIDMs; a person must be "
+                "picked by hand before this ID can be posted."
+            )
+        return int(rows[0][0])
+
+    def _existing_rows(self, cursor: Any, pidm: int) -> list[dict[str, Any]]:
+        cursor.execute(
+            "select goremal_emal_code, goremal_email_address, goremal_status_ind, "
+            "goremal_preferred_ind from goremal where goremal_pidm = :pidm",
+            {"pidm": pidm},
+        )
+        return [
+            {
+                "email_code": str(row[0] or "").strip().upper(),
+                "email_address": str(row[1] or "").strip(),
+                "status_ind": str(row[2] or "").strip().upper(),
+                "preferred_ind": str(row[3] or "").strip().upper(),
+            }
+            for row in cursor.fetchall()
+        ]
+
+    # --- writes ----------------------------------------------------------
+
+    def _update_row(self, cursor: Any, pidm: int, email_address: str) -> None:
+        cursor.execute(
+            "update goremal set goremal_status_ind = 'A', "
+            "goremal_preferred_ind = :preferred_ind, "
+            "goremal_disp_web_ind = :disp_web_ind, "
+            "goremal_activity_date = sysdate, "
+            "goremal_user_id = substr(user, 1, 30), "
+            "goremal_data_origin = :data_origin "
+            "where goremal_pidm = :pidm and goremal_emal_code = :email_code "
+            "and upper(goremal_email_address) = upper(:email_address)",
+            {
+                "preferred_ind": self.config.preferred_ind,
+                "disp_web_ind": self.config.disp_web_ind,
+                "data_origin": self.config.data_origin,
+                "pidm": pidm,
+                "email_code": self.config.email_type_code,
+                "email_address": email_address,
+            },
+        )
+
+    def _insert_row(self, cursor: Any, pidm: int, email_address: str) -> None:
+        cursor.execute(
+            "insert into goremal ("
+            "goremal_pidm, goremal_emal_code, goremal_email_address, goremal_status_ind, "
+            "goremal_preferred_ind, goremal_activity_date, goremal_user_id, "
+            "goremal_disp_web_ind, goremal_data_origin) "
+            "values (:pidm, :email_code, :email_address, 'A', :preferred_ind, sysdate, "
+            "substr(user, 1, 30), :disp_web_ind, :data_origin)",
+            {
+                "pidm": pidm,
+                "email_code": self.config.email_type_code,
+                "email_address": email_address,
+                "preferred_ind": self.config.preferred_ind,
+                "disp_web_ind": self.config.disp_web_ind,
+                "data_origin": self.config.data_origin,
+            },
+        )
+
+    def _deactivate_other_rows(self, cursor: Any, pidm: int, email_address: str) -> None:
+        cursor.execute(
+            "update goremal set goremal_status_ind = 'I', goremal_preferred_ind = 'N', "
+            "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
+            "where goremal_pidm = :pidm and goremal_emal_code = :email_code "
+            "and upper(goremal_email_address) <> upper(:email_address) "
+            "and nvl(goremal_status_ind, 'A') <> 'I'",
+            {
+                "pidm": pidm,
+                "email_code": self.config.email_type_code,
+                "email_address": email_address,
+            },
+        )
+
+    def _clear_other_preferred(self, cursor: Any, pidm: int, email_address: str) -> None:
+        # Banner keeps one preferred address per person across every email code,
+        # so the flag has to come off the others in the same transaction as the
+        # row that takes it on.
+        cursor.execute(
+            "update goremal set goremal_preferred_ind = 'N', "
+            "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
+            "where goremal_pidm = :pidm and goremal_preferred_ind = 'Y' "
+            "and not (goremal_emal_code = :email_code "
+            "and upper(goremal_email_address) = upper(:email_address))",
+            {
+                "pidm": pidm,
+                "email_code": self.config.email_type_code,
+                "email_address": email_address,
+            },
+        )
+
+    # --- the operation ---------------------------------------------------
+
+    def update_student_email(
+        self,
+        *,
+        student_id: str,
+        email_address: str,
+        dry_run: bool,
+        requested_by: str,
+        request_id: str,
+    ) -> dict[str, Any]:
+        if len(email_address) > MAX_EMAIL_LENGTH:
+            raise BannerOracleError(
+                f"Email address is longer than Banner's {MAX_EMAIL_LENGTH}-character column."
+            )
+
+        email_code = self.config.email_type_code
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                pidm = self._resolve_pidm(cursor, student_id)
+                rows = self._existing_rows(cursor, pidm)
+
+                same_code = [row for row in rows if row["email_code"] == email_code]
+                match = next(
+                    (
+                        row
+                        for row in same_code
+                        if row["email_address"].lower() == email_address.lower()
+                    ),
+                    None,
+                )
+                superseded = [
+                    row["email_address"]
+                    for row in same_code
+                    if row["email_address"].lower() != email_address.lower()
+                    and row["status_ind"] != "I"
+                ]
+                old_email = superseded[0] if superseded else (match or {}).get("email_address", "")
+
+                if match is None:
+                    action = "INSERT"
+                    changed = True
+                elif (
+                    match["status_ind"] == "A"
+                    and match["preferred_ind"] == self.config.preferred_ind
+                    and not superseded
+                ):
+                    action = "NO_CHANGE"
+                    changed = False
+                else:
+                    action = "UPDATE"
+                    changed = True
+
+                if dry_run or not changed:
+                    connection.rollback()
+                else:
+                    if action == "INSERT":
+                        self._insert_row(cursor, pidm, email_address)
+                    else:
+                        self._update_row(cursor, pidm, email_address)
+                    if self.config.deactivate_other_rows and superseded:
+                        self._deactivate_other_rows(cursor, pidm, email_address)
+                    if self.config.preferred_ind == "Y":
+                        self._clear_other_preferred(cursor, pidm, email_address)
+                    connection.commit()
+
+                if dry_run:
+                    status = "DRY_RUN"
+                elif changed:
+                    status = "UPDATED"
+                else:
+                    status = "NO_CHANGE"
+
+                return {
+                    "status": status,
+                    "action": action,
+                    "student_id": student_id,
+                    "pidm": pidm,
+                    "email_type": email_code,
+                    "old_email": old_email,
+                    "new_email": email_address,
+                    "email_address": email_address,
+                    "changed": changed,
+                    "request_id": request_id,
+                    "requested_by": requested_by,
+                    "superseded_emails": superseded,
+                    "message": _plan_message(action, dry_run, email_code, superseded),
+                }
+            finally:
+                _quietly(cursor.close)
+        except BannerOracleError:
+            _quietly(connection.rollback)
+            raise
+        except Exception as exc:
+            _quietly(connection.rollback)
+            raise BannerOracleError(f"Banner Oracle write failed: {exc}") from exc
+        finally:
+            _quietly(connection.close)
+
+
+def _plan_message(action: str, dry_run: bool, email_code: str, superseded: list[str]) -> str:
+    if action == "NO_CHANGE":
+        return f"Banner already carries this address as the active {email_code} email."
+    verb = "would add" if dry_run else "added"
+    if action == "UPDATE":
+        verb = "would reactivate" if dry_run else "reactivated"
+    message = f"Warden {verb} the {email_code} email row."
+    if superseded:
+        ended = "would be" if dry_run else "was"
+        message += f" The previous {email_code} address ({', '.join(superseded)}) {ended} made inactive."
+    if dry_run:
+        message += " No Banner data was changed."
+    return message
+
+
+def _quietly(action: Callable[[], Any]) -> None:
+    try:
+        action()
+    except Exception:  # a failed rollback/close must not mask the real error
+        pass

@@ -6,6 +6,7 @@ from typing import Any, Iterable
 from app.audit.logger import ImportJob, build_audit_logger
 from app.banner.client import BannerEmailApiClient, BannerEmailApiConfig, BannerEmailApiError
 from app.banner.models import normalize_update
+from app.banner.oracle import BannerOracleClient, BannerOracleConfig, BannerOracleError
 from app.config import get_settings, load_yaml_config, project_root
 
 MAX_BATCH_ROWS = 500
@@ -35,6 +36,64 @@ class BannerEmailService:
         self.audit = build_audit_logger(self.config, project_root())
         self.allowed_domains = allowed_student_email_domains(self.config)
 
+    def _oracle_configured(self) -> bool:
+        return all(
+            str(value or "").strip()
+            for value in (
+                self.settings.banner_db_dsn,
+                self.settings.banner_db_user,
+                self.settings.banner_db_password,
+                self.settings.banner_db_email_code,
+            )
+        )
+
+    def _ords_configured(self) -> bool:
+        return all(
+            str(value or "").strip()
+            for value in (
+                self.settings.banner_email_api_url,
+                self.settings.banner_email_token_url,
+                self.settings.banner_email_client_id,
+                self.settings.banner_email_client_secret,
+                self.settings.banner_email_type_code,
+            )
+        )
+
+    def backend(self) -> str:
+        # Direct Oracle wins when both are filled in: it is the path the DBA
+        # granted us, and an install that has it has no reason to prefer an ORDS
+        # endpoint that may still be the fail-closed stub.
+        if self._oracle_configured():
+            return "oracle"
+        if self._ords_configured():
+            return "ords"
+        return "unconfigured"
+
+    def _oracle_config(self) -> BannerOracleConfig:
+        required = {
+            "BANNER_DB_DSN": self.settings.banner_db_dsn,
+            "BANNER_DB_USER": self.settings.banner_db_user,
+            "BANNER_DB_PASSWORD": self.settings.banner_db_password,
+            "BANNER_DB_EMAIL_CODE": self.settings.banner_db_email_code,
+        }
+        missing = [name for name, value in required.items() if not str(value or "").strip()]
+        if missing:
+            raise ValueError(
+                "Banner Oracle access is not configured. Set "
+                + ", ".join(missing)
+                + " in .env."
+            )
+        return BannerOracleConfig(
+            dsn=self.settings.banner_db_dsn.strip(),
+            user=self.settings.banner_db_user.strip(),
+            password=self.settings.banner_db_password,
+            email_type_code=self.settings.banner_db_email_code.strip().upper(),
+            preferred_ind=(self.settings.banner_db_preferred_ind or "N").strip().upper()[:1] or "N",
+            disp_web_ind=(self.settings.banner_db_disp_web_ind or "N").strip().upper()[:1] or "N",
+            data_origin=self.settings.banner_db_data_origin.strip() or "Banner",
+            deactivate_other_rows=bool(self.settings.banner_db_deactivate_other_rows),
+        )
+
     def _api_config(self) -> BannerEmailApiConfig:
         required = {
             "BANNER_EMAIL_API_URL": self.settings.banner_email_api_url,
@@ -56,23 +115,44 @@ class BannerEmailService:
             verify_tls=bool(self.settings.banner_email_verify_tls),
         )
 
+    def build_client(self):
+        backend = self.backend()
+        if backend == "oracle":
+            return BannerOracleClient(self._oracle_config())
+        if backend == "ords":
+            return BannerEmailApiClient(self._api_config())
+        raise ValueError(
+            "Banner is not configured. Set BANNER_DB_DSN, BANNER_DB_USER, "
+            "BANNER_DB_PASSWORD and BANNER_DB_EMAIL_CODE in .env to post student "
+            "IDs directly to Banner."
+        )
+
     def configuration_status(self) -> dict[str, Any]:
-        required = [
-            self.settings.banner_email_api_url,
-            self.settings.banner_email_token_url,
-            self.settings.banner_email_client_id,
-            self.settings.banner_email_client_secret,
-            self.settings.banner_email_type_code,
-        ]
-        return {
-            "configured": all(bool(str(value or "").strip()) for value in required),
-            "endpoint_url": self.settings.banner_email_api_url,
-            "token_url": self.settings.banner_email_token_url,
-            "email_type_code": self.settings.banner_email_type_code,
+        backend = self.backend()
+        status: dict[str, Any] = {
+            "backend": backend,
+            "configured": backend != "unconfigured",
             "allowed_domains": sorted(self.allowed_domains),
-            "verify_tls": bool(self.settings.banner_email_verify_tls),
             "max_batch_rows": MAX_BATCH_ROWS,
         }
+        if backend == "oracle":
+            # Never the user or password — this endpoint is readable by anyone
+            # with server.view, and the DSN alone is enough to confirm the target.
+            status.update(
+                dsn=self.settings.banner_db_dsn,
+                email_type_code=self.settings.banner_db_email_code,
+                preferred_ind=self.settings.banner_db_preferred_ind,
+                data_origin=self.settings.banner_db_data_origin,
+                deactivate_other_rows=bool(self.settings.banner_db_deactivate_other_rows),
+            )
+        else:
+            status.update(
+                endpoint_url=self.settings.banner_email_api_url,
+                token_url=self.settings.banner_email_token_url,
+                email_type_code=self.settings.banner_email_type_code,
+                verify_tls=bool(self.settings.banner_email_verify_tls),
+            )
+        return status
 
     @staticmethod
     def _row_value(payload: dict[str, Any], *names: str, default: Any = "") -> Any:
@@ -103,7 +183,8 @@ class BannerEmailService:
         if len(requested_rows) > MAX_BATCH_ROWS:
             raise ValueError(f"A Banner email batch is limited to {MAX_BATCH_ROWS} rows.")
 
-        client = BannerEmailApiClient(self._api_config())
+        client = self.build_client()
+        backend = self.backend()
         requested_by = (self.settings.ad_bind_user or "argos-ad-importer").strip()
         job = self.audit.create_job(
             dry_run=dry_run,
@@ -123,6 +204,7 @@ class BannerEmailService:
                 "email_address": raw_email.strip().lower(),
                 "request_id": request_id,
                 "dry_run": dry_run,
+                "backend": backend,
             }
 
             try:
@@ -168,7 +250,11 @@ class BannerEmailService:
                     email_type=self._row_value(
                         result,
                         "email_type",
-                        default=self.settings.banner_email_type_code,
+                        default=(
+                            self.settings.banner_db_email_code
+                            if isinstance(client, BannerOracleClient)
+                            else self.settings.banner_email_type_code
+                        ),
                     ),
                     old_email=self._row_value(result, "old_email", "previous_email"),
                     new_email=self._row_value(
@@ -177,9 +263,10 @@ class BannerEmailService:
                         "email_address",
                         default=update.email_address,
                     ),
+                    banner_action=self._row_value(result, "action"),
                     message=self._row_value(result, "message", "detail"),
                 )
-            except (ValueError, BannerEmailApiError) as exc:
+            except (ValueError, BannerEmailApiError, BannerOracleError) as exc:
                 row.update(status="FAILED", changed=False, message=str(exc))
                 if isinstance(exc, BannerEmailApiError):
                     row["http_status"] = exc.status_code

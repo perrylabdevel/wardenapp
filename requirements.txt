@@ -12,3 +12,5 @@ msal>=1.31.0
 pyjwt[crypto]>=2.9.0
 httpx>=0.27.0
 reportlab>=4.4,<5
+# Direct Banner (Oracle) writes for student email — thin mode, no Instant Client
+oracledb>=2.4.0
