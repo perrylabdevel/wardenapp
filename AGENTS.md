@@ -149,7 +149,7 @@ PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
 PYTHONPATH=. python scripts/check_graph_permissions.py [upn]   # decode Graph token roles, probe phoneMethods
-PYTHONPATH=. python scripts/check_banner_db.py [banner-id] [email]  # Banner Oracle preflight: grants + dry-run, no writes
+python scripts/check_banner_db.py [banner-id] [email]   # Banner Oracle preflight: grants + dry-run, no writes (no PYTHONPATH needed)
 PYTHONPATH=. python scripts/read_entra_audit.py --hours 4 --target UPN --verbose   # Entra audit triage
 ```
 

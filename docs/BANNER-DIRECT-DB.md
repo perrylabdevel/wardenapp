@@ -47,7 +47,7 @@ Before the server is involved at all, run the preflight from the repo root. It
 connects, checks each grant separately, and writes nothing:
 
 ```bash
-PYTHONPATH=. python scripts/check_banner_db.py
+python scripts/check_banner_db.py
 ```
 
 It prints the DSN, the database it reached, the Oracle user (which is what lands
@@ -56,8 +56,8 @@ Banner ID to add a full dry-run — the same code path a live post takes, stoppi
 short of the DML — and read the plan before trusting anything:
 
 ```bash
-PYTHONPATH=. python scripts/check_banner_db.py 200293426
-PYTHONPATH=. python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
+python scripts/check_banner_db.py 200293426
+python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
 ```
 
 That reports the resolved PIDM, the action it would take (`INSERT`, `UPDATE` or

@@ -5,9 +5,12 @@ a Banner ID it also runs a full dry-run — the same code path a live post takes
 stopping short of the DML — so the plan for a real student can be read before
 anyone trusts the endpoints.
 
-    PYTHONPATH=. python scripts/check_banner_db.py                # connection + grants
-    PYTHONPATH=. python scripts/check_banner_db.py 200293426      # + what that ID resolves to
-    PYTHONPATH=. python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
+    python scripts/check_banner_db.py                       # connection + grants
+    python scripts/check_banner_db.py 200293426             # + what that ID resolves to
+    python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
+
+Runs from anywhere without PYTHONPATH set; PowerShell has no `VAR=value cmd`
+prefix, and an operator running a preflight should not have to know that.
 
 Nothing here writes. The dry-run rolls back, and the grant probes are SELECTs
 plus one INSERT/UPDATE parse that is never executed.
@@ -15,7 +18,18 @@ plus one INSERT/UPDATE parse that is never executed.
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
+
+# The repo root, so `python scripts/check_banner_db.py` works from a plain shell
+# on any platform. Must precede the app imports.
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_ROOT))
+# pydantic-settings resolves `env_file=".env"` against the working directory, so
+# a preflight run from elsewhere would silently read no settings at all and
+# report "unconfigured" on a correctly configured install.
+os.chdir(_ROOT)
 
 from app.banner.oracle import BannerOracleClient, BannerOracleError
 from app.services.banner_email_service import BannerEmailService
@@ -54,12 +68,17 @@ def check_grants(cursor) -> list[str]:
             print(f"  OK      {label}")
         except Exception as exc:
             first = str(exc).strip().splitlines()[0]
-            # A parse can fail on the deliberately-incomplete column list rather
-            # than on privileges; only the privilege error is a real finding.
             if "ORA-01031" in first or "ORA-00942" in first:
                 problems.append(label)
                 print(f"  MISSING {label}: {first}")
+            elif "DPY-3001" in first or "not supported" in first.lower():
+                # Thin mode has no parse-without-execute. Reported as unknown
+                # rather than OK: claiming a grant we did not verify is worse
+                # than saying the check could not run.
+                print(f"  UNKNOWN {label}: cannot be checked without executing DML (thin mode)")
             else:
+                # A parse can fail on the deliberately-incomplete column list
+                # rather than on privileges; that still proves the grant.
                 print(f"  OK      {label} (parsed; {first})")
     return problems
 
