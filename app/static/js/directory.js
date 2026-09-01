@@ -61,6 +61,7 @@ const COLUMNS = [
   ["mail", "Mail"],
   ["user_principal_name", "UPN"],
   ["extension_attribute3", "ID (ext3)"],
+  ["extension_attribute9", "UCID (ext9)"],
   ["user_type", "Type"],
   ["ou", "OU"],
   ["enabled", "Enabled"],

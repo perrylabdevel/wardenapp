@@ -35,6 +35,7 @@ def _user(
     mail: str = "teresa.jones@mvsu.edu",
     upn: str = "",
     ext3: str = "201247742",
+    ext9: str = "UC0099",
     ext1: str = "Student",
     ou_dn: str = STUDENT_OU,
     enabled: bool = True,
@@ -48,7 +49,7 @@ def _user(
         user_principal_name=upn or mail,
         mail=mail,
         extension_attribute3=ext3,
-        extension_attribute9="",
+        extension_attribute9=ext9,
         given_name=display.split(" ")[0],
         surname=display.split(" ")[-1],
         display_name=display,
@@ -133,11 +134,34 @@ def test_stale_filter_includes_accounts_that_never_signed_in() -> None:
 
 def test_missing_filters() -> None:
     rows = build_rows(
-        [_user(sam="ok"), _user(sam="nomail", mail=""), _user(sam="noid", ext3="")],
+        [
+            _user(sam="ok"),
+            _user(sam="nomail", mail=""),
+            _user(sam="noid", ext3=""),
+            _user(sam="noucid", ext9=""),
+        ],
         RULES,
     )
     assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="mail"))] == ["nomail"]
     assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="id"))] == ["noid"]
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="ucid"))] == ["noucid"]
+
+
+def test_a_whitespace_only_ucid_still_counts_as_missing() -> None:
+    # AD hands back a space as readily as an empty attribute, and an account
+    # carrying one is exactly as unfilled as one carrying nothing.
+    rows = build_rows([_user(sam="blank", ext9="   ")], RULES)
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="ucid"))] == ["blank"]
+
+
+def test_the_search_box_matches_a_ucid() -> None:
+    rows = build_rows([_user(sam="found", ext9="UC12345"), _user(sam="other", ext9="UC99999")], RULES)
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(q="uc123"))] == ["found"]
+
+
+def test_the_ucid_reaches_the_row() -> None:
+    rows = build_rows([_user(ext9="UC12345")], RULES)
+    assert rows[0]["extension_attribute9"] == "UC12345"
 
 
 def test_filters_combine_as_and() -> None:

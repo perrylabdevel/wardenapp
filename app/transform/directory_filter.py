@@ -23,6 +23,7 @@ SORT_KEYS: frozenset[str] = frozenset(
         "user_principal_name",
         "mail",
         "extension_attribute3",
+        "extension_attribute9",
         "user_type",
         "ou",
         "enabled",
@@ -36,7 +37,15 @@ DEFAULT_SORT = "display_name"
 
 STATUS_VALUES: frozenset[str] = frozenset({"all", "enabled", "disabled"})
 USER_TYPE_VALUES: frozenset[str] = frozenset({"all", "student", "staff", "other"})
-MISSING_VALUES: frozenset[str] = frozenset({"", "mail", "id"})
+#: Each "missing" choice and the row field it means. The keys are the filter's
+#: accepted values; a value outside them is normalized away before it gets here.
+_MISSING_FIELDS: dict[str, str] = {
+    "mail": "mail",
+    "id": "extension_attribute3",
+    "ucid": "extension_attribute9",
+}
+
+MISSING_VALUES: frozenset[str] = frozenset({"", *_MISSING_FIELDS})
 
 #: Fields the free-text box searches. Substring, case-insensitive — deliberately
 #: broader than ``ADClient.search_users``, which matches identifiers exactly and
@@ -47,6 +56,7 @@ _SEARCH_FIELDS = (
     "user_principal_name",
     "mail",
     "extension_attribute3",
+    "extension_attribute9",
 )
 
 
@@ -131,6 +141,7 @@ def build_rows(
                 "user_principal_name": user.user_principal_name,
                 "mail": user.mail,
                 "extension_attribute3": user.extension_attribute3,
+                "extension_attribute9": user.extension_attribute9,
                 "extension_attribute1": user.extension_attribute1,
                 "user_type": infer_user_type(user, rules),
                 "ou": user.ou or ou_from_dn(user.dn),
@@ -175,9 +186,11 @@ def _matches(row: dict[str, Any], filters: DirectoryFilters) -> bool:
         if days is not None and days < filters.stale_days:
             return False
 
-    if filters.missing == "mail" and row["mail"]:
-        return False
-    if filters.missing == "id" and row["extension_attribute3"]:
+    # Stripped, not merely truthy: AD hands back an attribute holding a single
+    # space as readily as an empty one, and an account carrying that is exactly
+    # as unfilled as one carrying nothing — it just used to hide from the filter
+    # meant to find it.
+    if filters.missing and str(row.get(_MISSING_FIELDS[filters.missing]) or "").strip():
         return False
 
     if filters.q:

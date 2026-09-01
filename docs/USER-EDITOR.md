@@ -25,16 +25,35 @@ the detail card, exactly as a search would.
 
 | Filter | Notes |
 |--------|-------|
-| Search box | Substring across display name, SAM, mail/UPN, and ID — **partial IDs work here**, unlike Find |
+| Search box | Substring across display name, SAM, mail/UPN, ID, and UCID — **partial IDs work here**, unlike Find |
 | Status | Enabled / disabled |
 | Type | Student / staff / other, from `extensionAttribute1` then OU |
 | OU | Subtree of the selected OU |
 | Last sign-in | No sign-in in 90 / 180 / 365 days — includes accounts that never signed in |
-| Missing | No mail, or no ID (`extensionAttribute3`) |
+| Missing | No mail, no ID (`extensionAttribute3`), or no **UCID** (`extensionAttribute9`) |
 | Service accounts | Off by default; shows accounts the non-person classifier excludes |
 | Excluded OUs | Off by default; shows OUs hidden by `ad_audit.exclude_ous` — **needed to see accounts in the DISABLED OU** |
 
-Columns sort, drag to reorder, and resize; the layout is remembered per browser.
+Columns sort, drag to reorder, and resize; the layout is remembered per browser. **UCID
+(ext9)** is one of them, and is included in the CSV export.
+
+A value that is present but blank — a single space, which AD returns as readily as an empty
+attribute — counts as missing. It used to hide from the filter meant to find it.
+
+### Filling a missing UCID from an import
+
+The two halves of this already meet:
+
+1. **Missing → Missing UCID (ext9)**, then **Export CSV**. The file carries the campus ID
+   and DN of every account with no UCID, filtered exactly as the screen is.
+2. Put the UCIDs against those students in a source CSV (column `UCID` — see
+   [FIELD-MAPPING.md](FIELD-MAPPING.md)) and run **Import → Preview**. Rows for accounts
+   that already exist come back suggesting **`FILL`** with the flag `FILLABLE_GAPS`.
+
+`FILL` writes **only attributes that are empty in AD**, re-reading each account at write
+time, so nothing already set is overwritten. That is what makes it safe across a batch you
+have not read row by row. Use `UPDATE` only when AD holds a *wrong* UCID rather than none —
+it overwrites every mapped attribute.
 
 On a wide screen (1280px and up) the grid sits on the **left** and the account you click opens on
 the **right** — the list stays put, so you can work through a filtered set without losing your
