@@ -142,40 +142,6 @@ function currentFilters() {
  * nobody pasted look identical in a grid, and the first is the one that means
  * a student has no account — which is usually why the list was sent.
  */
-/**
- * Show exactly these campus IDs in the grid, from wherever they came.
- *
- * Exported because the Paste list *mode* hands its found accounts here: that
- * screen resolves names, which this cannot, and this has the action bar, which
- * that does not. Neither is worth duplicating into the other.
- */
-export function showPastedIds(ids) {
-  pastedIds = Array.isArray(ids) ? ids.filter(Boolean) : [];
-  // The pasted list is the whole point of this view, so it must not fight the
-  // filters left over from whatever was on screen before — an ID excluded by a
-  // stale "Missing mail" would read as "this student has no account".
-  const status = $("ue-dir-status");
-  const type = $("ue-dir-type");
-  const stale = $("ue-dir-stale");
-  const missing = $("ue-dir-missing");
-  const search = $("ue-dir-q");
-  if (status) status.value = "all";
-  if (type) type.value = "all";
-  if (stale) stale.value = "";
-  if (missing) missing.value = "";
-  if (search) search.value = "";
-  // Disabled and service accounts are exactly who turns up in a "cannot log in"
-  // list, so a paste looks everywhere rather than in the default view.
-  const nonPerson = $("ue-dir-non-person");
-  const excluded = $("ue-dir-excluded-ous");
-  if (nonPerson) nonPerson.checked = true;
-  if (excluded) excluded.checked = true;
-  $("ue-dir-paste-panel")?.classList.add("hidden");
-  offset = 0;
-  clearSelection();
-  return load().catch((err) => showToast(String(err), "error"));
-}
-
 function renderPasteState(unmatchedIds) {
   const state = $("ue-dir-paste-state");
   if (!state) return;
@@ -1291,7 +1257,30 @@ export function wireDirectory({ onSelect } = {}) {
       showToast("No campus IDs found in the pasted text", "warning");
       return;
     }
-    showPastedIds(ids);
+    pastedIds = ids;
+    // The pasted list is the whole point of this view, so it must not fight the
+    // filters left over from whatever was on screen before — an ID excluded by
+    // a stale "Missing mail" would read as "this student has no account".
+    const status = $("ue-dir-status");
+    const type = $("ue-dir-type");
+    const stale = $("ue-dir-stale");
+    const missing = $("ue-dir-missing");
+    const search = $("ue-dir-q");
+    if (status) status.value = "all";
+    if (type) type.value = "all";
+    if (stale) stale.value = "";
+    if (missing) missing.value = "";
+    if (search) search.value = "";
+    // Disabled and service accounts are exactly who turns up in a "cannot log
+    // in" list, so a paste looks everywhere rather than in the default view.
+    const nonPerson = $("ue-dir-non-person");
+    const excluded = $("ue-dir-excluded-ous");
+    if (nonPerson) nonPerson.checked = true;
+    if (excluded) excluded.checked = true;
+    $("ue-dir-paste-panel")?.classList.add("hidden");
+    offset = 0;
+    clearSelection();
+    load().catch((err) => showToast(String(err), "error"));
   });
   $("ue-dir-paste-clear-btn")?.addEventListener("click", () => {
     pastedIds = [];

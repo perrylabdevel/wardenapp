@@ -12,7 +12,6 @@ import {
   withLoading,
 } from "./ui.js";
 import { openUsersMode } from "./user-editor.js";
-import { showPastedIds } from "./directory.js";
 import { debounce, escapeHtml } from "./format.js";
 import {
   renderColumnMenu,
@@ -337,7 +336,6 @@ export function displayNameLookupJobResult(data) {
   applyNameLookupFilters();
   renderLookupReportLinks(data);
   $("name-lookup-copy-email-btn")?.classList.toggle("hidden", !lookupRows.length);
-  renderActOnFound();
   setDebugOutput(data);
 }
 
@@ -384,43 +382,6 @@ async function handleRunLookup(button) {
   }, { loadingLabel: "Looking up…" });
 }
 
-/**
- * The campus IDs of the accounts this lookup actually resolved.
- *
- * FOUND only. An ambiguous row has candidates rather than an answer, and a
- * not-found or parse-error row has no account at all — carrying any of those
- * into a grid of things to act on would be inviting an action against a person
- * nobody identified.
- */
-function foundCampusIds() {
-  const seen = new Set();
-  const ids = [];
-  for (const row of lookupRows) {
-    if (String(row.status || "").toUpperCase() !== "FOUND") continue;
-    const campusId = String(row.extension_attribute3 || "").trim().toUpperCase();
-    if (!campusId || seen.has(campusId)) continue;
-    seen.add(campusId);
-    ids.push(campusId);
-  }
-  return ids;
-}
-
-/**
- * Show the found accounts in the Directory grid.
- *
- * This screen resolves names, which the Directory's paste box cannot; the
- * Directory has selection and the whole action bar, which this screen does not.
- * Handing the resolved IDs over is what makes a pasted list of names something
- * you can act on, without either screen growing the other's machinery.
- */
-function renderActOnFound() {
-  const button = $("name-lookup-act-btn");
-  if (!button) return;
-  const ids = foundCampusIds();
-  button.classList.toggle("hidden", ids.length === 0);
-  button.textContent = `Act on ${ids.length} found`;
-}
-
 export function wireNameLookup({ onJob, onPickCandidate } = {}) {
   onJobRecorded = onJob || null;
   // Delegated: the results table is re-rendered on every filter change.
@@ -429,15 +390,6 @@ export function wireNameLookup({ onJob, onPickCandidate } = {}) {
     if (!button) return;
     const dn = button.dataset.candidateDn;
     if (dn) onPickCandidate?.({ dn });
-  });
-  $("name-lookup-act-btn")?.addEventListener("click", () => {
-    const ids = foundCampusIds();
-    if (!ids.length) {
-      showToast("No found accounts to act on", "warning");
-      return;
-    }
-    openUsersMode("directory");
-    showPastedIds(ids);
   });
   $("name-lookup-run-btn")?.addEventListener("click", (e) => {
     handleRunLookup(e.currentTarget).catch((err) => {
@@ -454,7 +406,6 @@ export function wireNameLookup({ onJob, onPickCandidate } = {}) {
     applyNameLookupFilters();
     $("name-lookup-report-links") && ($("name-lookup-report-links").innerHTML = "");
     $("name-lookup-copy-email-btn")?.classList.add("hidden");
-    renderActOnFound();
   });
   $("name-lookup-copy-email-btn")?.addEventListener("click", () => {
     copyEmailSummary().catch((err) => showToast(String(err), "error"));
