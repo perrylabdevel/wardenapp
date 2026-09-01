@@ -111,6 +111,11 @@ Initials use first character of normalized first/last name (Unicode combining ma
 
 ## Repairing accounts created outside Warden
 
+**Getting the file:** Users → Directory, filter to the accounts you mean, then **Export for
+import**. It writes the exact column names below, so the file can be filled in and handed
+straight back to Preview. See
+[USER-EDITOR.md](USER-EDITOR.md#filling-a-missing-ucid-from-an-import).
+
 An account created by hand in ADUC often arrives missing attributes — most often **UCID
 (`extensionAttribute9`)**. Re-run the source CSV through **Import → Preview** and the row will
 now say what is missing instead of stopping at `DUPLICATE_ID`:

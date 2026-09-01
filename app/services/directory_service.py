@@ -43,6 +43,33 @@ MAX_LIMIT = 500
 #: drifted. `distinguished_name` is appended because a CSV is for work outside
 #: Warden, and the DN is what identifies an account to every other tool that
 #: will touch it.
+#: The source-CSV layouts, so a directory export can go straight back into
+#: Import → Preview instead of being re-shaped by hand.
+#:
+#: These are the importer's own column names from docs/FIELD-MAPPING.md, not the
+#: grid's labels. The grid export answers "what does AD hold"; this one answers
+#: "what do I feed back in to fill it", and the two want different headers —
+#: which is why filling a missing UCID used to mean a VLOOKUP between them.
+#:
+#: `UCID` is exported as whatever AD holds, which for the accounts this is aimed
+#: at is empty: that is the column the operator fills before re-importing.
+IMPORT_LAYOUTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "student": (
+        ("extension_attribute3", "ID"),
+        ("given_name", "FNAME"),
+        ("surname", "LNAME"),
+        ("extension_attribute9", "UCID"),
+        ("mail", "SCHOOL"),
+    ),
+    "staff": (
+        ("extension_attribute3", "ID"),
+        ("given_name", "FIRST_NAME"),
+        ("surname", "LAST_NAME"),
+        ("extension_attribute9", "UCID"),
+        ("mail", "EMAIL_ADDRESS"),
+    ),
+}
+
 EXPORT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("display_name", "Display name"),
     ("sam_account_name", "SAM"),
@@ -281,8 +308,14 @@ class DirectoryService(ConfigBackedService):
         include_non_person: bool = False,
         include_excluded_ous: bool = False,
         search_base: str | None = None,
+        layout: str = "",
     ) -> str:
-        """The matched rows as CSV, in the column order the grid shows."""
+        """The matched rows as CSV.
+
+        `layout` empty gives the grid's columns — the file and the screen agree.
+        `student` or `staff` gives that source-CSV layout instead, so the file
+        can be filled in and handed straight back to Import → Preview.
+        """
         rows = self.export_rows(
             filters=filters,
             sort=sort,
@@ -292,11 +325,12 @@ class DirectoryService(ConfigBackedService):
             search_base=search_base,
         )
 
+        columns = IMPORT_LAYOUTS.get(layout, EXPORT_COLUMNS)
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\r\n")
-        writer.writerow([label for _, label in EXPORT_COLUMNS])
+        writer.writerow([label for _, label in columns])
         for row in rows:
-            writer.writerow([_csv_value(row.get(key)) for key, _ in EXPORT_COLUMNS])
+            writer.writerow([_csv_value(row.get(key)) for key, _ in columns])
         return buffer.getvalue()
 
 

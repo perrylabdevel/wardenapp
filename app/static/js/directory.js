@@ -1062,6 +1062,31 @@ export function wireDirectory({ onSelect } = {}) {
       order: sortOrder,
     });
   });
+  const gateImportExport = () => applyPermissionGate($("ue-dir-export-import-btn"), "user.export", {
+    enabledTitle: "Download the matched accounts in the importer's own columns, ready to fill in",
+    roleHint: "Operator and above",
+  });
+  gateImportExport();
+  window.addEventListener("warden:identity-configured", gateImportExport);
+  $("ue-dir-export-import-btn")?.addEventListener("click", () => {
+    const filters = currentFilters();
+    // The importer reads one layout per file, so the layout is the Type filter
+    // rather than a separate choice to keep in step with it. Refusing here
+    // names the fix; the server refuses too, but only after a download starts.
+    if (filters.userType !== "student" && filters.userType !== "staff") {
+      showToast(
+        "Set the Type filter to student or staff first — an import file carries one layout.",
+        "warning",
+      );
+      return;
+    }
+    window.location.href = directoryExportUrl({
+      ...filters,
+      sort: sortKey,
+      order: sortOrder,
+      layout: filters.userType,
+    });
+  });
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);
 

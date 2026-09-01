@@ -137,6 +137,12 @@ def build_rows(
             {
                 "distinguished_name": user.dn,
                 "display_name": user.display_name,
+                # Carried for the import-shaped export, which needs the parts
+                # rather than the assembled display name: splitting "Mary Anne
+                # Van Dyke" back into a given name and a surname is guesswork,
+                # and AD already knows the answer.
+                "given_name": user.given_name,
+                "surname": user.surname,
                 "sam_account_name": user.sam_account_name,
                 "user_principal_name": user.user_principal_name,
                 "mail": user.mail,

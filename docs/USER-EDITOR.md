@@ -42,13 +42,23 @@ attribute — counts as missing. It used to hide from the filter meant to find i
 
 ### Filling a missing UCID from an import
 
-The two halves of this already meet:
+1. Filter: **Type** to student (or staff), **Missing → Missing UCID (ext9)**.
+2. **Export for import** — the button beside Export CSV. The file uses the *importer's*
+   column names (`ID, FNAME, LNAME, UCID, SCHOOL` for students; `ID, FIRST_NAME,
+   LAST_NAME, UCID, EMAIL_ADDRESS` for staff), with the `UCID` column empty.
+3. Fill the `UCID` column and run **Import → Preview**. Rows for accounts that already
+   exist come back suggesting **`FILL`** with the flag `FILLABLE_GAPS`.
 
-1. **Missing → Missing UCID (ext9)**, then **Export CSV**. The file carries the campus ID
-   and DN of every account with no UCID, filtered exactly as the screen is.
-2. Put the UCIDs against those students in a source CSV (column `UCID` — see
-   [FIELD-MAPPING.md](FIELD-MAPPING.md)) and run **Import → Preview**. Rows for accounts
-   that already exist come back suggesting **`FILL`** with the flag `FILLABLE_GAPS`.
+**Export CSV vs Export for import.** The first answers *what does AD hold* — the grid's
+columns and labels, plus the DN, for work outside Warden. The second answers *what do I
+feed back in to fill it*, and uses the header names
+[FIELD-MAPPING.md](FIELD-MAPPING.md) documents, so the file goes straight back into
+Preview instead of being re-shaped by hand. Matching those two files up in a spreadsheet
+was the step this removes.
+
+The importer detects student vs staff from the header row and rejects a file carrying
+both, so an import-shaped export needs **Type** set to student or staff. Warden says so
+rather than handing over a file Preview would refuse.
 
 `FILL` writes **only attributes that are empty in AD**, re-reading each account at write
 time, so nothing already set is overwritten. That is what makes it safe across a batch you

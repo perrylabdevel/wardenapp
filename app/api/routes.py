@@ -46,7 +46,11 @@ from app.services.ad_recycle_service import AdRecycleService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
-from app.services.directory_service import DirectoryService, build_filters as build_directory_filters
+from app.services.directory_service import (
+    IMPORT_LAYOUTS,
+    DirectoryService,
+    build_filters as build_directory_filters,
+)
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.license_service import LicenseService
 from app.services.remediation_service import RemediationService
@@ -745,12 +749,39 @@ def export_ad_directory(
     order: str = Query(default="asc"),
     include_non_person: bool = Query(default=False),
     include_excluded_ous: bool = Query(default=False),
+    layout: str = Query(default=""),
 ) -> StreamingResponse:
     """The filtered directory as CSV — every match, not the page on screen.
 
     Takes the browse filters and none of its paging. No `refresh`: an export
     reads the cached scan the grid is showing, so the file and the screen agree.
+
+    `layout=student` or `layout=staff` writes the importer's own column names
+    instead of the grid's, so the file can be filled in and handed back to
+    Import → Preview rather than re-shaped by hand first.
     """
+    if layout and layout not in IMPORT_LAYOUTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown export layout '{layout}'. Use " + " or ".join(sorted(IMPORT_LAYOUTS)) + ".",
+        )
+    if layout and user_type not in IMPORT_LAYOUTS:
+        # The importer detects student vs staff from the header row and refuses a
+        # file carrying both, so an export in one layout has to be an export of
+        # accounts of that one type. Saying so here beats handing over a file
+        # that Preview will reject.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "An import-shaped export needs the Type filter set to student or staff — "
+                "the importer reads one layout per file and rejects a mixed batch."
+            ),
+        )
+    if layout and layout != user_type:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Type is filtered to {user_type}, so the export layout must be {user_type}.",
+        )
     service = get_directory_service()
     filters = build_directory_filters(
         q=q,
@@ -766,12 +797,14 @@ def export_ad_directory(
         order=order,
         include_non_person=include_non_person,
         include_excluded_ous=include_excluded_ous,
+        layout=layout,
     )
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    name = f"warden-{layout}-import-{stamp}.csv" if layout else f"warden-directory-{stamp}.csv"
     return StreamingResponse(
         io.BytesIO(csv_text.encode("utf-8-sig")),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="warden-directory-{stamp}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 

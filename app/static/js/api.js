@@ -719,6 +719,8 @@ export function directoryExportUrl({
   ou = "",
   staleDays = null,
   missing = "",
+  // "" is the grid's own columns; "student"/"staff" is the importer's layout.
+  layout = "",
   sort = "display_name",
   order = "asc",
   includeNonPerson = false,
@@ -729,6 +731,7 @@ export function directoryExportUrl({
   if (ou) params.set("ou", ou);
   if (staleDays) params.set("stale_days", String(staleDays));
   if (missing) params.set("missing", missing);
+  if (layout) params.set("layout", layout);
   if (includeNonPerson) params.set("include_non_person", "true");
   if (includeExcludedOus) params.set("include_excluded_ous", "true");
   return `/api/ad/users/directory/export?${params.toString()}`;
