@@ -297,6 +297,21 @@ enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
 
+**Act on found** in the results toolbar carries the resolved accounts into the
+Directory grid, where the selection and the whole action bar live. This screen resolves
+*names*, which the Directory's paste box cannot; the Directory has the actions, which
+this screen does not — so the found rows are handed over rather than either screen
+growing the other's machinery.
+
+Only `FOUND` rows go. An ambiguous row has candidates rather than an answer, and a
+not-found or parse-error row has no account at all; carrying either into a grid of
+things to act on would invite an action against somebody nobody identified. Pick the
+candidate for an ambiguous row first and it joins the found set.
+
+If your list is **IDs rather than names**, the Directory's own **Paste list** button is
+the shorter path — it ignores surrounding text entirely, so a pasted table produces no
+parse errors.
+
 The **Paste list** mode is the former Name lookup workspace, now living in Users. Paste names, run
 the lookup, and get the same found / not-found / ambiguous triage, with the same status filter,
 CSV report links, and **Copy for email** summary.
