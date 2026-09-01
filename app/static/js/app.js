@@ -8,6 +8,7 @@ import {
   compareCsvToAd,
   discoverOus,
   fetchAdSyncStatus,
+  fetchBannerEmailStatus,
   fetchConfig,
   fetchConfigSettings,
   fetchJob,
@@ -270,6 +271,9 @@ async function loadConfig() {
   updateTargetOuDisplay();
   updatePersonIdLabels($("user-type")?.value || "student");
   applyAdSyncAvailability(data);
+  // Startup as well as after a settings save: applyConfigSummary below only
+  // runs on save, so hooking it there alone left the control hidden on load.
+  configureBannerImportOption();
   const suffixSelect = $("suffix-strategy");
   const defaultSuffix = data.sam_account?.default_suffix_strategy;
   if (suffixSelect && defaultSuffix) {
@@ -311,6 +315,60 @@ function applyAdSyncAvailability(config) {
     : "Runs a delta sync on MVSU-AZURE after accounts are created in AD.";
 }
 
+/**
+ * Offer the Banner post only on an install that can reach Banner.
+ *
+ * Hidden rather than disabled: an install with no SIS integration has no use
+ * for the idea, and a permanently dead checkbox on the import screen is a
+ * question nobody can answer.
+ */
+/**
+ * Say what the Banner post did, in the pane the import is already reporting in.
+ *
+ * A skip is worth a line as much as a success: the operator ticked a box, and
+ * silence would read as "it happened" when the commonest skip — the import made
+ * no student identities — means nothing was posted at all.
+ */
+function logBannerImportResult(banner, log) {
+  if (!banner || typeof log !== "function") return;
+  if (banner.status === "skipped") {
+    log(`Banner: not posted — ${banner.reason || "skipped"}`);
+    return;
+  }
+  if (banner.status === "failed") {
+    log(`Banner: failed — ${banner.message || "see the job report"}`);
+    return;
+  }
+  const parts = [`${banner.posted || 0} posted`];
+  if (banner.unchanged) parts.push(`${banner.unchanged} already correct`);
+  if (banner.failed) parts.push(`${banner.failed} failed`);
+  log(`Banner: ${parts.join(", ")}${banner.job_id ? ` (job ${banner.job_id})` : ""}`);
+  if (banner.message) log(banner.message);
+}
+
+async function configureBannerImportOption() {
+  let status = null;
+  try {
+    status = await fetchBannerEmailStatus();
+  } catch {
+    status = null;
+  }
+  const wrap = $("post-banner-wrap");
+  const hint = $("post-banner-hint");
+  const checkbox = $("post-banner");
+  const configured = Boolean(status?.configured);
+  wrap?.classList.toggle("hidden", !configured);
+  wrap?.classList.toggle("flex", configured);
+  hint?.classList.toggle("hidden", !configured);
+  if (!configured) return;
+  if (checkbox) checkbox.checked = Boolean(appConfig?.banner?.auto_post_after_import);
+  if (hint) {
+    hint.textContent =
+      `Writes each created student's address to Banner as the ${status.email_type_code || "student"} `
+      + "email, matched on the campus ID. Runs before the sync, and never on a dry run.";
+  }
+}
+
 function applyConfigSummary(summary) {
   if (!summary) return;
   appConfig = summary;
@@ -328,6 +386,9 @@ function applyConfigSummary(summary) {
   configureNameLookupPanel(summary);
   updateTargetOuDisplay();
   applyAdSyncAvailability(summary);
+  // Not awaited: it asks the server whether Banner is reachable, and the rest
+  // of the import screen has no reason to wait on that answer.
+  configureBannerImportOption();
   updateMixedBatchWarning($("csv-files")?.files);
 }
 
@@ -1566,6 +1627,11 @@ async function handleImport(dryRun, button) {
   const syncAvailable = Boolean(appConfig?.adsync?.enabled);
   let wantsSync = !dryRun && syncAvailable && Boolean($("run-adsync")?.checked);
   const wantsLicense = !dryRun && Boolean(appConfig?.licensing?.enabled);
+  // Explicitly false rather than null on a live run: the checkbox is the
+  // operator's answer for this import, and it has to be able to say no to a
+  // configured default as clearly as it says yes. A dry run sends null and the
+  // server refuses to post regardless.
+  const wantsBanner = dryRun ? null : Boolean($("post-banner")?.checked);
   if (wantsLicense && !wantsSync && syncAvailable) {
     // Licensing needs the account present in Entra, so it pulls a sync along
     // with it — but only where sync is available to pull. Otherwise the licence
@@ -1608,9 +1674,11 @@ async function handleImport(dryRun, button) {
             dryRun,
             runAdsync: wantsSync,
             assignLicense: wantsLicense,
+            postBanner: wantsBanner,
           });
           setPhase("import", "done", formatImportResultSummary(result.summary));
           if (result.job_id) log(`Job ${result.job_id}`);
+          logBannerImportResult(result.banner, log);
           setPhase("report", "done", "Report ready");
           return result;
         },
@@ -1653,12 +1721,18 @@ async function handleImport(dryRun, button) {
           dryRun: false,
           runAdsync: false,
           assignLicense: false,
+          // Sent with step 1, where the accounts are actually made. Banner
+          // needs nothing from the sync or licensing steps that follow.
+          postBanner: wantsBanner,
         });
         setActivityPhase(
           "create",
           "done",
           `${formatImportResultSummary(data.summary)} — job ${data.job_id || ""}`.trim(),
         );
+        // Reported under the create step, which is where the post happened: it
+        // rides with step 1 rather than waiting on the sync below it.
+        logBannerImportResult(data.banner, appendActivityLog);
       } catch (createErr) {
         setActivityPhase("create", "error", createErr.message || "Import failed");
         throw createErr;

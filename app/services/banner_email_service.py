@@ -4,6 +4,7 @@ import uuid
 from typing import Any, Iterable
 
 from app.audit.logger import ImportJob, build_audit_logger
+from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
 from app.banner.client import BannerEmailApiClient, BannerEmailApiConfig, BannerEmailApiError
 from app.banner.models import normalize_update
 from app.banner.oracle import BannerOracleClient, BannerOracleConfig, BannerOracleError
@@ -169,6 +170,65 @@ class BannerEmailService:
         if isinstance(value, (int, float)):
             return value != 0
         return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+    def post_for_job(self, job: ImportJob) -> dict[str, Any]:
+        """Post the identities a completed job just gave students.
+
+        Called at the end of a live import so the accounts it created reach
+        Banner without anyone re-finding them in a report. Every reason not to
+        act returns `skipped` with a stated reason rather than raising: this
+        runs after the import has already succeeded, and a Banner problem must
+        not turn a good import into a failed request.
+
+        The rows come from `student_email_entries`, the same classification the
+        Jobs and roster paths use, so what fires automatically here and what an
+        operator posts by hand are the same set.
+        """
+        if job.dry_run:
+            return {"status": "skipped", "reason": "The import was a dry run."}
+        if job.run_type not in STUDENT_EMAIL_RUN_TYPES:
+            return {"status": "skipped", "reason": f"A {job.run_type} job sets no campus identity."}
+        if self.backend() == "unconfigured":
+            return {"status": "skipped", "reason": "Banner is not configured on this install."}
+
+        entries = student_email_entries(job.rows, run_type=job.run_type)
+        if not entries:
+            return {"status": "skipped", "reason": "The import created no student identities."}
+
+        rows = [
+            {"student_id": number, "email_address": email}
+            for number, email in entries[:MAX_BATCH_ROWS]
+        ]
+        overflow = len(entries) - len(rows)
+
+        try:
+            banner_job = self.update_student_emails(rows, dry_run=False)
+        except Exception as exc:  # noqa: BLE001 - the import already succeeded
+            return {"status": "failed", "message": str(exc), "requested": len(rows)}
+
+        counts: dict[str, int] = {}
+        for row in banner_job.rows:
+            status = str(row.get("status") or "UNKNOWN")
+            counts[status] = counts.get(status, 0) + 1
+        result: dict[str, Any] = {
+            "status": "completed",
+            "job_id": banner_job.job_id,
+            "backend": self.backend(),
+            "requested": len(rows),
+            "summary": counts,
+            "posted": counts.get("UPDATED", 0),
+            "unchanged": counts.get("NO_CHANGE", 0),
+            "failed": counts.get("FAILED", 0),
+        }
+        if overflow:
+            # Truthful rather than silent: the rest are still postable by hand
+            # from this job's report, and saying nothing would hide them.
+            result["not_sent"] = overflow
+            result["message"] = (
+                f"{overflow} further student(s) were not sent — a Banner batch is capped at "
+                f"{MAX_BATCH_ROWS} rows. Post them from this job's report."
+            )
+        return result
 
     def update_student_emails(
         self,

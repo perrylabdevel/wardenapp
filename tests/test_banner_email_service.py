@@ -132,3 +132,84 @@ def test_one_bad_row_does_not_stop_the_batch(service, monkeypatch):
     assert job.rows[0]["status"] == "FAILED"
     assert "domain" in job.rows[0]["message"].lower()
     assert job.rows[1]["status"] == "DRY_RUN"
+
+
+# ---------- firing from a live import ----------
+
+
+def _import_job(service, rows, *, dry_run=False, run_type="import"):
+    job = service.audit.create_job(
+        dry_run=dry_run, source_files=[], run_type=run_type, target_ou="OU=x"
+    )
+    job.rows = rows
+    return job
+
+
+def _student_row(status="CREATED", number="200293426", mail="celeste.brown@mvsu.edu"):
+    return {
+        "status": status,
+        "user_type": "student",
+        "extension_attribute3": number,
+        "mail": mail,
+    }
+
+
+def test_a_live_import_posts_the_identities_it_created(service, monkeypatch):
+    client = StubClient({"status": "UPDATED", "changed": True, "action": "INSERT"})
+    monkeypatch.setattr(BannerEmailService, "build_client", lambda self: client)
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+
+    result = service.post_for_job(_import_job(service, [_student_row()]))
+
+    assert result["status"] == "completed"
+    assert result["posted"] == 1
+    assert client.calls[0]["student_id"] == "200293426"
+    assert client.calls[0]["dry_run"] is False
+
+
+def test_a_dry_run_import_never_posts(service, monkeypatch):
+    client = StubClient({"status": "DRY_RUN", "changed": True})
+    monkeypatch.setattr(BannerEmailService, "build_client", lambda self: client)
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+
+    result = service.post_for_job(
+        _import_job(service, [_student_row(status="DRY_CREATE")], dry_run=True)
+    )
+
+    assert result["status"] == "skipped"
+    assert client.calls == []
+
+
+def test_an_import_with_no_student_identities_is_a_skip_not_a_failure(service, monkeypatch):
+    client = StubClient({"status": "UPDATED", "changed": True})
+    monkeypatch.setattr(BannerEmailService, "build_client", lambda self: client)
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+
+    result = service.post_for_job(_import_job(service, [_student_row(status="FAILED")]))
+
+    assert result["status"] == "skipped"
+    assert client.calls == []
+
+
+def test_an_unconfigured_install_skips_rather_than_failing_the_import(service, monkeypatch):
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "unconfigured")
+
+    result = service.post_for_job(_import_job(service, [_student_row()]))
+
+    assert result["status"] == "skipped"
+    assert "not configured" in result["reason"]
+
+
+def test_a_banner_failure_never_fails_the_import(service, monkeypatch):
+    # The accounts are already in AD by the time this runs. Raising here would
+    # report a successful import as a failed request.
+    def explode(self):
+        raise RuntimeError("ORA-12514")
+
+    monkeypatch.setattr(BannerEmailService, "backend", lambda self: "oracle")
+    monkeypatch.setattr(BannerEmailService, "build_client", explode)
+
+    result = service.post_for_job(_import_job(service, [_student_row()]))
+
+    assert result["status"] == "failed"
+    assert "ORA-12514" in result["message"]

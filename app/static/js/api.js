@@ -222,7 +222,16 @@ export async function previewPasteList({
   return parseJson(response);
 }
 
-export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync, assignLicense = true }) {
+export async function runImport({
+  plannedRows,
+  sourceFiles,
+  dryRun,
+  runAdsync,
+  assignLicense = true,
+  // Tri-state on purpose, matching the server: null leaves the decision to the
+  // operator's configured default, true and false are both explicit answers.
+  postBanner = null,
+}) {
   const response = await fetch("/api/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -232,6 +241,7 @@ export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync, a
       dry_run: dryRun,
       run_adsync: runAdsync,
       assign_license: assignLicense,
+      post_banner: postBanner,
     }),
   });
   return parseJson(response);

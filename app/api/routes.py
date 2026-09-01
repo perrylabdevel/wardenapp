@@ -35,6 +35,8 @@ from app.preferences.store import (
 from app import server_update
 from app.security import runtime
 from app.security.identity import current_operator
+from app.security.permissions import USER_UPDATE
+from app.services.banner_email_service import BannerEmailService
 from app.security.dry_run import DryRunnable
 from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
@@ -222,6 +224,7 @@ class ImportRequest(DryRunnable):
     assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
     student_identity_pilot: bool | None = None
+    post_banner: bool | None = None
 
 
 class PasteListPreviewRequest(BaseModel):
@@ -250,6 +253,30 @@ def should_run_adsync_on_import(
     if run_adsync:
         return True
     return bool(assign_license and auto_sync_after_import)
+
+
+def should_post_banner_on_import(
+    *,
+    dry_run: bool,
+    post_banner: bool | None,
+    auto_post_after_import: bool,
+) -> bool:
+    """Gate the Banner post on POST /import.
+
+    A dry run never posts, whatever was asked: its accounts do not exist, and
+    Banner is the system of record rather than a scratch pad.
+
+    Otherwise an explicit `post_banner` decides — including an explicit `false`,
+    which is why the field is tri-state. Staged live import sends its steps
+    separately, and a configured default must not turn a deliberate
+    create-only request into a write against the SIS. Only when the caller
+    expressed no opinion does the operator's default apply.
+    """
+    if dry_run:
+        return False
+    if post_banner is not None:
+        return bool(post_banner)
+    return bool(auto_post_after_import)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -1811,6 +1838,35 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    # Before the sync, deliberately. Banner needs nothing from Entra, an AD
+    # Connect cycle takes minutes and can fail, and the whole point of doing
+    # this here is that the addresses reach the system of record without
+    # depending on anything downstream of them.
+    banner_result = None
+    if should_post_banner_on_import(
+        dry_run=request.dry_run,
+        post_banner=request.post_banner,
+        auto_post_after_import=bool(
+            for_current_operator("banner.auto_post_after_import", service.config)
+        ),
+    ):
+        operator = current_operator()
+        if operator is not None and not operator.has(USER_UPDATE):
+            # Import and user.update are separate grants. Someone who may create
+            # accounts but not change them does not get to write the SIS as a
+            # side effect of an import.
+            banner_result = {
+                "status": "skipped",
+                "reason": f"Posting to Banner needs the {USER_UPDATE} permission.",
+            }
+        else:
+            banner_result = await asyncio.to_thread(
+                BannerEmailService().post_for_job, job
+            )
+        if banner_result.get("status") != "skipped":
+            job.banner = banner_result
+            service.audit.save_job(job)
+
     adsync_result = None
     should_sync = should_run_adsync_on_import(
         dry_run=request.dry_run,
@@ -1861,6 +1917,8 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
     response = _job_response(job)
     if license_result:
         response["licensing"] = license_result
+    if banner_result:
+        response["banner"] = banner_result
     return response
 
 

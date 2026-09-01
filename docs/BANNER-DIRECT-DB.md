@@ -208,6 +208,43 @@ Three places reach them:
 | Account card → **Mail & proxies** | One student, address editable |
 | Directory → selection bar | Any selection, each account posts its own `mail` |
 | Jobs → any **live** identity job's report | The students an import, create, edit, rename or migration gave an address |
+| Automatically, at the end of a **live import** | The students that import just created |
+
+## Posting automatically after a live import
+
+The import screen carries **Post student email to Banner after live import**, shown
+only when this install can reach Banner. Ticking it posts the identities the import
+created as the import finishes.
+
+```yaml
+banner:
+  auto_post_after_import: false   # config.yaml — the checkbox's starting state
+```
+
+The checkbox is the operator's answer for that run and overrides the default in
+either direction. A **dry run never posts**, whatever is asked or configured.
+
+It runs **before** the AD Connect sync, deliberately: Banner needs nothing from
+Entra, a sync cycle takes minutes and can fail, and the point of posting here is
+that the addresses reach the system of record without depending on anything
+downstream of them. In a staged live import it rides with step 1, where the
+accounts are actually made.
+
+Three things it will not do:
+
+- **Fail the import.** By the time this runs the accounts are in AD. Every reason
+  not to post — not configured, no student identities, a Banner error — is recorded
+  on the job and reported in the activity pane, never raised. A successful import
+  must not be reported as a failed request because the SIS was unreachable.
+- **Post more than the batch cap.** Above 500 students the rest are left, and the
+  job says how many and where to post them from.
+- **Write for an operator who may not.** Import and `user.update` are separate
+  grants; someone who may create accounts but not change them does not get to write
+  the SIS as a side effect.
+
+The outcome is stored on the import job as `banner`, beside `adsync` and
+`licensing`, and the post itself is a normal `banner_email_update` job with its own
+per-student report.
 
 | Method | Path | Permission |
 |---|---|---|

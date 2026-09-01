@@ -88,6 +88,9 @@ class ImportJob:
     target_ou: str = ""
     adsync: dict[str, Any] | None = None
     licensing: dict[str, Any] | None = None
+    #: Outcome of posting this job's student identities to Banner, when the
+    #: import asked for it. Shaped like `licensing`: absent when not attempted.
+    banner: dict[str, Any] | None = None
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     document_summary: dict[str, int] = field(default_factory=dict)
     notification_summary: dict[str, int] = field(default_factory=dict)
@@ -108,6 +111,7 @@ class ImportJob:
             "issues": self.issues,
             "adsync": self.adsync,
             "licensing": self.licensing,
+            "banner": self.banner,
             "artifacts": self.artifacts,
             "document_summary": self.document_summary,
             "notification_summary": self.notification_summary,
@@ -333,6 +337,7 @@ class AuditLogger:
             target_ou=payload.get("target_ou", ""),
             adsync=payload.get("adsync"),
             licensing=payload.get("licensing"),
+            banner=payload.get("banner"),
             artifacts=payload.get("artifacts", []),
             document_summary=payload.get("document_summary", {}),
             notification_summary=payload.get("notification_summary", {}),
