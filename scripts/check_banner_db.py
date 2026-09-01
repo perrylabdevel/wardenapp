@@ -195,6 +195,24 @@ def main() -> int:
             flags = f"status {row['status_ind'] or '?'}, preferred {row['preferred_ind'] or '?'}"
             print(f"    {row['email_code']:<6} {row['email_address']:<44} {flags}")
 
+        # The UCID source, checked the same way and for the same reason: the
+        # table it lives in is a local decision, and a wrong one here would fill
+        # extensionAttribute9 with the wrong value on every account at once.
+        table, column, _ = config.ucid_source()
+        print(f"\nUCID lookup ({table}.{column}):")
+        try:
+            found = client.fetch_ucids([student_id])
+        except BannerOracleError as exc:
+            print(f"  FAILED: {exc}")
+            print("  Set BANNER_DB_UCID_TABLE / _COLUMN / _PIDM_COLUMN in .env to the")
+            print("  table your instance keeps the UCID in, then run this again.")
+            return 1
+        if found:
+            _print_row("UCID", found[student_id.strip().upper()])
+            print("  Check this against the student's UCID before filling anything from it.")
+        else:
+            print("  (no UCID on file for this ID — or the configured table is not the right one)")
+
     if problems:
         print(f"\n{len(problems)} grant(s) missing — see docs/BANNER-DIRECT-DB.md for the GRANT statements.")
         return 1

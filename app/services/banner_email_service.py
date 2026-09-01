@@ -93,6 +93,9 @@ class BannerEmailService:
             disp_web_ind=(self.settings.banner_db_disp_web_ind or "N").strip().upper()[:1] or "N",
             data_origin=self.settings.banner_db_data_origin.strip() or "Banner",
             deactivate_other_rows=bool(self.settings.banner_db_deactivate_other_rows),
+            ucid_table=self.settings.banner_db_ucid_table.strip() or "GOBUMAP",
+            ucid_column=self.settings.banner_db_ucid_column.strip() or "GOBUMAP_UDC_ID",
+            ucid_pidm_column=self.settings.banner_db_ucid_pidm_column.strip() or "GOBUMAP_PIDM",
         )
 
     def _api_config(self) -> BannerEmailApiConfig:
@@ -170,6 +173,19 @@ class BannerEmailService:
         if isinstance(value, (int, float)):
             return value != 0
         return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+    def lookup_ucids(self, student_ids: Iterable[str]) -> dict[str, str]:
+        """Campus ID -> UCID from Banner. Read-only; requires the direct path.
+
+        The ORDS backend has no equivalent — it exposes one email endpoint, not
+        the database — so this is refused rather than silently answering empty,
+        which would read as "Banner has no UCIDs".
+        """
+        if self.backend() != "oracle":
+            raise ValueError(
+                "Reading UCIDs needs the direct Banner connection (BANNER_DB_* in .env)."
+            )
+        return BannerOracleClient(self._oracle_config()).fetch_ucids(student_ids)
 
     def post_for_job(self, job: ImportJob) -> dict[str, Any]:
         """Post the identities a completed job just gave students.

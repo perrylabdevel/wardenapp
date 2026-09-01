@@ -30,8 +30,18 @@ What runs below is that statement with three differences, each deliberate:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterable, Protocol
+
+#: A bare Oracle identifier. Table and column names cannot be bind variables, so
+#: the configured ones are pattern-checked before they are ever interpolated —
+#: this is the only place in this module where a value reaches SQL as text, and
+#: it is settings-derived rather than operator-derived.
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,29}$")
+
+#: Oracle refuses an IN list longer than this, so lookups are chunked.
+_MAX_IN_LIST = 1000
 
 # Banner's own column widths; a value longer than these is rejected here rather
 # than truncated by Oracle or bounced back as a driver error.
@@ -56,6 +66,25 @@ class BannerOracleConfig:
     # Rows carrying the same email code but a different address are marked
     # inactive, so the code resolves to exactly one active address afterwards.
     deactivate_other_rows: bool = True
+
+    # Where Banner keeps the UCID, for reading it back into AD's
+    # extensionAttribute9. The defaults are Ellucian's UDC identifier map
+    # (GOBUMAP), which is where a GUID-shaped UCID normally lives — but this is
+    # a local decision, so it is configuration rather than an assumption baked
+    # into a query. Read-only: nothing here is ever written.
+    ucid_table: str = "GOBUMAP"
+    ucid_column: str = "GOBUMAP_UDC_ID"
+    ucid_pidm_column: str = "GOBUMAP_PIDM"
+
+    def ucid_source(self) -> tuple[str, str, str]:
+        """The validated (table, column, pidm column), or raise."""
+        parts = (self.ucid_table, self.ucid_column, self.ucid_pidm_column)
+        for value in parts:
+            if not _IDENTIFIER_RE.fullmatch(str(value or "").strip()):
+                raise BannerOracleError(
+                    f"'{value}' is not a valid Oracle identifier. Check BANNER_DB_UCID_* in .env."
+                )
+        return tuple(str(value).strip().upper() for value in parts)  # type: ignore[return-value]
 
 
 class BannerOracleError(RuntimeError):
@@ -144,6 +173,56 @@ class BannerOracleClient:
             }
             for row in cursor.fetchall()
         ]
+
+    def fetch_ucids(self, student_ids: Iterable[str]) -> dict[str, str]:
+        """Campus ID -> UCID, for the IDs Banner knows.
+
+        Read-only, and the reason this exists: Banner already holds a UCID for
+        every person, so an account missing `extensionAttribute9` can be filled
+        from the system of record rather than from a spreadsheet someone
+        assembled by hand.
+
+        An ID Banner has no UCID for is simply absent from the result. The
+        caller reports that as "nothing to fill" rather than writing a blank,
+        because an empty attribute and a wrong one are not the same mistake.
+        """
+        table, column, pidm_column = self.config.ucid_source()
+        wanted = [str(value).strip().upper() for value in student_ids if str(value or "").strip()]
+        if not wanted:
+            return {}
+
+        found: dict[str, str] = {}
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                for start in range(0, len(wanted), _MAX_IN_LIST):
+                    chunk = wanted[start : start + _MAX_IN_LIST]
+                    binds = {f"id{index}": value for index, value in enumerate(chunk)}
+                    placeholders = ", ".join(f":{name}" for name in binds)
+                    # The identifiers are interpolated after `ucid_source`
+                    # validates them; every ID is still a bind variable.
+                    cursor.execute(
+                        f"select spriden_id, u.{column} "
+                        f"from spriden join {table} u on u.{pidm_column} = spriden_pidm "
+                        "where spriden_change_ind is null "
+                        f"and upper(spriden_id) in ({placeholders})",
+                        binds,
+                    )
+                    for row in cursor.fetchall():
+                        campus_id = str(row[0] or "").strip().upper()
+                        ucid = str(row[1] or "").strip()
+                        if campus_id and ucid:
+                            found[campus_id] = ucid
+            finally:
+                _quietly(cursor.close)
+        except BannerOracleError:
+            raise
+        except Exception as exc:
+            raise BannerOracleError(f"Banner UCID lookup failed: {exc}") from exc
+        finally:
+            _quietly(connection.close)
+        return found
 
     # --- writes ----------------------------------------------------------
 

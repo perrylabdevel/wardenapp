@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     banner_db_deactivate_other_rows: bool = Field(
         default=True, alias="BANNER_DB_DEACTIVATE_OTHER_ROWS"
     )
+    # Where Banner keeps the UCID, read back into AD's extensionAttribute9.
+    # Defaults to Ellucian's UDC identifier map; confirm against your instance
+    # with scripts/check_banner_db.py before filling anything from it.
+    banner_db_ucid_table: str = Field(default="GOBUMAP", alias="BANNER_DB_UCID_TABLE")
+    banner_db_ucid_column: str = Field(default="GOBUMAP_UDC_ID", alias="BANNER_DB_UCID_COLUMN")
+    banner_db_ucid_pidm_column: str = Field(
+        default="GOBUMAP_PIDM", alias="BANNER_DB_UCID_PIDM_COLUMN"
+    )
 
     # Legacy ORDS service for the same write. Superseded by BANNER_DB_* above and
     # kept for installs whose DBA prefers the REST boundary; when both are set,

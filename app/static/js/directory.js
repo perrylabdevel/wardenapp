@@ -12,6 +12,7 @@ import {
   enableAdAccounts,
   fetchAdDirectory,
   fetchBannerEmailStatus,
+  fillUcidFromBanner,
   postBannerStudentEmailBatch,
   runRemediation,
 } from "./api.js";
@@ -689,6 +690,68 @@ async function runBulkSsoDispatch(dryRun, button) {
   });
 }
 
+/**
+ * Fill extensionAttribute9 from Banner for the selection.
+ *
+ * Banner holds a UCID for everyone it knows, so the value AD is missing already
+ * exists in the system of record. Reading it from there beats matching a
+ * spreadsheet against an export by hand, and cannot transcribe a digit wrong.
+ *
+ * Deliberately not armed by a dry-run the way the Banner post is. This writes
+ * one attribute, only where AD has none, and reverses by clearing it — where a
+ * Banner post ends addresses and moves preferred flags in the system of record.
+ * The dry run is offered and worth taking; requiring it here would be ceremony.
+ */
+async function runBulkUcidFill(dryRun, button) {
+  const chosen = requireSelection();
+  const withoutUcid = chosen.filter((row) => !String(row.extension_attribute9 || "").trim());
+  const already = chosen.length - withoutUcid.length;
+
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Fill UCID on ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      tier: "medium",
+      intent: "extensionAttribute9 is read from Banner and written to AD.",
+      rows: accountRows(chosen, { tone: "warn" }),
+      notes: [
+        "Only accounts with no UCID are written. One that already holds a different "
+        + "value is reported as a conflict and left alone.",
+        ...(already
+          ? [`${already} of these already carry a UCID and will not be overwritten.`]
+          : []),
+      ],
+      phrase: "FILL",
+      confirmLabel: `Fill ${withoutUcid.length || chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "UCID fill (dry run)" : "Fill UCID from Banner",
+      dryRun,
+      activeLabel: dryRun ? "Asking Banner…" : "Filling UCIDs…",
+      work: () => fillUcidFromBanner({
+        distinguishedNames: chosen.map((row) => row.distinguished_name),
+        dryRun,
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) await load();
+      },
+    });
+    const counts = data.summary || {};
+    const conflicts = Number(counts.CONFLICT || 0);
+    if (conflicts) {
+      showToast(
+        `${conflicts} account(s) hold a different UCID than Banner — see the report`,
+        "warning",
+      );
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Asking Banner…" : "Filling…" });
+}
+
 // ---------- Banner (SIS) batch post ----------
 
 // What /api/banner/student-email/status answered, or null. The controls stay
@@ -751,6 +814,27 @@ function bannerBatchArmed() {
  * because the plan was computed for different people.
  */
 function syncBannerBatchControls() {
+  const ucidGroup = $("ue-dir-ucid-group");
+  const ucidSeparator = $("ue-dir-ucid-sep");
+  // The UCID fill reads Banner directly, so it needs the Oracle backend rather
+  // than merely "some Banner integration" — the ORDS path exposes one email
+  // endpoint and cannot answer this at all.
+  const canReadBanner = bannerStatus?.backend === "oracle";
+  ucidGroup?.classList.toggle("hidden", !canReadBanner);
+  ucidGroup?.classList.toggle("flex", canReadBanner);
+  ucidSeparator?.classList.toggle("hidden", !canReadBanner);
+  if (canReadBanner) {
+    applyPermissionGate($("ue-dir-ucid-dry-btn"), "user.update", {
+      enabledTitle: "Show which selected accounts Banner has a UCID for — writes nothing",
+      roleHint: "Observer and above",
+    });
+    applyPermissionGate($("ue-dir-ucid-btn"), "user.update", {
+      enabledTitle: "Write each missing extensionAttribute9 from Banner",
+      roleHint: "Observer and above",
+      commits: true,
+    });
+  }
+
   const group = $("ue-dir-banner-group");
   const separator = $("ue-dir-banner-sep");
   const configured = Boolean(bannerStatus?.configured);
@@ -1039,6 +1123,8 @@ export function wireDirectory({ onSelect } = {}) {
   wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
   $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
   $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
+  $("ue-dir-ucid-dry-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(true, btn)));
+  $("ue-dir-ucid-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(false, btn)));
   $("ue-dir-banner-dry-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(true, btn)));
   $("ue-dir-banner-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(false, btn)));
   // Asked once: whether Banner is reachable is a property of the install, not

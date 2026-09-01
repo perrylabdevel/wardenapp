@@ -264,6 +264,9 @@ See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full audited list. Headlines:
 
 - **Enable sign-in.** The security layer is merged but ships **off by default**; it must be
   turned on before any off-site access (see Access control above).
+- **UCID fill from Banner** — `extensionAttribute9` is read from Banner and written to
+  accounts that have none (Users → Directory), so the attribute no longer has to be
+  reconciled by hand. Confirm `BANNER_DB_UCID_*` points at the right table first.
 - **Banner ID posting** — writing a student's institutional email into Banner `GOREMAL`
   runs over a direct Oracle connection, from the account card (one student), the
   Directory selection bar (a batch), or the report of any live job that set a

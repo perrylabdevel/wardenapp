@@ -303,6 +303,10 @@ class UserBulkHealRequest(DryRunnable):
     run_adsync: bool = False
 
 
+class UcidFillRequest(DryRunnable):
+    distinguished_names: list[str] = Field(default_factory=list, max_length=500)
+
+
 class UserRenameRequest(DryRunnable):
     distinguished_name: str
     given_name: str
@@ -954,6 +958,26 @@ async def edit_ad_user(request: UserEditRequest) -> dict[str, Any]:
             get_user_editor_service().edit_user,
             request.distinguished_name,
             request.updates,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/fill-ucid")
+async def fill_ucid_from_banner(request: UcidFillRequest) -> dict[str, Any]:
+    """Fill extensionAttribute9 from Banner for accounts that have none.
+
+    A write to AD sourced from Banner, so it sits behind the same gates as any
+    other attribute edit: `user.update`, and `write.execute` to leave dry run.
+    """
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().fill_ucids_from_banner,
+            request.distinguished_names,
             dry_run=request.dry_run,
         )
     except ValueError as exc:

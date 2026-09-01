@@ -207,6 +207,7 @@ const COMMIT_BUTTON_IDS = [
   "ue-dir-disable-btn",
   "ue-dir-enable-btn",
   "ue-dir-heal-btn",
+  "ue-dir-ucid-btn",
   "ue-dir-sso-send-btn",
   "ue-disable-btn",
   "ue-dup-delete-btn",

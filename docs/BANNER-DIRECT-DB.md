@@ -105,6 +105,7 @@ The account needs exactly:
 
 ```sql
 grant select on saturn.spriden to warden_int;
+grant select on general.gobumap to warden_int;   -- UCID lookup; read-only
 grant select, insert, update on general.goremal to warden_int;
 ```
 
@@ -196,6 +197,28 @@ and rolls back without any DML.
 Because Banner is the system of record and AD is downstream of it, a wrong write
 here is heavier than a wrong write in AD. Point `BANNER_DB_DSN` at TEST and stay
 in dry-run until a posted row looks right in `SOAIDEN`/`GOAEMAL`.
+
+## Reading the UCID back into AD
+
+The connection also answers the reverse question. Banner holds a UCID for every person
+it knows, so an AD account missing `extensionAttribute9` can be filled from the system of
+record instead of from a hand-assembled spreadsheet — Users → Directory,
+**Fill UCID from Banner**. See
+[USER-EDITOR.md](USER-EDITOR.md#filling-a-missing-ucid-from-banner).
+
+That read is SELECT-only and aimed by three settings, because which table holds the UCID
+is a local decision:
+
+```ini
+BANNER_DB_UCID_TABLE=GOBUMAP          # Ellucian's UDC identifier map
+BANNER_DB_UCID_COLUMN=GOBUMAP_UDC_ID
+BANNER_DB_UCID_PIDM_COLUMN=GOBUMAP_PIDM
+```
+
+Table and column names cannot be bind variables, so these three are pattern-checked as
+Oracle identifiers before they reach a statement; every ID in the lookup is still bound.
+`scripts/check_banner_db.py <id>` prints the UCID it resolves, which is how you confirm
+the table is the right one before any account is written.
 
 ## Endpoints
 

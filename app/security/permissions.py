@@ -379,6 +379,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # --- user mutations ---
     ("PUT", "/api/ad/users/edit"): USER_UPDATE,
     ("POST", "/api/ad/users/heal-proxies"): USER_UPDATE,
+    ("POST", "/api/ad/users/fill-ucid"): USER_UPDATE,
     ("POST", "/api/ad/users/bulk-heal-proxies"): USER_UPDATE,
     ("POST", "/api/ad/users/rename"): USER_RENAME,
     ("POST", "/api/ad/users/reset-password"): USER_PASSWORD_RESET,

@@ -40,7 +40,56 @@ Columns sort, drag to reorder, and resize; the layout is remembered per browser.
 A value that is present but blank — a single space, which AD returns as readily as an empty
 attribute — counts as missing. It used to hide from the filter meant to find it.
 
+### Filling a missing UCID from Banner
+
+**Banner already holds one.** It is the system of record for the UCID, so the value AD
+is missing exists there for every person Banner knows — which makes the spreadsheet
+round trip below the fallback rather than the method.
+
+1. Filter **Missing → Missing UCID (ext9)**, select the accounts.
+2. **Dry-run UCID fill** shows what Banner has for each. Then **Fill UCID from Banner**
+   (typed `FILL`) writes `extensionAttribute9`.
+
+Requires the direct Banner connection (`BANNER_DB_*`) — the ORDS backend exposes one
+email endpoint and cannot answer this. The read is SELECT-only.
+
+| Row status | Meaning |
+|---|---|
+| `FILLED` / `DRY_FILL` | AD had none, Banner has one; written (or would be) |
+| `NO_CHANGE` | AD already matches Banner |
+| `CONFLICT` | **AD holds a different value — left alone** |
+| `SKIPPED` | No campus ID on the account, or Banner has no UCID for it |
+
+**A conflict is never resolved automatically.** A UCID that disagrees can mean AD is
+stale — or that the account is matched to the wrong person entirely, which is precisely
+the case an automatic overwrite would bury. Those rows are reported for a human.
+
+#### Confirming the source table first
+
+Which Banner table holds the UCID is a local decision, so it is configuration rather than
+an assumption in a query:
+
+```ini
+BANNER_DB_UCID_TABLE=GOBUMAP          # Ellucian's UDC identifier map
+BANNER_DB_UCID_COLUMN=GOBUMAP_UDC_ID
+BANNER_DB_UCID_PIDM_COLUMN=GOBUMAP_PIDM
+```
+
+The defaults are where a GUID-shaped UCID normally lives, but **confirm them before
+filling anything** — a wrong table would write the wrong value onto every selected
+account at once. The preflight prints what it resolves for a known ID:
+
+```bash
+python scripts/check_banner_db.py 200293426
+```
+
+Check that UCID against the student before trusting the fill. If it is wrong, point the
+three settings at the right table; `GORGUID` (Ethos GUIDs) is the other common answer.
+
 ### Filling a missing UCID from an import
+
+Use this when Banner is not the source — a UCID list from elsewhere, or accounts Banner
+does not know.
 
 1. Filter: **Type** to student (or staff), **Missing → Missing UCID (ext9)**.
 2. **Export for import** — the button beside Export CSV. The file uses the *importer's*
@@ -113,6 +162,7 @@ half-ticked rather than on or off.
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
 | SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login instructions |
+| Dry-run UCID fill / Fill UCID from Banner | Reads each account's UCID from Banner and writes `extensionAttribute9` where AD has none |
 | Dry-run Banner post / Post to Banner | Writes each selected account's mail address onto its Banner record, matched on the campus ID |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
@@ -711,6 +761,7 @@ POST /api/ad/users/plan-create
 POST /api/ad/users/create
 PUT  /api/ad/users/edit
 POST /api/ad/users/heal-proxies
+POST /api/ad/users/fill-ucid
 POST /api/ad/users/rename
 POST /api/ad/users/cloud-check
 GET  /api/ad/users/auth-phone?dn=...|cloud_id=...

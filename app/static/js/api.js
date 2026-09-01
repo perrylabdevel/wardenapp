@@ -1123,6 +1123,21 @@ export async function linkSyncAnchor({ distinguishedName = "", cloudId = "", dry
  * The account card hides the whole panel when this says `unconfigured`, so an
  * install without Banner access is not offered a button that cannot work.
  */
+/**
+ * Fill extensionAttribute9 from Banner for the given accounts.
+ *
+ * Only ever writes an attribute AD has empty — a differing value comes back as
+ * a CONFLICT row and is left alone.
+ */
+export async function fillUcidFromBanner({ distinguishedNames = [], dryRun = true }) {
+  const response = await fetch("/api/ad/users/fill-ucid", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ distinguished_names: distinguishedNames, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function fetchBannerEmailStatus() {
   const response = await fetch("/api/banner/student-email/status");
   return parseJson(response);

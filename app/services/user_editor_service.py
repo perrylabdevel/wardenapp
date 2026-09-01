@@ -921,6 +921,136 @@ class UserEditorService(ConfigBackedService):
         self.audit.save_job(job)
         return job
 
+    def fill_ucids_from_banner(
+        self,
+        distinguished_names: list[str],
+        *,
+        dry_run: bool = True,
+    ) -> ImportJob:
+        """Fill `extensionAttribute9` from Banner for accounts that have none.
+
+        Banner holds a UCID for every person it knows, so the value AD is
+        missing already exists in the system of record — reading it from there
+        beats assembling a spreadsheet by hand, and cannot transcribe a digit
+        wrong.
+
+        The rule is FILL's, and deliberately so: an attribute that is **empty**
+        in AD gets written, and one that already holds a different value is
+        reported as a conflict and left alone. Overwriting is a separate
+        decision from filling, and it is not one a batch should make quietly —
+        AD may be right and Banner stale, or the account may be matched to the
+        wrong person entirely, and that second case is exactly what a
+        conflicting UCID looks like.
+        """
+        from app.services.banner_email_service import BannerEmailService
+
+        self.reload_config()
+        self._editor_enabled()
+        job = self.audit.create_job(
+            dry_run=dry_run, source_files=[], run_type="ucid_fill", target_ou=""
+        )
+
+        wanted = [dn for dn in distinguished_names if str(dn or "").strip()]
+        if not wanted:
+            raise ValueError("Select at least one account.")
+
+        with self._ad_client() as client:
+            accounts = []
+            for user_dn in wanted:
+                try:
+                    detail = client.get_user_detail(user_dn)
+                except Exception as exc:
+                    accounts.append((user_dn, None, str(exc)))
+                    continue
+                accounts.append((user_dn, detail, ""))
+
+            campus_ids = [
+                str((detail or {}).get("extension_attribute3") or "").strip()
+                for _, detail, _ in accounts
+            ]
+            try:
+                ucids = BannerEmailService().lookup_ucids([cid for cid in campus_ids if cid])
+            except Exception as exc:
+                # One lookup covers the whole batch, so a failure here is the
+                # batch's failure — every row says the same true thing rather
+                # than the job reporting a partial result it never attempted.
+                for user_dn, detail, _ in accounts:
+                    self.audit.append_event(job, {
+                        "action": "FILL_UCID",
+                        "status": "FAILED",
+                        "distinguished_name": user_dn,
+                        "display_name": (detail or {}).get("display_name", ""),
+                        "extension_attribute3": (detail or {}).get("extension_attribute3", ""),
+                        "messages": [f"Banner lookup failed: {exc}"],
+                    })
+                self.audit.summarize(job)
+                self.audit.save_job(job)
+                return job
+
+            for user_dn, detail, error in accounts:
+                row: dict[str, Any] = {
+                    "action": "FILL_UCID",
+                    "distinguished_name": user_dn,
+                    "display_name": (detail or {}).get("display_name", ""),
+                    "sam_account_name": (detail or {}).get("sam_account_name", ""),
+                    "extension_attribute3": (detail or {}).get("extension_attribute3", ""),
+                    "extension_attribute9": (detail or {}).get("extension_attribute9", ""),
+                }
+                if error or detail is None:
+                    row.update(status="FAILED", messages=[error or "Account not found in AD"])
+                    self.audit.append_event(job, row)
+                    continue
+
+                campus_id = str(detail.get("extension_attribute3") or "").strip()
+                current = str(detail.get("extension_attribute9") or "").strip()
+                banner_ucid = ucids.get(campus_id.upper(), "") if campus_id else ""
+
+                if not campus_id:
+                    row.update(
+                        status="SKIPPED",
+                        messages=["No campus ID on the account, so Banner cannot be asked."],
+                    )
+                elif not banner_ucid:
+                    row.update(
+                        status="SKIPPED",
+                        messages=[f"Banner holds no UCID for ID {campus_id}."],
+                    )
+                elif current and current == banner_ucid:
+                    row.update(status="NO_CHANGE", messages=["Already matches Banner."])
+                elif current:
+                    row.update(
+                        status="CONFLICT",
+                        banner_ucid=banner_ucid,
+                        messages=[
+                            f"AD holds {current}, Banner holds {banner_ucid}. Left alone — "
+                            "a differing UCID can mean the account is matched to the wrong person."
+                        ],
+                    )
+                elif dry_run:
+                    row.update(
+                        status="DRY_FILL",
+                        banner_ucid=banner_ucid,
+                        messages=[f"Would set extensionAttribute9 to {banner_ucid}."],
+                    )
+                else:
+                    try:
+                        client.update_user_attributes(
+                            user_dn, {"extensionAttribute9": banner_ucid}
+                        )
+                        row.update(
+                            status="FILLED",
+                            extension_attribute9=banner_ucid,
+                            banner_ucid=banner_ucid,
+                            messages=[f"Set extensionAttribute9 to {banner_ucid}."],
+                        )
+                    except Exception as exc:
+                        row.update(status="FAILED", messages=[str(exc)])
+                self.audit.append_event(job, row)
+
+        self.audit.summarize(job)
+        self.audit.save_job(job)
+        return job
+
     def _heal_one(
         self,
         client: Any,
