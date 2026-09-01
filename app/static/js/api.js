@@ -719,6 +719,7 @@ export function directoryExportUrl({
   ou = "",
   staleDays = null,
   missing = "",
+  ids = "",
   // "" is the grid's own columns; "student"/"staff" is the importer's layout.
   layout = "",
   sort = "display_name",
@@ -728,6 +729,7 @@ export function directoryExportUrl({
 } = {}) {
   const params = new URLSearchParams({ status, user_type: userType, sort, order });
   if (q) params.set("q", q);
+  if (ids) params.set("ids", ids);
   if (ou) params.set("ou", ou);
   if (staleDays) params.set("stale_days", String(staleDays));
   if (missing) params.set("missing", missing);
@@ -744,6 +746,7 @@ export async function fetchAdDirectory({
   ou = "",
   staleDays = null,
   missing = "",
+  ids = "",
   sort = "display_name",
   order = "asc",
   offset = 0,
@@ -761,6 +764,7 @@ export async function fetchAdDirectory({
     limit: String(limit),
   });
   if (q) params.set("q", q);
+  if (ids) params.set("ids", ids);
   if (ou) params.set("ou", ou);
   if (staleDays !== null && staleDays !== "") params.set("stale_days", String(staleDays));
   if (missing) params.set("missing", missing);

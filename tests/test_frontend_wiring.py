@@ -696,3 +696,54 @@ def test_workspace_tabs_are_wired_from_the_markup_not_one_by_one() -> None:
     assert 'querySelectorAll(".workspace-tab")' in app_js, (
         "nothing wires the workspace tabs from the markup"
     )
+
+
+def test_the_browser_and_the_server_find_the_same_campus_ids() -> None:
+    """The paste box and the filter must agree on what an ID is.
+
+    The browser extracts IDs to send, and the server filters on them. If the two
+    patterns drifted, a paste would quietly select a different set of accounts
+    than the operator read off their screen — the kind of disagreement that
+    shows up as "why is this student missing" long after the paste.
+    """
+    from app.transform.paste_list import extract_campus_ids
+
+    source = (JS_DIR / "directory.js").read_text(encoding="utf-8")
+    match = re.search(r"const CAMPUS_ID_RE = /(?P<pattern>.+?)/gi;", source)
+    assert match, "CAMPUS_ID_RE moved or changed shape"
+
+    # The JS literal, as a Python pattern. Both are plain \b/\d constructs.
+    js_pattern = re.compile(match.group("pattern"), re.IGNORECASE)
+
+    pasted = "\n".join(
+        [
+            "Bryant\tTaurus\tRashad\tV00192594",
+            "Buford\tDakira\tKeshunna\tV00192595",
+            "Hernandez Maria Jose V00197345",
+            "200293426",
+            "Any assistance you can provide would be greatly appreciated.",
+            "V00192594",
+            "short 1234",
+        ]
+    )
+
+    server_ids, server_unmatched = extract_campus_ids(pasted)
+
+    browser_ids: list[str] = []
+    browser_unmatched: list[str] = []
+    for line in pasted.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        found = js_pattern.findall(stripped)
+        if not found:
+            browser_unmatched.append(stripped)
+            continue
+        for value in found:
+            candidate = value.upper()
+            if candidate not in browser_ids:
+                browser_ids.append(candidate)
+
+    assert browser_ids == server_ids
+    assert browser_unmatched == server_unmatched
+    assert server_ids == ["V00192594", "V00192595", "V00197345", "200293426"]

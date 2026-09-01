@@ -671,9 +671,21 @@
                 <span id="ue-dir-cache" class="text-[11px] text-slate-500">—</span>
                 <button type="button" id="ue-dir-export-btn" class="btn btn-secondary text-xs" title="Download every account matching these filters as CSV">Export CSV</button>
                 <button type="button" id="ue-dir-export-import-btn" class="btn btn-secondary text-xs" title="Download the matched accounts using the importer's own column names, ready to fill in and feed back to Import → Preview">Export for import</button>
+                <button type="button" id="ue-dir-paste-btn" class="btn btn-secondary text-xs" title="Paste a list of campus IDs — from an email, a ticket, a spreadsheet — and show exactly those accounts">Paste list</button>
                 <button type="button" id="ue-dir-reset-cols-btn" class="btn btn-secondary text-xs" title="Reset column order and widths">Reset columns</button>
               </div>
             </div>
+
+            <div id="ue-dir-paste-panel" class="mb-2 hidden rounded-md border border-sky-500/30 bg-sky-500/5 p-3">
+              <label class="field-label" for="ue-dir-paste-input">Paste campus IDs — surrounding text is ignored</label>
+              <textarea id="ue-dir-paste-input" rows="5" spellcheck="false" class="field-input font-mono text-xs" placeholder="Bryant&#9;Taurus&#9;Rashad&#9;V00192594&#10;Buford&#9;Dakira&#9;Keshunna&#9;V00192595&#10;&#10;…or one ID per line"></textarea>
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" id="ue-dir-paste-apply-btn" class="btn btn-primary text-xs">Show these accounts</button>
+                <button type="button" id="ue-dir-paste-clear-btn" class="btn btn-secondary text-xs">Clear</button>
+                <p id="ue-dir-paste-hint" class="text-[11px] text-slate-400"></p>
+              </div>
+            </div>
+            <p id="ue-dir-paste-state" class="mb-2 hidden rounded-md border border-sky-500/30 bg-sky-500/5 px-3 py-1.5 text-xs text-sky-100"></p>
 
             <div class="mb-2 flex flex-wrap items-center gap-2">
               <input id="ue-dir-q" type="search" class="field-input field-input-compact w-52" placeholder="Search name, ID, SAM, mail…" aria-label="Filter the directory" />

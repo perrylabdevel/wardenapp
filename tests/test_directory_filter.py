@@ -17,6 +17,7 @@ from app.transform.directory_filter import (
     normalize_filters,
     ou_dn_index,
     sort_rows,
+    unmatched_pasted_ids,
 )
 
 STUDENT_OU = "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
@@ -254,3 +255,48 @@ def test_normalize_accepts_valid_values_case_insensitively() -> None:
 def test_negative_stale_days_is_dropped() -> None:
     assert normalize_filters(stale_days=-5).stale_days is None
     assert normalize_filters(stale_days=0).stale_days == 0
+
+
+# ---------- pasted campus IDs ----------
+
+
+def test_a_pasted_list_shows_exactly_those_accounts() -> None:
+    rows = build_rows(
+        [
+            _user(sam="a", ext3="V00192594"),
+            _user(sam="b", ext3="V00192595"),
+            _user(sam="c", ext3="200293426"),
+        ],
+        RULES,
+    )
+    matched = filter_rows(rows, normalize_filters(ids=["V00192594", "200293426"]))
+    assert sorted(r["sam_account_name"] for r in matched) == ["a", "c"]
+
+
+def test_a_pasted_v_form_id_matches_the_bare_digits_in_ad() -> None:
+    # Both spellings are in use, and an email pastes whichever the sender had.
+    rows = build_rows([_user(sam="a", ext3="00192594")], RULES)
+    assert len(filter_rows(rows, normalize_filters(ids=["V00192594"]))) == 1
+
+
+def test_pasted_ids_are_deduplicated_in_order() -> None:
+    filters = normalize_filters(ids=["v00192594", " V00192595 ", "V00192594"])
+    assert filters.ids == ("V00192594", "V00192595")
+
+
+def test_an_account_with_no_campus_id_never_matches_a_paste() -> None:
+    rows = build_rows([_user(sam="a", ext3="")], RULES)
+    assert filter_rows(rows, normalize_filters(ids=["V00192594"])) == []
+
+
+def test_the_ids_that_found_nobody_are_reported() -> None:
+    rows = build_rows([_user(sam="a", ext3="V00192594")], RULES)
+    filters = normalize_filters(ids=["V00192594", "V00999999"])
+    matched = filter_rows(rows, filters)
+
+    assert unmatched_pasted_ids(matched, filters.ids) == ["V00999999"]
+
+
+def test_nothing_pasted_reports_nothing_missing() -> None:
+    rows = build_rows([_user(sam="a")], RULES)
+    assert unmatched_pasted_ids(rows, ()) == []

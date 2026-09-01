@@ -749,6 +749,7 @@ def export_ad_directory(
     ou: str = Query(default=""),
     stale_days: int | None = Query(default=None, ge=0),
     missing: str = Query(default=""),
+    ids: str = Query(default=""),
     sort: str = Query(default="display_name"),
     order: str = Query(default="asc"),
     include_non_person: bool = Query(default=False),
@@ -794,6 +795,7 @@ def export_ad_directory(
         ou=ou,
         stale_days=stale_days,
         missing=missing,
+        ids=[value for value in ids.split(",") if value.strip()],
     )
     csv_text = service.export_csv(
         filters=filters,
@@ -820,6 +822,10 @@ async def list_ad_directory(
     ou: str = Query(default=""),
     stale_days: int | None = Query(default=None, ge=0),
     missing: str = Query(default=""),
+    # A pasted list of campus IDs, comma-separated. When present the grid shows
+    # exactly those accounts, so a list out of an email can be worked with the
+    # same selection, actions and export as any other view.
+    ids: str = Query(default="", max_length=8000),
     sort: str = Query(default="display_name"),
     order: str = Query(default="asc"),
     offset: int = Query(default=0, ge=0),
@@ -837,6 +843,7 @@ async def list_ad_directory(
         ou=ou,
         stale_days=stale_days,
         missing=missing,
+        ids=[value for value in ids.split(",") if value.strip()],
     )
     try:
         return await asyncio.to_thread(

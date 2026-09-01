@@ -16,6 +16,7 @@ from app.ad.user_record import ADUserRecord, filter_excluded_ous
 from app.services.ad_audit_service import AdAuditService
 from app.services.snapshot_service import DirectorySnapshot, SnapshotService
 from app.transform.directory_filter import (
+    unmatched_pasted_ids,
     DEFAULT_SORT,
     DirectoryFilters,
     UserTypeRules,
@@ -232,6 +233,11 @@ class DirectoryService(ConfigBackedService):
         return {
             "rows": page,
             "total": total,
+            # Which pasted IDs found nobody. Computed over every match rather
+            # than the page, because the answer an operator needs — "these four
+            # students have no account" — is about the whole list, and paging
+            # would otherwise turn it into a different answer per screen.
+            "unmatched_ids": unmatched_pasted_ids(matched, (filters or DirectoryFilters()).ids),
             "scanned_total": scanned_total,
             "offset": safe_offset,
             "limit": safe_limit,

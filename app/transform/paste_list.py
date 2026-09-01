@@ -19,6 +19,45 @@ from app.transform.source_parser import SourceRow, CsvFormat
 _ID_SUFFIX_RE = re.compile(r"^(?P<name>.+)[\s-]+(?P<id>(?:V\d+|\d{9}))$", re.IGNORECASE)
 
 
+#: A campus ID anywhere in a line, rather than anchored to its end.
+#:
+#: `_ID_SUFFIX_RE` above wants "name then ID", which is the shape people type.
+#: What arrives pasted out of a mail or a Word table is a row of columns —
+#: surname, first, middle, ID — and sometimes just a column of bare IDs. For
+#: picking accounts out of the directory the surrounding columns do not matter
+#: at all, so this looks for the ID wherever it sits and ignores the rest.
+_ID_ANYWHERE_RE = re.compile(r"\b(?:V\d{6,}|\d{9})\b", re.IGNORECASE)
+
+
+def extract_campus_ids(text: str) -> tuple[list[str], list[str]]:
+    """Every campus ID in some pasted text, and the lines that held none.
+
+    Order is preserved and duplicates dropped, so a list pasted twice does not
+    select an account twice. The unmatched lines are returned rather than
+    discarded: a row that quietly failed to parse is the difference between
+    "this student has no account" and "I never looked them up", and only one of
+    those is worth acting on.
+    """
+    seen: set[str] = set()
+    ids: list[str] = []
+    unmatched: list[str] = []
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        found = _ID_ANYWHERE_RE.findall(line)
+        if not found:
+            unmatched.append(line)
+            continue
+        for value in found:
+            campus_id = value.strip().upper()
+            if campus_id in seen:
+                continue
+            seen.add(campus_id)
+            ids.append(campus_id)
+    return ids, unmatched
+
+
 @dataclass
 class PasteListLine:
     line_number: int

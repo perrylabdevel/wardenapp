@@ -89,6 +89,38 @@ let onSelectUser = null;
 // never "everything that matches", so carrying it across pages stays safe.
 let selected = new Map();
 
+// Mirrors _ID_ANYWHERE_RE in app/transform/paste_list.py. Kept in step by
+// tests/test_frontend_wiring.py, because a browser that extracted a different
+// set from the same paste than the server would filter on would be a silent
+// disagreement about which accounts the operator is looking at.
+const CAMPUS_ID_RE = /\b(?:V\d{6,}|\d{9})\b/gi;
+
+/** Every campus ID in pasted text, deduped in order, plus the lines with none. */
+function extractCampusIds(text) {
+  const seen = new Set();
+  const ids = [];
+  const unmatched = [];
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const found = line.match(CAMPUS_ID_RE);
+    if (!found) {
+      unmatched.push(line);
+      continue;
+    }
+    for (const value of found) {
+      const id = value.toUpperCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return { ids, unmatched };
+}
+
+// The pasted list currently narrowing the grid, or empty.
+let pastedIds = [];
+
 function currentFilters() {
   return {
     q: ($("ue-dir-q")?.value || "").trim(),
@@ -99,7 +131,33 @@ function currentFilters() {
     missing: $("ue-dir-missing")?.value || "",
     includeNonPerson: Boolean($("ue-dir-non-person")?.checked),
     includeExcludedOus: Boolean($("ue-dir-excluded-ous")?.checked),
+    ids: pastedIds.join(","),
   };
+}
+
+/**
+ * Say what the pasted list is doing to the grid, and what it could not find.
+ *
+ * The unmatched line is the point of this: an ID that found nobody and an ID
+ * nobody pasted look identical in a grid, and the first is the one that means
+ * a student has no account — which is usually why the list was sent.
+ */
+function renderPasteState(unmatchedIds) {
+  const state = $("ue-dir-paste-state");
+  if (!state) return;
+  if (!pastedIds.length) {
+    state.classList.add("hidden");
+    state.textContent = "";
+    return;
+  }
+  const missing = Array.isArray(unmatchedIds) ? unmatchedIds : [];
+  const found = pastedIds.length - missing.length;
+  const parts = [`Showing ${found} of ${pastedIds.length} pasted ID(s).`];
+  if (missing.length) {
+    parts.push(`No account for: ${missing.join(", ")}`);
+  }
+  state.textContent = parts.join(" ");
+  state.classList.remove("hidden");
 }
 
 function formatAge(days) {
@@ -454,6 +512,7 @@ async function load({ refresh = false } = {}) {
   const count = $("ue-dir-count");
   if (count) count.textContent = `${total.toLocaleString()} matching`;
 
+  renderPasteState(result.unmatched_ids);
   renderOuFilter(result.facets);
   setDiscoveredOus(ouDns);
   renderCacheState(result);
@@ -1172,6 +1231,66 @@ export function wireDirectory({ onSelect } = {}) {
       order: sortOrder,
       layout: filters.userType,
     });
+  });
+  $("ue-dir-paste-btn")?.addEventListener("click", () => {
+    const panel = $("ue-dir-paste-panel");
+    const opening = panel?.classList.contains("hidden");
+    panel?.classList.toggle("hidden");
+    if (opening) $("ue-dir-paste-input")?.focus();
+  });
+  $("ue-dir-paste-input")?.addEventListener("input", (event) => {
+    const { ids, unmatched } = extractCampusIds(event.target.value);
+    const hint = $("ue-dir-paste-hint");
+    if (!hint) return;
+    if (!ids.length) {
+      hint.textContent = event.target.value.trim()
+        ? "No campus IDs found — expected V followed by digits, or nine digits."
+        : "";
+      return;
+    }
+    hint.textContent = `${ids.length} ID(s) found`
+      + (unmatched.length ? `, ${unmatched.length} line(s) with none` : "");
+  });
+  $("ue-dir-paste-apply-btn")?.addEventListener("click", () => {
+    const { ids } = extractCampusIds($("ue-dir-paste-input")?.value || "");
+    if (!ids.length) {
+      showToast("No campus IDs found in the pasted text", "warning");
+      return;
+    }
+    pastedIds = ids;
+    // The pasted list is the whole point of this view, so it must not fight the
+    // filters left over from whatever was on screen before — an ID excluded by
+    // a stale "Missing mail" would read as "this student has no account".
+    const status = $("ue-dir-status");
+    const type = $("ue-dir-type");
+    const stale = $("ue-dir-stale");
+    const missing = $("ue-dir-missing");
+    const search = $("ue-dir-q");
+    if (status) status.value = "all";
+    if (type) type.value = "all";
+    if (stale) stale.value = "";
+    if (missing) missing.value = "";
+    if (search) search.value = "";
+    // Disabled and service accounts are exactly who turns up in a "cannot log
+    // in" list, so a paste looks everywhere rather than in the default view.
+    const nonPerson = $("ue-dir-non-person");
+    const excluded = $("ue-dir-excluded-ous");
+    if (nonPerson) nonPerson.checked = true;
+    if (excluded) excluded.checked = true;
+    $("ue-dir-paste-panel")?.classList.add("hidden");
+    offset = 0;
+    clearSelection();
+    load().catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-dir-paste-clear-btn")?.addEventListener("click", () => {
+    pastedIds = [];
+    const input = $("ue-dir-paste-input");
+    if (input) input.value = "";
+    const hint = $("ue-dir-paste-hint");
+    if (hint) hint.textContent = "";
+    offset = 0;
+    clearSelection();
+    load().catch((err) => showToast(String(err), "error"));
   });
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);

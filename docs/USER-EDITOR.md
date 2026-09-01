@@ -127,6 +127,41 @@ use the arrow keys (hold shift for bigger steps).
 The same grip appears in two other places: between the **sidebar and the workspace** (double-click
 resets it to the default width), and in **Jobs**, between the job list and the report sheet.
 
+### Paste list
+
+**Paste list** in the Directory toolbar takes a list of campus IDs — from an email, a
+ticket, a spreadsheet, a Word table — and narrows the grid to exactly those accounts.
+Everything else then works as normal: selection, the full action bar, columns, Copy TSV,
+both exports.
+
+Surrounding text is ignored, so the thing people actually send pastes as-is:
+
+```
+Bryant    Taurus    Rashad     V00192594
+Buford    Dakira    Keshunna   V00192595
+Any assistance you can provide would be greatly appreciated.
+```
+
+IDs are found wherever they sit on the line — `V` followed by digits, or nine bare
+digits — deduplicated, and matched against `extensionAttribute3` in either spelling, so a
+pasted `V00192594` finds the account whether AD stores the V-form or the bare digits.
+
+**IDs that found nobody are named** above the grid: *"Showing 9 of 10 pasted ID(s). No
+account for: V00197348."* That line is the point of the feature as often as the grid is —
+an ID with no account and an ID nobody pasted look identical in a list of results, and
+the first is usually why the list was sent.
+
+Applying a paste **clears the other filters** and turns on service accounts and excluded
+OUs. A "cannot log in" list is exactly where a disabled account or one sitting in the
+DISABLED OU turns up, and leaving a stale filter in place would report those as having no
+account at all.
+
+**Clear** drops the list and returns the grid to its filters.
+
+This differs from the **Paste list mode** beside Directory, which resolves *names* with
+candidate disambiguation and shows a found/not-found report. Use that when you have names
+and no IDs; use this when you have IDs and want to act on the accounts.
+
 ### Export CSV
 
 **Export CSV** in the Directory toolbar downloads **every account the current filters match** — not
