@@ -423,6 +423,27 @@ class BannerOracleClient:
                 if dry_run or not changed:
                     connection.rollback()
                 else:
+                    # Make room before taking the flag, not after.
+                    #
+                    # Banner allows one preferred address per person, and a
+                    # student who already has an FA or CAMP address usually has
+                    # it preferred. Writing the SCH row first meant that for the
+                    # length of one statement the person had two, which is the
+                    # state a one-preferred constraint exists to reject — so
+                    # adding a school address failed on exactly the accounts
+                    # that already had an address somewhere else.
+                    #
+                    # Clearing first is also the safe order where Banner does
+                    # not enforce it: the window where the flag sits on nothing
+                    # is inside this transaction and never observed, while the
+                    # window where it sat on two rows was real.
+                    #
+                    # Both write paths, not just the insert: an address already
+                    # on file being reactivated takes the flag the same way.
+                    if self.config.preferred_ind == "Y" and preferred_cleared:
+                        self._clear_other_preferred(
+                            cursor, pidm, email_address, expected=len(preferred_cleared)
+                        )
                     if action == "INSERT":
                         self._insert_row(cursor, pidm, email_address)
                     else:
@@ -430,10 +451,6 @@ class BannerOracleClient:
                     if self.config.deactivate_other_rows and superseded:
                         self._deactivate_other_rows(
                             cursor, pidm, email_address, expected=len(superseded)
-                        )
-                    if self.config.preferred_ind == "Y":
-                        self._clear_other_preferred(
-                            cursor, pidm, email_address, expected=len(preferred_cleared)
                         )
                     connection.commit()
 

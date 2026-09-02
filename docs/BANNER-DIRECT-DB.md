@@ -170,6 +170,20 @@ person. Within that person, the count varies by statement:
 The last two are *meant* to touch several rows — that is what "one active
 address per code" and "one preferred address per person" require.
 
+**Order matters, and the preferred flag is freed first.** A student who already has
+an address under another code — `FA`, `CAMP` — usually has it preferred. Writing the
+new `SCH` row before clearing that flag would leave the person holding two preferred
+addresses for the length of one statement, which is the state a one-preferred
+constraint exists to reject, so adding a school address would fail on exactly the
+accounts that already had an address somewhere else. Clearing first is also the safe
+order where Banner does not enforce it: the moment when the flag sits on nothing is
+inside the transaction and never observed.
+
+**An address under another code is never ended.** Only the preferred flag moves. `FA`
+stays active and keeps its address — it is a different kind of address, not an older
+spelling of this one. Set `BANNER_DB_PREFERRED_IND=N` if `SCH` should not take the
+flag at all, and no other code is touched in any way.
+
 Each statement's row count is checked against what the dry-run's plan predicted,
 and **a mismatch rolls the whole post back** rather than committing. Two things
 make that worth doing rather than assuming:

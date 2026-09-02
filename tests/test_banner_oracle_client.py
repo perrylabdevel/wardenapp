@@ -442,3 +442,116 @@ def test_ending_several_previous_addresses_expects_all_of_them():
     assert sorted(result["superseded_emails"]) == ["old.one@mvsu.edu", "old.two@mvsu.edu"]
     assert connection.commits == 1
     assert connection.rollbacks == 0
+
+
+def _statement_kinds(connection):
+    """The writes in the order they were sent, named by what they do."""
+    kinds = []
+    for statement, _ in connection.statements:
+        lowered = statement.lower()
+        if lowered.startswith("select"):
+            continue
+        if lowered.startswith("insert"):
+            kinds.append("insert")
+        elif "goremal_status_ind = 'i'" in lowered:
+            kinds.append("deactivate")
+        elif "goremal_preferred_ind = 'n'" in lowered and "not (" in lowered:
+            kinds.append("clear_preferred")
+        else:
+            kinds.append("update")
+    return kinds
+
+
+def test_the_preferred_flag_is_freed_before_the_new_row_takes_it():
+    # A student with an FA address usually has it preferred. Writing the SCH row
+    # first left the person holding two preferred addresses for the length of a
+    # statement — the state a one-preferred-per-person constraint rejects, so
+    # adding a school address failed on exactly the accounts that already had
+    # an address under another code.
+    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "Y")])
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["status"] == "UPDATED"
+    assert _statement_kinds(connection) == ["clear_preferred", "insert"]
+    assert connection.commits == 1
+
+
+def test_the_same_order_holds_when_an_existing_row_is_reactivated():
+    # The update path takes the flag exactly as the insert path does, so it has
+    # to free it first for the same reason.
+    client, connection = build(
+        goremal=[
+            ("SCH", "celeste.brown@mvsu.edu", "I", "N"),
+            ("FA", "aid.office@mvsu.edu", "A", "Y"),
+        ],
+    )
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["action"] == "UPDATE"
+    assert _statement_kinds(connection) == ["clear_preferred", "update"]
+
+
+def test_an_address_under_another_code_is_never_ended():
+    # Only the preferred flag moves. The FA address itself stays active — it is
+    # a different kind of address, not an older spelling of this one.
+    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "Y")])
+
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert result["superseded_emails"] == []
+    assert "deactivate" not in _statement_kinds(connection)
+    assert result["preferred_cleared"] == ["FA aid.office@mvsu.edu"]
+
+
+def test_nothing_is_cleared_when_no_other_row_holds_the_flag():
+    # The statement is skipped rather than run with an expected count of zero:
+    # a write that is known to change nothing should not be sent at all.
+    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "N")])
+
+    client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert _statement_kinds(connection) == ["insert"]
+
+
+def test_an_install_that_does_not_set_preferred_touches_no_other_code():
+    config = BannerOracleConfig(
+        dsn="d", user="u", password="p", email_type_code="SCH", preferred_ind="N"
+    )
+    connection = FakeConnection([(123456,)], [("FA", "aid.office@mvsu.edu", "A", "Y")])
+    client = BannerOracleClient(config, connection_factory=lambda: connection)
+
+    client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
+    )
+
+    assert _statement_kinds(connection) == ["insert"]
