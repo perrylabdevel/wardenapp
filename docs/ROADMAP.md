@@ -209,15 +209,23 @@ personal-address column. Staff support needs an upstream Banner/Argos change fir
   `app/server_process.py` still matches the legacy `argos-ad-importer` string when
   detecting a running instance, so an install in a not-yet-renamed checkout directory
   is still recognized. Drop it once every install directory is renamed.
-- **Banner ID posting — shipped, unproven against a live batch.** Single posts (account card's
-  Mail tab), batches (Directory selection bar) posting from a job report (any live job
-  that set a student's address) and an opt-in post at the end of a live import are all on
-  screen, dry-run gated and audited; none has run live beyond a test student. Pending from the DBA: confirmation
-  of `SCH` as the email code Warden may maintain, the `GOREMAL_DATA_ORIGIN` value to stamp
-  (`Banner` today, from the reference statement), and a **least-privilege Oracle account** —
-  TEST currently connects as `BANINST1`, the Banner owner schema, which can write every
-  table in the product and makes Warden's rows indistinguishable from any other process,
-  since `GOREMAL_USER_ID` is stamped from Oracle's `USER`. Grants in
+- **Banner integration — shipped, unproven live, blocked on the DBA.** Posting a student's
+  email (account card, Directory selection, a job report, or the opt-in step at the end of
+  a live import) and reading the UCID back into `extensionAttribute9` are all on screen,
+  dry-run gated and audited. **Nothing has written to Banner beyond a dry run.** Four
+  things are outstanding from the DBA, confirmed still open:
+  - a **least-privilege Oracle account** — TEST connects as `BANINST1`, the Banner owner
+    schema, which can write every table in the product and makes Warden's rows
+    indistinguishable from any other process, since `GOREMAL_USER_ID` is stamped from
+    Oracle's `USER`;
+  - **`SCH`** as the email code Warden may maintain;
+  - the **`GOREMAL_DATA_ORIGIN`** value to stamp (`Banner` today, from the reference
+    statement);
+  - the **UCID source table** — `BANNER_DB_UCID_*` defaults to `GOBUMAP` on the strength of
+    a GUID-shaped sample, and the wrong table would write the wrong value onto every
+    selected account at once.
+
+  Grants, defaults and the preflight that confirms them are in
   [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md).
 - **`agent/banner-student-email-api` needs the rename applied** when it merges — it was
   branched before the rebrand and still carries `Argos` naming (including a

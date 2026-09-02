@@ -280,13 +280,27 @@ the usual CSV/JSON reports under `/api/jobs/{job_id}/report/...`.
 
 ## Still pending
 
-- **DBA confirmation of `SCH`** as the email code Warden may maintain, and of the
-  `GOREMAL_DATA_ORIGIN` value to stamp (`Banner` is what the reference statement
-  used; `Warden` would be more truthful about the origin and is a one-line
-  change in `.env`).
-- **The Oracle account and grants** above, in TEST first.
-- **A least-privilege Oracle account.** TEST currently connects as `BANINST1`; see
-  *The Oracle account* above for why that should not be what reaches production.
-- **A first live batch.** Single posts and batches are both on screen now (the account
-  card's Mail tab, and the Directory selection bar); run a small batch against TEST
-  before either is pointed at production.
+Confirmed outstanding as of the last session. None of these blocks a dry run; each
+blocks trusting a live one.
+
+**From the DBA:**
+
+- **A least-privilege Oracle account.** TEST currently connects as `BANINST1`, the
+  Banner owner schema — see *The Oracle account* above for why that should not be
+  what reaches production. Grants needed are listed there.
+- **`SCH` as the email code** Warden may maintain.
+- **The `GOREMAL_DATA_ORIGIN` value** to stamp. `Banner` is what the reference
+  statement used; `Warden` would be more truthful about the origin, and either is a
+  one-line change in `.env`.
+- **The UCID source table.** `BANNER_DB_UCID_*` defaults to `GOBUMAP` on the strength
+  of a GUID-shaped sample value, which is inference rather than knowledge of this
+  instance. Confirm it before the first fill — `python scripts/check_banner_db.py <id>`
+  prints the UCID it resolves, and the wrong table would write the wrong value onto
+  every selected account at once.
+
+**From us, once the above land:**
+
+- **A first live run of each path.** Nothing here has written to Banner beyond dry
+  runs: single post (account card), batch (Directory selection), post from a job
+  report, the opt-in post at the end of a live import, and the UCID fill. A single
+  test student on TEST first, then a small batch.
