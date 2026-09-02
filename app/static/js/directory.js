@@ -941,7 +941,7 @@ async function loadBannerStatus() {
 
 /** The counts that make an aggregate plan readable, off the dry-run's rows. */
 function summarizeBannerRows(jobRows) {
-  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [], movesPreferred: [] };
+  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [] };
   for (const row of jobRows) {
     if (row.status === "FAILED") summary.failed += 1;
     else if (row.banner_action === "INSERT") summary.insert += 1;
@@ -952,9 +952,6 @@ function summarizeBannerRows(jobRows) {
     else summary.noChange += 1;
     for (const ended of row.superseded_emails || []) {
       summary.ends.push(`${row.student_id}: ${ended}`);
-    }
-    for (const moved of row.preferred_cleared || []) {
-      summary.movesPreferred.push(`${row.student_id}: ${moved}`);
     }
   }
   return summary;
@@ -1014,12 +1011,6 @@ async function runBulkBannerPost(dryRun, button) {
     ];
     if (plan.ends.length) {
       notes.push(`Ends an address already on file for ${plan.ends.length} student(s).`);
-    }
-    if (plan.movesPreferred.length) {
-      notes.push(
-        `Moves the preferred flag for ${plan.movesPreferred.length} student(s) — Banner keeps `
-        + "one preferred address per person.",
-      );
     }
     if (plan.failed) {
       notes.push(`${plan.failed} row(s) failed the dry-run and will fail again.`);

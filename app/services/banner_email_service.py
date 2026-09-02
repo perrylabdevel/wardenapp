@@ -341,11 +341,9 @@ class BannerEmailService:
                     ),
                     banner_action=self._row_value(result, "action"),
                     # Carried onto the row so the account card can show what a
-                    # post would disturb beyond the address itself — a row ended
-                    # under this code, and the preferred flag moving off an
-                    # address under a different one.
+                    # post would disturb beyond the address itself: a row ended
+                    # under this code. Nothing under another code is touched.
                     superseded_emails=self._row_value(result, "superseded_emails", default=[]),
-                    preferred_cleared=self._row_value(result, "preferred_cleared", default=[]),
                     message=self._row_value(result, "message", "detail"),
                 )
             except (ValueError, BannerEmailApiError, BannerOracleError) as exc:

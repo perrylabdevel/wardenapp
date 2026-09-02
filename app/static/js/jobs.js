@@ -1676,9 +1676,6 @@ async function runBannerPostFromJobs(dryRun) {
     if (plan.ends.length) {
       notes.push(`Ends an address already on file for ${plan.ends.length} student(s).`);
     }
-    if (plan.movesPreferred.length) {
-      notes.push(`Moves the preferred flag for ${plan.movesPreferred.length} student(s).`);
-    }
     if (ageDays !== null && ageDays >= 1) {
       notes.push(
         `This report is ${ageDays} day(s) old. The addresses are as the import left them — `
@@ -1709,7 +1706,7 @@ async function runBannerPostFromJobs(dryRun) {
   setActivityPhase("run", "active", `${rows.length} student(s)…`);
   const data = await postBannerStudentEmailBatch({ rows, dryRun, confirm: "CONFIRM" });
 
-  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [], movesPreferred: [] };
+  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [] };
   for (const row of data.rows || []) {
     if (row.status === "FAILED") summary.failed += 1;
     else if (row.banner_action === "INSERT") summary.insert += 1;
@@ -1717,7 +1714,6 @@ async function runBannerPostFromJobs(dryRun) {
     else if (row.changed) summary.update += 1;
     else summary.noChange += 1;
     for (const ended of row.superseded_emails || []) summary.ends.push(ended);
-    for (const moved of row.preferred_cleared || []) summary.movesPreferred.push(moved);
   }
 
   if (dryRun) {
@@ -1742,9 +1738,6 @@ async function runBannerPostFromJobs(dryRun) {
   for (const row of data.rows || []) {
     for (const ended of row.superseded_emails || []) {
       appendActivityLog(`${row.student_id}: ends ${ended}`);
-    }
-    for (const moved of row.preferred_cleared || []) {
-      appendActivityLog(`${row.student_id}: preferred flag moves off ${moved}`);
     }
     if (row.status === "FAILED") {
       appendActivityLog(`${row.student_id}: ${row.message || "failed"}`, { level: "error" });

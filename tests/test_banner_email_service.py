@@ -53,7 +53,6 @@ def test_row_carries_what_the_post_would_disturb(service, monkeypatch):
             "new_email": "celeste.brown@mvsu.edu",
             "changed": True,
             "superseded_emails": ["old@mvsu.edu"],
-            "preferred_cleared": ["CAMP campus@mvsu.edu"],
             "message": "Warden would add the SCH email row.",
         },
     )
@@ -62,13 +61,12 @@ def test_row_carries_what_the_post_would_disturb(service, monkeypatch):
     assert row["pidm"] == 70442
     assert row["banner_action"] == "INSERT"
     assert row["superseded_emails"] == ["old@mvsu.edu"]
-    assert row["preferred_cleared"] == ["CAMP campus@mvsu.edu"]
     assert row["backend"] == "oracle"
 
 
-def test_a_backend_that_reports_neither_leaves_the_row_empty_not_missing(service, monkeypatch):
-    # The ORDS client returns neither key. The account card reads them
-    # unconditionally, so they have to be present and empty rather than absent.
+def test_a_backend_that_reports_nothing_leaves_the_row_empty_not_missing(service, monkeypatch):
+    # The ORDS client does not report superseded rows. The account card reads
+    # the key unconditionally, so it has to be present and empty, not absent.
     row, _ = _run(
         service,
         monkeypatch,
@@ -76,7 +74,6 @@ def test_a_backend_that_reports_neither_leaves_the_row_empty_not_missing(service
     )
 
     assert row["superseded_emails"] == []
-    assert row["preferred_cleared"] == []
 
 
 def test_the_normalized_id_and_address_are_what_reach_the_backend(service, monkeypatch):

@@ -57,9 +57,18 @@ class BannerOracleConfig:
     # GOREMAL_EMAL_CODE. 'SCH' at MVSU; there is no safe default, so the service
     # requires it to be set explicitly.
     email_type_code: str
-    # GOREMAL_PREFERRED_IND. Banner allows one preferred address per person, so
-    # when this is 'Y' the write also clears the flag on the person's other rows.
-    preferred_ind: str = "Y"
+    # GOREMAL_PREFERRED_IND, written on a row Warden *inserts* and nowhere else.
+    #
+    # 'N' by default, and the default is the point: which address a person
+    # prefers is their business and Banner's, not something a mail-address sync
+    # should decide. Warden never re-flags a row already on file and never
+    # clears the flag from another code, so posting SCH leaves whatever FA or
+    # CAMP arrangement the person already had exactly as it was.
+    #
+    # Setting 'Y' only works on a person with no preferred address already:
+    # Banner allows one per person, and Warden will not take the flag off the
+    # row that holds it.
+    preferred_ind: str = "N"
     # GOREMAL_DISP_WEB_IND and GOREMAL_DATA_ORIGIN from the reference statement.
     disp_web_ind: str = "Y"
     data_origin: str = "Banner"
@@ -270,7 +279,9 @@ class BannerOracleClient:
         self._execute_checked(
             cursor,
             "update goremal set goremal_status_ind = 'A', "
-            "goremal_preferred_ind = :preferred_ind, "
+            # Deliberately not goremal_preferred_ind: this row is already on
+            # file, and reactivating an address is not a statement about which
+            # address the person prefers. Whatever the flag says, it survives.
             "goremal_disp_web_ind = :disp_web_ind, "
             "goremal_activity_date = sysdate, "
             "goremal_user_id = substr(user, 1, 30), "
@@ -278,7 +289,6 @@ class BannerOracleClient:
             "where goremal_pidm = :pidm and goremal_emal_code = :email_code "
             "and upper(goremal_email_address) = upper(:email_address)",
             {
-                "preferred_ind": self.config.preferred_ind,
                 "disp_web_ind": self.config.disp_web_ind,
                 "data_origin": self.config.data_origin,
                 "pidm": pidm,
@@ -329,28 +339,6 @@ class BannerOracleClient:
             what="ending the previous address(es)",
         )
 
-    def _clear_other_preferred(
-        self, cursor: Any, pidm: int, email_address: str, *, expected: int
-    ) -> None:
-        # Banner keeps one preferred address per person across every email code,
-        # so the flag has to come off the others in the same transaction as the
-        # row that takes it on.
-        self._execute_checked(
-            cursor,
-            "update goremal set goremal_preferred_ind = 'N', "
-            "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
-            "where goremal_pidm = :pidm and goremal_preferred_ind = 'Y' "
-            "and not (goremal_emal_code = :email_code "
-            "and upper(goremal_email_address) = upper(:email_address))",
-            {
-                "pidm": pidm,
-                "email_code": self.config.email_type_code,
-                "email_address": email_address,
-            },
-            expected=expected,
-            what="moving the preferred flag",
-        )
-
     # --- the operation ---------------------------------------------------
 
     def update_student_email(
@@ -390,30 +378,12 @@ class BannerOracleClient:
                     if row["email_address"].lower() != email_address.lower()
                     and row["status_ind"] != "I"
                 ]
-                # Rows under *other* codes that hold the preferred flag today and
-                # would lose it. Reported separately from `superseded` because
-                # they are a different surprise: an address this write does not
-                # otherwise touch, under a code nobody asked about.
-                preferred_cleared = [
-                    f"{row['email_code']} {row['email_address']}"
-                    for row in rows
-                    if self.config.preferred_ind == "Y"
-                    and row["preferred_ind"] == "Y"
-                    and not (
-                        row["email_code"] == email_code
-                        and row["email_address"].lower() == email_address.lower()
-                    )
-                ]
                 old_email = superseded[0] if superseded else (match or {}).get("email_address", "")
 
                 if match is None:
                     action = "INSERT"
                     changed = True
-                elif (
-                    match["status_ind"] == "A"
-                    and match["preferred_ind"] == self.config.preferred_ind
-                    and not superseded
-                ):
+                elif match["status_ind"] == "A" and not superseded:
                     action = "NO_CHANGE"
                     changed = False
                 else:
@@ -423,27 +393,10 @@ class BannerOracleClient:
                 if dry_run or not changed:
                     connection.rollback()
                 else:
-                    # Make room before taking the flag, not after.
-                    #
-                    # Banner allows one preferred address per person, and a
-                    # student who already has an FA or CAMP address usually has
-                    # it preferred. Writing the SCH row first meant that for the
-                    # length of one statement the person had two, which is the
-                    # state a one-preferred constraint exists to reject — so
-                    # adding a school address failed on exactly the accounts
-                    # that already had an address somewhere else.
-                    #
-                    # Clearing first is also the safe order where Banner does
-                    # not enforce it: the window where the flag sits on nothing
-                    # is inside this transaction and never observed, while the
-                    # window where it sat on two rows was real.
-                    #
-                    # Both write paths, not just the insert: an address already
-                    # on file being reactivated takes the flag the same way.
-                    if self.config.preferred_ind == "Y" and preferred_cleared:
-                        self._clear_other_preferred(
-                            cursor, pidm, email_address, expected=len(preferred_cleared)
-                        )
+                    # Nothing here reaches another email code. A student with
+                    # an FA or CAMP address keeps it, keeps it active, and keeps
+                    # whatever preferred arrangement they had — posting a school
+                    # address is not a statement about which one they prefer.
                     if action == "INSERT":
                         self._insert_row(cursor, pidm, email_address)
                     else:
@@ -474,11 +427,8 @@ class BannerOracleClient:
                     "request_id": request_id,
                     "requested_by": requested_by,
                     "superseded_emails": superseded,
-                    "preferred_cleared": preferred_cleared,
                     "existing_rows": rows,
-                    "message": _plan_message(
-                        action, dry_run, email_code, superseded, preferred_cleared
-                    ),
+                    "message": _plan_message(action, dry_run, email_code, superseded),
                 }
             finally:
                 _quietly(cursor.close)
@@ -497,7 +447,6 @@ def _plan_message(
     dry_run: bool,
     email_code: str,
     superseded: list[str],
-    preferred_cleared: list[str],
 ) -> str:
     if action == "NO_CHANGE":
         return f"Banner already carries this address as the active {email_code} email."
@@ -508,12 +457,6 @@ def _plan_message(
     if superseded:
         ended = "would be" if dry_run else "was"
         message += f" The previous {email_code} address ({', '.join(superseded)}) {ended} made inactive."
-    if preferred_cleared:
-        moved = "would move off" if dry_run else "moved off"
-        message += (
-            f" The preferred flag {moved} {', '.join(preferred_cleared)}, because Banner "
-            "keeps one preferred address per person."
-        )
     if dry_run:
         message += " No Banner data was changed."
     return message

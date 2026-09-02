@@ -145,7 +145,7 @@ def test_new_address_is_inserted_with_bind_variables():
     assert insert[1]["email_address"] == "celeste.brown@mvsu.edu"
     assert insert[1]["pidm"] == 123456
     assert insert[1]["email_code"] == "SCH"
-    assert insert[1]["preferred_ind"] == "Y"
+    assert insert[1]["preferred_ind"] == "N"
     assert insert[1]["data_origin"] == "Banner"
     assert connection.commits == 1
     assert connection.closed is True
@@ -225,21 +225,6 @@ def test_existing_inactive_row_is_reactivated_not_reinserted():
     assert any(statement.lower().startswith("update goremal set goremal_status_ind = 'a'") for statement in statements)
 
 
-def test_preferred_flag_is_cleared_on_the_persons_other_rows():
-    client, connection = build(goremal=[("CAMP", "campus@mvsu.edu", "A", "Y")])
-
-    client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=False,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    statements = [statement for statement, _ in dml(connection)]
-    assert any("goremal_preferred_ind = 'N'" in statement and "not (" in statement for statement in statements)
-
-
 def test_unknown_id_is_an_error_not_a_silent_no_op():
     client, connection = build(spriden=[])
 
@@ -285,60 +270,6 @@ def test_driver_failure_rolls_back_and_is_wrapped():
             request_id="req-1",
         )
     assert connection.rollbacks == 1
-
-
-def test_dry_run_reports_the_preferred_flag_it_would_move():
-    # The person's SCH row is absent but a CAMP row holds preferred today. The
-    # write does not otherwise touch CAMP, so an operator reading only
-    # `superseded` would not see this coming.
-    client, connection = build(goremal=[("CAMP", "campus@mvsu.edu", "A", "Y")])
-
-    result = client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=True,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    assert result["superseded_emails"] == []
-    assert result["preferred_cleared"] == ["CAMP campus@mvsu.edu"]
-    assert "preferred flag would move off CAMP campus@mvsu.edu" in result["message"]
-    assert dml(connection) == []
-
-
-def test_no_preferred_flag_to_move_when_the_target_already_holds_it():
-    client, _ = build(goremal=[("SCH", "celeste.brown@mvsu.edu", "I", "Y")])
-
-    result = client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=True,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    assert result["preferred_cleared"] == []
-
-
-def test_preferred_flag_is_left_alone_when_the_install_does_not_set_it():
-    config = BannerOracleConfig(
-        dsn="d", user="u", password="p", email_type_code="SCH", preferred_ind="N"
-    )
-    connection = FakeConnection([(123456,)], [("CAMP", "campus@mvsu.edu", "A", "Y")])
-    client = BannerOracleClient(config, connection_factory=lambda: connection)
-
-    result = client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=False,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    assert result["preferred_cleared"] == []
-    statements = [statement for statement, _ in dml(connection)]
-    assert not any("not (" in statement for statement in statements)
 
 
 def test_dry_run_reports_every_row_the_person_has():
@@ -462,12 +393,14 @@ def _statement_kinds(connection):
     return kinds
 
 
-def test_the_preferred_flag_is_freed_before_the_new_row_takes_it():
-    # A student with an FA address usually has it preferred. Writing the SCH row
-    # first left the person holding two preferred addresses for the length of a
-    # statement — the state a one-preferred-per-person constraint rejects, so
-    # adding a school address failed on exactly the accounts that already had
-    # an address under another code.
+def test_an_address_under_another_code_is_left_completely_alone():
+    """A student with an FA address keeps it, and keeps preferring it.
+
+    This is the whole contract with the other email codes. Warden posts a school
+    address; which address the person prefers is their business and Banner's,
+    and an FA row is a different kind of address rather than an older spelling
+    of this one.
+    """
     client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "Y")])
 
     result = client.update_student_email(
@@ -479,19 +412,32 @@ def test_the_preferred_flag_is_freed_before_the_new_row_takes_it():
     )
 
     assert result["status"] == "UPDATED"
-    assert _statement_kinds(connection) == ["clear_preferred", "insert"]
+    assert result["superseded_emails"] == []
+    # Exactly one write, and it is the new row.
+    statements = [statement for statement, _ in dml(connection)]
+    assert len(statements) == 1
+    assert statements[0].lower().startswith("insert into goremal")
     assert connection.commits == 1
 
 
-def test_the_same_order_holds_when_an_existing_row_is_reactivated():
-    # The update path takes the flag exactly as the insert path does, so it has
-    # to free it first for the same reason.
-    client, connection = build(
-        goremal=[
-            ("SCH", "celeste.brown@mvsu.edu", "I", "N"),
-            ("FA", "aid.office@mvsu.edu", "A", "Y"),
-        ],
+def test_the_inserted_row_does_not_claim_the_preferred_flag():
+    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "Y")])
+
+    client.update_student_email(
+        student_id="200293426",
+        email_address="celeste.brown@mvsu.edu",
+        dry_run=False,
+        requested_by="operator@mvsu.edu",
+        request_id="req-1",
     )
+
+    assert dml(connection)[0][1]["preferred_ind"] == "N"
+
+
+def test_reactivating_a_row_does_not_rewrite_its_preferred_flag():
+    # An address already on file being switched back on says nothing about
+    # which address the person prefers, so the column is not in the statement.
+    client, connection = build(goremal=[("SCH", "celeste.brown@mvsu.edu", "I", "Y")])
 
     result = client.update_student_email(
         student_id="200293426",
@@ -502,31 +448,15 @@ def test_the_same_order_holds_when_an_existing_row_is_reactivated():
     )
 
     assert result["action"] == "UPDATE"
-    assert _statement_kinds(connection) == ["clear_preferred", "update"]
+    statement, binds = dml(connection)[0]
+    assert "goremal_preferred_ind" not in statement.lower()
+    assert "preferred_ind" not in binds
 
 
-def test_an_address_under_another_code_is_never_ended():
-    # Only the preferred flag moves. The FA address itself stays active — it is
-    # a different kind of address, not an older spelling of this one.
-    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "Y")])
-
-    result = client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=False,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    assert result["superseded_emails"] == []
-    assert "deactivate" not in _statement_kinds(connection)
-    assert result["preferred_cleared"] == ["FA aid.office@mvsu.edu"]
-
-
-def test_nothing_is_cleared_when_no_other_row_holds_the_flag():
-    # The statement is skipped rather than run with an expected count of zero:
-    # a write that is known to change nothing should not be sent at all.
-    client, connection = build(goremal=[("FA", "aid.office@mvsu.edu", "A", "N")])
+def test_a_row_this_post_ends_does_lose_the_flag():
+    # The one place the flag is still written: a row Warden is deactivating
+    # under its own code. An inactive address must not stay preferred.
+    client, connection = build(goremal=[("SCH", "old.name@mvsu.edu", "A", "Y")])
 
     client.update_student_email(
         student_id="200293426",
@@ -536,22 +466,6 @@ def test_nothing_is_cleared_when_no_other_row_holds_the_flag():
         request_id="req-1",
     )
 
-    assert _statement_kinds(connection) == ["insert"]
-
-
-def test_an_install_that_does_not_set_preferred_touches_no_other_code():
-    config = BannerOracleConfig(
-        dsn="d", user="u", password="p", email_type_code="SCH", preferred_ind="N"
-    )
-    connection = FakeConnection([(123456,)], [("FA", "aid.office@mvsu.edu", "A", "Y")])
-    client = BannerOracleClient(config, connection_factory=lambda: connection)
-
-    client.update_student_email(
-        student_id="200293426",
-        email_address="celeste.brown@mvsu.edu",
-        dry_run=False,
-        requested_by="operator@mvsu.edu",
-        request_id="req-1",
-    )
-
-    assert _statement_kinds(connection) == ["insert"]
+    ending = [s for s, _ in dml(connection) if "goremal_status_ind = 'i'" in s.lower()]
+    assert len(ending) == 1
+    assert "goremal_preferred_ind = 'n'" in ending[0].lower()

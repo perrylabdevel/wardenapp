@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # GOREMAL_EMAL_CODE; 'SCH' at MVSU. No default — posting under the wrong
     # email code writes a real row to the system of record.
     banner_db_email_code: str = Field(default="", alias="BANNER_DB_EMAIL_CODE")
-    banner_db_preferred_ind: str = Field(default="Y", alias="BANNER_DB_PREFERRED_IND")
+    banner_db_preferred_ind: str = Field(default="N", alias="BANNER_DB_PREFERRED_IND")
     banner_db_disp_web_ind: str = Field(default="Y", alias="BANNER_DB_DISP_WEB_IND")
     banner_db_data_origin: str = Field(default="Banner", alias="BANNER_DB_DATA_ORIGIN")
     banner_db_deactivate_other_rows: bool = Field(

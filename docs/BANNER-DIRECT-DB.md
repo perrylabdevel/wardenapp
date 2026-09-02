@@ -70,14 +70,9 @@ python scripts/check_banner_db.py 200293426 celeste.brown@mvsu.edu
 
 That reports the resolved PIDM, the action it would take (`INSERT`, `UPDATE` or
 `NO_CHANGE`), the address currently on that email code, any row it would end,
-any row that would **lose the preferred flag**, and then every `GOREMAL` row the
-person has today with its status and preferred indicators.
-
-The preferred line is worth reading even when the action is a plain `INSERT` with
-nothing superseded: with `BANNER_DB_PREFERRED_IND=Y` the write moves that flag off
-whatever holds it, which may be an address under a completely different email code
-that this write does not otherwise touch. Cross-check the printed rows against
-`GOAEMAL` on the same instance before the first live post.
+and then every `GOREMAL` row the person has today with its status and preferred
+indicators. Cross-check those rows against `GOAEMAL` on the same instance before the
+first live post.
 
 Exit codes: `0` fine, `1` a grant is missing or the ID failed, `2` not configured
 or could not connect.
@@ -147,13 +142,19 @@ transaction:
 - Any **other active row under the same email code** is set to `'I'`, so `SCH`
   resolves to exactly one address. Turn this off with
   `BANNER_DB_DEACTIVATE_OTHER_ROWS=false`.
-- When `BANNER_DB_PREFERRED_IND=Y`, the preferred flag is cleared on the
-  person's **other** rows. Banner keeps one preferred address per person, so the
-  flag has to come off the old row as it goes on the new one.
+**The preferred flag is not Warden's to move.** Which address a person prefers is
+their business and Banner's, not something a mail-address sync decides. Warden writes
+`GOREMAL_PREFERRED_IND` in exactly two places: as `BANNER_DB_PREFERRED_IND` (`N` by
+default) on a row it **inserts**, and as `N` on a row it is **ending** under its own
+code, because an inactive address must not stay preferred. It never re-flags a row
+already on file, and never touches a row under another code.
+
+Setting `BANNER_DB_PREFERRED_IND=Y` therefore only works on a person with no preferred
+address already: Banner allows one per person, and Warden will not take it off the row
+that holds it.
 
 Outcomes per row: `INSERT` (new address), `UPDATE` (address on file, being
-reactivated or taking the preferred flag), `NO_CHANGE` (already the active,
-preferred `SCH` address — nothing is sent).
+reactivated), `NO_CHANGE` (already the active `SCH` address — nothing is sent).
 
 ### How many rows a post touches
 
@@ -165,24 +166,11 @@ person. Within that person, the count varies by statement:
 | Insert the new address | exactly 1 | — |
 | Update the address already on file | exactly 1 | pidm + code + address |
 | End other active rows under that code | 0..N | pidm + code |
-| Move the preferred flag off other rows | 0..N | pidm |
 
-The last two are *meant* to touch several rows — that is what "one active
-address per code" and "one preferred address per person" require.
-
-**Order matters, and the preferred flag is freed first.** A student who already has
-an address under another code — `FA`, `CAMP` — usually has it preferred. Writing the
-new `SCH` row before clearing that flag would leave the person holding two preferred
-addresses for the length of one statement, which is the state a one-preferred
-constraint exists to reject, so adding a school address would fail on exactly the
-accounts that already had an address somewhere else. Clearing first is also the safe
-order where Banner does not enforce it: the moment when the flag sits on nothing is
-inside the transaction and never observed.
-
-**An address under another code is never ended.** Only the preferred flag moves. `FA`
-stays active and keeps its address — it is a different kind of address, not an older
-spelling of this one. Set `BANNER_DB_PREFERRED_IND=N` if `SCH` should not take the
-flag at all, and no other code is touched in any way.
+The last is *meant* to touch several rows — that is what "one active address per
+code" requires. Nothing here reaches another email code: a student with an `FA` or
+`CAMP` address keeps it, keeps it active, and keeps whatever preferred arrangement
+they already had.
 
 Each statement's row count is checked against what the dry-run's plan predicted,
 and **a mismatch rolls the whole post back** rather than committing. Two things

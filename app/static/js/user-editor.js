@@ -613,7 +613,6 @@ function renderBannerPreview(job, { studentId, emailAddress }) {
   $("ue-banner-old").textContent = row.old_email || "(none on this code)";
   $("ue-banner-new").textContent = row.new_email || "—";
   $("ue-banner-superseded").textContent = list(row.superseded_emails);
-  $("ue-banner-preferred").textContent = list(row.preferred_cleared);
   syncBannerPostButton();
   return row;
 }
@@ -653,13 +652,6 @@ async function handleBannerPost(button) {
   if (Array.isArray(row.superseded_emails) && row.superseded_emails.length) {
     notes.push(`Ends the current ${row.email_type} row: ${row.superseded_emails.join(", ")}.`);
   }
-  if (Array.isArray(row.preferred_cleared) && row.preferred_cleared.length) {
-    notes.push(
-      `Moves the preferred flag off ${row.preferred_cleared.join(", ")} — Banner keeps one `
-      + "preferred address per person.",
-    );
-  }
-
   const confirmed = await confirmAction({
     title: `Post ${who}'s email to Banner`,
     tier: "high",

@@ -259,10 +259,10 @@ field validation, taking the postable accounts down with it.
 **The dry-run is required, not optional.** The live button stays disabled until a
 dry-run has run for exactly this selection, and changing the selection disarms it again.
 Every other bulk action can be judged from the grid; this one cannot — what a post
-disturbs in Banner (an address it ends, a preferred flag it moves off another email
-code) is not on screen anywhere until the dry-run reads it. The confirmation then
+disturbs in Banner — an address it ends under this email code — is not on screen
+anywhere until the dry-run reads it. The confirmation then
 carries the aggregate: how many rows are new, updated, or already correct, how many
-students have an address being ended, and how many have a preferred flag moving.
+students have an address being ended.
 
 Both halves send the typed `CONFIRM` the route requires; only the live half asks you to
 type it. The dry-run opens its job report, which is where the per-student plan is —
@@ -583,12 +583,11 @@ and pointing it at PROD instead of TEST looks identical from here otherwise.
 | Current address | What Banner has on this email code today |
 | Would become | The address being posted |
 | Made inactive | A different address under the same code that this post ends |
-| Loses preferred flag | An address, **possibly under another email code**, that the preferred flag moves off |
 
-That last row is the one to read even when everything else looks routine: Banner
-keeps one preferred address per person, so posting a preferred `SCH` address takes
-the flag off whatever holds it now — which may be an address this post does not
-otherwise touch.
+**Nothing under another email code is touched.** A student with an `FA` or `CAMP`
+address keeps it, keeps it active, and keeps whatever preferred arrangement they
+already had — posting a school address says nothing about which address the person
+prefers.
 
 **Editing the address after a dry-run disarms the post.** The plan on screen was
 computed for the address that was in the box when it ran; which row would be ended
@@ -771,7 +770,7 @@ The dry-run **stays on the import report** rather than opening the job it just m
 which is the one place this differs from every other action here. Opening a job clears
 the row selection, and that selection is what arms **Post to Banner** — so navigating
 would throw the plan away at the moment it became useful. The counts, the rows that end
-an address or move a preferred flag, and any failures are written to the activity pane
+an address, and any failures are written to the activity pane
 where you are; the full report is in the job list to open whenever. Re-selecting the same
 rows after reading it re-arms the button without re-running the dry-run, because the plan
 is keyed to the rows rather than to the screen.
