@@ -3,13 +3,13 @@
 Reviewed 2026-10-19 against the checkout and GitHub issues. This is the current
 index; historical design documents describe the original plans.
 
-## Integration dependency
+## Integration into master
 
-The reviewed install runs `claude/banner-id-posting-integration-05rq8x`, whose
-21 Banner/directory commits have not reached `master`. Review and integrate that
-branch separately before treating its features as shipped on `master`.
-The reliability follow-up PR #38 targets that branch so its diff contains only
-the review fixes. Retarget it to `master` after the parent changes are integrated.
+PR #38 brings the reviewed install's 21 Banner/directory commits from
+`claude/banner-id-posting-integration-05rq8x` into `master` together with the
+reliability fixes below. It was retargeted to `master` at the operator's request.
+Use `master` for subsequent integration and deployment. Banner's live acceptance
+requirements remain separate from merging its implementation.
 
 ## Reliability and configuration - tracked in #37
 
