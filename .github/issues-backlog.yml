@@ -6,7 +6,9 @@
 # Doc links must be absolute GitHub URLs (relative links 404 on issue pages).
 # After creating issues, add "Tracked in #N" to the linked design doc header.
 #
-# Rewritten 2026-07: the original eight entries all described work that has since
+# Reconciled 2026-10-19. Tailwind is complete; direct Oracle supersedes the
+# legacy ORDS blocker; existing issues have already been seeded.
+# Historical context (2026-07): the original eight entries all described work that has since
 # shipped (name lookup, non-person filter, mixed batch, Jobs Phases 4-5, the pilot
 # migrate button, the favicon route). Everything below is verified still open —
 # see docs/ROADMAP.md for the full audit.
@@ -16,16 +18,15 @@ github:
   branch: master
 
 issues:
-  - title: "Security: enable Entra sign-in before any off-site access"
+  - title: "Security: verify production sign-in and deployment acceptance"
     labels: [security, deployment]
     milestone: ""
     body: |
       ## Context
-      The off-site security program is implemented and merged, but sign-in ships
-      **off by default** (`security.auth.enabled: false`) so console-only development
-      installs keep working. While it is off, every request runs as a local development
-      operator with full rights, and CSRF is not enforced because there is no session
-      to bind a token to.
+      Sign-in and authorization are implemented, and this install enables sign-in.
+      Verify the production deployment end to end: role assignments, secret
+      provisioning, session/CSRF enforcement and proxy/firewall exposure.
+      Defaults in example configuration are not the active host posture.
 
       ## Design
       See [docs/OFFSITE-DEPLOYMENT.md](https://github.com/perrylabdevel/warden/blob/master/docs/OFFSITE-DEPLOYMENT.md)
@@ -35,21 +36,8 @@ issues:
       - Entra app registration has app roles `Warden.Reader` / `Warden.Operator` / `Warden.Admin`
       - `WARDEN_OIDC_CLIENT_SECRET` set as a machine-scoped environment variable
       - `security.auth.enabled: true` with `tenant_id`, `redirect_url`, `security.web.trusted_hosts`
-      - Published via Tailscale Serve; Funnel not enabled; 8080 unreachable off-loopback
+      - Published via Tailscale Serve; Funnel not enabled; the configured backend port inaccessible from untrusted networks
       - Acceptance checklist in OFFSITE-DEPLOYMENT.md walked end to end
-
-  - title: "Security: vendor Tailwind locally so CSP can drop unsafe-eval"
-    labels: [security, enhancement]
-    body: |
-      ## Problem
-      The UI loads Tailwind from `cdn.tailwindcss.com` and its JIT compiler needs `eval`,
-      so the Content-Security-Policy still allows the CDN host and `unsafe-eval`.
-
-      ## Acceptance criteria
-      - Tailwind built/vendored into `app/static/`
-      - `script-src` tightened to `'self'`
-      - No CDN hosts remain in the CSP
-      - UI renders identically in light and dark palettes
 
   - title: "Enhancement: non-person filter Phase 3 - per-run override and export columns"
     labels: [enhancement]
@@ -59,7 +47,7 @@ issues:
       report mode). Phase 3 remains.
 
       ## Design
-      See [docs/FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NON-PERSON-FILTER.md).
+      See [docs/design/NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/NON-PERSON-FILTER.md).
 
       ## Acceptance criteria
       - "Include non-person" checkbox on the audit run form for investigations
@@ -72,7 +60,7 @@ issues:
       The classifier currently runs in AD Audit and Full cloud audit only.
 
       ## Design
-      See [docs/FUTURE-NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NON-PERSON-FILTER.md).
+      See [docs/design/NON-PERSON-FILTER.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/NON-PERSON-FILTER.md).
 
       ## Acceptance criteria
       - Cloud alias audit, name lookup, and the import planner share the same classifier
@@ -87,7 +75,7 @@ issues:
       comparing each file with its own detected `user_type`.
 
       ## Design
-      See [docs/FUTURE-MIXED-BATCH.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-MIXED-BATCH.md).
+      See [docs/design/MIXED-BATCH.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/MIXED-BATCH.md).
 
       ## Acceptance criteria
       - Compare accepts mixed uploads and plans each file with its detected `user_type`
@@ -101,7 +89,7 @@ issues:
       Jobs Phases 1-5 shipped. Two items were deliberately deferred.
 
       ## Design
-      See [docs/FUTURE-JOBS-DASHBOARD.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-JOBS-DASHBOARD.md).
+      See [docs/design/JOBS-DASHBOARD.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/JOBS-DASHBOARD.md).
 
       ## Tasks
       - [ ] Per-column show/hide menu on the report grid
@@ -111,11 +99,12 @@ issues:
     labels: [enhancement]
     body: |
       ## Problem
-      `NEEDS_REVIEW` rows show candidates but the operator cannot pick one; the view is
-      read-only by v1 design.
+      Candidate buttons already open account details. The remaining task is to persist
+      the chosen match on the lookup job and reflect it in the CSV; opening a card
+      does not record a disambiguation decision.
 
       ## Design
-      See [docs/FUTURE-NAME-LOOKUP.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-NAME-LOOKUP.md).
+      See [docs/design/NAME-LOOKUP.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/NAME-LOOKUP.md).
 
       ## Acceptance criteria
       - Operator can select the correct candidate for an ambiguous row
@@ -131,7 +120,7 @@ issues:
       engineering work.
 
       ## Design
-      See [docs/FUTURE-STUDENTS-DOMAIN-PILOT.md](https://github.com/perrylabdevel/warden/blob/master/docs/FUTURE-STUDENTS-DOMAIN-PILOT.md).
+      See [docs/design/STUDENTS-DOMAIN-PILOT.md](https://github.com/perrylabdevel/warden/blob/master/docs/design/STUDENTS-DOMAIN-PILOT.md).
 
       ## Open question
       Should pilot naming prefer the source `EXT` column when present and unique, instead
@@ -141,20 +130,19 @@ issues:
       - Pilot cohort reviewed with no identity or mail-routing surprises
       - Decision recorded on whether pilot naming becomes the default
 
-  - title: "Banner: DBA implementation of the student email adapter"
+  - title: "Banner: validate direct Oracle posting and UCID fill on TEST"
     labels: [blocked, feature]
     body: |
       ## Context
-      The application side is complete on `claude/banner-warden-rename` (draft PR #11
-      will be superseded when this branch merges). The shipped `MVSU_BANNER_EMAIL_IMPL`
-      package is a **fail-closed adapter stub that raises** until the DBA implements
-      two procedures.
+      Direct Oracle posting and UCID reads are implemented. The legacy ORDS
+      adapter is an optional fallback, not the MVSU blocker.
 
       ## Blocked on
-      - DBA implements the read and write procedures against an Ellucian-supported interface
-      - DBA confirms the email type code
-      - DBA whitelists allowed domains in `MVSU_BANNER_EMAIL_CFG`
-        (expected `mvsu.edu` and `students.mvsu.edu`)
+      - A dedicated least-privilege Oracle account
+      - DBA confirmation of the maintained email code (SCH), data origin, UCID table
 
       ## Acceptance criteria
-      - Test matrix exercised in Banner TEST with Registrar-selected test people
+      - Validate one Registrar-selected TEST student through single, Directory batch,
+        job-report, opt-in import posting and UCID fill; then validate a small batch
+      - Record before/after results without placing student data in GitHub
+      - See https://github.com/perrylabdevel/warden/blob/master/docs/BANNER-DIRECT-DB.md

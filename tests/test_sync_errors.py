@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.ad.sync import HEAL_ACTION_SCRIPTS, AdSyncError, _heal_script
+from app.audit.logger import AuditLogger
 from app.services.sync_health_service import SyncHealthService
 from app.transform.sync_errors import (
     ACTION_CONFIRM_EXPORTS,
@@ -25,6 +26,11 @@ from app.transform.sync_errors import (
 )
 
 DN = "CN=Mikayla Carter,OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
+
+
+@pytest.fixture(autouse=True)
+def isolated_audit(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.base.build_audit_logger", lambda *_: AuditLogger(tmp_path))
 
 # The failure this feature was built from: an Agent Updater connector update in
 # June left the AAD connector asking for an attribute its stored schema did not
@@ -560,6 +566,7 @@ def test_the_coverage_line_says_whether_the_session_was_elevated() -> None:
 
 def _service() -> SyncHealthService:
     service = SyncHealthService()
+    service.reload_config = lambda: None
     service.adsync_cfg = {"enabled": True, "host": "MVSU-AZURE", "execution": "local"}
     service.sync_health_cfg = {}
     return service

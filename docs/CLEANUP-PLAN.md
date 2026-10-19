@@ -579,54 +579,14 @@ Not in the original sweep. Recorded because each was verified, not guessed.
       `.status-EMAIL_SUFFIXED` in `styles.css` is dead with it. **Not touched:**
       `planner.py` holds approval-gated business rules. Raise it with the user
       before removing either.
-- [ ] **W8-6** **`config.yaml` is tracked, and every install edits it, so any
-      commit that touches it collides on every host.** Hit for real on 2026-08-09:
-      a commit added a four-line `confirmations:` block, and pulling it on the
-      MVSU host aborted with *"Your local changes to the following files would be
-      overwritten by merge"* — that host carries live values (`adsync.host`,
-      `server.host: 10.0.0.10`, the nginx-era `server:` edits) that must not be
-      committed and must not be lost. Resolving it took a stash, a merge, a
-      `checkout stash@{0} -- config.yaml`, and an unstage.
-
-      The file is the live per-install configuration *and* a tracked artifact,
-      which are incompatible jobs. `config.example.yaml` is the documentation
-      surface and already carries the full commentary; nothing new needs to reach
-      `config.yaml` at all, because absent keys resolve through `_PATH_DEFAULTS`
-      (verified: with no `confirmations:` block the setting reads `False` and the
-      Settings toggle renders unchecked).
-
-      Two options, in preference order:
-
-      1. **Stop committing changes to it.** Cheapest, no migration: treat
-         `config.yaml` as append-only-by-operators, put every new key in
-         `config.example.yaml` only, and rely on `_PATH_DEFAULTS`. Guard it with
-         a test that fails if a commit's diff touches `config.yaml` — or simply
-         a line in `AGENTS.md` under the approval-gated rules.
-      2. **Untrack it** (`git rm --cached`, add to `.gitignore`, ship
-         `config.example.yaml` as the template the installer copies). Correct, but
-         it is a deployment-process change for every existing host, so it needs
-         the user's sign-off rather than a cleanup session's.
-
-      Related, and the reason the repo root is noisy on that host: `git status`
-      there shows `config.yaml.mojibake-backup`, two `pre-git-backup-*/`
-      directories, `deploy/winsw/WinSW-x64.exe`, and `data/*.txt` probes, all
-      untracked and all permanently in the way of reading a real diff. A
-      `.gitignore` pass belongs with whichever option is chosen.
-- [ ] **W8-7** **Saving from the Settings UI strips every comment in
-      `config.yaml`.** `save_yaml_config` (`config_store.py`) round-trips the
-      whole document through `yaml.safe_dump`, which does not preserve comments —
-      so one save from Settings silently deletes the commentary that explains the
-      binding acknowledgement, the three-places-must-match note on `server.port`,
-      the OU scope rules, and everything else a future operator would read before
-      touching that file.
-
-      Pre-existing, not caused by any recent change, and it interacts with W8-6:
-      the more an install hand-comments `config.yaml`, the more a single UI save
-      costs. Fix by writing with `ruamel.yaml` in round-trip mode (preserves
-      comments and key order), or — if the dependency is unwelcome — by narrowing
-      the write to the changed keys instead of re-emitting the document. Until
-      then it is worth a line in `docs/` telling operators that hand-comments in
-      `config.yaml` do not survive Settings → Save.
+- [x] **W8-6** Configuration policy reconciled in #37. `config.yaml` stays
+      tracked install configuration per AGENTS.md. The former recommendations to
+      stop committing it or untrack it are superseded. Both update paths retain
+      recovery data, restore active configuration on conflict and stop before
+      restart. Resolve host-specific conflicts explicitly.
+- [x] **W8-7** Settings uses a round-trip YAML writer to retain operator comments,
+      quoted scalars and comments in untouched lists. Regression tests exercise
+      a nested configuration save and verify the reloaded values.
 
 ---
 
@@ -683,6 +643,10 @@ Not in the original sweep. Recorded because each was verified, not guessed.
 ---
 
 ## Changelog
+
+- `2026-10-19` - Review follow-up #37: update conflict recovery, isolated
+  cloud/sync test configuration, comment-preserving Settings saves, and
+  roadmap/backlog reconciliation.
 
 Append one entry per session. **Newest at the top** — this line used to say
 "bottom", but every entry since the plan was written has gone on top, so the

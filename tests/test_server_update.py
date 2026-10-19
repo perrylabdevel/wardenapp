@@ -10,6 +10,7 @@ matches the disk and no obvious way to tell.
 from __future__ import annotations
 
 import subprocess
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -303,3 +304,81 @@ def test_an_authentication_failure_says_what_to_do_about_it(monkeypatch) -> None
     assert "service" in message
     assert "Update-Warden.ps1" in message
     assert "remote set-url" in message
+
+
+@pytest.fixture()
+def update_repo(tmp_path, monkeypatch):
+    """Real local git history, with no fetch or changes to the install checkout."""
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init", "-b", "master")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Update test")
+    git("config", "core.autocrlf", "false")
+    (tmp_path / "config.yaml").write_text("server:\n  port: 8080\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("original\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "initial")
+    git("checkout", "-b", "incoming")
+    (tmp_path / "config.yaml").write_text("server:\n  port: 8082\n", encoding="utf-8")
+    git("commit", "-am", "change default port")
+    git("checkout", "master")
+    git("branch", "--set-upstream-to=incoming")
+    monkeypatch.setattr(server_update, "project_root", lambda: tmp_path)
+    real_git = server_update._git
+    monkeypatch.setattr(
+        server_update, "_git",
+        lambda *args, **kwargs: "" if args[0] == "fetch" else real_git(*args, **kwargs),
+    )
+    return tmp_path, git
+
+
+def test_conflict_preserves_active_config_and_other_local_edits(update_repo):
+    root, git = update_repo
+    active = b"# operator settings\r\nserver:\r\n  port: 8081\r\n"
+    (root / "config.yaml").write_bytes(active)
+    (root / "notes.txt").write_text("local notes\n", encoding="utf-8")
+
+    with pytest.raises(server_update.UpdateError, match="Restart was not scheduled"):
+        server_update.apply_update()
+
+    assert (root / "config.yaml").read_bytes() == active
+    assert (root / "notes.txt").read_text(encoding="utf-8") == "local notes\n"
+    assert git("stash", "list")
+    assert "config.yaml" in git("diff", "--name-only", "--diff-filter=U")
+    backups = list((root / "data" / "config-backups").glob("*.yaml"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == active
+    assert "unresolved merge conflicts" in server_update.update_status(fetch=False).blocked_reason
+
+
+def test_clean_update_still_fast_forwards(update_repo):
+    root, git = update_repo
+    result = server_update.apply_update()
+    assert result["updated"] is True
+    assert result["stash_conflict"] is False
+    assert git("rev-parse", "HEAD") == git("rev-parse", "incoming")
+    assert "8082" in (root / "config.yaml").read_text(encoding="utf-8")
+
+
+def test_conflict_never_reaches_either_restart_path(client, monkeypatch):
+    from app.api import routes
+
+    monkeypatch.setattr(routes, "detect_supervision", lambda: Mock(can_restart=True))
+    monkeypatch.setattr(
+        server_update, "apply_update", Mock(side_effect=server_update.UpdateError("Local edits conflicted")),
+    )
+    bare = Mock()
+    supervisor = Mock()
+    monkeypatch.setattr(routes, "schedule_server_restart", bare)
+    monkeypatch.setattr(routes, "request_supervisor_restart", supervisor)
+    csrf = sign_in(client, ROLE_ADMIN)
+    response = client.post(
+        "/api/server/update", headers={"X-CSRF-Token": csrf, "X-Warden-Confirm": "UPDATE"},
+    )
+    assert response.status_code == 409
+    bare.assert_not_called()
+    supervisor.assert_not_called()

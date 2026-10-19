@@ -5,6 +5,40 @@ import pytest
 from app.config_store import apply_editable_updates, get_editable_settings
 
 
+def test_save_preserves_operator_comments_quotes_and_unmodified_lists(tmp_path):
+    from app.config import load_yaml_config
+    from app.config_store import save_yaml_config
+
+    target = tmp_path / "config.yaml"
+    target.write_text(
+        '# Install notes\nserver:\n  host: "127.0.0.1"  # binding\n'
+        '  port: 8081  # nginx port\n'
+        'security:\n  web:\n    trusted_hosts:\n      - localhost  # local health\n',
+        encoding="utf-8",
+    )
+    config = load_yaml_config(target)
+    config["server"]["port"] = 8083
+    config["new_setting"] = True
+    save_yaml_config(config, target)
+
+    assert load_yaml_config(target) == config
+    saved = target.read_text(encoding="utf-8")
+    for marker in ('# Install notes', '"127.0.0.1"', '# binding', '# nginx port', '# local health'):
+        assert marker in saved
+
+
+def test_save_creates_a_new_config_and_handles_an_empty_document(tmp_path):
+    from app.config import load_yaml_config
+    from app.config_store import save_yaml_config
+
+    target = tmp_path / "config.yaml"
+    save_yaml_config({"server": {"port": 8081}}, target)
+    assert load_yaml_config(target) == {"server": {"port": 8081}}
+    target.write_text("# empty install\n", encoding="utf-8")
+    save_yaml_config({"server": {"port": 8082}}, target)
+    assert load_yaml_config(target) == {"server": {"port": 8082}}
+
+
 def test_get_editable_settings_includes_batch_flags() -> None:
     settings = get_editable_settings(
         {

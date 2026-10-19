@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import os
 import shutil
 import threading
 import uuid
@@ -22,6 +21,7 @@ from app.audit.csv_report import (
     write_summary_csv,
 )
 from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
+from app.file_store import atomic_replace
 from app.security.identity import attribution_snapshot
 
 # Process-wide cache of the assembled history list, keyed by the index file path.
@@ -136,10 +136,10 @@ class ImportJob:
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    tmp = path.with_name(f".{path.name}.tmp-{uuid.uuid4().hex}")
     with tmp.open("w", encoding="utf-8") as handle:
         handle.write(text)
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)
 
 
 def build_audit_logger(config: dict[str, Any], root: Path) -> "AuditLogger":
@@ -230,10 +230,10 @@ class AuditLogger:
 
         # Rows live in a gzip sidecar so the history list never has to read them.
         if rows:
-            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{os.getpid()}")
+            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{uuid.uuid4().hex}")
             with gzip.open(tmp, "wt", encoding="utf-8") as handle:
                 json.dump(rows, handle)
-            os.replace(tmp, rows_path)
+            atomic_replace(tmp, rows_path)
         elif rows_path.exists():
             rows_path.unlink()
 
@@ -291,10 +291,10 @@ class AuditLogger:
         meta, rows = self._meta_payload(job)
         _atomic_write_text(json_path, json.dumps(meta, indent=2))
         if rows:
-            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{os.getpid()}")
+            tmp = rows_path.with_name(f".{rows_path.name}.tmp-{uuid.uuid4().hex}")
             with gzip.open(tmp, "wt", encoding="utf-8") as handle:
                 json.dump(rows, handle)
-            os.replace(tmp, rows_path)
+            atomic_replace(tmp, rows_path)
         elif rows_path.exists():
             rows_path.unlink()
         self._upsert_index(self._list_item_from_meta(meta))
