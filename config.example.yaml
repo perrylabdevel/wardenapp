@@ -387,3 +387,11 @@ security:
       destructive:
         limit: 30
         window_seconds: 60
+
+banner:
+  # Post each live import's student identities to Banner as the import finishes.
+  # Off by default: Banner is the system of record, so an install turns this on
+  # deliberately. The import screen's checkbox overrides it either way, and a
+  # dry run never posts. Connection settings live in .env (BANNER_DB_*), not
+  # here — see docs/BANNER-DIRECT-DB.md.
+  auto_post_after_import: false

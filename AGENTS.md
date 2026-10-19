@@ -42,6 +42,7 @@ deploy/                WinSW service files + Tailscale Serve / firewall / verifi
 .env                   AD_BIND_*, AZURE_* (never commit — copy per host)
 scripts/retry_import.py   CLI retry loop for batch imports
 scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
+scripts/check_banner_db.py Preflight the Banner Oracle connection — grants, and a dry-run for one Banner ID; writes nothing
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
 scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
@@ -148,6 +149,7 @@ PYTHONPATH=. python scripts/retry_import.py   # CLI batch import
 PYTHONPATH=. python scripts/export_agent_transcripts.py   # Agent-mode chat → .specstory/history
 PYTHONPATH=. python scripts/seed_test_data.py          # synthetic collision-heavy CSVs for a test forest
 PYTHONPATH=. python scripts/check_graph_permissions.py [upn]   # decode Graph token roles, probe phoneMethods
+python scripts/check_banner_db.py [banner-id] [email]   # Banner Oracle preflight: grants + dry-run, no writes (no PYTHONPATH needed)
 PYTHONPATH=. python scripts/read_entra_audit.py --hours 4 --target UPN --verbose   # Entra audit triage
 ```
 
@@ -184,6 +186,8 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/licensing/skus` (tenant subscriptions with seats left), `POST /api/licensing/roster/preview` (multipart roster or pasted IDs + `?sku=`; resolves campus IDs to accounts, read-only), `POST /api/licensing/assign` (`license.manage` + typed `ASSIGN`). Bulk licensing from a roster — see [docs/BULK-LICENSING.md](docs/BULK-LICENSING.md)
 - `POST /api/ad/sync/health` (tenant-wide sync error scan — Entra's `onPremisesProvisioningErrors` plus AD Connect's scheduler, connector runs, unconfirmed exports and event log; `sync.view`, read-only, `?refresh=true` bypasses the Graph cache), `GET /api/ad/sync/heal-actions` (what each repair runs; `sync.view`), `POST /api/ad/sync/heal` (apply one whitelisted repair; `sync.heal` + typed `HEAL`). See [docs/SYNC-HEALTH.md](docs/SYNC-HEALTH.md)
 - `GET /api/ad/users/detail?dn=` or `?cloud_id=` for cloud-only users
+- `GET /api/ad/users/directory?ids=` — narrow the browse grid to a pasted list of campus IDs (matched via `id_digits`, so either ID spelling works); the response's `unmatched_ids` names the ones with no account. Same param on the export
+- `POST /api/ad/users/fill-ucid` — read each account's UCID from Banner and write `extensionAttribute9` where AD has none (`user.update` + `write.execute`; a differing value is reported `CONFLICT` and never overwritten). Needs the direct Banner connection; source table configurable via `BANNER_DB_UCID_*`
 - `GET /api/ad/users/search`, `GET /api/ad/users/detail`, `PUT /api/ad/users/edit`, `POST /api/ad/users/heal-proxies`, `POST /api/ad/users/rename`, `POST /api/ad/users/cloud-check`, `POST /api/ad/users/link-sync-anchor` (hard-match an unlinked Entra user to its AD object by writing `onPremisesImmutableId`; `entra.link`, admin-only, refuses accounts Entra already syncs), `POST /api/ad/users/diagnose-sync` (read-only connector-space query on the sync host — staging mode, OU scope, `cloudFiltered`, unjoined objects, export errors; `sync.view`),  `POST /api/ad/users/fix-cloud-alias`, `GET /api/ad/users/auth-phone`, `POST /api/ad/users/auth-phone`, `POST /api/ad/users/remove-deleted-object`
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params incl. `batch_mode=strict|mixed`; mixed uploads rejected with `400 MIXED_BATCH` unless `import.allow_mixed_batch`)
@@ -191,6 +195,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `GET /api/jobs` (`limit` up to 5000, `offset`), `GET /api/jobs/stats` (counts by type, FAILED, running ids, last 24h/7d), `GET /api/jobs/export` (job-index CSV; `run_type`/`mode`/`q` filters)
 - `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`, `DELETE /api/jobs/{job_id}` (409 while running; only removes that job's files under `data/audit/`)
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
+- `GET /api/banner/student-email/status` (`server.view`), `POST /api/banner/student-email`, `POST /api/banner/student-email/batch` — post a student's institutional email into Banner `GOREMAL`, keyed on the Banner ID (`user.update`; `write.execute` to leave dry-run; batch is confirm-gated, 500 rows). Writes over a direct Oracle connection when `BANNER_DB_*` is set in `.env`, else the legacy ORDS client. Posted from the account card's Mail tab (one student), the Directory selection bar (a batch), the Jobs report of any live identity job, or automatically at the end of a live import (`post_banner` on `POST /api/import`, defaulting to `banner.auto_post_after_import`; never on a dry run) (import, create, edit, rename, migration; postable rows come from `GET /api/jobs/{job_id}/banner-candidates`, not from a status check in the browser); each arms its live button only behind a matching dry-run. See [docs/BANNER-DIRECT-DB.md](docs/BANNER-DIRECT-DB.md)
 
 ## Development workflow
 

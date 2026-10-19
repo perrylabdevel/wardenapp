@@ -38,7 +38,8 @@
     In that case the update stays applied and your version is kept in two
     places: the timestamped backup, and the git stash, which a failed pop
     retains rather than drops. The script says so and stops short of choosing a
-    winner. Nothing is ever silently discarded - `config.yaml` is copied to
+    winner, restores the active configuration, and leaves the service stopped.
+    Nothing is ever silently discarded - `config.yaml` is copied to
     `config.yaml.bak-<timestamp>` before anything happens at all.
 
     WHAT IS NEVER TOUCHED
@@ -286,6 +287,11 @@ or keep updating it the way it was deployed.
 Invoke-Git rev-parse --abbrev-ref HEAD | Out-Null
 if ($script:LastGitExit -ne 0) { Stop-WithGuidance 'git could not read HEAD.' 'The repository may be corrupt. Re-clone alongside and migrate .env and data\.' }
 
+$unmerged = ((Invoke-Git diff --name-only --diff-filter=U) -join '').Trim()
+if ($script:LastGitExit -ne 0 -or $unmerged) {
+    Stop-WithGuidance 'The checkout has unresolved conflicts or could not be inspected.' 'Resolve the checkout on this host before updating or restarting Warden.'
+}
+
 $currentBranch = ((Invoke-Git rev-parse --abbrev-ref HEAD) -join '').Trim()
 $beforeSha = ((Invoke-Git rev-parse --short HEAD) -join '').Trim()
 Write-Info "on '$currentBranch' at $beforeSha"
@@ -409,7 +415,12 @@ if ($hasLocalChanges) {
 
 Write-GitOutput (Invoke-Git merge --ff-only "origin/$Branch")
 if ($script:LastGitExit -ne 0) {
-    if ($stashed) { Invoke-Git stash pop --quiet | Out-Null }
+    if ($stashed) {
+        Invoke-Git stash pop --quiet | Out-Null
+        if (Test-Path -LiteralPath $configBackup) {
+            Copy-Item -LiteralPath $configBackup -Destination $configPath -Force
+        }
+    }
     Stop-WithGuidance 'Fast-forward failed - this clone has local commits.' @"
 Someone committed on the server. Inspect and decide:
     cd $AppRoot
@@ -426,34 +437,23 @@ if ($stashed) {
     Write-Info 'Reapplying local changes...'
     Invoke-Git stash pop --quiet | Out-Null
     if ($script:LastGitExit -ne 0) {
-        # A conflict means the update and the operator both changed the same
-        # file. Do not guess which side wins.
-        #
-        # `git stash pop` that conflicts leaves the merge in the tree AND keeps
-        # the stash entry - it only drops the stash on success. So the safe
-        # recovery is simply to discard the half-merged tree: the update stays
-        # applied, and the operator's version survives in both the retained
-        # stash and the timestamped backup.
-        Invoke-Git reset --hard HEAD | Out-Null
-        Write-Warn 'Local changes could not be reapplied cleanly.'
-        Write-Host @"
+        # Keep the conflict index and the recovery stash for manual resolution.
+        # Restore the active configuration before leaving the service stopped.
+        if (Test-Path -LiteralPath $configBackup) {
+            Copy-Item -LiteralPath $configBackup -Destination $configPath -Force
+        }
+        Stop-WithGuidance 'Local changes conflicted; Warden was not restarted.' @"
+The code is updated. The active config.yaml was restored from:
+    $configBackup
 
-  The update and your local edits both changed the same file - almost always
-  config.yaml, because the Settings screen writes it and it is tracked in git.
+The recovery stash and conflict index were retained. Resolve all conflicts on
+this host before restarting. Inspect them with:
+    cd $AppRoot
+    git status
+    git stash list
 
-  Nothing was lost. The code is updated, and your previous file is in TWO places:
-
-      $configBackup
-      git stash list      (the stash was kept, not dropped)
-
-  Reconcile, then restart:
-      cd $AppRoot
-      git diff stash@{0} -- config.yaml
-      # edit config.yaml to taste, then
-      git stash drop
-
-  Until you do, Warden is running with the repository's config.yaml, not yours.
-"@ -ForegroundColor Yellow
+Do not drop the recovery stash until you have verified your local edits.
+"@
     }
     else {
         Write-Ok 'Local changes reapplied.'

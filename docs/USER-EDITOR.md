@@ -15,6 +15,7 @@ Single-user lookup (AD + **cloud-only** Entra accounts), attribute edit, on-prem
 | Deleted-object purge | `user_editor.allow_deleted_object_removal: true` + `User.ReadWrite.All` + typed PURGE in UI |
 | Password reset | LDAPS to a DC (`ad.use_ssl: true`, port 636) + `user_editor.allow_password_reset: true` + typed RESET in UI |
 | Send SSO document | Same Graph app + `Mail.Send` (granted, `helpdesk@mvsu.edu`) + `notifications.sso_document.enabled` + typed SEND in UI |
+| Post email to Banner | `.env` — `BANNER_DB_DSN`, `BANNER_DB_USER`, `BANNER_DB_PASSWORD`, `BANNER_DB_EMAIL_CODE` — see [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md) |
 
 ## Directory (browse)
 
@@ -24,16 +25,94 @@ the detail card, exactly as a search would.
 
 | Filter | Notes |
 |--------|-------|
-| Search box | Substring across display name, SAM, mail/UPN, and ID — **partial IDs work here**, unlike Find |
+| Search box | Substring across display name, SAM, mail/UPN, ID, and UCID — **partial IDs work here**, unlike Find |
 | Status | Enabled / disabled |
 | Type | Student / staff / other, from `extensionAttribute1` then OU |
 | OU | Subtree of the selected OU |
 | Last sign-in | No sign-in in 90 / 180 / 365 days — includes accounts that never signed in |
-| Missing | No mail, or no ID (`extensionAttribute3`) |
+| Missing | No mail, no ID (`extensionAttribute3`), or no **UCID** (`extensionAttribute9`) |
 | Service accounts | Off by default; shows accounts the non-person classifier excludes |
 | Excluded OUs | Off by default; shows OUs hidden by `ad_audit.exclude_ous` — **needed to see accounts in the DISABLED OU** |
 
-Columns sort, drag to reorder, and resize; the layout is remembered per browser.
+Columns sort, drag to reorder, and resize; the layout is remembered per browser. **UCID
+(ext9)** is one of them, and is included in the CSV export.
+
+A value that is present but blank — a single space, which AD returns as readily as an empty
+attribute — counts as missing. It used to hide from the filter meant to find it.
+
+### Filling a missing UCID from Banner
+
+**Banner already holds one.** It is the system of record for the UCID, so the value AD
+is missing exists there for every person Banner knows — which makes the spreadsheet
+round trip below the fallback rather than the method.
+
+1. Filter **Missing → Missing UCID (ext9)**, select the accounts.
+2. **Dry-run UCID fill** shows what Banner has for each. Then **Fill UCID from Banner**
+   (typed `FILL`) writes `extensionAttribute9`.
+
+Requires the direct Banner connection (`BANNER_DB_*`) — the ORDS backend exposes one
+email endpoint and cannot answer this. The read is SELECT-only.
+
+| Row status | Meaning |
+|---|---|
+| `FILLED` / `DRY_FILL` | AD had none, Banner has one; written (or would be) |
+| `NO_CHANGE` | AD already matches Banner |
+| `CONFLICT` | **AD holds a different value — left alone** |
+| `SKIPPED` | No campus ID on the account, or Banner has no UCID for it |
+
+**A conflict is never resolved automatically.** A UCID that disagrees can mean AD is
+stale — or that the account is matched to the wrong person entirely, which is precisely
+the case an automatic overwrite would bury. Those rows are reported for a human.
+
+#### Confirming the source table first
+
+Which Banner table holds the UCID is a local decision, so it is configuration rather than
+an assumption in a query:
+
+```ini
+BANNER_DB_UCID_TABLE=GOBUMAP          # Ellucian's UDC identifier map
+BANNER_DB_UCID_COLUMN=GOBUMAP_UDC_ID
+BANNER_DB_UCID_PIDM_COLUMN=GOBUMAP_PIDM
+```
+
+The defaults are where a GUID-shaped UCID normally lives, but **confirm them before
+filling anything** — a wrong table would write the wrong value onto every selected
+account at once. The preflight prints what it resolves for a known ID:
+
+```bash
+python scripts/check_banner_db.py 200293426
+```
+
+Check that UCID against the student before trusting the fill. If it is wrong, point the
+three settings at the right table; `GORGUID` (Ethos GUIDs) is the other common answer.
+
+### Filling a missing UCID from an import
+
+Use this when Banner is not the source — a UCID list from elsewhere, or accounts Banner
+does not know.
+
+1. Filter: **Type** to student (or staff), **Missing → Missing UCID (ext9)**.
+2. **Export for import** — the button beside Export CSV. The file uses the *importer's*
+   column names (`ID, FNAME, LNAME, UCID, SCHOOL` for students; `ID, FIRST_NAME,
+   LAST_NAME, UCID, EMAIL_ADDRESS` for staff), with the `UCID` column empty.
+3. Fill the `UCID` column and run **Import → Preview**. Rows for accounts that already
+   exist come back suggesting **`FILL`** with the flag `FILLABLE_GAPS`.
+
+**Export CSV vs Export for import.** The first answers *what does AD hold* — the grid's
+columns and labels, plus the DN, for work outside Warden. The second answers *what do I
+feed back in to fill it*, and uses the header names
+[FIELD-MAPPING.md](FIELD-MAPPING.md) documents, so the file goes straight back into
+Preview instead of being re-shaped by hand. Matching those two files up in a spreadsheet
+was the step this removes.
+
+The importer detects student vs staff from the header row and rejects a file carrying
+both, so an import-shaped export needs **Type** set to student or staff. Warden says so
+rather than handing over a file Preview would refuse.
+
+`FILL` writes **only attributes that are empty in AD**, re-reading each account at write
+time, so nothing already set is overwritten. That is what makes it safe across a batch you
+have not read row by row. Use `UPDATE` only when AD holds a *wrong* UCID rather than none —
+it overwrites every mapped attribute.
 
 On a wide screen (1280px and up) the grid sits on the **left** and the account you click opens on
 the **right** — the list stays put, so you can work through a filtered set without losing your
@@ -47,6 +126,41 @@ use the arrow keys (hold shift for bigger steps).
 
 The same grip appears in two other places: between the **sidebar and the workspace** (double-click
 resets it to the default width), and in **Jobs**, between the job list and the report sheet.
+
+### Paste list
+
+**Paste list** in the Directory toolbar takes a list of campus IDs — from an email, a
+ticket, a spreadsheet, a Word table — and narrows the grid to exactly those accounts.
+Everything else then works as normal: selection, the full action bar, columns, Copy TSV,
+both exports.
+
+Surrounding text is ignored, so the thing people actually send pastes as-is:
+
+```
+Bryant    Taurus    Rashad     V00192594
+Buford    Dakira    Keshunna   V00192595
+Any assistance you can provide would be greatly appreciated.
+```
+
+IDs are found wherever they sit on the line — `V` followed by digits, or nine bare
+digits — deduplicated, and matched against `extensionAttribute3` in either spelling, so a
+pasted `V00192594` finds the account whether AD stores the V-form or the bare digits.
+
+**IDs that found nobody are named** above the grid: *"Showing 9 of 10 pasted ID(s). No
+account for: V00197348."* That line is the point of the feature as often as the grid is —
+an ID with no account and an ID nobody pasted look identical in a list of results, and
+the first is usually why the list was sent.
+
+Applying a paste **clears the other filters** and turns on service accounts and excluded
+OUs. A "cannot log in" list is exactly where a disabled account or one sitting in the
+DISABLED OU turns up, and leaving a stale filter in place would report those as having no
+account at all.
+
+**Clear** drops the list and returns the grid to its filters.
+
+This differs from the **Paste list mode** beside Directory, which resolves *names* with
+candidate disambiguation and shows a found/not-found report. Use that when you have names
+and no IDs; use this when you have IDs and want to act on the accounts.
 
 ### Export CSV
 
@@ -83,6 +197,8 @@ half-ticked rather than on or off.
 | Restore to … + Dry-run enable / Enable accounts | Re-enables and moves to the OU you pick — the undo for Disable |
 | Dry-run delete / Delete accounts | Deletes the AD objects outright — see the gates below |
 | SSO doc to … + Dry-run SSO email / Send SSO document | Emails each selected account its login instructions |
+| Dry-run UCID fill / Fill UCID from Banner | Reads each account's UCID from Banner and writes `extensionAttribute9` where AD has none |
+| Dry-run Banner post / Post to Banner | Writes each selected account's mail address onto its Banner record, matched on the campus ID |
 | Copy TSV | The selected rows, as shown, to the clipboard |
 
 Dry-run is always available and writes nothing. A live run additionally requires typing `HEAL`,
@@ -122,6 +238,48 @@ typed `DELETE`. When either of the first two is missing, the button stays on scr
 says which gate is in the way — hover it. Prefer disable: it is reversible and takes the account out
 of import lookups just as effectively.
 
+#### Post to Banner (SIS)
+
+Also available on a **live import report** in the Jobs workspace — see
+[Post to Banner from a job report](#post-to-banner-from-a-job-report) below.
+
+
+Only appears when the install has Banner access configured — see
+[BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md). The label beside it names the email code
+and the database it is aimed at, because this is the one bulk action that writes to a
+system other than AD.
+
+There is no address to type: each account posts **its own** `mail`, since a batch has
+no single address. Two kinds of account are dropped rather than sent, and the
+confirmation says how many of each — an account with **no campus ID** cannot be matched
+to a Banner person, and one with **no mail** has nothing to post. Both are ordinary in
+an unfiltered selection, and sending either would fail the whole request at the API's
+field validation, taking the postable accounts down with it.
+
+**The dry-run is required, not optional.** The live button stays disabled until a
+dry-run has run for exactly this selection, and changing the selection disarms it again.
+Every other bulk action can be judged from the grid; this one cannot — what a post
+disturbs in Banner — an address it ends under this email code — is not on screen
+anywhere until the dry-run reads it. The confirmation then
+carries the aggregate: how many rows are new, updated, or already correct, how many
+students have an address being ended.
+
+Both halves send the typed `CONFIRM` the route requires; only the live half asks you to
+type it. The dry-run opens its job report, which is where the per-student plan is —
+read that, not just the counts.
+
+Two batch conditions worth expecting:
+
+- **A campus ID appearing twice** (see the Duplicate IDs tab) is posted once. The second
+  row is recorded `DUPLICATE_REQUEST` and sent nowhere, so two AD accounts claiming one
+  Banner person cannot race each other.
+- **A row that fails** — an address outside the allowed domains, an ID with no active
+  Banner person — is recorded `FAILED` and the rest of the batch still runs.
+
+Because the addresses come off the grid, they are only as fresh as the scan cache
+(`ad_audit.scan_cache_seconds`, default 600). **Refresh** first if the selection follows
+a rename or a heal.
+
 Two limits worth knowing: `user_editor.bulk_max` (default 50) caps a batch, and a bulk heal
 **never keeps stale aliases** — that is a per-account judgement, so it stays in the single-user
 panel where you can see the addresses first.
@@ -133,7 +291,8 @@ Browsing therefore also warms the cache for the next audit.
 
 Browsing requires the `user.browse` permission (Reader and above by default). Each bulk action
 carries its own permission on top of that — `user.update` to heal, `user.disable` to disable,
-`user.enable` to re-enable, `ad.delete` to delete, `notification.send` to email the SSO handout —
+`user.enable` to re-enable, `ad.delete` to delete, `notification.send` to email the SSO handout,
+`user.update` (plus `write.execute` to leave dry-run) to post to Banner —
 enforced by the API whatever the grid shows.
 
 ## Paste list (was the Name lookup workspace)
@@ -400,6 +559,45 @@ automatic create-time notice remains off. See
 
 Updates identity attributes, heals on-prem proxies, renames CN. Derives SAM/UPN/mail from `names.py`. Audit: `run_type: user_rename`.
 
+### Post email to Banner (SIS)
+
+**Mail & proxies** tab, on the account card. Writes the address onto the student's
+Banner record, matched on the campus ID (`extensionAttribute3`) via `SPRIDEN`.
+Audit: `run_type: banner_email_update`.
+
+The panel appears only when the install has Banner access configured
+(`BANNER_DB_*` in `.env` — see [BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md)) and the
+account is not cloud-only. An account with **no campus ID** shows why it cannot
+act instead of an unusable button: with no ID there is nothing to match a Banner
+person on.
+
+The header names what the post is aimed at — the email code and the database —
+because this is the one action in the card that writes to a system other than AD,
+and pointing it at PROD instead of TEST looks identical from here otherwise.
+
+**Dry-run post** first; it is the only way to arm the live button. The plan shows:
+
+| Row | Read it for |
+|---|---|
+| Banner PIDM | That the ID resolved to one person, and the right one |
+| Current address | What Banner has on this email code today |
+| Would become | The address being posted |
+| Made inactive | A different address under the same code that this post ends |
+
+**Nothing under another email code is touched.** A student with an `FA` or `CAMP`
+address keeps it, keeps it active, and keeps whatever preferred arrangement they
+already had — posting a school address says nothing about which address the person
+prefers.
+
+**Editing the address after a dry-run disarms the post.** The plan on screen was
+computed for the address that was in the box when it ran; which row would be ended
+and which loses the flag can both differ for another address, so the dry-run has
+to be re-run. A completed post disarms it the same way, because the row it
+described is no longer the row in Banner.
+
+Live posting needs `user.update` **and** `write.execute`, and a typed `POST`. An
+Observer can rehearse the whole thing and cannot commit it.
+
 ### Cloud check (Entra ID)
 
 Read-only Graph comparison plus optional **Exchange Online mailbox verification** (when EXO WinRM is configured). EXO is authoritative for routing; Graph `proxyAddresses` may lag after a fix.
@@ -541,6 +739,48 @@ Audit: `run_type: user_cloud_fix`.
 
 **Verified live (2026-07-08):** A'Kayla Smith — dry-run job `f896d280`, live fix `df5a26dc` / `eba5fd64` — plan `+ smtp:alyssa.smith@mvsu.onmicrosoft.com`, `− smtp:alyssa.smtih@mvsu.onmicrosoft.com`, status `FIXED` via WinRM.
 
+### Post to Banner from a job report
+
+Jobs workspace, on the report of any **live** job that gave a student their campus
+identity: `import`, `user_create`, `user_edit`, `user_rename`, `user_pilot_migration`. A
+rename changes the address Banner needs just as much as an import does, and the account
+behind it may have been created years earlier.
+
+Dry runs are excluded, and refused by the API as well: their rows describe accounts that
+were never written, so posting them would invent students in the system of record.
+
+**Which rows qualify is the server's answer, not a status you have to know.**
+`GET /api/jobs/{job_id}/banner-candidates` returns the job's postable identities using the
+same classification that builds its student-emails roster CSV — so `CREATED`, `UPDATED`,
+`LINKED`, `MIGRATED` and completed `READY` rows all count, while failures, non-students
+and rows with no ID or address do not. Tick the whole page and the rest drop out on their
+own; the confirmation says how many were skipped.
+
+The error *"none of the selected rows can be posted"* means the selection and the job's
+candidate set do not overlap — it names how many candidates the job has, so a mismatch is
+diagnosable rather than flat.
+
+The addresses come from the report rather than from a fresh read of AD. That is sound
+because of what a `CREATED` row is — the address Warden itself just wrote — and it stops
+being sound as the report ages and accounts are renamed underneath it. **A report a day
+or more old says so in the confirmation** and points at the Directory, which reads a
+current scan, for anything that may have moved since.
+
+The dry-run **stays on the import report** rather than opening the job it just made,
+which is the one place this differs from every other action here. Opening a job clears
+the row selection, and that selection is what arms **Post to Banner** — so navigating
+would throw the plan away at the moment it became useful. The counts, the rows that end
+an address, and any failures are written to the activity pane
+where you are; the full report is in the job list to open whenever. Re-selecting the same
+rows after reading it re-arms the button without re-running the dry-run, because the plan
+is keyed to the rows rather than to the screen.
+
+A live post does open its report — the arming is spent, and the report is the record.
+
+Otherwise it behaves as the Directory action does: the dry-run is required, the live
+button arms only for the selection it was run against, and changing the selection
+disarms it.
+
 ### Purge deleted Entra object
 
 When cloud check finds a deleted object holding a conflicting address. Gated by `allow_deleted_object_removal` and typed **PURGE** confirmation. Audit: `run_type: deleted_object_removal`.
@@ -555,6 +795,7 @@ POST /api/ad/users/plan-create
 POST /api/ad/users/create
 PUT  /api/ad/users/edit
 POST /api/ad/users/heal-proxies
+POST /api/ad/users/fill-ucid
 POST /api/ad/users/rename
 POST /api/ad/users/cloud-check
 GET  /api/ad/users/auth-phone?dn=...|cloud_id=...
@@ -564,6 +805,10 @@ POST /api/ad/users/link-sync-anchor
 POST /api/ad/users/diagnose-sync
 POST /api/ad/users/remove-deleted-object
 POST /api/notifications/sso-document
+GET  /api/banner/student-email/status
+POST /api/banner/student-email
+POST /api/banner/student-email/batch
+GET  /api/jobs/{job_id}/banner-candidates
 ```
 
 ## Config (`config.yaml`)

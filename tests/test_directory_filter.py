@@ -17,6 +17,7 @@ from app.transform.directory_filter import (
     normalize_filters,
     ou_dn_index,
     sort_rows,
+    unmatched_pasted_ids,
 )
 
 STUDENT_OU = "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
@@ -35,6 +36,7 @@ def _user(
     mail: str = "teresa.jones@mvsu.edu",
     upn: str = "",
     ext3: str = "201247742",
+    ext9: str = "UC0099",
     ext1: str = "Student",
     ou_dn: str = STUDENT_OU,
     enabled: bool = True,
@@ -48,7 +50,7 @@ def _user(
         user_principal_name=upn or mail,
         mail=mail,
         extension_attribute3=ext3,
-        extension_attribute9="",
+        extension_attribute9=ext9,
         given_name=display.split(" ")[0],
         surname=display.split(" ")[-1],
         display_name=display,
@@ -133,11 +135,34 @@ def test_stale_filter_includes_accounts_that_never_signed_in() -> None:
 
 def test_missing_filters() -> None:
     rows = build_rows(
-        [_user(sam="ok"), _user(sam="nomail", mail=""), _user(sam="noid", ext3="")],
+        [
+            _user(sam="ok"),
+            _user(sam="nomail", mail=""),
+            _user(sam="noid", ext3=""),
+            _user(sam="noucid", ext9=""),
+        ],
         RULES,
     )
     assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="mail"))] == ["nomail"]
     assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="id"))] == ["noid"]
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="ucid"))] == ["noucid"]
+
+
+def test_a_whitespace_only_ucid_still_counts_as_missing() -> None:
+    # AD hands back a space as readily as an empty attribute, and an account
+    # carrying one is exactly as unfilled as one carrying nothing.
+    rows = build_rows([_user(sam="blank", ext9="   ")], RULES)
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(missing="ucid"))] == ["blank"]
+
+
+def test_the_search_box_matches_a_ucid() -> None:
+    rows = build_rows([_user(sam="found", ext9="UC12345"), _user(sam="other", ext9="UC99999")], RULES)
+    assert [r["sam_account_name"] for r in filter_rows(rows, DirectoryFilters(q="uc123"))] == ["found"]
+
+
+def test_the_ucid_reaches_the_row() -> None:
+    rows = build_rows([_user(ext9="UC12345")], RULES)
+    assert rows[0]["extension_attribute9"] == "UC12345"
 
 
 def test_filters_combine_as_and() -> None:
@@ -230,3 +255,48 @@ def test_normalize_accepts_valid_values_case_insensitively() -> None:
 def test_negative_stale_days_is_dropped() -> None:
     assert normalize_filters(stale_days=-5).stale_days is None
     assert normalize_filters(stale_days=0).stale_days == 0
+
+
+# ---------- pasted campus IDs ----------
+
+
+def test_a_pasted_list_shows_exactly_those_accounts() -> None:
+    rows = build_rows(
+        [
+            _user(sam="a", ext3="V00192594"),
+            _user(sam="b", ext3="V00192595"),
+            _user(sam="c", ext3="200293426"),
+        ],
+        RULES,
+    )
+    matched = filter_rows(rows, normalize_filters(ids=["V00192594", "200293426"]))
+    assert sorted(r["sam_account_name"] for r in matched) == ["a", "c"]
+
+
+def test_a_pasted_v_form_id_matches_the_bare_digits_in_ad() -> None:
+    # Both spellings are in use, and an email pastes whichever the sender had.
+    rows = build_rows([_user(sam="a", ext3="00192594")], RULES)
+    assert len(filter_rows(rows, normalize_filters(ids=["V00192594"]))) == 1
+
+
+def test_pasted_ids_are_deduplicated_in_order() -> None:
+    filters = normalize_filters(ids=["v00192594", " V00192595 ", "V00192594"])
+    assert filters.ids == ("V00192594", "V00192595")
+
+
+def test_an_account_with_no_campus_id_never_matches_a_paste() -> None:
+    rows = build_rows([_user(sam="a", ext3="")], RULES)
+    assert filter_rows(rows, normalize_filters(ids=["V00192594"])) == []
+
+
+def test_the_ids_that_found_nobody_are_reported() -> None:
+    rows = build_rows([_user(sam="a", ext3="V00192594")], RULES)
+    filters = normalize_filters(ids=["V00192594", "V00999999"])
+    matched = filter_rows(rows, filters)
+
+    assert unmatched_pasted_ids(matched, filters.ids) == ["V00999999"]
+
+
+def test_nothing_pasted_reports_nothing_missing() -> None:
+    rows = build_rows([_user(sam="a")], RULES)
+    assert unmatched_pasted_ids(rows, ()) == []

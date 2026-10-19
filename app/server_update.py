@@ -29,8 +29,10 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from app.config import project_root
+from app.file_store import atomic_replace
 
 #: Local git operations are all sub-second; anything slower is stuck.
 _TIMEOUT_SECONDS = 15
@@ -195,6 +197,13 @@ def update_status(*, fetch: bool = True) -> UpdateStatus:
         return status
     status.is_repo = True
 
+    if _git("diff", "--name-only", "--diff-filter=U"):
+        status.blocked_reason = (
+            "This checkout has unresolved merge conflicts. Resolve them on the "
+            "server before updating or restarting Warden."
+        )
+        return status
+
     status.branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     if status.branch == "HEAD":
         status.blocked_reason = (
@@ -284,6 +293,27 @@ def apply_update() -> dict[str, Any]:
     if status.behind == 0:
         return {"updated": False, "detail": "Already up to date.", **status.to_dict()}
 
+    config_path = project_root() / "config.yaml"
+    try:
+        config_bytes = config_path.read_bytes()
+        backup_dir = project_root() / "data" / "config-backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = backup_dir / f"config-{uuid4().hex}.yaml"
+        backup_path.write_bytes(config_bytes)
+    except OSError as exc:
+        raise UpdateError("Could not back up config.yaml; the update was not started.") from exc
+
+    def restore_config() -> None:
+        try:
+            temporary = config_path.with_name(f".config-restore-{uuid4().hex}.tmp")
+            temporary.write_bytes(config_bytes)
+            atomic_replace(temporary, config_path)
+        except OSError as exc:
+            raise UpdateError(
+                f"Could not restore config.yaml. Restart was not scheduled. "
+                f"Restore the backup at {backup_path} before restarting."
+            ) from exc
+
     stashed = False
     if status.dirty_files:
         # `--quiet` still returns non-zero on failure, which _git turns into an
@@ -295,17 +325,28 @@ def apply_update() -> dict[str, Any]:
         _git("merge", "--ff-only", status.upstream)
     except UpdateError:
         if stashed:
-            _git("stash", "pop", check=False)
+            restored = _returncode("stash", "pop") == 0
+            restore_config()
+            if not restored:
+                raise UpdateError(
+                    "The update failed and local edits could not be reapplied. "
+                    "The active config.yaml was restored; the recovery stash was "
+                    "retained. Resolve the checkout on the server before restarting. "
+                    f"Configuration backup: {backup_path}"
+                ) from None
         raise
 
-    stash_conflict = False
     if stashed:
-        # A conflicting pop leaves the merge in the tree and *keeps* the stash.
-        # Discard the half-merged state: the update stays applied and the
-        # operator's version is still recoverable from the stash.
+        # A conflicting pop keeps the stash. Leave every other local edit and
+        # the conflict index intact for recovery; never reset the whole tree.
         if _returncode("stash", "pop") != 0:
-            _git("reset", "--hard", "HEAD", check=False)
-            stash_conflict = True
+            restore_config()
+            raise UpdateError(
+                "Code updated, but local edits conflicted. The active config.yaml "
+                "was restored and the recovery stash was retained. Restart was "
+                "not scheduled. Resolve the checkout on the server before "
+                f"restarting. Configuration backup: {backup_path}"
+            )
 
     after = update_status(fetch=False)
     return {
@@ -314,14 +355,6 @@ def apply_update() -> dict[str, Any]:
         "current_sha": after.current_sha,
         "applied": len(status.incoming),
         "incoming": status.incoming,
-        "stash_conflict": stash_conflict,
-        "detail": (
-            "Code updated, but local changes to tracked files could not be "
-            "reapplied — almost always config.yaml, because the Settings screen "
-            "writes it and it is tracked. Your version is still in the git stash "
-            "on the server (`git stash list`). Warden is now running the "
-            "repository's config.yaml, not yours."
-            if stash_conflict
-            else f"Updated {status.current_sha} to {after.current_sha}."
-        ),
+        "stash_conflict": False,
+        "detail": f"Updated {status.current_sha} to {after.current_sha}.",
     }

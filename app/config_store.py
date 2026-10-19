@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import copy
-import os
+import io
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-import yaml
+from ruamel.yaml import YAML
 
 from app.config import load_yaml_config, project_root
+from app.file_store import atomic_replace
 
 # Keys operators may change from the Settings UI. Secrets and server bind options
 # stay in .env / manual config.yaml edits.
@@ -322,8 +324,28 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
 
 def save_yaml_config(config: dict[str, Any], path: Path | None = None) -> None:
     target = path or config_path()
-    text = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
-    tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+    yaml = YAML()
+    yaml.preserve_quotes = True
+    document = yaml.load(target.read_text(encoding="utf-8")) if target.exists() else {}
+
+    def merge(current, desired):
+        # Update the round-trip mapping in place so untouched keys retain their
+        # comments, scalar styles and ordering, including comments inside lists.
+        for key in list(current):
+            if key not in desired:
+                del current[key]
+        for key, value in desired.items():
+            if isinstance(value, dict) and isinstance(current.get(key), dict):
+                merge(current[key], value)
+            elif key not in current or current[key] != value:
+                current[key] = value
+
+    document = document if document is not None else {}
+    merge(document, config)
+    output = io.StringIO()
+    yaml.dump(document, output)
+    text = output.getvalue()
+    tmp = target.with_name(f".{target.name}.tmp-{uuid4().hex}")
     with tmp.open("w", encoding="utf-8") as handle:
         handle.write(text)
-    os.replace(tmp, target)
+    atomic_replace(tmp, target)

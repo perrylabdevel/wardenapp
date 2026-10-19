@@ -379,6 +379,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # --- user mutations ---
     ("PUT", "/api/ad/users/edit"): USER_UPDATE,
     ("POST", "/api/ad/users/heal-proxies"): USER_UPDATE,
+    ("POST", "/api/ad/users/fill-ucid"): USER_UPDATE,
     ("POST", "/api/ad/users/bulk-heal-proxies"): USER_UPDATE,
     ("POST", "/api/ad/users/rename"): USER_RENAME,
     ("POST", "/api/ad/users/reset-password"): USER_PASSWORD_RESET,
@@ -441,6 +442,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/jobs/stats"): JOB_VIEW,
     ("GET", "/api/jobs/{job_id}"): JOB_VIEW,
     ("GET", "/api/jobs/{job_id}/rows"): JOB_VIEW,
+    ("GET", "/api/jobs/{job_id}/banner-candidates"): JOB_VIEW,
     ("GET", "/api/jobs/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/export"): AUDIT_EXPORT,
     ("GET", "/api/jobs/{job_id}/report/{report_type}"): REPORT_VIEW,

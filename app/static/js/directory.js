@@ -11,6 +11,9 @@ import {
   directoryExportUrl,
   enableAdAccounts,
   fetchAdDirectory,
+  fetchBannerEmailStatus,
+  fillUcidFromBanner,
+  postBannerStudentEmailBatch,
   runRemediation,
 } from "./api.js";
 import { CONFIRMED, accountRows, confirmAction, showCopyFallback } from "./confirm-dialog.js";
@@ -59,6 +62,7 @@ const COLUMNS = [
   ["mail", "Mail"],
   ["user_principal_name", "UPN"],
   ["extension_attribute3", "ID (ext3)"],
+  ["extension_attribute9", "UCID (ext9)"],
   ["user_type", "Type"],
   ["ou", "OU"],
   ["enabled", "Enabled"],
@@ -85,6 +89,38 @@ let onSelectUser = null;
 // never "everything that matches", so carrying it across pages stays safe.
 let selected = new Map();
 
+// Mirrors _ID_ANYWHERE_RE in app/transform/paste_list.py. Kept in step by
+// tests/test_frontend_wiring.py, because a browser that extracted a different
+// set from the same paste than the server would filter on would be a silent
+// disagreement about which accounts the operator is looking at.
+const CAMPUS_ID_RE = /\b(?:V\d{6,}|\d{9})\b/gi;
+
+/** Every campus ID in pasted text, deduped in order, plus the lines with none. */
+function extractCampusIds(text) {
+  const seen = new Set();
+  const ids = [];
+  const unmatched = [];
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const found = line.match(CAMPUS_ID_RE);
+    if (!found) {
+      unmatched.push(line);
+      continue;
+    }
+    for (const value of found) {
+      const id = value.toUpperCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return { ids, unmatched };
+}
+
+// The pasted list currently narrowing the grid, or empty.
+let pastedIds = [];
+
 function currentFilters() {
   return {
     q: ($("ue-dir-q")?.value || "").trim(),
@@ -95,7 +131,33 @@ function currentFilters() {
     missing: $("ue-dir-missing")?.value || "",
     includeNonPerson: Boolean($("ue-dir-non-person")?.checked),
     includeExcludedOus: Boolean($("ue-dir-excluded-ous")?.checked),
+    ids: pastedIds.join(","),
   };
+}
+
+/**
+ * Say what the pasted list is doing to the grid, and what it could not find.
+ *
+ * The unmatched line is the point of this: an ID that found nobody and an ID
+ * nobody pasted look identical in a grid, and the first is the one that means
+ * a student has no account — which is usually why the list was sent.
+ */
+function renderPasteState(unmatchedIds) {
+  const state = $("ue-dir-paste-state");
+  if (!state) return;
+  if (!pastedIds.length) {
+    state.classList.add("hidden");
+    state.textContent = "";
+    return;
+  }
+  const missing = Array.isArray(unmatchedIds) ? unmatchedIds : [];
+  const found = pastedIds.length - missing.length;
+  const parts = [`Showing ${found} of ${pastedIds.length} pasted ID(s).`];
+  if (missing.length) {
+    parts.push(`No account for: ${missing.join(", ")}`);
+  }
+  state.textContent = parts.join(" ");
+  state.classList.remove("hidden");
 }
 
 function formatAge(days) {
@@ -335,6 +397,9 @@ function renderSelectionBar() {
     $("ue-dir-sso-send-btn"),
     "Email the SSO handout to the selected accounts",
   );
+  // Last, because it reads the current selection to decide whether the live
+  // button is still armed by the dry-run that was run for it.
+  syncBannerBatchControls();
 }
 
 function selectedRows() {
@@ -343,6 +408,9 @@ function selectedRows() {
 
 function clearSelection() {
   selected.clear();
+  // The Banner plan describes the accounts that were selected, so it goes with
+  // them — the same reason the SSO destination below does.
+  bannerBatchPreview = null;
   // The bulk bar's options describe the batch that was selected, so they go
   // with it. Keeping a typed address across a cleared selection is how the
   // *next* batch inherits the last one's destination.
@@ -444,6 +512,7 @@ async function load({ refresh = false } = {}) {
   const count = $("ue-dir-count");
   if (count) count.textContent = `${total.toLocaleString()} matching`;
 
+  renderPasteState(result.unmatched_ids);
   renderOuFilter(result.facets);
   setDiscoveredOus(ouDns);
   renderCacheState(result);
@@ -680,6 +749,325 @@ async function runBulkSsoDispatch(dryRun, button) {
   });
 }
 
+/**
+ * Fill extensionAttribute9 from Banner for the selection.
+ *
+ * Banner holds a UCID for everyone it knows, so the value AD is missing already
+ * exists in the system of record. Reading it from there beats matching a
+ * spreadsheet against an export by hand, and cannot transcribe a digit wrong.
+ *
+ * Deliberately not armed by a dry-run the way the Banner post is. This writes
+ * one attribute, only where AD has none, and reverses by clearing it — where a
+ * Banner post ends addresses and moves preferred flags in the system of record.
+ * The dry run is offered and worth taking; requiring it here would be ceremony.
+ */
+async function runBulkUcidFill(dryRun, button) {
+  const chosen = requireSelection();
+  const withoutUcid = chosen.filter((row) => !String(row.extension_attribute9 || "").trim());
+  const already = chosen.length - withoutUcid.length;
+
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Fill UCID on ${chosen.length} account${chosen.length === 1 ? "" : "s"}`,
+      tier: "medium",
+      intent: "extensionAttribute9 is read from Banner and written to AD.",
+      rows: accountRows(chosen, { tone: "warn" }),
+      notes: [
+        "Only accounts with no UCID are written. One that already holds a different "
+        + "value is reported as a conflict and left alone.",
+        ...(already
+          ? [`${already} of these already carry a UCID and will not be overwritten.`]
+          : []),
+      ],
+      phrase: "FILL",
+      confirmLabel: `Fill ${withoutUcid.length || chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "UCID fill (dry run)" : "Fill UCID from Banner",
+      dryRun,
+      activeLabel: dryRun ? "Asking Banner…" : "Filling UCIDs…",
+      work: () => fillUcidFromBanner({
+        distinguishedNames: chosen.map((row) => row.distinguished_name),
+        dryRun,
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) await load();
+      },
+    });
+    const counts = data.summary || {};
+    const conflicts = Number(counts.CONFLICT || 0);
+    if (conflicts) {
+      showToast(
+        `${conflicts} account(s) hold a different UCID than Banner — see the report`,
+        "warning",
+      );
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Asking Banner…" : "Filling…" });
+}
+
+// ---------- Banner (SIS) batch post ----------
+
+// What /api/banner/student-email/status answered, or null. The controls stay
+// hidden until it says this install can post at all.
+let bannerStatus = null;
+// The dry-run the live button is armed by: the selection it was run for, and
+// the counts read off its rows.
+let bannerBatchPreview = null;
+
+/**
+ * What a Banner post would send for this selection, and what it cannot.
+ *
+ * Two kinds of account are dropped rather than sent. An account with no campus
+ * ID has nothing to match a Banner person on; one with no mail has nothing to
+ * post. Both are ordinary in a directory selection — an unfiltered page carries
+ * plenty of each — and sending either would fail the whole request at the API's
+ * own field validation, taking the accounts that *were* postable down with it.
+ */
+function bannerBatchRows(chosen) {
+  const rows = [];
+  const noId = [];
+  const noMail = [];
+  for (const row of chosen) {
+    const studentId = String(row.extension_attribute3 || "").trim();
+    const emailAddress = String(row.mail || "").trim().toLowerCase();
+    if (!studentId) {
+      noId.push(row);
+      continue;
+    }
+    if (!emailAddress) {
+      noMail.push(row);
+      continue;
+    }
+    rows.push({ student_id: studentId.toUpperCase(), email_address: emailAddress });
+  }
+  return { rows, noId, noMail };
+}
+
+/** The selection a preview belongs to, as the pairs it would actually post. */
+function bannerBatchSignature(rows) {
+  return rows
+    .map((row) => `${row.student_id}=${row.email_address}`)
+    .sort()
+    .join("|");
+}
+
+function bannerBatchArmed() {
+  if (!bannerBatchPreview) return false;
+  const { rows } = bannerBatchRows(selectedRows().filter((row) => row.distinguished_name));
+  return rows.length > 0 && bannerBatchSignature(rows) === bannerBatchPreview.signature;
+}
+
+/**
+ * Show the Banner controls, and arm the live one only behind a matching dry-run.
+ *
+ * The single-account panel enforces the same rule, and a batch needs it more,
+ * not less: the grid shows AD, and what a post disturbs in Banner — an address
+ * it ends, a preferred flag it moves — is not on screen anywhere until the
+ * dry-run reports it. Changing the selection therefore disarms the button,
+ * because the plan was computed for different people.
+ */
+function syncBannerBatchControls() {
+  const ucidGroup = $("ue-dir-ucid-group");
+  const ucidSeparator = $("ue-dir-ucid-sep");
+  // The UCID fill reads Banner directly, so it needs the Oracle backend rather
+  // than merely "some Banner integration" — the ORDS path exposes one email
+  // endpoint and cannot answer this at all.
+  const canReadBanner = bannerStatus?.backend === "oracle";
+  ucidGroup?.classList.toggle("hidden", !canReadBanner);
+  ucidGroup?.classList.toggle("flex", canReadBanner);
+  ucidSeparator?.classList.toggle("hidden", !canReadBanner);
+  if (canReadBanner) {
+    applyPermissionGate($("ue-dir-ucid-dry-btn"), "user.update", {
+      enabledTitle: "Show which selected accounts Banner has a UCID for — writes nothing",
+      roleHint: "Observer and above",
+    });
+    applyPermissionGate($("ue-dir-ucid-btn"), "user.update", {
+      enabledTitle: "Write each missing extensionAttribute9 from Banner",
+      roleHint: "Observer and above",
+      commits: true,
+    });
+  }
+
+  const group = $("ue-dir-banner-group");
+  const separator = $("ue-dir-banner-sep");
+  const configured = Boolean(bannerStatus?.configured);
+  group?.classList.toggle("hidden", !configured);
+  group?.classList.toggle("flex", configured);
+  separator?.classList.toggle("hidden", !configured);
+  if (!configured) return;
+
+  const label = $("ue-dir-banner-label");
+  if (label) {
+    label.textContent = `Banner ${bannerStatus.email_type_code || "?"}`;
+    label.title =
+      `Posts each selected account's mail address to Banner as its `
+      + `${bannerStatus.email_type_code || "student"} email, matched on the campus ID `
+      + `(${bannerStatus.dsn || bannerStatus.endpoint_url || "Banner"}).`;
+  }
+
+  applyPermissionGate($("ue-dir-banner-dry-btn"), "user.update", {
+    enabledTitle: "Show what posting the selected accounts would do in Banner — writes nothing",
+    roleHint: "Observer and above",
+  });
+
+  const live = $("ue-dir-banner-btn");
+  if (!live) return;
+  if (!bannerBatchArmed()) {
+    live.disabled = true;
+    live.title = "Run the Banner dry-run for this selection first";
+    return;
+  }
+  applyPermissionGate(live, "user.update", {
+    enabledTitle: "Write the selected accounts' addresses onto their Banner records",
+    roleHint: "Observer and above",
+    commits: true,
+  });
+}
+
+async function loadBannerStatus() {
+  try {
+    bannerStatus = await fetchBannerEmailStatus();
+  } catch {
+    bannerStatus = null;
+  }
+  syncBannerBatchControls();
+}
+
+/** The counts that make an aggregate plan readable, off the dry-run's rows. */
+function summarizeBannerRows(jobRows) {
+  const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [] };
+  for (const row of jobRows) {
+    if (row.status === "FAILED") summary.failed += 1;
+    else if (row.banner_action === "INSERT") summary.insert += 1;
+    else if (row.banner_action === "UPDATE") summary.update += 1;
+    // A backend that reports no action still reports whether it changed
+    // anything; counting that as "already correct" would understate the write.
+    else if (row.changed) summary.update += 1;
+    else summary.noChange += 1;
+    for (const ended of row.superseded_emails || []) {
+      summary.ends.push(`${row.student_id}: ${ended}`);
+    }
+  }
+  return summary;
+}
+
+function bannerSkipNotes({ noId, noMail }) {
+  const notes = [];
+  if (noId.length) {
+    notes.push(
+      `${noId.length} selected account${noId.length === 1 ? " has" : "s have"} no campus ID and `
+      + "cannot be matched in Banner — skipped.",
+    );
+  }
+  if (noMail.length) {
+    notes.push(
+      `${noMail.length} selected account${noMail.length === 1 ? " has" : "s have"} no mail address `
+      + "to post — skipped.",
+    );
+  }
+  return notes;
+}
+
+/**
+ * Post every selected account's mail address to Banner, matched on campus ID.
+ *
+ * The addresses come off the grid rather than being typed, because a batch has
+ * no single address to type — the whole point is that each account carries its
+ * own. That makes the grid's freshness part of the write: the rows are as new
+ * as the scan cache, so a stale one posts an address the account no longer has.
+ * The dry-run is what closes that gap, since it reads Banner and reports the
+ * plan per student before anything is written.
+ */
+async function runBulkBannerPost(dryRun, button) {
+  const chosen = requireSelection();
+  const { rows, noId, noMail } = bannerBatchRows(chosen);
+  const skipped = bannerSkipNotes({ noId, noMail });
+
+  if (!rows.length) {
+    throw new Error(
+      "None of the selected accounts can be posted to Banner: "
+      + (skipped.join(" ") || "no campus ID and mail address between them."),
+    );
+  }
+  const cap = Number(bannerStatus?.max_batch_rows || 500);
+  if (rows.length > cap) {
+    throw new Error(`A Banner batch is limited to ${cap} rows; ${rows.length} are selected.`);
+  }
+
+  if (!dryRun) {
+    if (!bannerBatchArmed()) {
+      throw new Error("Run the Banner dry-run for this selection first.");
+    }
+    const plan = bannerBatchPreview.summary;
+    const notes = [
+      "Banner is the system of record; AD reads downstream of it.",
+      ...skipped,
+    ];
+    if (plan.ends.length) {
+      notes.push(`Ends an address already on file for ${plan.ends.length} student(s).`);
+    }
+    if (plan.failed) {
+      notes.push(`${plan.failed} row(s) failed the dry-run and will fail again.`);
+    }
+    const choice = await confirmAction({
+      title: `Post ${rows.length} address${rows.length === 1 ? "" : "es"} to Banner`,
+      tier: "high",
+      intent:
+        `${plan.insert} new ${bannerStatus?.email_type_code || "student"} row(s), `
+        + `${plan.update} updated, ${plan.noChange} already correct.`,
+      rows: accountRows(
+        chosen.filter((row) => row.extension_attribute3 && row.mail),
+        { tone: "warn" },
+      ),
+      notes,
+      phrase: "CONFIRM",
+      confirmLabel: `Post ${rows.length}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "Banner post (dry run)" : "Post to Banner",
+      dryRun,
+      activeLabel: dryRun ? "Checking Banner…" : "Posting to Banner…",
+      work: () => postBannerStudentEmailBatch({ rows, dryRun, confirm: "CONFIRM" }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+      },
+    });
+    const summary = summarizeBannerRows(data.rows || []);
+    if (dryRun) {
+      bannerBatchPreview = { signature: bannerBatchSignature(rows), summary };
+      const detail = [
+        `${summary.insert} new`,
+        `${summary.update} updated`,
+        `${summary.noChange} unchanged`,
+        ...(summary.failed ? [`${summary.failed} failed`] : []),
+      ].join(", ");
+      showToast(`Banner dry-run: ${detail}. Read the report before posting.`, "info");
+    } else {
+      // The write makes its own plan stale — those rows are no longer the rows
+      // in Banner — so the next live run needs a fresh dry-run.
+      bannerBatchPreview = null;
+      const posted = summary.insert + summary.update;
+      showToast(
+        `Posted ${posted} to Banner`
+        + (summary.failed ? `, ${summary.failed} failed — see the report` : ""),
+        summary.failed ? "error" : "success",
+      );
+    }
+    syncBannerBatchControls();
+    return data;
+  }, { loadingLabel: dryRun ? "Checking Banner…" : "Posting…" });
+}
+
 async function copySelectionTsv() {
   const chosen = requireSelection();
   const cols = columns();
@@ -785,6 +1173,13 @@ export function wireDirectory({ onSelect } = {}) {
   wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
   $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
   $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
+  $("ue-dir-ucid-dry-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(true, btn)));
+  $("ue-dir-ucid-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(false, btn)));
+  $("ue-dir-banner-dry-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(true, btn)));
+  $("ue-dir-banner-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(false, btn)));
+  // Asked once: whether Banner is reachable is a property of the install, not
+  // of the selection. The controls stay hidden until it answers.
+  loadBannerStatus();
   // Gated twice on purpose. Permissions arrive from `/api/auth/me` after the
   // page wires itself, so a gate applied only here would paint before the
   // answer and leave the button enabled for someone who may not use it.
@@ -802,6 +1197,91 @@ export function wireDirectory({ onSelect } = {}) {
       sort: sortKey,
       order: sortOrder,
     });
+  });
+  const gateImportExport = () => applyPermissionGate($("ue-dir-export-import-btn"), "user.export", {
+    enabledTitle: "Download the matched accounts in the importer's own columns, ready to fill in",
+    roleHint: "Operator and above",
+  });
+  gateImportExport();
+  window.addEventListener("warden:identity-configured", gateImportExport);
+  $("ue-dir-export-import-btn")?.addEventListener("click", () => {
+    const filters = currentFilters();
+    // The importer reads one layout per file, so the layout is the Type filter
+    // rather than a separate choice to keep in step with it. Refusing here
+    // names the fix; the server refuses too, but only after a download starts.
+    if (filters.userType !== "student" && filters.userType !== "staff") {
+      showToast(
+        "Set the Type filter to student or staff first — an import file carries one layout.",
+        "warning",
+      );
+      return;
+    }
+    window.location.href = directoryExportUrl({
+      ...filters,
+      sort: sortKey,
+      order: sortOrder,
+      layout: filters.userType,
+    });
+  });
+  $("ue-dir-paste-btn")?.addEventListener("click", () => {
+    const panel = $("ue-dir-paste-panel");
+    const opening = panel?.classList.contains("hidden");
+    panel?.classList.toggle("hidden");
+    if (opening) $("ue-dir-paste-input")?.focus();
+  });
+  $("ue-dir-paste-input")?.addEventListener("input", (event) => {
+    const { ids, unmatched } = extractCampusIds(event.target.value);
+    const hint = $("ue-dir-paste-hint");
+    if (!hint) return;
+    if (!ids.length) {
+      hint.textContent = event.target.value.trim()
+        ? "No campus IDs found — expected V followed by digits, or nine digits."
+        : "";
+      return;
+    }
+    hint.textContent = `${ids.length} ID(s) found`
+      + (unmatched.length ? `, ${unmatched.length} line(s) with none` : "");
+  });
+  $("ue-dir-paste-apply-btn")?.addEventListener("click", () => {
+    const { ids } = extractCampusIds($("ue-dir-paste-input")?.value || "");
+    if (!ids.length) {
+      showToast("No campus IDs found in the pasted text", "warning");
+      return;
+    }
+    pastedIds = ids;
+    // The pasted list is the whole point of this view, so it must not fight the
+    // filters left over from whatever was on screen before — an ID excluded by
+    // a stale "Missing mail" would read as "this student has no account".
+    const status = $("ue-dir-status");
+    const type = $("ue-dir-type");
+    const stale = $("ue-dir-stale");
+    const missing = $("ue-dir-missing");
+    const search = $("ue-dir-q");
+    if (status) status.value = "all";
+    if (type) type.value = "all";
+    if (stale) stale.value = "";
+    if (missing) missing.value = "";
+    if (search) search.value = "";
+    // Disabled and service accounts are exactly who turns up in a "cannot log
+    // in" list, so a paste looks everywhere rather than in the default view.
+    const nonPerson = $("ue-dir-non-person");
+    const excluded = $("ue-dir-excluded-ous");
+    if (nonPerson) nonPerson.checked = true;
+    if (excluded) excluded.checked = true;
+    $("ue-dir-paste-panel")?.classList.add("hidden");
+    offset = 0;
+    clearSelection();
+    load().catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-dir-paste-clear-btn")?.addEventListener("click", () => {
+    pastedIds = [];
+    const input = $("ue-dir-paste-input");
+    if (input) input.value = "";
+    const hint = $("ue-dir-paste-hint");
+    if (hint) hint.textContent = "";
+    offset = 0;
+    clearSelection();
+    load().catch((err) => showToast(String(err), "error"));
   });
   $("ue-dir-copy-btn")?.addEventListener("click", bulk(() => copySelectionTsv()));
   $("ue-dir-clear-selection-btn")?.addEventListener("click", clearSelection);

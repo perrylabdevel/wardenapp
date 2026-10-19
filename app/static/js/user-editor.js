@@ -16,6 +16,7 @@ import {
   enableAdAccounts,
   fetchAdUserDetail,
   fetchCreateTemplate,
+  fetchBannerEmailStatus,
   fetchDuplicateCampusIds,
   fixCloudAlias,
   linkSyncAnchor,
@@ -24,6 +25,7 @@ import {
   healAdUserProxies,
   migrateStudentPilot,
   planAdUserCreate,
+  postBannerStudentEmail,
   removeDeletedObject,
   renameAdUser,
   resetAdUserPassword,
@@ -66,6 +68,12 @@ import { openAdRecycleSearch } from "./recycle-bin-loader.js";
 let currentUser = null;
 let createPlan = null;
 let pilotPreviewRow = null;
+// What /api/banner/student-email/status answered at load. Null until asked.
+let bannerStatus = null;
+// The dry-run the Post button is armed by, and the exact ID and address it was
+// run for. Held together so a preview can never authorise a different write
+// than the one it previewed — see `bannerPreviewMatches`.
+let bannerPreview = null;
 
 /**
  * Whether the account pane is showing, as a fact this module owns.
@@ -385,6 +393,7 @@ function populateForm(user) {
 
   renderProxyDiff(user.proxy_diff);
   resetPilotPanel(user);
+  resetBannerPanel(user);
   resetAccountActionInputs();
   renderLifecyclePanel(user);
   // After renderLifecyclePanel, never before: the rail mirrors the gates that
@@ -482,6 +491,196 @@ function resetPilotPanel(user) {
       `Legacy student ${legacy} can migrate to a @${info.pilot_domain} identity. ` +
       "The old address is kept as a secondary alias; sign-in becomes the new UPN. Dry-run first.";
   }
+}
+
+// ---------- Banner (SIS) student email ----------
+
+/**
+ * Ask once whether this install can post to Banner at all.
+ *
+ * A failure here is not an error to show: an install with no Banner access is
+ * the normal case, and the panel simply stays hidden. Only a positive answer
+ * turns it on.
+ */
+async function loadBannerStatus() {
+  try {
+    bannerStatus = await fetchBannerEmailStatus();
+  } catch {
+    bannerStatus = null;
+  }
+}
+
+/** The ID and address a preview was run for, so a stale one cannot arm a post. */
+function bannerPreviewMatches() {
+  if (!bannerPreview) return false;
+  const id = ($("ue-banner-id")?.value || "").trim().toUpperCase();
+  const email = ($("ue-banner-email")?.value || "").trim().toLowerCase();
+  return bannerPreview.studentId === id && bannerPreview.emailAddress === email;
+}
+
+/**
+ * Enable the live Post button only while a dry-run for exactly what is in the
+ * boxes is on screen. Editing the address after previewing disarms it, because
+ * the plan shown — which row would be ended, which address loses the preferred
+ * flag — was computed for a different address and may not hold for this one.
+ */
+function syncBannerPostButton() {
+  const button = $("ue-banner-btn");
+  if (!button) return;
+  const armed = bannerPreviewMatches();
+  button.disabled = !armed;
+  if (!armed) {
+    $("ue-banner-preview")?.classList.add("hidden");
+    button.title = "Run a dry-run for this address first";
+    return;
+  }
+  applyPermissionGate(button, "user.update", {
+    enabledTitle: "Write this address onto the student's Banner record",
+    roleHint: "Observer and above",
+    commits: true,
+  });
+}
+
+/**
+ * Point the panel at the account on screen, or explain why it cannot act.
+ *
+ * Everything here is per-account and therefore reset on every load, for the
+ * reason `resetAccountActionInputs` gives: the address box arms a write against
+ * whoever is on screen now, and a value left from the last student would post
+ * their address onto this student's Banner record.
+ */
+function resetBannerPanel(user) {
+  bannerPreview = null;
+  const panel = $("ue-banner-panel");
+  if (!panel) return;
+
+  const configured = bannerStatus?.configured && !user?.cloud_only;
+  panel.classList.toggle("hidden", !configured);
+  $("ue-banner-preview")?.classList.add("hidden");
+  if (!configured) return;
+
+  const studentId = (user?.extension_attribute3 || "").trim();
+  const idInput = $("ue-banner-id");
+  if (idInput) idInput.value = studentId;
+  const emailInput = $("ue-banner-email");
+  if (emailInput) emailInput.value = (user?.mail || "").trim();
+
+  const target = $("ue-banner-target");
+  if (target) {
+    const code = bannerStatus.email_type_code || "?";
+    target.textContent = `${code} on ${bannerStatus.dsn || bannerStatus.endpoint_url || "Banner"}`;
+  }
+
+  // A student with no campus ID cannot be matched to a Banner person at all,
+  // and an empty ID must never be sent — SPRIDEN would either miss or, worse,
+  // match something unintended. Say so instead of offering a dead button.
+  const blocked = $("ue-banner-blocked");
+  const form = $("ue-banner-form");
+  if (studentId) {
+    blocked?.classList.add("hidden");
+    form?.classList.remove("hidden");
+  } else {
+    if (blocked) {
+      blocked.textContent =
+        "This account has no campus ID (extensionAttribute3), so there is nothing to match "
+        + "it to in Banner. Set the ID on the Identity tab first.";
+      blocked.classList.remove("hidden");
+    }
+    form?.classList.add("hidden");
+  }
+
+  applyPermissionGate($("ue-banner-dry-btn"), "user.update", {
+    enabledTitle: "Show what posting this address would do in Banner — writes nothing",
+    roleHint: "Observer and above",
+  });
+  syncBannerPostButton();
+}
+
+function renderBannerPreview(job, { studentId, emailAddress }) {
+  const row = job.rows?.[0] || {};
+  const failed = row.status === "FAILED";
+  bannerPreview = failed ? null : { studentId, emailAddress, row };
+
+  $("ue-banner-preview")?.classList.remove("hidden");
+  const status = $("ue-banner-status");
+  if (status) {
+    status.textContent = `${row.status || "?"} — ${row.message || ""}`.trim();
+    status.className = failed ? "mb-2 feedback-warning" : "mb-2 text-slate-300";
+  }
+  const list = (value) => (Array.isArray(value) && value.length ? value.join(", ") : "—");
+  $("ue-banner-pidm").textContent = row.pidm ?? "—";
+  $("ue-banner-code").textContent = row.email_type || "—";
+  $("ue-banner-old").textContent = row.old_email || "(none on this code)";
+  $("ue-banner-new").textContent = row.new_email || "—";
+  $("ue-banner-superseded").textContent = list(row.superseded_emails);
+  syncBannerPostButton();
+  return row;
+}
+
+function bannerInputs() {
+  const studentId = ($("ue-banner-id")?.value || "").trim().toUpperCase();
+  const emailAddress = ($("ue-banner-email")?.value || "").trim().toLowerCase();
+  if (!studentId) throw new Error("This account has no campus ID to match in Banner.");
+  if (!emailAddress) throw new Error("Enter the address to post to Banner.");
+  return { studentId, emailAddress };
+}
+
+async function handleBannerDryRun(button) {
+  const { studentId, emailAddress } = bannerInputs();
+  return withLoading(button, async () => {
+    const job = await postBannerStudentEmail({ studentId, emailAddress, dryRun: true });
+    const row = renderBannerPreview(job, { studentId, emailAddress });
+    if (row.status === "FAILED") {
+      showToast(row.message || "Banner dry-run failed", "error");
+    } else {
+      showToast("Banner dry-run ready — read the plan before posting", "info");
+    }
+    return job;
+  }, { loadingLabel: "Checking Banner…" });
+}
+
+async function handleBannerPost(button) {
+  const { studentId, emailAddress } = bannerInputs();
+  if (!bannerPreviewMatches()) throw new Error("Run the dry-run for this address first.");
+  const row = bannerPreview.row || {};
+  const who = currentUser?.display_name || studentId;
+
+  // The notes carry the two side effects the address diff does not show. Both
+  // are read off the dry-run rather than assumed, so the dialog describes this
+  // student's actual rows.
+  const notes = [`Banner is the system of record; AD reads downstream of it.`];
+  if (Array.isArray(row.superseded_emails) && row.superseded_emails.length) {
+    notes.push(`Ends the current ${row.email_type} row: ${row.superseded_emails.join(", ")}.`);
+  }
+  const confirmed = await confirmAction({
+    title: `Post ${who}'s email to Banner`,
+    tier: "high",
+    intent: `Writes the ${row.email_type || "student"} email row on Banner ID ${studentId}.`,
+    diff: [
+      { label: `Banner ${row.email_type || "email"}`, from: row.old_email || "—", to: emailAddress },
+    ],
+    notes,
+    phrase: "POST",
+    confirmLabel: "Post to Banner",
+  });
+  if (confirmed !== CONFIRMED) return null;
+
+  return withLoading(button, async () => {
+    const job = await postBannerStudentEmail({ studentId, emailAddress, dryRun: false });
+    const posted = renderBannerPreview(job, { studentId, emailAddress });
+    if (posted.status === "UPDATED") {
+      showToast(`Posted to Banner — ${posted.new_email}`, "success");
+    } else if (posted.status === "NO_CHANGE") {
+      showToast("Banner already carried this address; nothing changed", "info");
+    } else {
+      showToast(posted.message || "Banner post failed", "error");
+    }
+    // A completed write makes its own preview stale: the row it described is no
+    // longer the row in Banner, so the button must be re-armed by a fresh one.
+    bannerPreview = null;
+    syncBannerPostButton();
+    return job;
+  }, { loadingLabel: "Posting to Banner…" });
 }
 
 function renderPilotPreview(job) {
@@ -2289,6 +2488,13 @@ export function wireUserEditor() {
 
   initUserInspector();
 
+  // Asked once, not per account: whether Banner is reachable is a property of
+  // the install. Deliberately not awaited — the panel is hidden until it
+  // answers, and an install without Banner never has to wait on the failure.
+  loadBannerStatus().then(() => {
+    if (currentUser) resetBannerPanel(currentUser);
+  });
+
   wireDirectory({
     onSelect: async ({ dn }) => {
       // The grid stays put — the account opens in the detail column beside it,
@@ -2440,6 +2646,17 @@ export function wireUserEditor() {
   });
   $("ue-pilot-migrate-btn")?.addEventListener("click", (e) => {
     handlePilotMigrate(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-banner-dry-btn")?.addEventListener("click", (e) => {
+    handleBannerDryRun(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  $("ue-banner-btn")?.addEventListener("click", (e) => {
+    handleBannerPost(e.currentTarget).catch((err) => showToast(String(err), "error"));
+  });
+  // Editing the address disarms the post: the plan on screen was computed for
+  // the address that was in the box when the dry-run ran.
+  $("ue-banner-email")?.addEventListener("input", () => {
+    syncBannerPostButton();
   });
   $("ue-cloud-check-btn")?.addEventListener("click", (e) => {
     handleCloudCheck(e.currentTarget).catch((err) => showToast(String(err), "error"));

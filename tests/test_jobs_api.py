@@ -285,3 +285,85 @@ def test_only_import_jobs_carry_a_sync_outcome(client, audit) -> None:
 def test_recording_a_sync_outcome_on_a_missing_job_is_404(client) -> None:
     response = client.post("/api/jobs/does-not-exist/adsync", json={"status": "started"})
     assert response.status_code == 404
+
+
+# ---------- GET /api/jobs/{job_id}/banner-candidates ----------
+
+
+def _student(status, number, mail, **extra):
+    return {
+        "status": status,
+        "user_type": "student",
+        "extension_attribute3": number,
+        "mail": mail,
+        **extra,
+    }
+
+
+def test_banner_candidates_are_not_limited_to_created_rows(client, audit) -> None:
+    # The bug this endpoint replaced: a live import reports UPDATED and LINKED
+    # rows beside its CREATED ones, and refusing those reads to an operator as
+    # "Warden will not post accounts it just touched".
+    job = _save_job(
+        audit,
+        run_type="import",
+        rows=[
+            _student("CREATED", "200293426", "celeste.brown@mvsu.edu"),
+            _student("UPDATED", "200293427", "sam.green@mvsu.edu"),
+            _student("LINKED", "200293428", "pat.doe@mvsu.edu"),
+            _student("FAILED", "200293429", "no.one@mvsu.edu"),
+        ],
+    )
+
+    data = client.get(f"/api/jobs/{job.job_id}/banner-candidates").json()
+
+    assert data["eligible"] is True
+    ids = [row["student_id"] for row in data["candidates"]]
+    assert ids == ["200293426", "200293427", "200293428"]
+
+
+def test_banner_candidates_come_from_a_rename_too(client, audit) -> None:
+    # A rename changes the address Banner needs; the account was created long
+    # before, so restricting this to imports would leave it unreachable.
+    job = _save_job(
+        audit,
+        run_type="user_rename",
+        rows=[_student("RENAMED", "200293426", "celeste.washington@mvsu.edu")],
+    )
+
+    data = client.get(f"/api/jobs/{job.job_id}/banner-candidates").json()
+
+    assert data["eligible"] is True
+    assert data["candidates"] == [
+        {"student_id": "200293426", "email_address": "celeste.washington@mvsu.edu"}
+    ]
+
+
+def test_a_dry_run_offers_no_candidates(client, audit) -> None:
+    job = _save_job(
+        audit,
+        run_type="import",
+        dry_run=True,
+        rows=[_student("DRY_CREATE", "200293426", "celeste.brown@mvsu.edu")],
+    )
+
+    data = client.get(f"/api/jobs/{job.job_id}/banner-candidates").json()
+
+    assert data["eligible"] is False
+    assert data["candidates"] == []
+
+
+def test_a_run_type_that_sets_no_identity_offers_none(client, audit) -> None:
+    job = _save_job(
+        audit,
+        run_type="ad_audit",
+        rows=[_student("CREATED", "200293426", "celeste.brown@mvsu.edu")],
+    )
+
+    data = client.get(f"/api/jobs/{job.job_id}/banner-candidates").json()
+
+    assert data["eligible"] is False
+
+
+def test_a_missing_job_is_a_404(client) -> None:
+    assert client.get("/api/jobs/does-not-exist/banner-candidates").status_code == 404

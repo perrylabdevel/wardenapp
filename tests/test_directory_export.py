@@ -170,3 +170,95 @@ def test_an_operator_and_an_admin_may() -> None:
 def test_the_route_is_recorded_as_having_no_preview() -> None:
     assert ROUTE in COMMITTING_ROUTES
     assert "out of the building" in COMMITTING_ROUTES[ROUTE]
+
+
+# ---------- import-shaped export ----------
+
+
+def test_import_layout_uses_the_importers_own_column_names():
+    from app.services.directory_service import IMPORT_LAYOUTS
+
+    student = [label for _, label in IMPORT_LAYOUTS["student"]]
+    staff = [label for _, label in IMPORT_LAYOUTS["staff"]]
+
+    # Exactly the headers docs/FIELD-MAPPING.md says the parser detects. If these
+    # drift, the file downloads fine and Preview rejects it.
+    assert student == ["ID", "FNAME", "LNAME", "UCID", "SCHOOL"]
+    assert staff == ["ID", "FIRST_NAME", "LAST_NAME", "UCID", "EMAIL_ADDRESS"]
+
+
+def test_import_layout_columns_are_all_on_the_directory_row():
+    from app.services.directory_service import IMPORT_LAYOUTS
+    from app.transform.directory_filter import build_rows
+
+    from tests.test_directory_filter import RULES, _user
+
+    row = build_rows([_user()], RULES)[0]
+    missing = sorted(
+        key
+        for columns in IMPORT_LAYOUTS.values()
+        for key, _ in columns
+        if key not in row
+    )
+    assert missing == [], f"the export would write blanks for: {missing}"
+
+
+def test_the_round_trip_carries_the_ucid_column_for_filling():
+    from app.services.directory_service import IMPORT_LAYOUTS
+    from app.transform.directory_filter import build_rows
+
+    from tests.test_directory_filter import RULES, _user
+
+    row = build_rows([_user(ext3="200293426", ext9="")], RULES)[0]
+    values = {label: row.get(key) for key, label in IMPORT_LAYOUTS["student"]}
+
+    assert values["ID"] == "200293426"
+    # Empty is the point: this is the column the operator fills before
+    # re-importing, and it has to exist in the file to be fillable.
+    assert values["UCID"] == ""
+
+
+def test_an_import_shaped_export_parses_back_into_the_importer():
+    """The round trip, end to end: export → fill the UCID → parse.
+
+    This is the property the format exists for. Asserting the header names is
+    not enough — the parser detects the layout from them, so a file can carry
+    the right-looking headers and still be rejected or mis-detected.
+    """
+    import csv
+    import io
+
+    from app.services.directory_service import IMPORT_LAYOUTS
+    from app.transform.directory_filter import build_rows
+    from app.transform.source_parser import parse_source_csv
+
+    from tests.test_directory_filter import RULES, _user
+
+    rows = build_rows(
+        [_user(display="Celeste Brown", mail="celeste.brown@mvsu.edu", ext3="200293426", ext9="")],
+        RULES,
+    )
+
+    for layout, expected_format in (("student", "student"), ("staff", "staff")):
+        columns = IMPORT_LAYOUTS[layout]
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\r\n")
+        writer.writerow([label for _, label in columns])
+        for row in rows:
+            writer.writerow([row.get(key, "") for key, _ in columns])
+
+        # The operator fills the empty UCID column and hands it back.
+        header, body = buffer.getvalue().strip().splitlines()
+        filled = header + "\r\n" + ",".join(
+            value if index != 3 else "UC00001" for index, value in enumerate(body.split(","))
+        ) + "\r\n"
+
+        parsed, issues = parse_source_csv(io.BytesIO(filled.encode("utf-8")), "refill.csv")
+
+        assert issues == [], f"{layout} export did not parse cleanly: {issues}"
+        assert len(parsed) == 1
+        assert str(parsed[0].csv_format) == expected_format
+        assert parsed[0].student_id == "200293426"
+        assert parsed[0].ucid == "UC00001"
+        assert parsed[0].fname == "Celeste"
+        assert parsed[0].lname == "Brown"

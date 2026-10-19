@@ -1,5 +1,14 @@
 # Banner Student Email API — DBA Handoff
 
+> **Superseded for MVSU.** This ORDS design stayed blocked on the adapter stub below being
+> implemented. The DBA granted direct `GOREMAL` access instead, and that is now the path
+> Warden uses — see **[BANNER-DIRECT-DB.md](BANNER-DIRECT-DB.md)**.
+>
+> This document is still accurate and the ORDS client is still in the tree and still
+> selected when `BANNER_DB_*` is unset. Keep it for an institution that prefers the REST
+> boundary, and for the design rationale behind the questions in *DBA decisions required*,
+> most of which apply to the direct path too.
+
 ## Goal
 
 Allow the Argos AD Importer to preview or update a student's institutional email address in Banner without an operator editing each student manually in Banner.

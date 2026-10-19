@@ -29,7 +29,34 @@ class Settings(BaseSettings):
     azure_client_id: str = Field(default="", alias="AZURE_CLIENT_ID")
     azure_client_secret: str = Field(default="", alias="AZURE_CLIENT_SECRET")
 
-    # Optional ORDS service for writing institutional student email to Banner.
+    # Direct Oracle write path for institutional student email (GOREMAL).
+    # This is the backend MVSU actually has: a dedicated, least-privilege Banner
+    # account that may resolve SPRIDEN_ID -> PIDM and maintain one email code.
+    # Set these in .env, which is gitignored and never leaves the server.
+    banner_db_dsn: str = Field(default="", alias="BANNER_DB_DSN")
+    banner_db_user: str = Field(default="", alias="BANNER_DB_USER")
+    banner_db_password: str = Field(default="", alias="BANNER_DB_PASSWORD")
+    # GOREMAL_EMAL_CODE; 'SCH' at MVSU. No default — posting under the wrong
+    # email code writes a real row to the system of record.
+    banner_db_email_code: str = Field(default="", alias="BANNER_DB_EMAIL_CODE")
+    banner_db_preferred_ind: str = Field(default="N", alias="BANNER_DB_PREFERRED_IND")
+    banner_db_disp_web_ind: str = Field(default="Y", alias="BANNER_DB_DISP_WEB_IND")
+    banner_db_data_origin: str = Field(default="Banner", alias="BANNER_DB_DATA_ORIGIN")
+    banner_db_deactivate_other_rows: bool = Field(
+        default=True, alias="BANNER_DB_DEACTIVATE_OTHER_ROWS"
+    )
+    # Where Banner keeps the UCID, read back into AD's extensionAttribute9.
+    # Defaults to Ellucian's UDC identifier map; confirm against your instance
+    # with scripts/check_banner_db.py before filling anything from it.
+    banner_db_ucid_table: str = Field(default="GOBUMAP", alias="BANNER_DB_UCID_TABLE")
+    banner_db_ucid_column: str = Field(default="GOBUMAP_UDC_ID", alias="BANNER_DB_UCID_COLUMN")
+    banner_db_ucid_pidm_column: str = Field(
+        default="GOBUMAP_PIDM", alias="BANNER_DB_UCID_PIDM_COLUMN"
+    )
+
+    # Legacy ORDS service for the same write. Superseded by BANNER_DB_* above and
+    # kept for installs whose DBA prefers the REST boundary; when both are set,
+    # the direct Oracle path wins.
     banner_email_api_url: str = Field(default="", alias="BANNER_EMAIL_API_URL")
     banner_email_token_url: str = Field(default="", alias="BANNER_EMAIL_TOKEN_URL")
     banner_email_client_id: str = Field(default="", alias="BANNER_EMAIL_CLIENT_ID")

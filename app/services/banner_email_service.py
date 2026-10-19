@@ -4,8 +4,10 @@ import uuid
 from typing import Any, Iterable
 
 from app.audit.logger import ImportJob, build_audit_logger
+from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
 from app.banner.client import BannerEmailApiClient, BannerEmailApiConfig, BannerEmailApiError
 from app.banner.models import normalize_update
+from app.banner.oracle import BannerOracleClient, BannerOracleConfig, BannerOracleError
 from app.config import get_settings, load_yaml_config, project_root
 
 MAX_BATCH_ROWS = 500
@@ -35,6 +37,67 @@ class BannerEmailService:
         self.audit = build_audit_logger(self.config, project_root())
         self.allowed_domains = allowed_student_email_domains(self.config)
 
+    def _oracle_configured(self) -> bool:
+        return all(
+            str(value or "").strip()
+            for value in (
+                self.settings.banner_db_dsn,
+                self.settings.banner_db_user,
+                self.settings.banner_db_password,
+                self.settings.banner_db_email_code,
+            )
+        )
+
+    def _ords_configured(self) -> bool:
+        return all(
+            str(value or "").strip()
+            for value in (
+                self.settings.banner_email_api_url,
+                self.settings.banner_email_token_url,
+                self.settings.banner_email_client_id,
+                self.settings.banner_email_client_secret,
+                self.settings.banner_email_type_code,
+            )
+        )
+
+    def backend(self) -> str:
+        # Direct Oracle wins when both are filled in: it is the path the DBA
+        # granted us, and an install that has it has no reason to prefer an ORDS
+        # endpoint that may still be the fail-closed stub.
+        if self._oracle_configured():
+            return "oracle"
+        if self._ords_configured():
+            return "ords"
+        return "unconfigured"
+
+    def _oracle_config(self) -> BannerOracleConfig:
+        required = {
+            "BANNER_DB_DSN": self.settings.banner_db_dsn,
+            "BANNER_DB_USER": self.settings.banner_db_user,
+            "BANNER_DB_PASSWORD": self.settings.banner_db_password,
+            "BANNER_DB_EMAIL_CODE": self.settings.banner_db_email_code,
+        }
+        missing = [name for name, value in required.items() if not str(value or "").strip()]
+        if missing:
+            raise ValueError(
+                "Banner Oracle access is not configured. Set "
+                + ", ".join(missing)
+                + " in .env."
+            )
+        return BannerOracleConfig(
+            dsn=self.settings.banner_db_dsn.strip(),
+            user=self.settings.banner_db_user.strip(),
+            password=self.settings.banner_db_password,
+            email_type_code=self.settings.banner_db_email_code.strip().upper(),
+            preferred_ind=(self.settings.banner_db_preferred_ind or "N").strip().upper()[:1] or "N",
+            disp_web_ind=(self.settings.banner_db_disp_web_ind or "N").strip().upper()[:1] or "N",
+            data_origin=self.settings.banner_db_data_origin.strip() or "Banner",
+            deactivate_other_rows=bool(self.settings.banner_db_deactivate_other_rows),
+            ucid_table=self.settings.banner_db_ucid_table.strip() or "GOBUMAP",
+            ucid_column=self.settings.banner_db_ucid_column.strip() or "GOBUMAP_UDC_ID",
+            ucid_pidm_column=self.settings.banner_db_ucid_pidm_column.strip() or "GOBUMAP_PIDM",
+        )
+
     def _api_config(self) -> BannerEmailApiConfig:
         required = {
             "BANNER_EMAIL_API_URL": self.settings.banner_email_api_url,
@@ -56,23 +119,44 @@ class BannerEmailService:
             verify_tls=bool(self.settings.banner_email_verify_tls),
         )
 
+    def build_client(self):
+        backend = self.backend()
+        if backend == "oracle":
+            return BannerOracleClient(self._oracle_config())
+        if backend == "ords":
+            return BannerEmailApiClient(self._api_config())
+        raise ValueError(
+            "Banner is not configured. Set BANNER_DB_DSN, BANNER_DB_USER, "
+            "BANNER_DB_PASSWORD and BANNER_DB_EMAIL_CODE in .env to post student "
+            "IDs directly to Banner."
+        )
+
     def configuration_status(self) -> dict[str, Any]:
-        required = [
-            self.settings.banner_email_api_url,
-            self.settings.banner_email_token_url,
-            self.settings.banner_email_client_id,
-            self.settings.banner_email_client_secret,
-            self.settings.banner_email_type_code,
-        ]
-        return {
-            "configured": all(bool(str(value or "").strip()) for value in required),
-            "endpoint_url": self.settings.banner_email_api_url,
-            "token_url": self.settings.banner_email_token_url,
-            "email_type_code": self.settings.banner_email_type_code,
+        backend = self.backend()
+        status: dict[str, Any] = {
+            "backend": backend,
+            "configured": backend != "unconfigured",
             "allowed_domains": sorted(self.allowed_domains),
-            "verify_tls": bool(self.settings.banner_email_verify_tls),
             "max_batch_rows": MAX_BATCH_ROWS,
         }
+        if backend == "oracle":
+            # Never the user or password — this endpoint is readable by anyone
+            # with server.view, and the DSN alone is enough to confirm the target.
+            status.update(
+                dsn=self.settings.banner_db_dsn,
+                email_type_code=self.settings.banner_db_email_code,
+                preferred_ind=self.settings.banner_db_preferred_ind,
+                data_origin=self.settings.banner_db_data_origin,
+                deactivate_other_rows=bool(self.settings.banner_db_deactivate_other_rows),
+            )
+        else:
+            status.update(
+                endpoint_url=self.settings.banner_email_api_url,
+                token_url=self.settings.banner_email_token_url,
+                email_type_code=self.settings.banner_email_type_code,
+                verify_tls=bool(self.settings.banner_email_verify_tls),
+            )
+        return status
 
     @staticmethod
     def _row_value(payload: dict[str, Any], *names: str, default: Any = "") -> Any:
@@ -90,6 +174,78 @@ class BannerEmailService:
             return value != 0
         return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
 
+    def lookup_ucids(self, student_ids: Iterable[str]) -> dict[str, str]:
+        """Campus ID -> UCID from Banner. Read-only; requires the direct path.
+
+        The ORDS backend has no equivalent — it exposes one email endpoint, not
+        the database — so this is refused rather than silently answering empty,
+        which would read as "Banner has no UCIDs".
+        """
+        if self.backend() != "oracle":
+            raise ValueError(
+                "Reading UCIDs needs the direct Banner connection (BANNER_DB_* in .env)."
+            )
+        return BannerOracleClient(self._oracle_config()).fetch_ucids(student_ids)
+
+    def post_for_job(self, job: ImportJob) -> dict[str, Any]:
+        """Post the identities a completed job just gave students.
+
+        Called at the end of a live import so the accounts it created reach
+        Banner without anyone re-finding them in a report. Every reason not to
+        act returns `skipped` with a stated reason rather than raising: this
+        runs after the import has already succeeded, and a Banner problem must
+        not turn a good import into a failed request.
+
+        The rows come from `student_email_entries`, the same classification the
+        Jobs and roster paths use, so what fires automatically here and what an
+        operator posts by hand are the same set.
+        """
+        if job.dry_run:
+            return {"status": "skipped", "reason": "The import was a dry run."}
+        if job.run_type not in STUDENT_EMAIL_RUN_TYPES:
+            return {"status": "skipped", "reason": f"A {job.run_type} job sets no campus identity."}
+        if self.backend() == "unconfigured":
+            return {"status": "skipped", "reason": "Banner is not configured on this install."}
+
+        entries = student_email_entries(job.rows, run_type=job.run_type)
+        if not entries:
+            return {"status": "skipped", "reason": "The import created no student identities."}
+
+        rows = [
+            {"student_id": number, "email_address": email}
+            for number, email in entries[:MAX_BATCH_ROWS]
+        ]
+        overflow = len(entries) - len(rows)
+
+        try:
+            banner_job = self.update_student_emails(rows, dry_run=False)
+        except Exception as exc:  # noqa: BLE001 - the import already succeeded
+            return {"status": "failed", "message": str(exc), "requested": len(rows)}
+
+        counts: dict[str, int] = {}
+        for row in banner_job.rows:
+            status = str(row.get("status") or "UNKNOWN")
+            counts[status] = counts.get(status, 0) + 1
+        result: dict[str, Any] = {
+            "status": "completed",
+            "job_id": banner_job.job_id,
+            "backend": self.backend(),
+            "requested": len(rows),
+            "summary": counts,
+            "posted": counts.get("UPDATED", 0),
+            "unchanged": counts.get("NO_CHANGE", 0),
+            "failed": counts.get("FAILED", 0),
+        }
+        if overflow:
+            # Truthful rather than silent: the rest are still postable by hand
+            # from this job's report, and saying nothing would hide them.
+            result["not_sent"] = overflow
+            result["message"] = (
+                f"{overflow} further student(s) were not sent — a Banner batch is capped at "
+                f"{MAX_BATCH_ROWS} rows. Post them from this job's report."
+            )
+        return result
+
     def update_student_emails(
         self,
         rows: Iterable[dict[str, Any]],
@@ -103,7 +259,8 @@ class BannerEmailService:
         if len(requested_rows) > MAX_BATCH_ROWS:
             raise ValueError(f"A Banner email batch is limited to {MAX_BATCH_ROWS} rows.")
 
-        client = BannerEmailApiClient(self._api_config())
+        client = self.build_client()
+        backend = self.backend()
         requested_by = (self.settings.ad_bind_user or "argos-ad-importer").strip()
         job = self.audit.create_job(
             dry_run=dry_run,
@@ -123,6 +280,7 @@ class BannerEmailService:
                 "email_address": raw_email.strip().lower(),
                 "request_id": request_id,
                 "dry_run": dry_run,
+                "backend": backend,
             }
 
             try:
@@ -168,7 +326,11 @@ class BannerEmailService:
                     email_type=self._row_value(
                         result,
                         "email_type",
-                        default=self.settings.banner_email_type_code,
+                        default=(
+                            self.settings.banner_db_email_code
+                            if isinstance(client, BannerOracleClient)
+                            else self.settings.banner_email_type_code
+                        ),
                     ),
                     old_email=self._row_value(result, "old_email", "previous_email"),
                     new_email=self._row_value(
@@ -177,9 +339,14 @@ class BannerEmailService:
                         "email_address",
                         default=update.email_address,
                     ),
+                    banner_action=self._row_value(result, "action"),
+                    # Carried onto the row so the account card can show what a
+                    # post would disturb beyond the address itself: a row ended
+                    # under this code. Nothing under another code is touched.
+                    superseded_emails=self._row_value(result, "superseded_emails", default=[]),
                     message=self._row_value(result, "message", "detail"),
                 )
-            except (ValueError, BannerEmailApiError) as exc:
+            except (ValueError, BannerEmailApiError, BannerOracleError) as exc:
                 row.update(status="FAILED", changed=False, message=str(exc))
                 if isinstance(exc, BannerEmailApiError):
                     row["http_status"] = exc.status_code

@@ -222,7 +222,16 @@ export async function previewPasteList({
   return parseJson(response);
 }
 
-export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync, assignLicense = true }) {
+export async function runImport({
+  plannedRows,
+  sourceFiles,
+  dryRun,
+  runAdsync,
+  assignLicense = true,
+  // Tri-state on purpose, matching the server: null leaves the decision to the
+  // operator's configured default, true and false are both explicit answers.
+  postBanner = null,
+}) {
   const response = await fetch("/api/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -232,6 +241,7 @@ export async function runImport({ plannedRows, sourceFiles, dryRun, runAdsync, a
       dry_run: dryRun,
       run_adsync: runAdsync,
       assign_license: assignLicense,
+      post_banner: postBanner,
     }),
   });
   return parseJson(response);
@@ -709,6 +719,9 @@ export function directoryExportUrl({
   ou = "",
   staleDays = null,
   missing = "",
+  ids = "",
+  // "" is the grid's own columns; "student"/"staff" is the importer's layout.
+  layout = "",
   sort = "display_name",
   order = "asc",
   includeNonPerson = false,
@@ -716,9 +729,11 @@ export function directoryExportUrl({
 } = {}) {
   const params = new URLSearchParams({ status, user_type: userType, sort, order });
   if (q) params.set("q", q);
+  if (ids) params.set("ids", ids);
   if (ou) params.set("ou", ou);
   if (staleDays) params.set("stale_days", String(staleDays));
   if (missing) params.set("missing", missing);
+  if (layout) params.set("layout", layout);
   if (includeNonPerson) params.set("include_non_person", "true");
   if (includeExcludedOus) params.set("include_excluded_ous", "true");
   return `/api/ad/users/directory/export?${params.toString()}`;
@@ -731,6 +746,7 @@ export async function fetchAdDirectory({
   ou = "",
   staleDays = null,
   missing = "",
+  ids = "",
   sort = "display_name",
   order = "asc",
   offset = 0,
@@ -748,6 +764,7 @@ export async function fetchAdDirectory({
     limit: String(limit),
   });
   if (q) params.set("q", q);
+  if (ids) params.set("ids", ids);
   if (ou) params.set("ou", ou);
   if (staleDays !== null && staleDays !== "") params.set("stale_days", String(staleDays));
   if (missing) params.set("missing", missing);
@@ -1101,6 +1118,72 @@ export async function linkSyncAnchor({ distinguishedName = "", cloudId = "", dry
       cloud_id: cloudId,
       dry_run: dryRun,
     }),
+  });
+  return parseJson(response);
+}
+
+/**
+ * Whether this install can post student IDs to Banner, and how it is aimed.
+ * The account card hides the whole panel when this says `unconfigured`, so an
+ * install without Banner access is not offered a button that cannot work.
+ */
+/**
+ * Fill extensionAttribute9 from Banner for the given accounts.
+ *
+ * Only ever writes an attribute AD has empty — a differing value comes back as
+ * a CONFLICT row and is left alone.
+ */
+export async function fillUcidFromBanner({ distinguishedNames = [], dryRun = true }) {
+  const response = await fetch("/api/ad/users/fill-ucid", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ distinguished_names: distinguishedNames, dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
+export async function fetchBannerEmailStatus() {
+  const response = await fetch("/api/banner/student-email/status");
+  return parseJson(response);
+}
+
+export async function postBannerStudentEmail({ studentId, emailAddress, dryRun }) {
+  const response = await fetch("/api/banner/student-email", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      student_id: studentId,
+      email_address: emailAddress,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
+/**
+ * Which of a job's rows describe a student identity that reached AD.
+ *
+ * Asked of the server rather than worked out from `status` in the browser: the
+ * rule spans status, run type and whether the row is a student at all, and a
+ * second copy of it here would drift from the one behind the roster CSV.
+ */
+export async function fetchJobBannerCandidates(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/banner-candidates`);
+  return parseJson(response);
+}
+
+/**
+ * Post a batch of student email rows to Banner.
+ *
+ * The typed phrase goes with the dry run too, exactly as it does for the SSO
+ * handout: the route is confirmation-gated for both, and here "rehearse" and
+ * "write 50 rows into the system of record" differ by one boolean.
+ */
+export async function postBannerStudentEmailBatch({ rows = [], dryRun = true, confirm = "CONFIRM" }) {
+  const response = await fetch("/api/banner/student-email/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({ rows, dry_run: dryRun }),
   });
   return parseJson(response);
 }

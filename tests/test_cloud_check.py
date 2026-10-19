@@ -9,6 +9,11 @@ from app.services.user_editor_service import UserEditorService
 from app.transform.cloud_check import build_cloud_check_result, summarize_cloud_drift
 
 
+@pytest.fixture(autouse=True)
+def isolated_audit(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.base.build_audit_logger", lambda *_: AuditLogger(tmp_path))
+
+
 def test_summarize_cloud_ok_on_prem_drift() -> None:
     healthy, messages = summarize_cloud_drift(
         on_prem_diff={"healthy": False},
@@ -123,6 +128,7 @@ def test_user_editor_cloud_check_service(mock_graph, mock_ad_client) -> None:
     mock_graph.return_value = graph
 
     service = UserEditorService()
+    service.reload_config = lambda: None
     service.editor_cfg = {"enabled": True, "cloud_check_enabled": True}
     service.onmicrosoft_domain = "mvsu.onmicrosoft.com"
     result = service.cloud_check("CN=User,DC=mvsu,DC=edu")
@@ -177,6 +183,7 @@ def test_fix_cloud_alias_dry_run_builds_plan(mock_graph, mock_ad_client, tmp_pat
 @patch.object(UserEditorService, "_graph_client")
 def test_remove_deleted_object_requires_opt_in(mock_graph) -> None:
     service = UserEditorService()
+    service.reload_config = lambda: None
     service.editor_cfg = {"enabled": True, "allow_deleted_object_removal": False}
     with pytest.raises(ValueError, match="disabled"):
         service.remove_deleted_object("some-id", dry_run=True)

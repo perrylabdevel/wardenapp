@@ -19,6 +19,7 @@ from app.audit.logger import (
     report_details,
     report_route_name,
 )
+from app.audit.student_emails import STUDENT_EMAIL_RUN_TYPES, student_email_entries
 from app.config import load_yaml_config, project_root
 from app.config_store import EDITABLE_PATHS
 from app.preferences.store import (
@@ -34,6 +35,8 @@ from app.preferences.store import (
 from app import server_update
 from app.security import runtime
 from app.security.identity import current_operator
+from app.security.permissions import USER_UPDATE
+from app.services.banner_email_service import BannerEmailService
 from app.security.dry_run import DryRunnable
 from app.security.sessions import session_store
 from app.server_process import schedule_server_restart, server_status
@@ -43,7 +46,11 @@ from app.services.ad_recycle_service import AdRecycleService
 from app.services.cloud_alias_service import CloudAliasService
 from app.services.cloud_audit_service import CloudAuditService
 from app.services.cloud_remediation_service import CloudRemediationService
-from app.services.directory_service import DirectoryService, build_filters as build_directory_filters
+from app.services.directory_service import (
+    IMPORT_LAYOUTS,
+    DirectoryService,
+    build_filters as build_directory_filters,
+)
 from app.services.import_service import ImportService, MixedBatchError, dicts_to_planned_users
 from app.services.license_service import LicenseService
 from app.services.remediation_service import RemediationService
@@ -221,6 +228,7 @@ class ImportRequest(DryRunnable):
     assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
     student_identity_pilot: bool | None = None
+    post_banner: bool | None = None
 
 
 class PasteListPreviewRequest(BaseModel):
@@ -251,6 +259,30 @@ def should_run_adsync_on_import(
     return bool(assign_license and auto_sync_after_import)
 
 
+def should_post_banner_on_import(
+    *,
+    dry_run: bool,
+    post_banner: bool | None,
+    auto_post_after_import: bool,
+) -> bool:
+    """Gate the Banner post on POST /import.
+
+    A dry run never posts, whatever was asked: its accounts do not exist, and
+    Banner is the system of record rather than a scratch pad.
+
+    Otherwise an explicit `post_banner` decides — including an explicit `false`,
+    which is why the field is tri-state. Staged live import sends its steps
+    separately, and a configured default must not turn a deliberate
+    create-only request into a write against the SIS. Only when the caller
+    expressed no opinion does the operator's default apply.
+    """
+    if dry_run:
+        return False
+    if post_banner is not None:
+        return bool(post_banner)
+    return bool(auto_post_after_import)
+
+
 class SettingsUpdateRequest(BaseModel):
     updates: dict[str, Any]
 
@@ -269,6 +301,10 @@ class UserHealRequest(DryRunnable):
 class UserBulkHealRequest(DryRunnable):
     distinguished_names: list[str] = Field(default_factory=list)
     run_adsync: bool = False
+
+
+class UcidFillRequest(DryRunnable):
+    distinguished_names: list[str] = Field(default_factory=list, max_length=500)
 
 
 class UserRenameRequest(DryRunnable):
@@ -713,16 +749,44 @@ def export_ad_directory(
     ou: str = Query(default=""),
     stale_days: int | None = Query(default=None, ge=0),
     missing: str = Query(default=""),
+    ids: str = Query(default=""),
     sort: str = Query(default="display_name"),
     order: str = Query(default="asc"),
     include_non_person: bool = Query(default=False),
     include_excluded_ous: bool = Query(default=False),
+    layout: str = Query(default=""),
 ) -> StreamingResponse:
     """The filtered directory as CSV — every match, not the page on screen.
 
     Takes the browse filters and none of its paging. No `refresh`: an export
     reads the cached scan the grid is showing, so the file and the screen agree.
+
+    `layout=student` or `layout=staff` writes the importer's own column names
+    instead of the grid's, so the file can be filled in and handed back to
+    Import → Preview rather than re-shaped by hand first.
     """
+    if layout and layout not in IMPORT_LAYOUTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown export layout '{layout}'. Use " + " or ".join(sorted(IMPORT_LAYOUTS)) + ".",
+        )
+    if layout and user_type not in IMPORT_LAYOUTS:
+        # The importer detects student vs staff from the header row and refuses a
+        # file carrying both, so an export in one layout has to be an export of
+        # accounts of that one type. Saying so here beats handing over a file
+        # that Preview will reject.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "An import-shaped export needs the Type filter set to student or staff — "
+                "the importer reads one layout per file and rejects a mixed batch."
+            ),
+        )
+    if layout and layout != user_type:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Type is filtered to {user_type}, so the export layout must be {user_type}.",
+        )
     service = get_directory_service()
     filters = build_directory_filters(
         q=q,
@@ -731,6 +795,7 @@ def export_ad_directory(
         ou=ou,
         stale_days=stale_days,
         missing=missing,
+        ids=[value for value in ids.split(",") if value.strip()],
     )
     csv_text = service.export_csv(
         filters=filters,
@@ -738,12 +803,14 @@ def export_ad_directory(
         order=order,
         include_non_person=include_non_person,
         include_excluded_ous=include_excluded_ous,
+        layout=layout,
     )
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    name = f"warden-{layout}-import-{stamp}.csv" if layout else f"warden-directory-{stamp}.csv"
     return StreamingResponse(
         io.BytesIO(csv_text.encode("utf-8-sig")),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="warden-directory-{stamp}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 
@@ -755,6 +822,10 @@ async def list_ad_directory(
     ou: str = Query(default=""),
     stale_days: int | None = Query(default=None, ge=0),
     missing: str = Query(default=""),
+    # A pasted list of campus IDs, comma-separated. When present the grid shows
+    # exactly those accounts, so a list out of an email can be worked with the
+    # same selection, actions and export as any other view.
+    ids: str = Query(default="", max_length=8000),
     sort: str = Query(default="display_name"),
     order: str = Query(default="asc"),
     offset: int = Query(default=0, ge=0),
@@ -772,6 +843,7 @@ async def list_ad_directory(
         ou=ou,
         stale_days=stale_days,
         missing=missing,
+        ids=[value for value in ids.split(",") if value.strip()],
     )
     try:
         return await asyncio.to_thread(
@@ -893,6 +965,26 @@ async def edit_ad_user(request: UserEditRequest) -> dict[str, Any]:
             get_user_editor_service().edit_user,
             request.distinguished_name,
             request.updates,
+            dry_run=request.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/fill-ucid")
+async def fill_ucid_from_banner(request: UcidFillRequest) -> dict[str, Any]:
+    """Fill extensionAttribute9 from Banner for accounts that have none.
+
+    A write to AD sourced from Banner, so it sits behind the same gates as any
+    other attribute edit: `user.update`, and `write.execute` to leave dry run.
+    """
+    try:
+        job = await asyncio.to_thread(
+            get_user_editor_service().fill_ucids_from_banner,
+            request.distinguished_names,
             dry_run=request.dry_run,
         )
     except ValueError as exc:
@@ -1810,6 +1902,35 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    # Before the sync, deliberately. Banner needs nothing from Entra, an AD
+    # Connect cycle takes minutes and can fail, and the whole point of doing
+    # this here is that the addresses reach the system of record without
+    # depending on anything downstream of them.
+    banner_result = None
+    if should_post_banner_on_import(
+        dry_run=request.dry_run,
+        post_banner=request.post_banner,
+        auto_post_after_import=bool(
+            for_current_operator("banner.auto_post_after_import", service.config)
+        ),
+    ):
+        operator = current_operator()
+        if operator is not None and not operator.has(USER_UPDATE):
+            # Import and user.update are separate grants. Someone who may create
+            # accounts but not change them does not get to write the SIS as a
+            # side effect of an import.
+            banner_result = {
+                "status": "skipped",
+                "reason": f"Posting to Banner needs the {USER_UPDATE} permission.",
+            }
+        else:
+            banner_result = await asyncio.to_thread(
+                BannerEmailService().post_for_job, job
+            )
+        if banner_result.get("status") != "skipped":
+            job.banner = banner_result
+            service.audit.save_job(job)
+
     adsync_result = None
     should_sync = should_run_adsync_on_import(
         dry_run=request.dry_run,
@@ -1860,6 +1981,8 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
     response = _job_response(job)
     if license_result:
         response["licensing"] = license_result
+    if banner_result:
+        response["banner"] = banner_result
     return response
 
 
@@ -1933,6 +2056,49 @@ def export_jobs_index(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="jobs-index.csv"'},
     )
+
+
+@router.get("/jobs/{job_id}/banner-candidates")
+def get_job_banner_candidates(job_id: str) -> dict[str, Any]:
+    """Which of a job's rows describe a student identity that reached AD.
+
+    The rule is not "status == CREATED". A live import also reports `UPDATED`,
+    `LINKED` and `READY`, and an account whose address was set by a rename or a
+    pilot migration is exactly as much a Banner candidate as one an import made.
+    Getting that wrong reads to an operator as "Warden refuses to post accounts
+    it created", which is the bug this endpoint exists to stop repeating.
+
+    So the answer comes from `student_email_entries` — the same classification
+    behind each job's student-emails roster CSV — rather than from a status list
+    written out a second time in the browser, where it would drift.
+
+    A dry run is refused outright: its rows describe accounts that were planned
+    and never written, and posting those would invent students in Banner.
+    """
+    meta = _get_audit().load_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    run_type = str(meta.get("run_type") or "")
+    dry_run = bool(meta.get("dry_run"))
+    payload: dict[str, Any] = {
+        "job_id": job_id,
+        "run_type": run_type,
+        "dry_run": dry_run,
+        "eligible": run_type in STUDENT_EMAIL_RUN_TYPES and not dry_run,
+        "candidates": [],
+    }
+    if not payload["eligible"]:
+        return payload
+
+    job = _get_audit().load_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    payload["candidates"] = [
+        {"student_id": number, "email_address": email}
+        for number, email in student_email_entries(job.rows, run_type=run_type)
+    ]
+    return payload
 
 
 @router.get("/jobs/{job_id}/rows")

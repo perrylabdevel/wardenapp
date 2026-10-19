@@ -10,9 +10,10 @@ See docs/FUTURE-USERS-DIRECTORY.md.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 
 from app.ad.user_record import ADUserRecord, is_under_ou, ou_from_dn
+from app.transform.people_search import id_digits
 
 #: Sortable column keys. Anything outside this set falls back to display name,
 #: so a hand-edited query string cannot sort on an attribute we never return.
@@ -23,6 +24,7 @@ SORT_KEYS: frozenset[str] = frozenset(
         "user_principal_name",
         "mail",
         "extension_attribute3",
+        "extension_attribute9",
         "user_type",
         "ou",
         "enabled",
@@ -36,7 +38,15 @@ DEFAULT_SORT = "display_name"
 
 STATUS_VALUES: frozenset[str] = frozenset({"all", "enabled", "disabled"})
 USER_TYPE_VALUES: frozenset[str] = frozenset({"all", "student", "staff", "other"})
-MISSING_VALUES: frozenset[str] = frozenset({"", "mail", "id"})
+#: Each "missing" choice and the row field it means. The keys are the filter's
+#: accepted values; a value outside them is normalized away before it gets here.
+_MISSING_FIELDS: dict[str, str] = {
+    "mail": "mail",
+    "id": "extension_attribute3",
+    "ucid": "extension_attribute9",
+}
+
+MISSING_VALUES: frozenset[str] = frozenset({"", *_MISSING_FIELDS})
 
 #: Fields the free-text box searches. Substring, case-insensitive — deliberately
 #: broader than ``ADClient.search_users``, which matches identifiers exactly and
@@ -47,6 +57,7 @@ _SEARCH_FIELDS = (
     "user_principal_name",
     "mail",
     "extension_attribute3",
+    "extension_attribute9",
 )
 
 
@@ -58,6 +69,10 @@ class DirectoryFilters:
     ou: str = ""
     stale_days: int | None = None
     missing: str = ""
+    #: Campus IDs pasted by the operator. When set, the grid shows exactly the
+    #: accounts carrying them and nothing else — so a list out of a mail can be
+    #: worked with the same selection, actions and export as any other view.
+    ids: tuple[str, ...] = ()
 
     @property
     def is_empty(self) -> bool:
@@ -68,6 +83,7 @@ class DirectoryFilters:
             and not self.ou
             and self.stale_days is None
             and not self.missing
+            and not self.ids
         )
 
 
@@ -127,10 +143,17 @@ def build_rows(
             {
                 "distinguished_name": user.dn,
                 "display_name": user.display_name,
+                # Carried for the import-shaped export, which needs the parts
+                # rather than the assembled display name: splitting "Mary Anne
+                # Van Dyke" back into a given name and a surname is guesswork,
+                # and AD already knows the answer.
+                "given_name": user.given_name,
+                "surname": user.surname,
                 "sam_account_name": user.sam_account_name,
                 "user_principal_name": user.user_principal_name,
                 "mail": user.mail,
                 "extension_attribute3": user.extension_attribute3,
+                "extension_attribute9": user.extension_attribute9,
                 "extension_attribute1": user.extension_attribute1,
                 "user_type": infer_user_type(user, rules),
                 "ou": user.ou or ou_from_dn(user.dn),
@@ -175,9 +198,14 @@ def _matches(row: dict[str, Any], filters: DirectoryFilters) -> bool:
         if days is not None and days < filters.stale_days:
             return False
 
-    if filters.missing == "mail" and row["mail"]:
+    # Stripped, not merely truthy: AD hands back an attribute holding a single
+    # space as readily as an empty one, and an account carrying that is exactly
+    # as unfilled as one carrying nothing — it just used to hide from the filter
+    # meant to find it.
+    if filters.missing and str(row.get(_MISSING_FIELDS[filters.missing]) or "").strip():
         return False
-    if filters.missing == "id" and row["extension_attribute3"]:
+
+    if filters.ids and not _matches_pasted_id(row, filters.ids):
         return False
 
     if filters.q:
@@ -186,6 +214,61 @@ def _matches(row: dict[str, Any], filters: DirectoryFilters) -> bool:
             return False
 
     return True
+
+
+def _matches_pasted_id(row: dict[str, Any], wanted: tuple[str, ...]) -> bool:
+    """Whether this account carries one of the pasted campus IDs.
+
+    Compared through `id_digits`, so `V00192594` off an email matches the same
+    person whether AD stores the V-form or the bare digits — the two spellings
+    are both in use, and a paste should not have to know which.
+    """
+    campus_id = str(row.get("extension_attribute3") or "").strip().upper()
+    if not campus_id:
+        return False
+    if campus_id in wanted:
+        return True
+    digits = id_digits(campus_id)
+    return bool(digits) and digits in {id_digits(value) or value for value in wanted}
+
+
+def normalize_pasted_ids(values: Iterable[str]) -> tuple[str, ...]:
+    """Deduplicated, upper-cased campus IDs, in the order they were pasted."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for value in values:
+        campus_id = str(value or "").strip().upper()
+        if not campus_id or campus_id in seen:
+            continue
+        seen.add(campus_id)
+        ordered.append(campus_id)
+    return tuple(ordered)
+
+
+def unmatched_pasted_ids(
+    matched: list[dict[str, Any]], wanted: tuple[str, ...]
+) -> list[str]:
+    """The pasted IDs no matched row carries, in the order they were pasted.
+
+    Reported rather than left to be noticed: an ID that found nobody and an ID
+    that was never pasted look identical in a grid, and the first is the one
+    that means a student has no account at all.
+    """
+    if not wanted:
+        return []
+    present: set[str] = set()
+    for row in matched:
+        campus_id = str(row.get("extension_attribute3") or "").strip().upper()
+        if not campus_id:
+            continue
+        present.add(campus_id)
+        digits = id_digits(campus_id)
+        if digits:
+            present.add(digits)
+    return [
+        value for value in wanted
+        if value not in present and (id_digits(value) or value) not in present
+    ]
 
 
 def filter_rows(rows: list[dict[str, Any]], filters: DirectoryFilters) -> list[dict[str, Any]]:
@@ -260,6 +343,7 @@ def normalize_filters(
     ou: str = "",
     stale_days: int | None = None,
     missing: str = "",
+    ids: Iterable[str] = (),
 ) -> DirectoryFilters:
     """Coerce query-string input into a valid filter set (unknown values → 'all')."""
     status_value = str(status or "all").strip().casefold()
@@ -272,4 +356,5 @@ def normalize_filters(
         ou=str(ou or "").strip(),
         stale_days=stale_days if stale_days is not None and stale_days >= 0 else None,
         missing=missing_value if missing_value in MISSING_VALUES else "",
+        ids=normalize_pasted_ids(ids),
     )
