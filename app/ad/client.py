@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import ssl
+import threading
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +14,7 @@ from ldap3.core.exceptions import (
     LDAPAttributeError,
     LDAPEntryAlreadyExistsResult,
     LDAPException,
+    LDAPInvalidCredentialsResult,
     LDAPOperationResult,
 )
 from ldap3.protocol.rfc4512 import AttributeTypeInfo
@@ -247,6 +251,42 @@ def explain_ldap_failure(step: str, message: str) -> str:
     return f"{step}: {hint} ({text})" if hint else f"{step}: {text}"
 
 
+#: A bind the directory refused *because of the account*, as opposed to a DC
+#: that could not be reached. Every one of these is counted against the account
+#: by AD's lockout policy, so none of them may be retried on another host.
+_CREDENTIAL_FAILURE = re.compile(
+    r"invalidCredentials|\bdata\s+(52e|530|531|532|533|701|773|775)\b", re.IGNORECASE
+)
+
+#: How long a refused password is left alone before Warden tries it again.
+#: Longer than a typical lockout observation window, so an open browser tab
+#: re-polling every few seconds cannot rack up bad attempts on its own.
+BIND_REFUSED_COOLDOWN_SECONDS = 900
+
+_refused_binds: dict[str, tuple[float, str]] = {}
+_refused_lock = threading.Lock()
+
+
+def _bind_key(user: str, password: str) -> str:
+    # Keyed on the password too, so correcting .env is tried at once rather than
+    # waiting out the cooldown. Only a digest is held, never the password.
+    digest = hashlib.sha256(password.encode("utf-8")).hexdigest()
+    return f"{user.strip().casefold()}|{digest}"
+
+
+def is_credential_failure(exc: BaseException) -> bool:
+    return isinstance(exc, LDAPInvalidCredentialsResult) or bool(_CREDENTIAL_FAILURE.search(str(exc)))
+
+
+def clear_refused_binds() -> None:
+    with _refused_lock:
+        _refused_binds.clear()
+
+
+class ADCredentialsRejected(ConnectionError):
+    """AD refused the bind account itself — wrong password, locked, expired, disabled."""
+
+
 class ADClient:
     def __init__(
         self,
@@ -266,6 +306,27 @@ class ADClient:
         self._supports_usage_location: bool | None = None
 
     def connect(self) -> str:
+        """Bind to the first domain controller that answers.
+
+        Unreachable hosts are skipped and the next one tried. A refused
+        *password* is not: every DC shares the account's bad-password count, so
+        trying the same wrong password on each of three DCs, by name and by IP,
+        over LDAPS and then 389, was twelve bad attempts per request — enough to
+        lock the bind account on a single page load. One refusal now stops the
+        attempt, and the same password is not tried again for
+        BIND_REFUSED_COOLDOWN_SECONDS.
+        """
+        key = _bind_key(self.bind_user or "", self.bind_password or "")
+        with _refused_lock:
+            refused = _refused_binds.get(key)
+        if refused and time.time() < refused[0]:
+            until = time.strftime("%H:%M", time.localtime(refused[0]))
+            raise ADCredentialsRejected(
+                f"Not binding as {self.bind_user}: Active Directory refused this account's password "
+                f"recently ({refused[1]}). Warden will not retry it until {until} so it cannot lock "
+                "the account. Fix AD_BIND_USER / AD_BIND_PASSWORD in .env (or unlock the account) "
+                "and restart Warden to try again sooner."
+            )
         last_error: Exception | None = None
         for server_cfg in self.config.servers:
             hosts = [h for h in (server_cfg.host, server_cfg.ip) if h]
@@ -275,8 +336,24 @@ class ADClient:
                         connection = self._open_connection(host, port, use_ssl)
                         self._connection = connection
                         self._connected_host = host
+                        with _refused_lock:
+                            _refused_binds.pop(key, None)
                         return host
                     except LDAPException as exc:
+                        if is_credential_failure(exc):
+                            reason = explain_ldap_failure("bind", str(exc))
+                            with _refused_lock:
+                                _refused_binds[key] = (
+                                    time.time() + BIND_REFUSED_COOLDOWN_SECONDS,
+                                    reason,
+                                )
+                            raise ADCredentialsRejected(
+                                f"Active Directory refused the bind account {self.bind_user} on {host}: "
+                                f"{reason}. Warden stopped after this one attempt and will not retry "
+                                "this password for "
+                                f"{BIND_REFUSED_COOLDOWN_SECONDS // 60} minutes, so it cannot lock "
+                                "the account."
+                            ) from exc
                         last_error = exc
         if last_error:
             raise ConnectionError(f"Unable to connect to any domain controller: {last_error}") from last_error
