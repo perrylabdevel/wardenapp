@@ -669,3 +669,216 @@ def compose_sso_document(
         body_html=sso_document_html(**shared),
         attachments=_attachments_with_logo(attachments),
     )
+
+
+# ---------------------------------------------------------------------------
+# Advance notice of the @students.mvsu.edu switch
+# ---------------------------------------------------------------------------
+
+DEFAULT_PILOT_NOTICE_SUBJECT = "Your MVSU student email address is changing"
+
+
+def _when_phrase(effective_date: str) -> str:
+    effective_date = str(effective_date or "").strip()
+    return f"On {effective_date}" if effective_date else "Soon"
+
+
+def pilot_migration_notice_html(
+    *,
+    current_email: str,
+    new_email: str,
+    new_username: str,
+    help_desk: str,
+    effective_date: str = "",
+    note: str = "",
+) -> str:
+    """The advance notice, in the handout's layout (one column, phone first).
+
+    It goes to the address the student reads *today* — the old one — and names
+    the two strings they will type after the switch. It promises nothing about
+    the password beyond "unchanged", which is true of a migration.
+    """
+    desk = html.escape(help_desk)
+    when = html.escape(_when_phrase(effective_date))
+
+    masthead = _cell(
+        _masthead_inner(),
+        padding="20px 22px 18px",
+    ).replace('<td style="', '<td style="background:#006F3C; ')
+
+    intro = _cell(
+        '<h1 class="m-ink" style="margin:0 0 10px; font-size:25px; line-height:1.25; '
+        'font-weight:600; color:#132F1F;">Your student email address is changing</h1>'
+        '<p class="m-soft" style="margin:0; font-size:17px; line-height:1.55; color:#3A3C36;">'
+        "MVSU is moving every student account to its own address ending in "
+        f"@students.mvsu.edu. {when}, your account changes to:</p>",
+        padding="28px 22px 0",
+    )
+
+    credentials = _cell(
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-panel" style="background:#E9F2EC; border:1px solid #CFE0D5; border-radius:10px;">'
+        '<tr><td style="padding:18px 18px 16px;">'
+        + _label("New email address")
+        + _value(new_email)
+        + _label("New username")
+        + _value(new_username, bottom=6)
+        + '<p class="m-soft" style="margin:0 0 14px; font-size:15px; line-height:1.5; color:#6A796F;">'
+        f"Use this for Wi{NBHY}Fi and lab computers after the switch.</p>"
+        + _label("Current email address")
+        + '<p class="m-soft" style="margin:0; font-size:15px; line-height:1.5; color:#3A3C36;">'
+        f"{html.escape(current_email)} &mdash; keep using it until the switch.</p>"
+        "</td></tr></table>",
+        padding="22px 22px 0",
+    )
+
+    same = _cell(
+        '<h2 class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.4; '
+        'font-weight:600; color:#132F1F;">What stays the same</h2>'
+        '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.7; color:#3A3C36;">'
+        "Your password does not change.<br>"
+        "Mail sent to your current address keeps reaching you.<br>"
+        "Your mailbox, OneDrive files and Teams chats move with you.</p>",
+        padding="22px 22px 0",
+    )
+
+    todo = _cell(
+        '<h2 class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.4; '
+        'font-weight:600; color:#132F1F;">What to do</h2>'
+        '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; color:#3A3C36;">'
+        "Nothing yet. After the switch, sign in everywhere with your new email address, and use "
+        "your new username on campus computers and Wi"
+        f"{NBHY}Fi. Your phone and laptop may ask you to sign in again once. Update any "
+        "outside accounts, such as scholarship or job sites, that use your current address.</p>",
+        padding="18px 22px 0",
+    )
+
+    note_row = (
+        _cell(
+            '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; '
+            f'color:#3A3C36;">{html.escape(note)}</p>',
+            padding="18px 22px 0",
+        )
+        if note
+        else ""
+    )
+
+    help_section = _cell(
+        '<hr class="m-hair" style="border:0; border-top:1px solid #EBE9E3; margin:0 0 18px;">'
+        '<h2 class="m-ink" style="margin:0 0 8px; font-size:17px; line-height:1.4; '
+        'font-weight:600; color:#132F1F;">Questions?</h2>'
+        '<p class="m-soft" style="margin:0; font-size:16px; line-height:1.55; color:#3A3C36;">'
+        f'Email <a class="m-link" href="mailto:{desk}" style="color:#006F3C; font-weight:600;">'
+        f"{desk}</a>, Monday to Friday, 8:00&nbsp;a.m. to 5:00&nbsp;p.m.</p>",
+        padding="22px 22px 0",
+    )
+
+    footer = _cell(
+        '<hr class="m-hair" style="border:0; border-top:1px solid #EBE9E3; margin:0 0 14px;">'
+        '<p class="m-soft" style="margin:0; font-size:13px; line-height:1.55; color:#6A796F;">'
+        "Mississippi Valley State University &middot; Office of Information Technology<br>"
+        "You are receiving this because you have an MVSU student account. MVSU staff will "
+        "never ask for your password.</p>",
+        padding="24px 22px 28px",
+    )
+
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark">'
+        '<meta name="supported-color-schemes" content="light dark">'
+        "<title>Your student email address is changing</title>"
+        f"<style>{_SSO_DARK_STYLES}</style></head>"
+        '<body class="m-body" style="margin:0; padding:0; background:#F1F4F1; '
+        '-webkit-text-size-adjust:100%;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-body" style="background:#F1F4F1;"><tr><td align="center" style="padding:0;">'
+        '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" '
+        'class="m-card" style="width:100%; max-width:600px; background:#FFFFFF; '
+        f'font-family:{_SANS_STACK};">'
+        + masthead
+        + intro
+        + credentials
+        + same
+        + todo
+        + note_row
+        + help_section
+        + footer
+        + "</table></td></tr></table></body></html>"
+    )
+
+
+def pilot_migration_notice_text(
+    *,
+    current_email: str,
+    new_email: str,
+    new_username: str,
+    help_desk: str,
+    effective_date: str = "",
+    note: str = "",
+) -> str:
+    lines = [
+        "YOUR STUDENT EMAIL ADDRESS IS CHANGING",
+        "",
+        "MVSU is moving every student account to its own address ending in",
+        f"@students.mvsu.edu. {_when_phrase(effective_date)}, your account changes to:",
+        "",
+        f"New email address: {new_email}",
+        f"New username:      {new_username}  (for Wi-Fi and lab computers)",
+        f"Current address:   {current_email}  (keep using it until the switch)",
+        "",
+        "WHAT STAYS THE SAME",
+        "- Your password does not change.",
+        "- Mail sent to your current address keeps reaching you.",
+        "- Your mailbox, OneDrive files and Teams chats move with you.",
+        "",
+        "WHAT TO DO",
+        "Nothing yet. After the switch, sign in everywhere with your new email",
+        "address, and use your new username on campus computers and Wi-Fi. Your",
+        "phone and laptop may ask you to sign in again once. Update any outside",
+        "accounts, such as scholarship or job sites, that use your current address.",
+        "",
+    ]
+    if note:
+        lines += [note, ""]
+    lines += [
+        "QUESTIONS?",
+        f"Email {help_desk}, Monday to Friday, 8:00 a.m. to 5:00 p.m.",
+        "",
+        "Mississippi Valley State University · Office of Information Technology",
+        "You are receiving this because you have an MVSU student account.",
+        "MVSU staff will never ask for your password.",
+    ]
+    return "\n".join(lines)
+
+
+def compose_pilot_migration_notice(
+    *,
+    current_email: str,
+    new_email: str,
+    new_username: str,
+    to_address: str,
+    from_address: str,
+    reply_to: str,
+    subject: str = DEFAULT_PILOT_NOTICE_SUBJECT,
+    help_desk: str,
+    effective_date: str = "",
+    note: str = "",
+) -> NotificationMessage:
+    shared = {
+        "current_email": current_email,
+        "new_email": new_email,
+        "new_username": new_username,
+        "help_desk": help_desk,
+        "effective_date": effective_date,
+        "note": note,
+    }
+    return NotificationMessage(
+        to_address=to_address,
+        from_address=from_address,
+        reply_to=reply_to,
+        subject=subject,
+        body_text=pilot_migration_notice_text(**shared),
+        body_html=pilot_migration_notice_html(**shared),
+        attachments=_attachments_with_logo(()),
+    )

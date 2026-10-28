@@ -994,6 +994,54 @@ export async function migrateStudentPilot({ distinguishedName, dryRun, runAdsync
   return parseJson(response);
 }
 
+/**
+ * Move a Directory selection to @students.mvsu.edu as one job.
+ *
+ * The typed phrase goes with the dry run too — the route is confirmation-gated
+ * for both, like the SSO dispatch — so the rehearsal and the write name the
+ * same action.
+ */
+export async function migrateStudentPilotBatch({
+  distinguishedNames = [],
+  dryRun = true,
+  runAdsync = false,
+  requireNotice = true,
+  confirm = "MIGRATE",
+} = {}) {
+  const response = await fetch("/api/ad/users/migrate-student-pilot/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({
+      distinguished_names: distinguishedNames,
+      dry_run: dryRun,
+      run_adsync: runAdsync,
+      require_notice: requireNotice,
+    }),
+  });
+  return parseJson(response);
+}
+
+/** Email each selected student the address they will move to. */
+export async function sendPilotMigrationNotice({
+  distinguishedNames = [],
+  effectiveDate = "",
+  note = "",
+  dryRun = true,
+  confirm = "SEND",
+} = {}) {
+  const response = await fetch("/api/notifications/pilot-migration-notice", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
+    body: JSON.stringify({
+      distinguished_names: distinguishedNames,
+      effective_date: effectiveDate,
+      note,
+      dry_run: dryRun,
+    }),
+  });
+  return parseJson(response);
+}
+
 export async function cloudCheckAdUser({ distinguishedName = "", cloudId = "" } = {}) {
   const response = await fetch("/api/ad/users/cloud-check", {
     method: "POST",

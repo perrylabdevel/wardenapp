@@ -267,6 +267,7 @@ def _resolve_pilot_identity(
     pilot_domain: str,
     number_start: int,
     sam_max_length: int,
+    reserved_locals: dict[str, str] | None = None,
 ) -> tuple[str, str, list[str], list[str]]:
     flags = ["STUDENT_IDENTITY_PILOT"]
     messages: list[str] = []
@@ -279,7 +280,12 @@ def _resolve_pilot_identity(
         domain=pilot_domain,
         number_start=number_start,
         max_length=sam_max_length,
+        reserved=reserved_locals,
+        owner_id=row.student_id,
     )
+    if reserved_locals and reserved_locals.get(local.casefold()) == str(row.student_id or "").strip().upper():
+        flags.append("PILOT_ADDRESS_NOTIFIED")
+        messages.append(f"Using {email}, the address this student's migration notice promised")
     messages.append(f"Pilot identity allocated: {email} (n={number})")
     return email, local, flags, messages
 
@@ -766,6 +772,7 @@ def _plan_user_reconcile(
                 pilot_domain=pilot_cfg.domain,
                 number_start=pilot_cfg.number_start,
                 sam_max_length=sam_max_length,
+                reserved_locals=pilot_cfg.reserved_locals,
             )
             base_sam = sam_account_name
         else:

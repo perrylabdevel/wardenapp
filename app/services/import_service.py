@@ -16,11 +16,13 @@ from app.documents.student_sso import StudentSsoDocumentService
 from app.preferences.store import for_current_operator
 from app.notifications.service import AccountNotificationService
 from app.services.sso_dispatch_service import dispatch_status as sso_dispatch_status
+from app.services.pilot_notice_service import notice_status as pilot_notice_status
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
 from app.transform.names import build_password
 from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
 from app.transform.student_pilot import StudentPilotConfig
+from app.audit.pilot_reservations import PilotReservationStore
 from app.transform.student_pilot_migration import build_pilot_migration_proxies
 from app.services.base import ConfigBackedService
 
@@ -161,6 +163,7 @@ class ImportService(ConfigBackedService):
                 # The API enforces the same switch — the UI just says which gate
                 # is in the way instead of hiding the button.
                 "sso_document": sso_dispatch_status(self.config),
+                "pilot_migration_notice": pilot_notice_status(self.config),
             },
             "confirmations": {
                 # An install decision the browser needs in order to know whether
@@ -506,6 +509,12 @@ class ImportService(ConfigBackedService):
         defaults = self.config.get("defaults") or {}
         usage_location = defaults.get("usage_location", "US")
         pilot_cfg = StudentPilotConfig.from_config(self.config)
+        # A promised address must not be handed to someone else by an import.
+        # An unreadable store raises: guessing "nothing promised" is how two
+        # students end up told the same address.
+        audit = getattr(self, "audit", None)
+        if audit is not None:
+            pilot_cfg.reserved_locals = PilotReservationStore(audit.audit_dir).held_locals()
         pilot_enabled = (
             bool(student_identity_pilot)
             if student_identity_pilot is not None
@@ -980,6 +989,10 @@ class ImportService(ConfigBackedService):
                         client.set_proxy_addresses(target_dn, proxy_addresses)
                         payload["status"] = RowStatus.MIGRATED.value
                         payload["distinguished_name"] = target_dn
+                        try:
+                            PilotReservationStore(self.audit.audit_dir).release(target_dn, user.student_id)
+                        except Exception:  # migrated; a stale promise only blocks one name
+                            pass
                         payload["messages"] = [
                             *user.messages,
                             f"Migrated to pilot identity {user.mail}",

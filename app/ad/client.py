@@ -403,12 +403,25 @@ class ADClient:
         domain: str,
         number_start: int,
         max_length: int,
+        reserved: dict[str, str] | None = None,
+        owner_id: str = "",
     ) -> tuple[str, str, int]:
+        """First free pilot identity, skipping addresses promised to someone else.
+
+        `reserved` maps local part -> campus ID it was promised to in a sent
+        migration notice (app/audit/pilot_reservations.py). `owner_id` is this
+        row's campus ID, so a student's own promise is not counted as taken.
+        """
         from app.transform.names import build_pilot_student_email, build_pilot_student_local
 
+        reserved = reserved or {}
+        owner = str(owner_id or "").strip().upper()
         for number in range(max(1, number_start), 100):
             local = build_pilot_student_local(first_name, last_name, number, max_length=max_length)
             email = build_pilot_student_email(first_name, last_name, number, domain, max_length=max_length)
+            holder = reserved.get(local.casefold())
+            if holder is not None and holder != owner:
+                continue
             if self.find_user_by_sam(local) or self.find_user_by_mail(email):
                 continue
             return local, email, number

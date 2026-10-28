@@ -326,6 +326,23 @@ On **staff** create:
 - Dry-run + live; EXO/proxy heal if cloud still holds the old primary  
 - Broader rollout; eventually toggle can become the new default (or go away)  
 
+### Phase 4b — Directory batch + advance notice (implemented)
+
+Users → Directory selection bar, for the whole-student-body switch:
+
+1. **Dry-run address notice** — reads each selected account and reports the address and username it
+   *would* be told, sending nothing. **Send address notice** mails it to the account's current
+   (`@mvsu.edu`) mailbox, optionally naming the switch date, and **reserves** that address
+   (`data/audit/pilot-identity-reservations.json`). Gated by `notifications.pilot_migration_notice.enabled`.
+2. **Dry-run migrate** — plans every row; **Migrate to @students** is armed only behind a dry run of
+   the same selection. "Only notified" (on by default) skips students who were never sent the notice.
+3. A reserved address is assigned exactly. If someone else took it since, the row is `CONFLICT` and
+   nothing is written — re-send the notice to give that student a new address first. Imports skip
+   addresses promised to someone else.
+4. With `allowlist_only: false` the allowlist no longer limits who may migrate.
+
+After a live migration, send the SSO handout from the job report to confirm the new sign-in.
+
 ### Infrastructure (done / in scope)
 
 - On-prem + Entra already accept either UPN (`@mvsu.edu` or `@students.mvsu.edu`).

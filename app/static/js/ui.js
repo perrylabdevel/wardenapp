@@ -143,6 +143,24 @@ export function paintGate(button, reason, enabledTitle = "") {
   button.title = reason || enabledTitle || "";
 }
 
+/** Why sending the address change notice is unavailable, or "" when on offer. */
+export function pilotNoticeSendBlockedReason() {
+  if (!notificationConfig?.pilot_migration_notice?.enabled) {
+    return "Sending address change notices is off — turn on Settings → Student address change "
+      + "notice (notifications.pilot_migration_notice.enabled).";
+  }
+  if (!hasPermission(NOTIFICATION_SEND)) {
+    return "Emailing address change notices needs the notification.send permission (Warden.Operator).";
+  }
+  return "";
+}
+
+/** The live "Send address notice" control, painted by its own two gates. */
+export function applyPilotNoticeSendGate(button, enabledTitle) {
+  if (!button) return;
+  paintGate(button, pilotNoticeSendBlockedReason() || commitBlockedReason(), enabledTitle);
+}
+
 /** Show a live Send control in whatever state the gates leave it.
  *
  * Always a commit: unlike Delete and Enable there is no dry-run sibling calling
@@ -207,6 +225,8 @@ const COMMIT_BUTTON_IDS = [
   "ue-dir-disable-btn",
   "ue-dir-enable-btn",
   "ue-dir-heal-btn",
+  "ue-dir-pilot-migrate-btn",
+  "ue-dir-pilot-notice-send-btn",
   "ue-dir-ucid-btn",
   "ue-dir-sso-send-btn",
   "ue-disable-btn",
