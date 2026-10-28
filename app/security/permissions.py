@@ -385,6 +385,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/reset-password"): USER_PASSWORD_RESET,
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
+    ("POST", "/api/ad/users/migrate-student-pilot/batch"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
     # --- Banner (SIS) student email ---
     # These write to the system of record, not just to AD. Operator-level for
@@ -400,6 +401,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/diagnose-sync"): SYNC_VIEW,
     # --- outbound mail ---
     ("POST", "/api/notifications/sso-document"): NOTIFICATION_SEND,
+    ("POST", "/api/notifications/pilot-migration-notice"): NOTIFICATION_SEND,
     ("GET", "/api/ad/users/create-template"): IMPORT_PREVIEW,
     ("POST", "/api/ad/users/plan-create"): IMPORT_PREVIEW,
     ("POST", "/api/ad/users/create"): IMPORT_EXECUTE,
@@ -492,6 +494,9 @@ DESTRUCTIVE_ROUTES: dict[tuple[str, str], str] = {
     # Not destructive to the directory — destructive to inboxes. A batch of mail
     # cannot be recalled, so the same typed gate applies, dry run included.
     ("POST", "/api/notifications/sso-document"): "SEND",
+    ("POST", "/api/notifications/pilot-migration-notice"): "SEND",
+    # Changes the sign-in name, mail and username of every selected student.
+    ("POST", "/api/ad/users/migrate-student-pilot/batch"): "MIGRATE",
     ("DELETE", "/api/jobs/{job_id}"): "DELETE",
     # A heal reaches the sync engine every account depends on — a schema
     # refresh, a service restart, an export flush. The phrase is typed for the

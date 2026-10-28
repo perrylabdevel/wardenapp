@@ -57,6 +57,7 @@ from app.services.remediation_service import RemediationService
 from app.services.snapshot_service import SnapshotService
 from app.services.sso_dispatch_service import ADDRESS_CAMPUS, SsoDispatchService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
+from app.services.pilot_notice_service import PilotMigrationNoticeService
 from app.services.sync_health_service import SyncHealthService
 from app.services.user_editor_service import UserEditorService
 from app.transform.source_parser import parse_source_csv, summarize_batch_formats
@@ -96,6 +97,10 @@ def get_directory_service() -> DirectoryService:
 
 def get_student_pilot_migration_service() -> StudentPilotMigrationService:
     return StudentPilotMigrationService()
+
+
+def get_pilot_notice_service() -> PilotMigrationNoticeService:
+    return PilotMigrationNoticeService()
 
 
 def get_cloud_alias_service() -> CloudAliasService:
@@ -402,6 +407,20 @@ class DeletedObjectRemovalRequest(DryRunnable):
 class StudentPilotMigrationRequest(DryRunnable):
     distinguished_name: str
     run_adsync: bool = False
+
+
+class StudentPilotBatchMigrationRequest(DryRunnable):
+    distinguished_names: list[str] = Field(default_factory=list)
+    run_adsync: bool = False
+    #: Skip accounts that were never sent the advance notice.
+    require_notice: bool = True
+
+
+class PilotMigrationNoticeRequest(DryRunnable):
+    distinguished_names: list[str] = Field(default_factory=list)
+    #: Free text printed in the message ("Monday, January 5"); optional.
+    effective_date: str = ""
+    note: str = ""
 
 
 class UserPlanCreateRequest(BaseModel):
@@ -1203,6 +1222,42 @@ async def migrate_student_pilot(request: StudentPilotMigrationRequest) -> dict[s
             request.distinguished_name,
             dry_run=request.dry_run,
             run_adsync=request.run_adsync,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/ad/users/migrate-student-pilot/batch")
+async def migrate_student_pilot_batch(request: StudentPilotBatchMigrationRequest) -> dict[str, Any]:
+    """Move a directory selection to @students.mvsu.edu as one job."""
+    try:
+        job = await asyncio.to_thread(
+            get_student_pilot_migration_service().migrate_batch,
+            request.distinguished_names,
+            dry_run=request.dry_run,
+            run_adsync=request.run_adsync,
+            require_notice=request.require_notice,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
+@router.post("/notifications/pilot-migration-notice")
+async def send_pilot_migration_notice(request: PilotMigrationNoticeRequest) -> dict[str, Any]:
+    """Email each selected student their new address before the switch."""
+    try:
+        job = await asyncio.to_thread(
+            get_pilot_notice_service().send,
+            request.distinguished_names,
+            effective_date=request.effective_date,
+            note=request.note,
+            dry_run=request.dry_run,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

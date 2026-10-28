@@ -90,6 +90,9 @@ EDITABLE_PATHS: frozenset[str] = frozenset(
         "notifications.sso_document.subject",
         "notifications.sso_document.max_per_run",
         "notifications.sso_document.stop_after_failures",
+        "notifications.pilot_migration_notice.enabled",
+        "notifications.pilot_migration_notice.subject",
+        "notifications.pilot_migration_notice.max_per_run",
         "notifications.password_reset_url",
         "confirmations.suppress_for_admins",
     }
@@ -159,6 +162,10 @@ _PATH_DEFAULTS: dict[str, Any] = {
     "notifications.sso_document.subject": "Your MVSU SSO account — login instructions",
     "notifications.sso_document.max_per_run": 250,
     "notifications.sso_document.stop_after_failures": 5,
+    # Mails every selected student their future address. Its own decision.
+    "notifications.pilot_migration_notice.enabled": False,
+    "notifications.pilot_migration_notice.subject": "Your MVSU student email address is changing",
+    "notifications.pilot_migration_notice.max_per_run": 250,
     "notifications.password_reset_url": DEFAULT_PASSWORD_RESET_URL,
     # Off, and the only honest default. The consent dialog is where an operator
     # reads *which* accounts a batch names before it runs, and turning it off
@@ -214,6 +221,7 @@ _BOOL_PATHS = frozenset(
         "notifications.account_created.attach_sso_pdf",
         "notifications.account_created.allow_work1",
         "notifications.sso_document.enabled",
+        "notifications.pilot_migration_notice.enabled",
         "confirmations.suppress_for_admins",
     }
 )
@@ -301,6 +309,7 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             "notifications.account_created.stop_after_failures",
             "notifications.sso_document.max_per_run",
             "notifications.sso_document.stop_after_failures",
+            "notifications.pilot_migration_notice.max_per_run",
             "adsync.timeout_seconds",
             "licensing.after_sync_wait_seconds",
             "licensing.cloud_user_timeout_seconds",

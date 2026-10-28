@@ -38,6 +38,8 @@ student_identity_pilot:
   - V00195750
   - '202356889'
   allowlist_only: false
+  # Accounts per "Migrate to @students" batch from the Directory selection.
+  migration_bulk_max: 250
 ous:
   student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
   staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu
@@ -246,6 +248,14 @@ notifications:
   sso_document:
     enabled: true
     subject: "Your MVSU SSO account \u2014 login instructions"
+    max_per_run: 250
+    stop_after_failures: 5
+  # Advance notice of the @students.mvsu.edu switch (Users -> Directory ->
+  # "Send address notice"). Off until someone decides to mail the cohort;
+  # dry runs work while it is off.
+  pilot_migration_notice:
+    enabled: false
+    subject: Your MVSU student email address is changing
     max_per_run: 250
     stop_after_failures: 5
 licensing:

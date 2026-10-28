@@ -12,6 +12,9 @@ class StudentPilotConfig:
     sam_matches_upn_local: bool = True
     allowlist_ids: list[str] = field(default_factory=list)
     allowlist_only: bool = True
+    #: Addresses promised in sent migration notices: local part -> campus ID.
+    #: Filled by the import service from PilotReservationStore, not config.
+    reserved_locals: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> StudentPilotConfig:

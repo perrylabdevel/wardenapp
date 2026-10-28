@@ -57,12 +57,18 @@ class FakeADClient:
         domain: str,
         number_start: int,
         max_length: int,
+        reserved: dict[str, str] | None = None,
+        owner_id: str = "",
     ) -> tuple[str, str, int]:
         from app.transform.names import build_pilot_student_email, build_pilot_student_local
 
+        reserved = reserved or {}
         for number in range(max(1, number_start), 100):
             local = build_pilot_student_local(first_name, last_name, number, max_length=max_length)
             email = build_pilot_student_email(first_name, last_name, number, domain, max_length=max_length)
+            holder = reserved.get(local.casefold())
+            if holder is not None and holder != owner_id.strip().upper():
+                continue
             if local in self.sams or email.lower() in {m.lower() for m in self.mails}:
                 continue
             return local, email, number

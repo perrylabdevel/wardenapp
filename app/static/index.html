@@ -761,6 +761,19 @@
               </div>
               <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
               <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
+              <span class="text-slate-600">|</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Printed in the address change notice, e.g. Monday, January 5. Leave blank to say 'soon'.">
+                Switch date
+                <input id="ue-dir-pilot-date" type="text" maxlength="60" class="field-input field-input-compact max-w-[16rem]" placeholder="e.g. Monday, January 5" aria-label="Date the student address switch happens" />
+              </label>
+              <button type="button" id="ue-dir-pilot-notice-dry-btn" class="btn btn-secondary text-xs">Dry-run address notice</button>
+              <button type="button" id="ue-dir-pilot-notice-send-btn" class="btn btn-primary text-xs">Send address notice</button>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Skip students who were never sent the address change notice, so nobody's sign-in changes without warning">
+                <input id="ue-dir-pilot-require-notice" type="checkbox" class="rounded border-slate-600 bg-slate-800" checked />
+                Only notified
+              </label>
+              <button type="button" id="ue-dir-pilot-migrate-dry-btn" class="btn btn-secondary text-xs">Dry-run migrate</button>
+              <button type="button" id="ue-dir-pilot-migrate-btn" class="btn btn-danger text-xs" disabled>Migrate to @students</button>
               <span id="ue-dir-ucid-sep" class="hidden text-slate-600">|</span>
               <div id="ue-dir-ucid-group" class="hidden flex-wrap items-center gap-2">
                 <button type="button" id="ue-dir-ucid-dry-btn" class="btn btn-secondary text-xs">Dry-run UCID fill</button>
@@ -2207,6 +2220,30 @@
                       Clear the field if neither is in place: the messages then say to email the Help
                       Desk, which is the honest answer.
                     </p>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend class="settings-legend">Student address change notice</legend>
+                <p class="mb-3 text-xs leading-relaxed text-slate-400">
+                  Emails each selected student their new @students.mvsu.edu address and username
+                  before the switch, from Users → Directory. A sent notice reserves that address, and
+                  the migration assigns exactly it. Sent from the account-created mailbox above. Dry
+                  runs stay available while this is off.
+                </p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <label class="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+                    <input type="checkbox" class="rounded border-slate-600 bg-slate-800" data-setting="notifications.pilot_migration_notice.enabled" data-setting-type="bool" />
+                    Allow sending address change notices
+                  </label>
+                  <div class="sm:col-span-2">
+                    <label class="field-label" for="setting-pilot-notice-subject">Subject</label>
+                    <input id="setting-pilot-notice-subject" type="text" class="field-input" data-setting="notifications.pilot_migration_notice.subject" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="setting-pilot-notice-max">Max emails per run</label>
+                    <input id="setting-pilot-notice-max" type="number" min="0" class="field-input" data-setting="notifications.pilot_migration_notice.max_per_run" data-setting-type="int" />
                   </div>
                 </div>
               </fieldset>

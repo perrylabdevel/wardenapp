@@ -13,15 +13,19 @@ import {
   fetchAdDirectory,
   fetchBannerEmailStatus,
   fillUcidFromBanner,
+  migrateStudentPilotBatch,
   postBannerStudentEmailBatch,
   runRemediation,
+  sendPilotMigrationNotice,
 } from "./api.js";
 import { CONFIRMED, accountRows, confirmAction, showCopyFallback } from "./confirm-dialog.js";
 import {
   $,
   applyAccountDeleteGate,
   applyPermissionGate,
+  applyPilotNoticeSendGate,
   applySsoSendGate,
+  paintGate,
   runJobActivity,
   showToast,
   withLoading,
@@ -397,8 +401,17 @@ function renderSelectionBar() {
     $("ue-dir-sso-send-btn"),
     "Email the SSO handout to the selected accounts",
   );
-  // Last, because it reads the current selection to decide whether the live
+  applyPermissionGate($("ue-dir-pilot-notice-dry-btn"), "notification.send", {
+    enabledTitle: "Show the new address each selected student would be told — sends nothing",
+    roleHint: "Operator and above",
+  });
+  applyPilotNoticeSendGate(
+    $("ue-dir-pilot-notice-send-btn"),
+    "Email each selected student their new @students address and username",
+  );
+  // Last, because they read the current selection to decide whether a live
   // button is still armed by the dry-run that was run for it.
+  syncPilotMigrateControls();
   syncBannerBatchControls();
 }
 
@@ -411,6 +424,7 @@ function clearSelection() {
   // The Banner plan describes the accounts that were selected, so it goes with
   // them — the same reason the SSO destination below does.
   bannerBatchPreview = null;
+  pilotMigratePreview = null;
   // The bulk bar's options describe the batch that was selected, so they go
   // with it. Keeping a typed address across a cleared selection is how the
   // *next* batch inherits the last one's destination.
@@ -813,6 +827,187 @@ async function runBulkUcidFill(dryRun, button) {
 
 // ---------- Banner (SIS) batch post ----------
 
+// ---------- @students.mvsu.edu migration ----------
+
+// The dry-run the live Migrate button is armed by: which accounts, with which
+// "Only notified" choice, and the counts read off its rows.
+let pilotMigratePreview = null;
+
+function pilotSelection() {
+  return requireSelection();
+}
+
+function pilotMigrateSignature(chosen, requireNotice) {
+  return `${requireNotice ? "notified" : "all"}|`
+    + chosen.map((row) => String(row.distinguished_name).toLowerCase()).sort().join("|");
+}
+
+function pilotRequireNotice() {
+  return Boolean($("ue-dir-pilot-require-notice")?.checked);
+}
+
+function pilotMigrateArmed() {
+  if (!pilotMigratePreview) return false;
+  const chosen = selectedRows().filter((row) => row.distinguished_name);
+  return chosen.length > 0
+    && pilotMigrateSignature(chosen, pilotRequireNotice()) === pilotMigratePreview.signature;
+}
+
+/**
+ * Arm "Migrate to @students" only behind a dry run of this exact selection.
+ *
+ * The dry run is where the new addresses are read — the grid shows today's —
+ * and a migration changes every selected student's sign-in. Changing the
+ * selection or the "Only notified" box disarms it.
+ */
+function syncPilotMigrateControls() {
+  applyPermissionGate($("ue-dir-pilot-migrate-dry-btn"), "user.update", {
+    enabledTitle: "Show each selected student's new address, username and kept alias — writes nothing",
+    roleHint: "Observer and above",
+  });
+  const live = $("ue-dir-pilot-migrate-btn");
+  if (!live) return;
+  if (!pilotMigrateArmed()) {
+    paintGate(live, "Run the migration dry-run for this selection first");
+    return;
+  }
+  applyPermissionGate(live, "user.update", {
+    enabledTitle: "Change the selected students' sign-in, mail and username to @students.mvsu.edu",
+    roleHint: "Observer and above",
+    commits: true,
+  });
+}
+
+function countByStatus(jobRows) {
+  const counts = {};
+  for (const row of jobRows || []) {
+    const status = String(row.status || "UNKNOWN");
+    counts[status] = (counts[status] || 0) + 1;
+  }
+  return counts;
+}
+
+function describeCounts(counts) {
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([status, n]) => `${n} ${status}`)
+    .join(", ") || "no rows";
+}
+
+/**
+ * Tell each selected student, at the address they read today, what their new
+ * address and username will be. A sent notice reserves that address so the
+ * migration assigns exactly it.
+ */
+async function runBulkPilotNotice(dryRun, button) {
+  const chosen = pilotSelection();
+  const effectiveDate = String($("ue-dir-pilot-date")?.value || "").trim();
+  if (!dryRun) {
+    const choice = await confirmAction({
+      title: `Email ${chosen.length} student${chosen.length === 1 ? "" : "s"} their new address`,
+      tier: "high",
+      intent: effectiveDate
+        ? `Each student is told their new @students.mvsu.edu address and username, switching ${effectiveDate}.`
+        : "Each student is told their new @students.mvsu.edu address and username. No date is given — the message says \"soon\".",
+      rows: accountRows(chosen, { tone: "warn" }),
+      notes: [
+        "Sent to each account's current campus mailbox. Mail cannot be recalled.",
+        "The address in each notice is reserved; the migration will assign exactly it.",
+        "Run the dry run first to read the addresses in the report.",
+      ],
+      phrase: "SEND",
+      confirmLabel: `Send ${chosen.length}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "Address notice (dry run)" : "Send address notice",
+      dryRun,
+      activeLabel: dryRun ? "Planning addresses…" : "Sending notices…",
+      work: () => sendPilotMigrationNotice({
+        distinguishedNames: chosen.map((row) => row.distinguished_name),
+        effectiveDate,
+        dryRun,
+      }),
+      after: async (result) => openJobReport(result.job_id),
+    });
+    const counts = countByStatus(data.rows);
+    showToast(
+      `${dryRun ? "Notice dry-run" : "Notices"}: ${describeCounts(counts)}. See the report.`,
+      counts.FAILED ? "error" : "info",
+    );
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Sending…" });
+}
+
+/**
+ * Move the selected students to @students.mvsu.edu: new UPN, mail and
+ * username, the old address kept as an alias. Live runs only behind a matching
+ * dry run.
+ */
+async function runBulkPilotMigrate(dryRun, button) {
+  const chosen = pilotSelection();
+  const requireNotice = pilotRequireNotice();
+  if (!dryRun) {
+    if (!pilotMigrateArmed()) throw new Error("Run the migration dry-run for this selection first.");
+    const plan = pilotMigratePreview.counts;
+    const ready = plan.DRY_MIGRATE || 0;
+    const notes = [
+      "Sign-in name, email and username change. The old @mvsu.edu address keeps receiving mail.",
+      "Students sign in with the new address from the next sync onward.",
+    ];
+    const skipped = chosen.length - ready;
+    if (skipped > 0) {
+      notes.push(`${skipped} account(s) the dry run could not move are skipped again — see its report.`);
+    }
+    const choice = await confirmAction({
+      title: `Migrate ${ready} student${ready === 1 ? "" : "s"} to @students.mvsu.edu`,
+      tier: "high",
+      intent: `From the dry run: ${describeCounts(plan)}.`,
+      rows: accountRows(chosen, { tone: "warn" }),
+      notes,
+      phrase: "MIGRATE",
+      confirmLabel: `Migrate ${ready}`,
+    });
+    if (choice !== CONFIRMED) return null;
+  }
+
+  return withLoading(button, async () => {
+    const data = await runJobActivity({
+      title: dryRun ? "Migrate to @students (dry run)" : "Migrate to @students",
+      dryRun,
+      activeLabel: dryRun ? "Planning…" : "Migrating…",
+      work: () => migrateStudentPilotBatch({
+        distinguishedNames: chosen.map((row) => row.distinguished_name),
+        dryRun,
+        requireNotice,
+      }),
+      after: async (result) => {
+        openJobReport(result.job_id);
+        if (!dryRun) {
+          clearSelection();
+          await load();
+        }
+      },
+    });
+    const counts = countByStatus(data.rows);
+    if (dryRun) {
+      pilotMigratePreview = { signature: pilotMigrateSignature(chosen, requireNotice), counts };
+      syncPilotMigrateControls();
+      showToast(`Migration dry-run: ${describeCounts(counts)}. Read the report before migrating.`, "info");
+    } else {
+      pilotMigratePreview = null;
+      showToast(
+        `Migration: ${describeCounts(counts)}`,
+        counts.FAILED ? "error" : "success",
+      );
+    }
+    return data;
+  }, { loadingLabel: dryRun ? "Dry running…" : "Migrating…" });
+}
+
 // What /api/banner/student-email/status answered, or null. The controls stay
 // hidden until it says this install can post at all.
 let bannerStatus = null;
@@ -1173,6 +1368,11 @@ export function wireDirectory({ onSelect } = {}) {
   wireSsoAddressMode({ selectId: "ue-dir-sso-mode", addressWrapId: "ue-dir-sso-address-wrap" });
   $("ue-dir-sso-dry-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(true, btn)));
   $("ue-dir-sso-send-btn")?.addEventListener("click", bulk((btn) => runBulkSsoDispatch(false, btn)));
+  $("ue-dir-pilot-notice-dry-btn")?.addEventListener("click", bulk((btn) => runBulkPilotNotice(true, btn)));
+  $("ue-dir-pilot-notice-send-btn")?.addEventListener("click", bulk((btn) => runBulkPilotNotice(false, btn)));
+  $("ue-dir-pilot-migrate-dry-btn")?.addEventListener("click", bulk((btn) => runBulkPilotMigrate(true, btn)));
+  $("ue-dir-pilot-migrate-btn")?.addEventListener("click", bulk((btn) => runBulkPilotMigrate(false, btn)));
+  $("ue-dir-pilot-require-notice")?.addEventListener("change", () => syncPilotMigrateControls());
   $("ue-dir-ucid-dry-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(true, btn)));
   $("ue-dir-ucid-btn")?.addEventListener("click", bulk((btn) => runBulkUcidFill(false, btn)));
   $("ue-dir-banner-dry-btn")?.addEventListener("click", bulk((btn) => runBulkBannerPost(true, btn)));
