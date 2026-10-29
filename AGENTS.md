@@ -45,6 +45,7 @@ scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (role
 scripts/check_banner_db.py Preflight the Banner Oracle connection — grants, and a dry-run for one Banner ID; writes nothing
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
 scripts/read_entra_signins.py  One account's failed Entra sign-ins (incl. background), grouped by app/IP/device — lockout triage. Needs AuditLog.Read.All
+scripts/Test-AccountCompromise.ps1  Read-only compromise + lockout check for one account: sign-ins (token replay, abused mail-client app IDs, wrong passwords), sign-in methods, directory audit, consents, CA exclusions, mailbox rules/forwarding/UAL, per-DC bad passwords and 4740/4771/4776/4625 sources, optional NPS. Writes a findings list + CSV evidence folder; changes nothing
 scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
 scripts/build_themes.py   Generate static/themes/boot.js + manifest.json from the palette JSON, and refuse a palette that fails the readability rules (--check in CI)
