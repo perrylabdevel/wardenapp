@@ -430,7 +430,11 @@ try {
     foreach ($p in $policies) {
         $excluded = @(Get-Prop $p 'conditions.users.excludeUsers')
         if ($excluded -contains $userId) {
-            Add-Finding MEDIUM 'Conditional Access' ("Excluded from '{0}' (state: {1})" -f $p.displayName, $p.state)
+            $controls = @(Get-Prop $p 'grantControls.builtInControls')
+            $isMfa = ($controls -contains 'mfa') -or (Get-Prop $p 'grantControls.authenticationStrength')
+            $sev = $(if ($isMfa -and $roles.Count -gt 0 -and $p.state -eq 'enabled') { 'HIGH' } else { 'MEDIUM' })
+            $why = $(if ($sev -eq 'HIGH') { ' - an admin account exempt from MFA; keep exclusions to break-glass accounts' } else { '' })
+            Add-Finding $sev 'Conditional Access' ("Excluded from '{0}' (state: {1}){2}" -f $p.displayName, $p.state, $why)
         }
     }
 } catch {
@@ -464,8 +468,14 @@ if ($SkipExchange) {
     foreach ($r in $rules) {
         $sends = @($r.ForwardTo) + @($r.ForwardAsAttachmentTo) + @($r.RedirectTo) | Where-Object { $_ }
         $hides = $r.DeleteMessage -or ($r.MoveToFolder -match 'RSS|Archive|Conversation History|Junk|Deleted') -or $r.MarkAsRead
+        # Attackers hide the mail that would expose them: security alerts,
+        # consent and sign-in notices, password resets. A rule that bins a
+        # newsletter is housekeeping; one that bins those is the signature.
+        $sensitive = "$($r.Description) $($r.Name)" -match 'secur|consent|alert|password|sign-in|signin|verif|mfa|unusual|suspicious|phish|helpdesk|invoice|payment|wire'
+        $describe = (($r.Description -replace '\s+', ' ').Trim())
         if ($sends) { Add-Finding HIGH 'Mailbox' ("Inbox rule '{0}' forwards or redirects mail: {1}" -f $r.Name, ($sends -join ', ')) }
-        elseif ($hides -and $r.Name -notmatch '^Junk E-mail Rule$') { Add-Finding MEDIUM 'Mailbox' ("Inbox rule '{0}' deletes, hides or marks mail read - confirm you made it: {1}" -f $r.Name, $r.Description) }
+        elseif ($hides -and $sensitive) { Add-Finding HIGH 'Mailbox' ("Inbox rule '{0}' deletes or hides security-related mail - confirm you made it: {1}" -f $r.Name, $describe) }
+        elseif ($hides -and $r.Name -notmatch '^Junk E-mail Rule$') { Add-Finding INFO 'Mailbox' ("Inbox rule '{0}' deletes or files mail: {1}" -f $r.Name, $describe) }
         else { Add-Finding INFO 'Mailbox' ("Inbox rule '{0}' (enabled={1})" -f $r.Name, $r.Enabled) }
     }
     $mbx = Get-Mailbox -Identity $UserPrincipalName
@@ -492,15 +502,34 @@ if ($SkipExchange) {
                     -Operations $ops -SessionId $session -SessionCommand ReturnLargeSet -ResultSize 5000)
             foreach ($b in $batch) { $records.Add($b) }
         } while ($batch.Count -eq 5000 -and $records.Count -lt 50000)
-        $uaRows = foreach ($rec in $records) {
+        # ReturnLargeSet can hand the same record back on two pages.
+        $seen = @{}
+        $unique = foreach ($rec in $records) {
+            $key = [string]$rec.Identity
+            if ($key -and $seen.ContainsKey($key)) { continue }
+            if ($key) { $seen[$key] = $true }
+            $rec
+        }
+        $uaRows = foreach ($rec in $unique) {
             $data = $rec.AuditData | ConvertFrom-Json
+            $props = $data.PSObject.Properties.Name
+            # Entra records carry the app and scope in Target / ModifiedProperties,
+            # not Parameters.
+            $entra = @()
+            if ($props -contains 'Target') { $entra += @($data.Target | Where-Object { $_ } | ForEach-Object { if ($_.PSObject.Properties.Name -contains 'ID') { $_.ID } }) }
+            if ($props -contains 'ModifiedProperties') {
+                $entra += @($data.ModifiedProperties | Where-Object { $_ -and $_.NewValue } | ForEach-Object { "{0}={1}" -f $_.Name, ([string]$_.NewValue).Substring(0, [Math]::Min(200, ([string]$_.NewValue).Length)) })
+            }
+            $actorIp = ''
+            if ($props -contains 'ActorIpAddress') { $actorIp = $data.ActorIpAddress }
             $appId = ''
             if ($data.PSObject.Properties.Name -contains 'AppId') { $appId = [string]$data.AppId }
             if (-not $appId -and $data.PSObject.Properties.Name -contains 'ClientAppId') { $appId = [string]$data.ClientAppId }
             [pscustomobject]@{
                 Time = $rec.CreationDate; Operation = $rec.Operations; AppId = $appId
-                ClientIp = $(if ($data.PSObject.Properties.Name -contains 'ClientIPAddress') { $data.ClientIPAddress } elseif ($data.PSObject.Properties.Name -contains 'ClientIP') { $data.ClientIP } else { '' })
-                Detail = $(if ($data.PSObject.Properties.Name -contains 'Parameters') { ($data.Parameters | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '; ' } else { '' })
+                ClientIp = $(if ($props -contains 'ClientIPAddress') { $data.ClientIPAddress } elseif ($props -contains 'ClientIP') { $data.ClientIP } else { $actorIp })
+                Mailbox = $(if ($props -contains 'ObjectId') { [string]$data.ObjectId } else { '' })
+                Detail = $(if ($props -contains 'Parameters') { ($data.Parameters | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '; ' } else { ($entra | Where-Object { $_ }) -join ' | ' })
             }
         }
         Save-Csv $uaRows 'unified-audit.csv'
@@ -516,8 +545,22 @@ if ($SkipExchange) {
         if (-not ($uaRows | Where-Object Operation -eq 'MailItemsAccessed')) {
             Add-Finding INFO 'Unified audit' 'No MailItemsAccessed records - either none happened or this licence does not log them; absence is not proof.'
         }
-        foreach ($r in @($uaRows | Where-Object { $_.Operation -match 'InboxRule|Set-Mailbox|Permission' })) {
+        $alias = $UserPrincipalName.Split('@')[0]
+        foreach ($r in @($uaRows | Where-Object { $_.Operation -match 'InboxRule' })) {
             Add-Finding MEDIUM 'Unified audit' ("{0} {1} from {2}: {3}" -f $r.Time, $r.Operation, $r.ClientIp, $r.Detail)
+        }
+        # Permission and mailbox changes the account made are mostly admin work
+        # on other mailboxes; only the ones on this mailbox are about it.
+        $mbxOps = @($uaRows | Where-Object { $_.Operation -match 'Set-Mailbox|Add-MailboxPermission' })
+        $own = @($mbxOps | Where-Object { "$($_.Mailbox) $($_.Detail)" -match ("Identity=[^;]*" + [regex]::Escape($alias)) })
+        foreach ($r in $own) { Add-Finding HIGH 'Unified audit' ("{0} {1} on YOUR mailbox from {2}: {3}" -f $r.Time, $r.Operation, $r.ClientIp, $r.Detail) }
+        if ($mbxOps.Count -gt $own.Count) {
+            Add-Finding INFO 'Unified audit' ("{0} mailbox permission/settings changes you made on other mailboxes (admin work) - see unified-audit.csv" -f ($mbxOps.Count - $own.Count))
+        }
+        foreach ($r in @($uaRows | Where-Object { $_.Operation -match 'Consent to application|delegated permission grant' })) {
+            $bad = $SuspiciousApps.Keys | Where-Object { $r.Detail -match $_ }
+            $sev = $(if ($bad -or $r.Detail -match 'Thunderbird|eM Client|PERFECTDATA') { 'HIGH' } else { 'MEDIUM' })
+            Add-Finding $sev 'Unified audit' ("{0} {1} from {2} - confirm which app and that it was you: {3}" -f $r.Time, $r.Operation, $r.ClientIp, $r.Detail)
         }
     }
 }
@@ -555,7 +598,12 @@ if ($SkipOnPrem) {
     foreach ($dc in $dcs) {
         try {
             $oldest = (Get-WinEvent -ComputerName $dc -LogName Security -MaxEvents 1 -Oldest).TimeCreated
-            Add-Finding INFO 'AD' ("{0} Security log reaches back to {1}" -f $dc, $oldest)
+            if ($oldest -gt (Get-Date).AddDays(-$Days)) {
+                $span = (Get-Date) - $oldest
+                Add-Finding MEDIUM 'AD' ("{0} Security log only reaches back {1:N0} minutes (to {2}) - lockout events are overwritten before anyone looks. Enlarge it (e.g. wevtutil sl Security /ms:4294967296) or forward it to your SIEM." -f $dc, $span.TotalMinutes, $oldest)
+            } else {
+                Add-Finding INFO 'AD' ("{0} Security log reaches back to {1}" -f $dc, $oldest)
+            }
             foreach ($ev in @(Get-WinEvent -ComputerName $dc -LogName Security -FilterXPath $xpath -MaxEvents 5000 -ErrorAction SilentlyContinue)) {
                 $xml = [xml]$ev.ToXml()
                 $d = @{}
