@@ -247,14 +247,97 @@ def test_migrate_rejects_ineligible_account(tmp_path) -> None:
         service.migrate(make_user()["distinguished_name"], dry_run=True)
 
 
-def test_build_pilot_migration_proxies_preserves_legacy_alias() -> None:
-    from app.transform.student_pilot_migration import build_pilot_migration_proxies
+# --- Import MIGRATE uses the same plan as the Directory -------------------------
 
-    proxies = build_pilot_migration_proxies(
-        new_email="tcrowell1@students.mvsu.edu",
-        old_primary="tyler.crowell@mvsu.edu",
-        existing_proxies=["SMTP:tyler.crowell@mvsu.edu", "smtp:other@mvsu.edu"],
+class FakeImportAD:
+    def __init__(self, proxies):
+        self.proxies = list(proxies)
+        self.updated = None
+        self.set_proxies = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def get_proxy_addresses(self, dn):
+        return list(self.proxies)
+
+    def update_user_attributes(self, dn, changes):
+        self.updated = changes
+
+    def set_proxy_addresses(self, dn, proxies):
+        self.set_proxies = proxies
+
+
+def _import_service(tmp_path, fake):
+    from app.services.import_service import ImportService
+
+    service = ImportService.__new__(ImportService)
+    service.config = {
+        **CONFIG,
+        "import": {},
+        "student_sso_documents": {"enabled": False},
+        "notifications": {"account_created": {"enabled": False}},
+    }
+    service.audit = AuditLogger(tmp_path / "audit")
+    service.reload_config = lambda: None  # type: ignore[method-assign]
+    service._ad_client = lambda: fake  # type: ignore[method-assign]
+    return service
+
+
+def _migrate_row(**overrides):
+    from app.transform.planner import PlannedUser
+
+    row = dict(
+        source_file="x.csv", line_number=2, student_id="201247742", user_type="student",
+        given_name="John", surname="Smith", display_name="John Smith",
+        sam_account_name="jsmith1", user_principal_name="jsmith1@students.mvsu.edu",
+        mail="jsmith1@students.mvsu.edu", password="201247742@JS",
+        extension_attribute1="Student", extension_attribute3="201247742", extension_attribute9="",
+        usage_location="US", target_ou="OU=x", action="MIGRATE", suggested_action="MIGRATE",
+        flags=["STUDENT_IDENTITY_PILOT", "PILOT_MIGRATION"],
+        ad_existing={
+            "distinguished_name": make_user()["distinguished_name"],
+            "sam_account_name": "john.smith",
+            "user_principal_name": "jsmith@mvsu.edu",
+            "mail": "john.smith@mvsu.edu",
+        },
     )
-    assert proxies[0] == "SMTP:tcrowell1@students.mvsu.edu"
-    assert "smtp:tyler.crowell@mvsu.edu" in proxies
-    assert "smtp:other@mvsu.edu" in proxies
+    row.update(overrides)
+    return PlannedUser(**row)
+
+
+def test_import_migrate_writes_the_same_aliases_as_the_directory(tmp_path) -> None:
+    current = ["SMTP:john.smith@mvsu.edu", "smtp:jsmith@mvsu.edu", "smtp:old.nick@mvsu.edu",
+               "x500:/o=Exchange/cn=jsmith"]
+    fake = FakeImportAD(current)
+    job = _import_service(tmp_path, fake).execute_import([_migrate_row()], source_files=[], dry_run=False)
+    assert job.rows[0]["status"] == "MIGRATED"
+
+    expected = build_migration_plan(
+        {"user_principal_name": "jsmith@mvsu.edu", "mail": "john.smith@mvsu.edu",
+         "sam_account_name": "john.smith", "proxy_addresses": current},
+        new_local="jsmith1", pilot_domain="students.mvsu.edu",
+    )["proxy_addresses_after"]
+    assert fake.set_proxies == expected
+    # Every old address still delivers; the new one is primary.
+    for alias in ("smtp:john.smith@mvsu.edu", "smtp:jsmith@mvsu.edu", "smtp:old.nick@mvsu.edu"):
+        assert alias in fake.set_proxies
+    assert fake.set_proxies[0] == "SMTP:jsmith1@students.mvsu.edu"
+
+
+def test_import_refuses_migrate_on_a_row_not_planned_as_a_migration(tmp_path) -> None:
+    fake = FakeImportAD(["SMTP:john.smith@mvsu.edu"])
+    row = _migrate_row(flags=[], mail="john.smith@mvsu.edu", user_principal_name="john.smith@mvsu.edu")
+    job = _import_service(tmp_path, fake).execute_import([row], source_files=[], dry_run=False)
+    assert job.rows[0]["status"] == "FAILED"
+    assert "PILOT_MIGRATION" in job.rows[0]["messages"][-1]
+    assert fake.updated is None and fake.set_proxies is None
+
+
+def test_the_dry_run_shows_the_same_refusal(tmp_path) -> None:
+    row = _migrate_row(flags=[], mail="john.smith@mvsu.edu", user_principal_name="john.smith@mvsu.edu")
+    job = _import_service(tmp_path, FakeImportAD([])).execute_import([row], source_files=[], dry_run=True)
+    assert job.rows[0]["status"] == "FAILED"

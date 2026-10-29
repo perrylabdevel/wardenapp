@@ -85,6 +85,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | Assigned email empty (or non-institutional), not in AD | CREATE | **CREATE** with derived `firstname.lastname@domain` |
 | `sAMAccountName` taken (derived name) | CREATE | **CREATE** with suffixed SAM; flag `SAM_SUFFIXED` |
 | `sAMAccountName` taken (assigned email is fixed) | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `SAM_EXISTS_IN_AD` |
+| Legacy `@mvsu.edu` student, pilot naming on | MIGRATE | **SKIP**, status `NEEDS_REVIEW`, flag `PILOT_MIGRATION` (bulk "Set reviewable rows to MIGRATE" touches only these rows; the server refuses MIGRATE on any other row) |
 | Re-import same file | — | Safe — IDs skipped, not duplicated |
 
 `DUPLICATE_MAIL` status only exists in the legacy planner (`plan_user` in `app/transform/planner.py`, kept for tests); the live app uses the reconcile flow above.
@@ -101,7 +102,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 
 1. **Password on live import:** Passwords never leave the server — `PlannedUser.to_dict()` excludes `password`, so API responses and audit sidecars contain none. `dicts_to_planned_users()` always regenerates via `build_password()` (never trusts the client payload) — empty password causes `WILL_NOT_PERFORM`.
 2. **`usageLocation`:** Not in this forest's AD schema. App sets **`c=US`** instead. Do not fail import trying to write `usageLocation` unless schema is extended.
-3. **LDAPS required** for `unicodePwd`. Connection prefers port 636.
+3. **Encrypted bind only.** `unicodePwd` needs LDAPS or StartTLS. Connection tries LDAPS on 636, then StartTLS on 389; a plain simple bind (password in clear text) only with `ad.allow_plaintext_bind: true`.
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
 5. **`Connection(raise_exceptions=True)`:** LDAP errors throw; wrap in `_modify()` with step names.
 6. **`proxyAddresses` holds more than email.** Only `smtp:`/`SMTP:` entries are Warden's — every
@@ -462,6 +463,7 @@ host. Host-specific keys when the Tailscale name or port differs:
   the tab to `/auth/login` on any 401, so an unattended tab went through Microsoft sign-in after
   every idle timeout — and anything on that machine holding a stale password then failed there and
   counted towards the account's lockout. A signed-out *page load* is still redirected by the server.
+- **One migration plan.** `transform/student_pilot_migration.build_migration_plan` is used by the Directory batch, the single migration and an Import MIGRATE row, so an account gets the same aliases whichever screen moved it (heal rules: every old `@mvsu.edu` address kept, stale cloud aliases dropped).
 - **A refused AD bind is tried once.** `ADClient.connect()` used to retry a wrong password on every
   DC, host and port (twelve binds per request) and now stops at the first credential refusal and
   holds that password for 15 minutes (`BIND_REFUSED_COOLDOWN_SECONDS`).

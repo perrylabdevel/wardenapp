@@ -38,8 +38,13 @@ class RowAction(str, Enum):
 
 
 def default_action(suggested: RowAction) -> RowAction:
-    """Mutable AD writes require an explicit operator choice — never default to UPDATE/LINK/FILL."""
-    if suggested in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
+    """Mutable AD writes require an explicit operator choice — never default to UPDATE/LINK/FILL/MIGRATE.
+
+    MIGRATE rewrites a live account's sign-in name, mail and username, which is
+    more disruptive than any of the others, so it is the last one that should
+    run because nobody changed a dropdown.
+    """
+    if suggested in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL, RowAction.MIGRATE}:
         return RowAction.SKIP
     return suggested
 
@@ -900,11 +905,14 @@ def _plan_user_reconcile(
             usage_location=usage_location,
             target_ou=target_ou,
             ms_np_allow_dialin=ms_np_allow_dialin,
-            status=RowStatus.NEEDS_REVIEW if ambiguous_id else RowStatus.READY,
+            # Review, not READY: the operator opts each migration in (or uses
+            # "Set reviewable rows to MIGRATE"), as with every other write to an
+            # existing account.
+            status=RowStatus.NEEDS_REVIEW,
             flags=flags,
             messages=messages,
-            action=RowAction.SKIP.value if ambiguous_id else RowAction.MIGRATE.value,
-            suggested_action=RowAction.MIGRATE.value,
+            action=RowAction.SKIP.value,
+            suggested_action=RowAction.SKIP.value if ambiguous_id else RowAction.MIGRATE.value,
             ad_existing=_user_summary_to_dict(pilot_migrate_target),
         )
 
