@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
+from ldap3 import ALL, AUTO_BIND_TLS_BEFORE_BIND, MODIFY_REPLACE, Connection, Server, Tls
 from ldap3.core.exceptions import (
     LDAPAttributeError,
     LDAPEntryAlreadyExistsResult,
@@ -86,6 +86,9 @@ class ADConfig:
     port: int = 636
     fallback_port: int = 389
     connect_timeout: int = 10
+    #: Simple bind over plain LDAP sends the bind password unencrypted. Off
+    #: unless an install explicitly needs it; StartTLS on 389 is tried instead.
+    allow_plaintext_bind: bool = False
 
 
 @dataclass
@@ -331,9 +334,9 @@ class ADClient:
         for server_cfg in self.config.servers:
             hosts = [h for h in (server_cfg.host, server_cfg.ip) if h]
             for host in hosts:
-                for use_ssl, port in self._connection_modes():
+                for use_ssl, port, start_tls in self._connection_modes():
                     try:
-                        connection = self._open_connection(host, port, use_ssl)
+                        connection = self._open_connection(host, port, use_ssl, start_tls=start_tls)
                         self._connection = connection
                         self._connected_host = host
                         with _refused_lock:
@@ -359,12 +362,23 @@ class ADClient:
             raise ConnectionError(f"Unable to connect to any domain controller: {last_error}") from last_error
         raise ConnectionError("No domain controllers configured")
 
-    def _connection_modes(self) -> list[tuple[bool, int]]:
-        if self.config.use_ssl:
-            return [(True, self.config.port), (False, self.config.fallback_port)]
-        return [(False, self.config.fallback_port), (True, self.config.port)]
+    def _connection_modes(self) -> list[tuple[bool, int, bool]]:
+        """(use_ssl, port, start_tls) in the order to try them.
 
-    def _open_connection(self, host: str, port: int, use_ssl: bool) -> Connection:
+        Every mode encrypts before the password is sent: LDAPS on `port`, then
+        StartTLS on `fallback_port`. The old fallback was a simple bind on plain
+        389, which sent the bind account's password across the network in clear
+        text whenever LDAPS was unreachable. That now only happens when
+        `ad.allow_plaintext_bind: true` says so.
+        """
+        ldaps = (True, self.config.port, False)
+        start_tls = (False, self.config.fallback_port, True)
+        modes = [ldaps, start_tls] if self.config.use_ssl else [start_tls, ldaps]
+        if self.config.allow_plaintext_bind:
+            modes.append((False, self.config.fallback_port, False))
+        return modes
+
+    def _open_connection(self, host: str, port: int, use_ssl: bool, *, start_tls: bool = False) -> Connection:
         tls = Tls(validate=ssl.CERT_NONE)
         server = Server(
             host,
@@ -378,7 +392,8 @@ class ADClient:
             server,
             user=self.bind_user,
             password=self.bind_password,
-            auto_bind=True,
+            # StartTLS upgrades the connection before the bind sends the password.
+            auto_bind=AUTO_BIND_TLS_BEFORE_BIND if start_tls else True,
             raise_exceptions=True,
         )
         self._ensure_schema_attributes(connection)
@@ -1225,8 +1240,10 @@ class ADClient:
         return explain_ldap_failure(step, message or description)
 
     def _set_password(self, user_dn: str, password: str) -> None:
-        if not self.connection.server.ssl:
-            raise RuntimeError("set password: secure LDAPS connection is required")
+        # LDAPS or StartTLS: AD accepts unicodePwd over either, never over plain LDAP.
+        encrypted = self.connection.server.ssl is True or getattr(self.connection, "tls_started", False) is True
+        if not encrypted:
+            raise RuntimeError("set password: an encrypted connection (LDAPS or StartTLS) is required")
         encoded = f'"{password}"'.encode("utf-16-le")
         self._modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [encoded])]}, step="set password")
 
@@ -1256,6 +1273,7 @@ def build_ad_config(raw: dict[str, Any]) -> ADConfig:
         port=ad.get("port", 636),
         fallback_port=ad.get("fallback_port", 389),
         connect_timeout=ad.get("connect_timeout", 10),
+        allow_plaintext_bind=bool(ad.get("allow_plaintext_bind", False)),
     )
 
 

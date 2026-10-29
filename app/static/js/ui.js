@@ -382,7 +382,8 @@ let personIdType = "student";
 function initialRowAction(row) {
   if (row.action) return row.action;
   const suggested = row.suggested_action || "CREATE";
-  if (suggested === "UPDATE" || suggested === "LINK") return "SKIP";
+  // Every write to an existing account is opted into, never defaulted.
+  if (["UPDATE", "LINK", "FILL", "MIGRATE"].includes(suggested)) return "SKIP";
   return suggested;
 }
 
@@ -1211,7 +1212,10 @@ function filteredResultRows() {
 export function applyBulkAction(action) {
   if (!action) return { applied: 0, reason: "" };
   const visible = filteredResultRows();
-  const targets = visible.filter((row) => row.status === "NEEDS_REVIEW");
+  // MIGRATE rewrites a live account's sign-in, so it only lands on rows the
+  // planner built as migrations; on any other row it would be refused anyway.
+  const targets = visible.filter((row) => row.status === "NEEDS_REVIEW"
+    && (action !== "MIGRATE" || row.suggested_action === "MIGRATE"));
   for (const row of targets) row.action = action;
   applyFilters();
   if (targets.length) return { applied: targets.length, reason: "" };

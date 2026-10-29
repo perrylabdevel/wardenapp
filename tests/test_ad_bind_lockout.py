@@ -41,7 +41,7 @@ def _fresh():
 def _client(monkeypatch, behaviour, password="wrong"):
     attempts: list[tuple[str, int]] = []
 
-    def fake_open(self, host, port, use_ssl):
+    def fake_open(self, host, port, use_ssl, start_tls=False):
         attempts.append((host, port))
         return behaviour(host, port)
 
@@ -75,7 +75,7 @@ def test_a_corrected_password_is_tried_at_once(monkeypatch):
     client, attempts = _client(monkeypatch, _refuse)
     with pytest.raises(ADCredentialsRejected):
         client.connect()
-    monkeypatch.setattr(ADClient, "_open_connection", lambda self, host, port, use_ssl: object())
+    monkeypatch.setattr(ADClient, "_open_connection", lambda self, host, port, use_ssl, start_tls=False: object())
     assert ADClient(_config(), "MVSU\\svc-warden", "right").connect() == "dc6.mvsu.edu"
 
 
@@ -111,3 +111,41 @@ def test_an_unreachable_dc_still_falls_through_to_the_next(monkeypatch):
     client, attempts = _client(monkeypatch, first_down, password="right")
     assert client.connect() == "dc9.mvsu.edu"
     assert len(attempts) == 5
+
+
+def test_every_connection_mode_encrypts_before_binding():
+    modes = ADClient(_config(), "u", "p")._connection_modes()
+    # LDAPS first, then StartTLS on 389; never a plain simple bind by default.
+    assert modes == [(True, 636, False), (False, 389, True)]
+    assert all(use_ssl or start_tls for use_ssl, _port, start_tls in modes)
+
+
+def test_plaintext_bind_only_when_the_install_asks_for_it():
+    config = _config()
+    config.allow_plaintext_bind = True
+    modes = ADClient(config, "u", "p")._connection_modes()
+    assert modes[-1] == (False, 389, False)
+
+
+def test_the_setting_is_read_from_config_yaml():
+    from app.ad.client import build_ad_config
+
+    raw = {"ad": {"domain": "mvsu.edu", "base_dn": "DC=mvsu,DC=edu", "servers": []}}
+    assert build_ad_config(raw).allow_plaintext_bind is False
+    raw["ad"]["allow_plaintext_bind"] = True
+    assert build_ad_config(raw).allow_plaintext_bind is True
+
+
+def test_a_password_can_be_set_over_starttls_but_never_plain_ldap():
+    from types import SimpleNamespace
+
+    client = ADClient(_config(), "u", "p")
+    written = []
+    client._modify = lambda dn, changes, step="": written.append(step)
+    client._connection = SimpleNamespace(server=SimpleNamespace(ssl=False), tls_started=True)
+    client._set_password("CN=x", "Secret1!")
+    assert written == ["set password"]
+
+    client._connection = SimpleNamespace(server=SimpleNamespace(ssl=False), tls_started=False)
+    with pytest.raises(RuntimeError, match="encrypted connection"):
+        client._set_password("CN=x", "Secret1!")

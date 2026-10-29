@@ -173,6 +173,9 @@ def test_pilot_migrates_legacy_student_same_id() -> None:
         legacy_domain="mvsu.edu",
     )
     assert "PILOT_MIGRATION" in planned.flags
-    assert planned.action == "MIGRATE"
+    # Suggested, never defaulted: the operator opts each migration in.
+    assert planned.suggested_action == "MIGRATE"
+    assert planned.action == "SKIP"
+    assert planned.status.value == "NEEDS_REVIEW"
     assert planned.mail.endswith("@students.mvsu.edu")
     assert planned.ad_existing is not None

@@ -2845,3 +2845,17 @@ td:has(.grid-tag-row) { white-space: normal; }
   font-size: 0.625rem;
   font-weight: 600;
 }
+
+/* Sits over the top bar rather than pushing the shell down: the shell is a
+   full-height flex column with no page scroll, so an in-flow row would clip
+   the Activity pane. */
+.session-expired-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: var(--panel-solid);
+  color: var(--warning);
+  border-bottom: 1px solid var(--warning);
+}

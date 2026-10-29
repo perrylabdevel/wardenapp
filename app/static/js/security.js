@@ -31,8 +31,8 @@ function isSameOrigin(input) {
 }
 
 /**
- * Attach the CSRF token to same-origin state-changing requests and send the
- * browser to sign-in on 401 instead of failing with an opaque error.
+ * Attach the CSRF token to same-origin state-changing requests, and on a 401
+ * show the session-expired banner instead of failing with an opaque error.
  */
 export function installFetchInterceptor() {
   const original = window.fetch.bind(window);
@@ -46,12 +46,34 @@ export function installFetchInterceptor() {
       }
     }
     const response = await original(input, options);
-    if (response.status === 401 && isSameOrigin(input)) {
-      const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.assign(`/auth/login?return_to=${returnTo}`);
-    }
+    if (response.status === 401 && isSameOrigin(input)) showSessionExpired();
     return response;
   };
+}
+
+/**
+ * Tell the operator the session ended, and let them choose when to sign in.
+ *
+ * This used to navigate straight to /auth/login on any 401, including one from
+ * a background poll in a tab nobody was looking at. That sent an unattended
+ * browser into Microsoft sign-in after every idle timeout, and anything on the
+ * machine holding a stale password for the account (a browser profile, a
+ * password manager, Windows SSO) then failed there on its own, counting
+ * towards the account's lockout. A signed-out page load is still redirected
+ * by the server, so this path is only ever reached by a page that had a session.
+ */
+export function showSessionExpired() {
+  const banner = document.getElementById("session-expired-banner");
+  if (!banner) return;
+  const link = document.getElementById("session-expired-signin");
+  if (link) {
+    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+    link.href = `/auth/login?return_to=${returnTo}`;
+  }
+  if (!banner.classList.contains("hidden")) return;
+  banner.classList.remove("hidden");
+  banner.classList.add("flex");
+  window.dispatchEvent(new CustomEvent("warden:session-expired"));
 }
 
 export async function fetchIdentity() {

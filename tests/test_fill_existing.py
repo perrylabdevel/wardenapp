@@ -175,13 +175,13 @@ def test_mismatched_id_still_needs_review_without_a_write_suggestion() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("suggested", [RowAction.FILL, RowAction.UPDATE, RowAction.LINK])
+@pytest.mark.parametrize("suggested", [RowAction.FILL, RowAction.UPDATE, RowAction.LINK, RowAction.MIGRATE])
 def test_write_actions_never_become_the_default(suggested) -> None:
     """A suggestion changes the recommendation, never what runs."""
     assert default_action(suggested) == RowAction.SKIP
 
 
-@pytest.mark.parametrize("suggested", [RowAction.CREATE, RowAction.SKIP, RowAction.MIGRATE])
+@pytest.mark.parametrize("suggested", [RowAction.CREATE, RowAction.SKIP])
 def test_other_actions_keep_their_default(suggested) -> None:
     assert default_action(suggested) == suggested
 

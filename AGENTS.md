@@ -44,6 +44,8 @@ scripts/retry_import.py   CLI retry loop for batch imports
 scripts/check_graph_permissions.py  Diagnose granted Graph app permissions (roles claim + live probe)
 scripts/check_banner_db.py Preflight the Banner Oracle connection — grants, and a dry-run for one Banner ID; writes nothing
 scripts/read_entra_audit.py  Read Entra directory audit events (read-only change triage)
+scripts/read_entra_signins.py  One account's failed Entra sign-ins (incl. background), grouped by app/IP/device — lockout triage. Needs AuditLog.Read.All
+scripts/Test-AccountCompromise.ps1  Read-only compromise + lockout check for one account: sign-ins (token replay, abused mail-client app IDs, wrong passwords), sign-in methods, directory audit, consents, CA exclusions, mailbox rules/forwarding/UAL, per-DC bad passwords and 4740/4771/4776/4625 sources, optional NPS. Writes a findings list + CSV evidence folder; changes nothing
 scripts/Diagnose-HybridSyncLink.ps1  Run ON the AAD Connect server: read-only end-to-end hybrid sync diagnosis for one account (environment, cloud connectivity + TLS + sync service account, AD object + anchors, connector filters, run history, both connector spaces, Entra, EXO). Paired runbook: docs/TROUBLESHOOTING.md "Runbook: AD Connect is down"
 scripts/export_agent_transcripts.py  Export Cursor Agent JSONL → .specstory/history markdown
 scripts/build_themes.py   Generate static/themes/boot.js + manifest.json from the palette JSON, and refuse a palette that fails the readability rules (--check in CI)
@@ -83,6 +85,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | Assigned email empty (or non-institutional), not in AD | CREATE | **CREATE** with derived `firstname.lastname@domain` |
 | `sAMAccountName` taken (derived name) | CREATE | **CREATE** with suffixed SAM; flag `SAM_SUFFIXED` |
 | `sAMAccountName` taken (assigned email is fixed) | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `SAM_EXISTS_IN_AD` |
+| Legacy `@mvsu.edu` student, pilot naming on | MIGRATE | **SKIP**, status `NEEDS_REVIEW`, flag `PILOT_MIGRATION` (bulk "Set reviewable rows to MIGRATE" touches only these rows; the server refuses MIGRATE on any other row) |
 | Re-import same file | — | Safe — IDs skipped, not duplicated |
 
 `DUPLICATE_MAIL` status only exists in the legacy planner (`plan_user` in `app/transform/planner.py`, kept for tests); the live app uses the reconcile flow above.
@@ -99,7 +102,7 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 
 1. **Password on live import:** Passwords never leave the server — `PlannedUser.to_dict()` excludes `password`, so API responses and audit sidecars contain none. `dicts_to_planned_users()` always regenerates via `build_password()` (never trusts the client payload) — empty password causes `WILL_NOT_PERFORM`.
 2. **`usageLocation`:** Not in this forest's AD schema. App sets **`c=US`** instead. Do not fail import trying to write `usageLocation` unless schema is extended.
-3. **LDAPS required** for `unicodePwd`. Connection prefers port 636.
+3. **Encrypted bind only.** `unicodePwd` needs LDAPS or StartTLS. Connection tries LDAPS on 636, then StartTLS on 389; a plain simple bind (password in clear text) only with `ad.allow_plaintext_bind: true`.
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
 5. **`Connection(raise_exceptions=True)`:** LDAP errors throw; wrap in `_modify()` with step names.
 6. **`proxyAddresses` holds more than email.** Only `smtp:`/`SMTP:` entries are Warden's — every
@@ -456,6 +459,14 @@ host. Host-specific keys when the Tailscale name or port differs:
   `clearSelection`) and the Jobs action bar (on `openJob` / `closeJobDetail`). Anything read by
   `readSsoOptions` must also be named to `resetSsoControls` in the same module — `test_frontend_wiring.py`
   checks that id by id, because the failure that happened was a partial reset that left the address.
+- **An expired session shows a banner; it never navigates.** `installFetchInterceptor` used to send
+  the tab to `/auth/login` on any 401, so an unattended tab went through Microsoft sign-in after
+  every idle timeout — and anything on that machine holding a stale password then failed there and
+  counted towards the account's lockout. A signed-out *page load* is still redirected by the server.
+- **One migration plan.** `transform/student_pilot_migration.build_migration_plan` is used by the Directory batch, the single migration and an Import MIGRATE row, so an account gets the same aliases whichever screen moved it (heal rules: every old `@mvsu.edu` address kept, stale cloud aliases dropped).
+- **A refused AD bind is tried once.** `ADClient.connect()` used to retry a wrong password on every
+  DC, host and port (twelve binds per request) and now stops at the first credential refusal and
+  holds that password for 15 minutes (`BIND_REFUSED_COOLDOWN_SECONDS`).
 - **Static assets are not versioned by hand.** There are no `?v=` query strings; `main.py` serves
   editable JS/CSS with `Cache-Control: no-cache` (ETag revalidation) and reserves `immutable` for
   `static/vendor/` and fonts. Do not reintroduce version literals.

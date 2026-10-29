@@ -17,6 +17,13 @@
 </head>
 <body class="app-body h-full overflow-hidden font-sans antialiased">
 
+  <!-- Shown when the Warden session ends. Signing in again is the operator's
+       choice: an unattended tab must never start a Microsoft sign-in on its own. -->
+  <div id="session-expired-banner" class="session-expired-banner hidden items-center justify-center gap-3 px-3 py-1.5 text-xs" role="alert">
+    <span>Your Warden session has ended. Nothing else will run until you sign in again.</span>
+    <a id="session-expired-signin" class="font-semibold underline" href="/auth/login">Sign in again</a>
+  </div>
+
   <!-- App shell: full viewport, no page scroll -->
   <div class="flex h-full flex-col">
 
@@ -382,6 +389,7 @@
                 <option value="FILL">FILL — write only empty attributes</option>
                 <option value="UPDATE">UPDATE — overwrite from source</option>
                 <option value="LINK">LINK — identifiers only</option>
+                <option value="MIGRATE">MIGRATE — move to @students (migration rows only)</option>
                 <option value="SKIP">SKIP</option>
               </select>
               <button type="button" id="assign-licenses-btn" class="btn btn-secondary hidden text-xs" title="Assign Office A1 licenses in Entra for CREATED accounts in this job">

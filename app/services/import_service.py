@@ -23,7 +23,7 @@ from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
 from app.transform.reconcile import RowAction, plan_user_reconcile
 from app.transform.student_pilot import StudentPilotConfig
 from app.audit.pilot_reservations import PilotReservationStore
-from app.transform.student_pilot_migration import build_pilot_migration_proxies
+from app.transform.student_pilot_migration import build_migration_plan
 from app.services.base import ConfigBackedService
 
 
@@ -888,6 +888,15 @@ class ImportService(ConfigBackedService):
             for index, user in enumerate(planned_users):
                 payload = user.to_dict()
                 payload["status"] = f"DRY_{user.action}"
+                if user.action == RowAction.MIGRATE.value and "PILOT_MIGRATION" not in (user.flags or []):
+                    # Same refusal the live run makes, so the rehearsal says so.
+                    payload["status"] = RowStatus.FAILED.value
+                    payload["messages"] = [
+                        *user.messages,
+                        "MIGRATE is only valid on a row planned as a pilot migration (flag PILOT_MIGRATION)",
+                    ]
+                    self.audit.append_event(job, payload)
+                    continue
                 plan = plans.get(index)
                 if plan is not None:
                     attrs, note = plan
@@ -960,6 +969,17 @@ class ImportService(ConfigBackedService):
                     continue
 
                 if action == RowAction.MIGRATE:
+                    # Only a row the planner built as a pilot migration carries
+                    # the new identity; MIGRATE on any other row would write
+                    # that row's planned (legacy) address over a live account.
+                    if "PILOT_MIGRATION" not in (user.flags or []):
+                        payload["status"] = RowStatus.FAILED.value
+                        payload["messages"] = [
+                            *user.messages,
+                            "MIGRATE is only valid on a row planned as a pilot migration (flag PILOT_MIGRATION)",
+                        ]
+                        self.audit.append_event(job, payload)
+                        continue
                     target_dn = (user.ad_existing or {}).get("distinguished_name", "")
                     if not target_dn:
                         payload["status"] = RowStatus.FAILED.value
@@ -967,17 +987,20 @@ class ImportService(ConfigBackedService):
                         self.audit.append_event(job, payload)
                         continue
                     try:
-                        old_primary = (
-                            (user.ad_existing or {}).get("mail")
-                            or (user.ad_existing or {}).get("user_principal_name")
-                            or ""
-                        ).strip()
-                        existing_proxies = client.get_proxy_addresses(target_dn)
-                        proxy_addresses = build_pilot_migration_proxies(
-                            new_email=user.mail,
-                            old_primary=old_primary,
-                            existing_proxies=existing_proxies,
+                        existing = user.ad_existing or {}
+                        new_local, _, new_domain = user.mail.partition("@")
+                        plan = build_migration_plan(
+                            {
+                                "user_principal_name": existing.get("user_principal_name", ""),
+                                "mail": existing.get("mail", ""),
+                                "sam_account_name": existing.get("sam_account_name", ""),
+                                "proxy_addresses": client.get_proxy_addresses(target_dn),
+                            },
+                            new_local=new_local,
+                            pilot_domain=new_domain,
                         )
+                        proxy_addresses = plan["proxy_addresses_after"]
+                        payload["legacy_aliases"] = plan["legacy_aliases"]
                         client.update_user_attributes(
                             target_dn,
                             {

@@ -1,46 +1,69 @@
+"""The one place a legacy student's identity change is planned.
+
+The Directory batch, the single-account migration and an Import MIGRATE row all
+call `build_migration_plan`, so the same account gets the same aliases whichever
+screen moved it. Proxy rules are the heal rules (`merge_proxy_addresses`): the
+new address becomes primary, every old @mvsu.edu address is kept as a secondary
+alias so mail still arrives, system entries (x500, SIP, ...) are preserved, and
+a stale cloud alias for the old name is dropped - Exchange makes the new one.
+"""
+
 from __future__ import annotations
 
+from typing import Any
 
-def _smtp_alias(email: str) -> str:
-    return f"smtp:{email.strip()}"
-
-
-def _has_smtp_alias(proxies: list[str], email: str) -> bool:
-    target = email.strip().casefold()
-    for item in proxies:
-        text = str(item).strip()
-        prefix, _, addr = text.partition(":")
-        if prefix != "smtp":
-            continue
-        if addr.casefold() == target:
-            return True
-    return False
+from app.transform.proxy import expected_proxy_addresses, merge_proxy_addresses
 
 
-def build_pilot_migration_proxies(
+def build_migration_plan(
+    user: dict[str, Any],
     *,
-    new_email: str,
-    old_primary: str,
-    existing_proxies: list[str] | None = None,
-) -> list[str]:
-    """Primary SMTP = new pilot UPN/mail; preserve former address as smtp: alias."""
-    proxies: list[str] = [f"SMTP:{new_email}"]
-    old_primary = (old_primary or "").strip()
-    if old_primary and not _has_smtp_alias(existing_proxies or [], old_primary):
-        proxies.append(_smtp_alias(old_primary))
+    new_local: str,
+    pilot_domain: str,
+) -> dict[str, Any]:
+    """Dry-run/live plan: new UPN/mail/SAM plus legacy alias preservation."""
+    old_upn = str(user.get("user_principal_name") or "").strip()
+    old_mail = str(user.get("mail") or "").strip()
+    old_sam = str(user.get("sam_account_name") or "").strip()
 
-    for item in existing_proxies or []:
-        text = str(item).strip()
-        if not text:
-            continue
-        lowered = text.casefold()
-        if old_primary and old_primary.casefold() in lowered and lowered.startswith("smtp:"):
-            continue
-        if lowered == f"smtp:{new_email}".casefold():
-            continue
-        if old_primary and text.casefold() == f"SMTP:{old_primary}".casefold():
-            continue
-        if text not in proxies:
-            proxies.append(text)
+    new_mail = f"{new_local}@{pilot_domain}"
+    new_upn = new_mail
+    new_sam = new_local
 
-    return proxies
+    legacy_aliases: list[str] = []
+    seen: set[str] = {new_mail.casefold()}
+    for old_address in (old_mail, old_upn):
+        key = old_address.casefold()
+        if not old_address or "@" not in old_address or key in seen:
+            continue
+        legacy_aliases.append(f"smtp:{old_address.lower()}")
+        seen.add(key)
+
+    expected = expected_proxy_addresses(
+        new_mail,
+        new_upn,
+        onmicrosoft_domain="",
+        keep_aliases=legacy_aliases,
+    )
+    proxy_after = merge_proxy_addresses(
+        list(user.get("proxy_addresses") or []),
+        expected,
+        mail=new_mail,
+        upn=new_upn,
+        sam=new_sam,
+    )
+
+    return {
+        "old": {
+            "user_principal_name": old_upn,
+            "mail": old_mail,
+            "sam_account_name": old_sam,
+        },
+        "new": {
+            "user_principal_name": new_upn,
+            "mail": new_mail,
+            "sam_account_name": new_sam,
+        },
+        "legacy_aliases": legacy_aliases,
+        "proxy_addresses_after": proxy_after,
+    }
