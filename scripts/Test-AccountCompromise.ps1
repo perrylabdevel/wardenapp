@@ -40,6 +40,10 @@
 .PARAMETER KnownDevice
     Device names your Authenticator should be on, e.g. 'iPhone 13 Pro Max'.
 
+.PARAMETER UseDeviceCode
+    Sign in to Graph with a device code (open https://microsoft.com/devicelogin
+    on any browser) instead of a browser window.
+
 .PARAMETER NpsServer
     NPS servers to read RADIUS denials (event 6273) from. Optional.
 
@@ -66,7 +70,8 @@ param(
     [string]$OutputDir = '',
     [switch]$SkipExchange,
     [switch]$SkipOnPrem,
-    [switch]$SkipUnifiedAudit
+    [switch]$SkipUnifiedAudit,
+    [switch]$UseDeviceCode
 )
 
 Set-StrictMode -Version 2
@@ -100,7 +105,8 @@ $since = (Get-Date).ToUniversalTime().AddDays(-$Days)
 $sinceText = $since.ToString('yyyy-MM-ddTHH:mm:ssZ')
 if (-not $OutputDir) {
     $safe = ($UserPrincipalName -replace '[^A-Za-z0-9._-]', '_')
-    $OutputDir = Join-Path (Get-Location) ("AccountCheck-{0}-{1}" -f $safe, (Get-Date -Format 'yyyyMMdd-HHmm'))
+    # Not the current directory: an elevated console starts in System32.
+    $OutputDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) ("AccountCheck-{0}-{1}" -f $safe, (Get-Date -Format 'yyyyMMdd-HHmm'))
 }
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 
@@ -185,7 +191,17 @@ $ctx = Get-MgContext
 $missing = @()
 if ($ctx) { $missing = @($scopes | Where-Object { $ctx.Scopes -notcontains $_ }) }
 if (-not $ctx -or $missing.Count -gt 0) {
-    Connect-MgGraph -Scopes $scopes -NoWelcome | Out-Null
+    # The Windows broker (WAM) sign-in needs a parent window, which an elevated
+    # or embedded console does not give it ("A window handle must be
+    # configured"). Use the browser instead, or a device code when asked.
+    if (Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue) {
+        try { Set-MgGraphOption -DisableLoginByWAM $true } catch { }
+    }
+    if ($UseDeviceCode) {
+        Connect-MgGraph -Scopes $scopes -NoWelcome -UseDeviceCode | Out-Null
+    } else {
+        Connect-MgGraph -Scopes $scopes -NoWelcome | Out-Null
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -422,7 +438,14 @@ if ($SkipExchange) {
 } else {
     Import-Module ExchangeOnlineManagement
     if (-not (Get-Command Get-InboxRule -ErrorAction SilentlyContinue)) {
-        Connect-ExchangeOnline -UserPrincipalName ((Get-MgContext).Account) -ShowBanner:$false
+        if ($UseDeviceCode) {
+            Connect-ExchangeOnline -Device -ShowBanner:$false
+        } else {
+            $exoArgs = @{ UserPrincipalName = (Get-MgContext).Account; ShowBanner = $false }
+            # Same window-handle problem as Graph; -DisableWAM exists from module 3.7.2 on.
+            if ((Get-Command Connect-ExchangeOnline).Parameters.ContainsKey('DisableWAM')) { $exoArgs['DisableWAM'] = $true }
+            Connect-ExchangeOnline @exoArgs
+        }
     }
     $rules = @(Get-InboxRule -Mailbox $UserPrincipalName -IncludeHidden -ErrorAction SilentlyContinue)
     $ruleRows = $rules | Select-Object Name, Enabled, Priority, From, SubjectContainsWords, BodyContainsWords,
