@@ -313,9 +313,13 @@ $sessions = $signins | Where-Object { $_.SessionId } | Group-Object SessionId
 foreach ($s in $sessions) {
     $asns = @($s.Group | Where-Object { $_.Asn } | Select-Object -ExpandProperty Asn -Unique)
     $untrusted = @($s.Group | Where-Object { -not (Test-Trusted $_.Ip) } | Select-Object -ExpandProperty Ip -Unique)
-    if ($asns.Count -ge 4 -and $untrusted.Count -ge 4) {
+    $ok = @($s.Group | Where-Object Code -eq 0).Count
+    # A phone roaming between carriers keeps one session across a few networks
+    # and almost always succeeds; a replayed token hops across many networks or
+    # fails most of the time. Flag only the second shape.
+    $mostlyFails = ($s.Count -gt 0) -and (($ok / $s.Count) -lt 0.5)
+    if ($untrusted.Count -ge 4 -and ($asns.Count -ge 6 -or ($asns.Count -ge 3 -and $mostlyFails))) {
         $apps = ($s.Group | Select-Object -ExpandProperty App -Unique) -join ', '
-        $ok = @($s.Group | Where-Object Code -eq 0).Count
         Add-Finding HIGH 'Sign-ins' ("Session {0} used from {1} networks / {2} untrusted IPs ({3}); {4} of {5} succeeded" -f
             $s.Name, $asns.Count, $untrusted.Count, $apps, $ok, $s.Count)
     }
@@ -371,7 +375,11 @@ Save-Csv $byRows 'audit-by-account.csv'
 $alarming = 'registered security info|Add member to role|Consent to application|Add app role assignment|Add delegated permission grant|Add owner|Update user principal name|Disable Strong Authentication|Reset password|Reset user password|Change user password|Set force change user password'
 foreach ($r in $targetRows) {
     if ($r.Activity -match $alarming -and $r.By -ne 'Azure MFA StrongAuthenticationService') {
-        Add-Finding HIGH 'Audit' ("{0} {1} on your account by {2} {3}" -f $r.Time, $r.Activity, $r.By, $r.Ip)
+        # Done by the account itself from a trusted network is a confirmation,
+        # not an alarm (e.g. consenting to an app you were setting up).
+        $self = ($r.By -eq $UserPrincipalName) -and ((Test-Trusted $r.Ip) -or (Test-MicrosoftBackend $r.Ip))
+        $sev = $(if ($self) { 'MEDIUM' } else { 'HIGH' })
+        Add-Finding $sev 'Audit' ("{0} {1} on your account by {2} {3}" -f $r.Time, $r.Activity, $r.By, $r.Ip)
     }
 }
 $impact = 'conditional access|Certificates and secrets|Consent to application|Add member to role|Invite external user|Add service principal|Add application|Reset password|Update policy|federation|Set domain authentication|Add partner'
@@ -390,10 +398,12 @@ Write-Section '5. App consents'
 $grants = @(Invoke-GraphPaged "https://graph.microsoft.com/v1.0/users/$userId/oauth2PermissionGrants")
 $grantRows = foreach ($g in $grants) {
     $sp = $null
-    try { $sp = Invoke-MgGraphRequest -Method GET -OutputType PSObject -Uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($g.clientId)?`$select=displayName,appId,publisherName" } catch { }
+    $clientId = Get-Prop $g 'clientId'
+    try { $sp = Invoke-MgGraphRequest -Method GET -OutputType PSObject -Uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($clientId)?`$select=displayName,appId,appOwnerOrganizationId,verifiedPublisher" } catch { }
     [pscustomobject]@{
-        App = $(if ($sp) { $sp.displayName } else { $g.clientId }); AppId = $(if ($sp) { $sp.appId } else { '' })
-        Publisher = $(if ($sp) { $sp.publisherName } else { '' }); Scope = $g.scope; ConsentType = $g.consentType
+        App = $(if ($sp) { Get-Prop $sp 'displayName' } else { $clientId }); AppId = $(if ($sp) { Get-Prop $sp 'appId' } else { '' })
+        Publisher = $(if ($sp) { Get-Prop $sp 'verifiedPublisher.displayName' } else { '' })
+        Scope = Get-Prop $g 'scope'; ConsentType = Get-Prop $g 'consentType'
     }
 }
 Save-Csv $grantRows 'consents.csv'
