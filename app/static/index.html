@@ -17,6 +17,13 @@
 </head>
 <body class="app-body h-full overflow-hidden font-sans antialiased">
 
+  <!-- Shown when the Warden session ends. Signing in again is the operator's
+       choice: an unattended tab must never start a Microsoft sign-in on its own. -->
+  <div id="session-expired-banner" class="session-expired-banner hidden items-center justify-center gap-3 px-3 py-1.5 text-xs" role="alert">
+    <span>Your Warden session has ended. Nothing else will run until you sign in again.</span>
+    <a id="session-expired-signin" class="font-semibold underline" href="/auth/login">Sign in again</a>
+  </div>
+
   <!-- App shell: full viewport, no page scroll -->
   <div class="flex h-full flex-col">
 
