@@ -120,6 +120,7 @@ def test_the_explanation_reaches_the_operator_through_the_raising_path() -> None
 def test_a_create_that_fails_at_the_password_removes_the_half_made_object() -> None:
     """No orphan disabled account left behind by the reported failure."""
     client = _client()
+    client.connection.entries = []  # nothing in the OU yet, so the CN is free
     client.connection.add.return_value = True
     client._set_password = MagicMock(  # type: ignore[method-assign]
         side_effect=RuntimeError("set password: refused")
@@ -267,3 +268,71 @@ def test_the_create_preview_warns_before_the_domain_controller_does(monkeypatch)
     assert "complexity" in messages
     # The pre-existing warning is kept, not replaced.
     assert "UCID missing" in messages
+
+
+# ---------------------------------------------------------------------------
+# Same-name people in one OU
+# ---------------------------------------------------------------------------
+
+
+def _create(client: ADClient, *, display_name: str = "John Smith", sam: str = "jsmith2") -> str:
+    return client.create_user(
+        target_ou=f"OU=process,{BASE_DN}",
+        sam_account_name=sam,
+        user_principal_name=f"{sam}@mvsu.edu",
+        given_name="John",
+        surname="Smith",
+        display_name=display_name,
+        mail=f"{sam}@mvsu.edu",
+        password="Long-enough-1",
+        extension_attribute1="Student",
+        extension_attribute3="123",
+        extension_attribute9="",
+        usage_location="US",
+        account_enabled=True,
+        force_password_change=False,
+    )
+
+
+def _existing_dns(client: ADClient, existing: set[str]) -> None:
+    """Make the connection answer a base search as if `existing` were in AD."""
+
+    def search(*, search_base, **kwargs):
+        client.connection.entries = [object()] if search_base in existing else []
+        return True
+
+    client.connection.search.side_effect = search
+    client.connection.add.return_value = True
+    client._set_password = MagicMock()  # type: ignore[method-assign]
+    client._modify = MagicMock()  # type: ignore[method-assign]
+    client._set_usage_location = MagicMock()  # type: ignore[method-assign]
+
+
+def test_a_second_john_smith_in_the_ou_gets_a_distinct_cn() -> None:
+    client = _client()
+    _existing_dns(client, {f"CN=John Smith,OU=process,{BASE_DN}"})
+    dn = _create(client)
+    assert dn == f"CN=John Smith (jsmith2),OU=process,{BASE_DN}"
+    added_dn, = client.connection.add.call_args.args
+    assert added_dn == dn
+    # displayName is the business rule and stays "First Last".
+    assert client.connection.add.call_args.kwargs["attributes"]["displayName"] == "John Smith"
+
+
+def test_a_free_cn_is_used_as_is() -> None:
+    client = _client()
+    _existing_dns(client, set())
+    assert _create(client) == f"CN=John Smith,OU=process,{BASE_DN}"
+
+
+def test_a_failed_rollback_names_the_object_left_behind() -> None:
+    client = _client()
+    _existing_dns(client, set())
+    client._set_password = MagicMock(side_effect=RuntimeError("set password: refused"))  # type: ignore[method-assign]
+    client.connection.delete.side_effect = RuntimeError("insufficient access")
+    with pytest.raises(RuntimeError) as raised:
+        _create(client)
+    message = str(raised.value)
+    assert "set password: refused" in message
+    assert "could not be removed" in message
+    assert f"CN=John Smith,OU=process,{BASE_DN}" in message

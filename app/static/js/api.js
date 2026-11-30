@@ -231,6 +231,9 @@ export async function runImport({
   // Tri-state on purpose, matching the server: null leaves the decision to the
   // operator's configured default, true and false are both explicit answers.
   postBanner = null,
+  // The pilot setting the rows were previewed under; the server re-checks
+  // MIGRATE and pilot creates against it. Undefined leaves the config default.
+  studentIdentityPilot = undefined,
 }) {
   const response = await fetch("/api/import", {
     method: "POST",
@@ -242,6 +245,7 @@ export async function runImport({
       run_adsync: runAdsync,
       assign_license: assignLicense,
       post_banner: postBanner,
+      student_identity_pilot: studentIdentityPilot ?? null,
     }),
   });
   return parseJson(response);

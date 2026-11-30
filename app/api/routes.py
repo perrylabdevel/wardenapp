@@ -1954,6 +1954,7 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
             planned_users,
             source_files=request.source_files,
             dry_run=request.dry_run,
+            student_identity_pilot=request.student_identity_pilot,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

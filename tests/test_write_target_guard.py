@@ -33,6 +33,9 @@ class _Client:
     def find_users_by_mail(self, mail: str) -> list[ADUserSummary]:
         return list(self.by_mail)
 
+    def find_address_holders(self, address):
+        return [u.dn for u in self.find_users_by_mail(address)]
+
     def find_user_by_sam(self, sam: str) -> ADUserSummary | None:
         return self.by_sam
 
@@ -74,10 +77,14 @@ def test_a_mail_match_is_a_legitimate_target() -> None:
     assert ImportService._verify_write_target(client, user) == ""
 
 
-def test_a_sam_match_is_a_legitimate_target() -> None:
+def test_a_sam_match_alone_is_not_a_target() -> None:
+    # A row flagged SAM_EXISTS_IN_AD carries an unrelated account that merely
+    # holds the derived username. Writing this row's ID and mail onto it would
+    # give one person's identity to another, so a username match never makes
+    # an account a write target — only a campus-ID or address match does.
     client = _Client(by_sam=_summary(LIVE_DN))
     user = _User(ad_existing={"distinguished_name": LIVE_DN})
-    assert ImportService._verify_write_target(client, user) == ""
+    assert "not one of the accounts" in ImportService._verify_write_target(client, user)
 
 
 def test_a_missing_dn_is_refused() -> None:

@@ -1582,6 +1582,9 @@ async function handlePreview(button) {
     }
 
     lastPreview = data;
+    // The run must be checked under the pilot setting the rows were planned
+    // with, not whatever the toggle says by the time the operator clicks Run.
+    lastPreview.student_identity_pilot_used = studentIdentityPilot;
     const rows = data.planned_rows || data.rows || [];
     activeJobId = data.job_id || "";
     displayJobResult(data);
@@ -1675,6 +1678,7 @@ async function handleImport(dryRun, button) {
             runAdsync: wantsSync,
             assignLicense: wantsLicense,
             postBanner: wantsBanner,
+            studentIdentityPilot: lastPreview.student_identity_pilot_used,
           });
           setPhase("import", "done", formatImportResultSummary(result.summary));
           if (result.job_id) log(`Job ${result.job_id}`);
@@ -1724,6 +1728,7 @@ async function handleImport(dryRun, button) {
           // Sent with step 1, where the accounts are actually made. Banner
           // needs nothing from the sync or licensing steps that follow.
           postBanner: wantsBanner,
+          studentIdentityPilot: lastPreview.student_identity_pilot_used,
         });
         setActivityPhase(
           "create",

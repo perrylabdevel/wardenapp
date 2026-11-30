@@ -86,7 +86,20 @@ Rows carry a `suggested_action` and an `action`. UPDATE/LINK are only ever sugge
 | `sAMAccountName` taken (derived name) | CREATE | **CREATE** with suffixed SAM; flag `SAM_SUFFIXED` |
 | `sAMAccountName` taken (assigned email is fixed) | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `SAM_EXISTS_IN_AD` |
 | Legacy `@mvsu.edu` student, pilot naming on | MIGRATE | **SKIP**, status `NEEDS_REVIEW`, flag `PILOT_MIGRATION` (bulk "Set reviewable rows to MIGRATE" touches only these rows; the server refuses MIGRATE on any other row) |
+| Address is another object's `smtp:` alias, or a contact/group address (`find_address_holders`) | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `MAIL_ALIAS_IN_AD` |
+| Address already planned by an earlier row of the same batch | SKIP | **SKIP**, status `NEEDS_REVIEW`, flag `DUPLICATE_IN_BATCH` (a username-only clash is suffixed instead, `SAM_SUFFIXED`; pilot rows just get the next number) |
+| Display name's CN already taken in the target OU | — | CN becomes `First Last (sam)`; `displayName` stays `First Last` |
 | Re-import same file | — | Safe — IDs skipped, not duplicated |
+
+**The run re-checks every row; the preview is advice.** `execute_import` runs `_preflight_row` on
+every non-SKIP row, dry run included, against fresh AD reads — the rows come back from the browser,
+so `status`, `flags`, `target_ou` and the extension attributes are never trusted as decisions.
+Config-owned fields (ext1/ext2, usage location, dial-in, ext3 = the row's ID) are re-derived. CREATE
+needs the ID, every address (incl. aliases) and the username free in AD and in the run; UPDATE/LINK/
+FILL need a target matched by **ID or address — never username alone**; MIGRATE eligibility is
+re-derived (pilot on, legacy student account holding the ID, own pilot address, promised address
+honoured), not read from `PILOT_MIGRATION`. A check that cannot reach AD fails that row, not the
+batch. Covered by `tests/test_import_gate.py`.
 
 `DUPLICATE_MAIL` status only exists in the legacy planner (`plan_user` in `app/transform/planner.py`, kept for tests); the live app uses the reconcile flow above.
 

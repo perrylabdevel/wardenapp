@@ -54,6 +54,9 @@ class _FakeClient:
     def find_users_by_mail(self, mail: str) -> list[Any]:
         return []
 
+    def find_address_holders(self, address):
+        return [u.dn for u in self.find_users_by_mail(address)]
+
     def find_user_by_mail(self, mail: str) -> None:
         return None
 

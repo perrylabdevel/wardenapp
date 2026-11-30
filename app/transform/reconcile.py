@@ -996,6 +996,25 @@ def _plan_user_reconcile(
     mail = target_email
     sam = sam_account_name
 
+    # An address can be taken without being anyone's primary mail: migration,
+    # rename and proxy heal all keep a person's old address as an smtp: alias,
+    # and contacts and groups hold addresses too. The lookups above only see
+    # primary mail/UPN on users, so a create here would make an account that
+    # AD Connect then refuses to export (AttributeValueMustBeUnique) — or, if a
+    # cloud-only user holds it, soft-matches onto that person.
+    if action == RowAction.CREATE or suggested_action == RowAction.CREATE:
+        holders = client.find_address_holders(mail)
+        if holders:
+            status = RowStatus.NEEDS_REVIEW
+            action = RowAction.SKIP
+            suggested_action = RowAction.SKIP
+            flags.append("MAIL_ALIAS_IN_AD")
+            messages.append(
+                f"{mail} is already an address (mail, UPN or alias) on {holders[0]}"
+                + (f" and {len(holders) - 1} other object(s)" if len(holders) > 1 else "")
+                + " — give this row a different address"
+            )
+
     # A second live account on the same ID makes every suggestion unsafe, CREATE
     # included — a third account carrying the ID is not the answer either. The
     # suggestion is cleared too: the grid shows it in amber as the recommended

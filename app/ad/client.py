@@ -15,6 +15,7 @@ from ldap3.core.exceptions import (
     LDAPEntryAlreadyExistsResult,
     LDAPException,
     LDAPInvalidCredentialsResult,
+    LDAPNoSuchObjectResult,
     LDAPOperationResult,
 )
 from ldap3.protocol.rfc4512 import AttributeTypeInfo
@@ -464,6 +465,18 @@ class ADClient:
             for entry in self.connection.entries
         ]
 
+    def _dn_exists(self, dn: str) -> bool:
+        try:
+            self.connection.search(
+                search_base=dn,
+                search_filter="(objectClass=*)",
+                search_scope="BASE",
+                attributes=["distinguishedName"],
+            )
+        except LDAPNoSuchObjectResult:
+            return False
+        return bool(self.connection.entries)
+
     def search_one(self, search_filter: str, attributes: list[str] | None = None) -> dict[str, Any] | None:
         entries = self.search_all(search_filter, attributes)
         return entries[0] if entries else None
@@ -514,7 +527,7 @@ class ADClient:
             holder = reserved.get(local.casefold())
             if holder is not None and holder != owner:
                 continue
-            if self.find_user_by_sam(local) or self.find_user_by_mail(email):
+            if self.find_user_by_sam(local) or self.find_address_holders(email):
                 continue
             return local, email, number
         raise ValueError("Unable to find an available pilot student identity")
@@ -553,6 +566,35 @@ class ADClient:
     def find_user_by_mail(self, mail: str) -> ADUserSummary | None:
         matches = self.find_users_by_mail(mail)
         return matches[0] if matches else None
+
+    def find_address_holders(self, address: str) -> list[str]:
+        """DNs of every object that already answers to `address`.
+
+        `find_users_by_mail` asks whose *primary* address this is, among users.
+        That is the right question for "which account is this row about", and
+        the wrong one for "is this address free": an address is taken if it is
+        any object's mail, UPN or `smtp:` alias — and migration, rename and
+        heal all deliberately keep a person's old address as an alias. Contacts
+        and groups hold addresses too. Exchange Online and AD Connect refuse a
+        second holder (`AttributeValueMustBeUnique`), so a create planned
+        against the narrower lookup fails after the account already exists.
+        """
+        text = (address or "").strip()
+        if not text:
+            return []
+        escaped = self._escape(text)
+        search_filter = (
+            f"(|(mail={escaped})(userPrincipalName={escaped})"
+            f"(proxyAddresses=smtp:{escaped})(proxyAddresses=SMTP:{escaped}))"
+        )
+        self.connection.search(
+            search_base=self.config.base_dn,
+            search_filter=search_filter,
+            search_scope="SUBTREE",
+            attributes=["distinguishedName"],
+            size_limit=50,
+        )
+        return [str(entry.entry_dn) for entry in self.connection.entries if entry.entry_dn]
 
     def search_users(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
         text = query.strip()
@@ -904,6 +946,18 @@ class ADClient:
         # AD requires the account to be disabled before setting unicodePwd.
         user_account_control = 514
 
+        if self._dn_exists(user_dn):
+            # Two people with the same name in one OU is ordinary at this size,
+            # and the CN is the only part of the name AD requires to be unique
+            # within the OU. displayName stays "First Last"; only the RDN
+            # carries the username, which is unique already.
+            cn = f"{display_name} ({sam_account_name})"
+            user_dn = f"CN={self._escape_rdn(cn)},{target_ou}"
+            if self._dn_exists(user_dn):
+                raise RuntimeError(
+                    f"create user: both '{display_name}' and '{cn}' are already taken in {target_ou}"
+                )
+
         attributes = build_create_user_attributes(
             cn=cn,
             sam_account_name=sam_account_name,
@@ -931,8 +985,17 @@ class ADClient:
                 self._modify(user_dn, {"msNPAllowDialin": [(MODIFY_REPLACE, [True])]}, step="set msNPAllowDialin")
             if force_password_change:
                 self._modify(user_dn, {"pwdLastSet": [(MODIFY_REPLACE, [0])]}, step="force password change")
-        except Exception:
-            self.connection.delete(user_dn)
+        except Exception as exc:
+            try:
+                self.connection.delete(user_dn)
+            except Exception as cleanup_exc:
+                # The original failure is the one the operator needs; a failed
+                # rollback must add to it, not replace it, and must name the
+                # object left behind so it can be removed by hand.
+                raise RuntimeError(
+                    f"{exc} — and the half-created account {user_dn} could not be "
+                    f"removed ({cleanup_exc}); delete it before re-importing this row"
+                ) from exc
             raise
 
         return user_dn

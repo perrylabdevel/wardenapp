@@ -18,9 +18,15 @@ from app.notifications.service import AccountNotificationService
 from app.services.sso_dispatch_service import dispatch_status as sso_dispatch_status
 from app.services.pilot_notice_service import notice_status as pilot_notice_status
 from app.transform.source_parser import SourceRow, dedupe_rows, summarize_batch_formats
-from app.transform.names import build_password
-from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy
-from app.transform.reconcile import RowAction, plan_user_reconcile
+from app.transform.names import build_password, truncate_for_suffix
+from app.transform.planner import PlannedUser, RowStatus, SuffixStrategy, _sam_suffixes
+from app.transform.reconcile import (
+    RowAction,
+    _account_on_domain,
+    _extension_attrs_for_create,
+    _is_staff_account,
+    plan_user_reconcile,
+)
 from app.transform.student_pilot import StudentPilotConfig
 from app.audit.pilot_reservations import PilotReservationStore
 from app.transform.student_pilot_migration import build_migration_plan
@@ -546,6 +552,14 @@ class ImportService(ConfigBackedService):
         for row in unique_rows:
             name_groups[(row.fname.strip().lower(), row.lname.strip().lower())].append(row)
 
+        # What earlier rows of this batch are about to take. Each row is planned
+        # against AD alone, so without this two John Smiths both plan
+        # john.smith, the dry run shows both as creates, and the second fails
+        # live. Pilot addresses go into the reservations the allocator already
+        # skips, so the second student is simply given the next number.
+        batch_claims: dict[str, int] = {}
+        pilot_cfg.reserved_locals = dict(pilot_cfg.reserved_locals or {})
+
         with self._ad_client() as client:
             for row in unique_rows:
                 row_user_type = resolve_row_user_type(
@@ -570,6 +584,14 @@ class ImportService(ConfigBackedService):
                     legacy_domain=legacy_domain,
                     exclude_ous=client.deprioritize_ous,
                 )
+                self._claim_in_batch(
+                    user,
+                    batch_claims,
+                    client,
+                    suffix_strategy=suffix_strategy,
+                    sam_max_length=sam_cfg["max_length"],
+                    pilot_cfg=pilot_cfg,
+                )
                 peers = name_groups[(row.fname.strip().lower(), row.lname.strip().lower())]
                 if len(peers) > 1:
                     peer_ids = ", ".join(sorted({peer.student_id for peer in peers}))
@@ -580,6 +602,73 @@ class ImportService(ConfigBackedService):
                 planned.append(user.to_dict())
 
         return planned, issues
+
+    @staticmethod
+    def _claim_in_batch(
+        user: PlannedUser,
+        claims: dict[str, int],
+        client: ADClient,
+        *,
+        suffix_strategy: SuffixStrategy,
+        sam_max_length: int,
+        pilot_cfg: StudentPilotConfig,
+    ) -> None:
+        """Hold this row's address and username against later rows of the batch.
+
+        A later row whose address an earlier one already plans goes to review:
+        an address is a person's identity and which of two people keeps it is
+        not something to decide by file order. A clash on the username alone
+        is suffixed, the same way a clash with AD is, unless the username is
+        fixed by an assigned address.
+        """
+        writes = {RowAction.CREATE.value, RowAction.MIGRATE.value}
+        if user.action not in writes and user.suggested_action not in writes:
+            return
+
+        def hold(reason: str) -> None:
+            user.status = RowStatus.NEEDS_REVIEW
+            user.action = RowAction.SKIP.value
+            user.suggested_action = RowAction.SKIP.value
+            user.flags.append("DUPLICATE_IN_BATCH")
+            user.messages.append(reason)
+
+        addresses = {a.strip().casefold() for a in (user.mail, user.user_principal_name) if a.strip()}
+        for address in addresses:
+            if address in claims:
+                hold(f"{address} is also planned for line {claims[address]} of this batch")
+                return
+
+        pilot_domain = pilot_cfg.domain.strip().lower().lstrip("@")
+        on_pilot = (user.mail or "").lower().endswith("@" + pilot_domain)
+        sam = (user.sam_account_name or "").strip()
+        if sam and "sam:" + sam.casefold() in claims:
+            other = claims["sam:" + sam.casefold()]
+            fixed = on_pilot or "USES_SCHOOL_EMAIL" in user.flags or user.suggested_action == RowAction.MIGRATE.value
+            if fixed:
+                hold(f"Username '{sam}' is also planned for line {other} of this batch")
+                return
+            for suffix in _sam_suffixes(suffix_strategy, user.student_id):
+                candidate = f"{truncate_for_suffix(sam, sam_max_length, len(suffix))}{suffix}"[:sam_max_length]
+                if "sam:" + candidate.casefold() in claims or client.find_user_by_sam(candidate):
+                    continue
+                user.messages.append(
+                    f"sAMAccountName suffixed to '{candidate}' — '{sam}' is planned for line {other} of this batch"
+                )
+                if "SAM_SUFFIXED" not in user.flags:
+                    user.flags.append("SAM_SUFFIXED")
+                user.sam_account_name = sam = candidate
+                break
+            else:
+                hold(f"Username '{sam}' is also planned for line {other} of this batch, and no suffix is free")
+                return
+
+        for address in addresses:
+            claims[address] = user.line_number
+        if sam:
+            claims["sam:" + sam.casefold()] = user.line_number
+        if on_pilot:
+            local = user.mail.partition("@")[0].casefold()
+            pilot_cfg.reserved_locals[local] = str(user.student_id or "").strip().upper()
 
     def preview_paste_list(
         self,
@@ -760,17 +849,19 @@ class ImportService(ConfigBackedService):
         if not target_dn:
             return "requires ad_existing.distinguished_name"
 
+        # Matched by campus ID or by address — never by username alone. A row
+        # flagged SAM_EXISTS_IN_AD carries an unrelated account that merely
+        # holds the derived username, and writing this row's ID and mail onto
+        # it would hand one person's identity to another.
+        addresses = {a for a in (user.mail, user.user_principal_name) if a}
         allowed = {
             candidate.dn.strip().lower()
             for candidate in [
                 *client.find_users_by_student_id(user.extension_attribute3 or user.student_id),
-                *client.find_users_by_mail(user.mail or user.user_principal_name),
+                *(match for address in addresses for match in client.find_users_by_mail(address)),
             ]
             if candidate.dn
         }
-        sam_match = client.find_user_by_sam(user.sam_account_name) if user.sam_account_name else None
-        if sam_match and sam_match.dn:
-            allowed.add(sam_match.dn.strip().lower())
 
         if target_dn.strip().lower() not in allowed:
             return (
@@ -779,8 +870,218 @@ class ImportService(ConfigBackedService):
             )
         return ""
 
+    # ---------- the server-side gate on every row of a run ----------
+    #
+    # The rows a run executes come back from the browser. The planner ran on
+    # the server, but between the preview and the run the operator edits the
+    # grid (ID, names, username, mail, the action, which candidate to write
+    # to) and anything else in the row could have been changed too — `status`,
+    # `flags`, `target_ou`, the extension attributes. And AD moves on: a
+    # preview from yesterday says nothing about the account helpdesk made this
+    # morning. So nothing in a row is trusted as a *decision*. The gate
+    # re-derives what configuration decides, and re-reads AD for everything
+    # that makes a write safe. The dry run runs the same gate, so a rehearsal
+    # refuses what the live run would.
+
+    def _gate_context(self, student_identity_pilot: bool | None) -> dict[str, Any]:
+        pilot_cfg = StudentPilotConfig.from_config(self.config)
+        store = PilotReservationStore(self.audit.audit_dir)
+        return {
+            "claims": {},
+            "pilot_cfg": pilot_cfg,
+            "pilot_enabled": (
+                bool(student_identity_pilot)
+                if student_identity_pilot is not None
+                else pilot_cfg.enabled
+            ),
+            "legacy_domain": str(self.config.get("domains", {}).get("student") or "mvsu.edu")
+            .strip()
+            .lower()
+            .lstrip("@"),
+            "store": store,
+            "reservations": store.load(),
+        }
+
+    def _apply_server_fields(self, user: PlannedUser) -> str:
+        """Overwrite the fields configuration decides; an error if the row cannot be placed."""
+        user_type = str(user.user_type or "").strip().lower()
+        domains = self.config.get("domains") or {}
+        if user_type not in domains:
+            return f"user type {user.user_type!r} is not one this install imports"
+        user.user_type = user_type
+        defaults = self.config.get("defaults") or {}
+        ext1 = (defaults.get("extension_attribute1") or {}).get(user_type, "")
+        ext2 = (defaults.get("extension_attribute2") or {}).get(user_type, "")
+        user.extension_attribute1, user.extension_attribute2 = _extension_attrs_for_create(
+            user_type=user_type,
+            extension_attribute1=ext1,
+            extension_attribute2=ext2,
+        )
+        user.usage_location = defaults.get("usage_location", "US")
+        user.ms_np_allow_dialin = bool((self.config.get("import") or {}).get("ms_np_allow_dialin", True))
+        # The campus ID is the dedup key and the password's first half; it is
+        # one value, whichever field the grid edited.
+        user.student_id = str(user.student_id or "").strip()
+        user.extension_attribute3 = user.student_id
+        if not user.student_id:
+            return "the row has no campus ID"
+        return ""
+
+    def _target_ou_error(self, user: PlannedUser) -> str:
+        ou = str(user.target_ou or "").strip()
+        configured = {str(v).strip().lower() for v in (self.config.get("ous") or {}).values() if v}
+        if ou.lower() in configured:
+            return ""
+        base = str((self.config.get("ad") or {}).get("base_dn") or "").strip().lower()
+        # An operator may choose another OU at preview; it must still be an OU
+        # inside this domain, not a container like CN=Users or a DC's OU.
+        if (
+            ou.lower().startswith("ou=")
+            and base
+            and ou.lower().endswith("," + base)
+            and "ou=domain controllers" not in ou.lower()
+        ):
+            return ""
+        return f"target OU {ou!r} is not an OU in this domain"
+
+    def _preflight_row(self, client: ADClient, user: PlannedUser, action: RowAction, gate: dict[str, Any]) -> str:
+        """Why this row must not run, re-checked against AD now; "" when it may.
+
+        Runs for every action but SKIP, in the dry run and the live run alike.
+        """
+        error = self._apply_server_fields(user)
+        if error:
+            return error
+
+        claims: dict[str, int] = gate["claims"]
+        pilot_cfg: StudentPilotConfig = gate["pilot_cfg"]
+        pilot_domain = pilot_cfg.domain.strip().lower().lstrip("@")
+        mail = (user.mail or "").strip()
+        upn = (user.user_principal_name or mail).strip()
+        sam = (user.sam_account_name or "").strip()
+        id_matches = client.find_users_by_student_id(user.student_id)
+
+        def address_holders(exclude: str = "") -> list[str]:
+            holders: list[str] = []
+            for address in {a.casefold() for a in (mail, upn) if a}:
+                holders += [dn for dn in client.find_address_holders(address) if dn.strip().lower() != exclude]
+            return holders
+
+        def batch_clash() -> str:
+            for key in [*(f"addr:{a.casefold()}" for a in (mail, upn) if a), f"sam:{sam.casefold()}", f"id:{user.student_id.upper()}"]:
+                if key in claims:
+                    return f"{key.partition(':')[2]} is already used by line {claims[key]} of this run"
+            return ""
+
+        def reserved_for_someone_else(target_dn: str = "") -> str:
+            if not mail.lower().endswith("@" + pilot_domain):
+                return ""
+            local = mail.partition("@")[0].casefold()
+            store: PilotReservationStore = gate["store"]
+            entries = gate["reservations"]
+            own = store.for_account(target_dn, user.student_id, entries) if target_dn else None
+            if own and str(own.get("local") or "").casefold() not in {"", local}:
+                return f"this student was promised {own.get('local')}@{pilot_domain} in a sent notice"
+            for entry in entries.values():
+                if str(entry.get("local") or "").casefold() == local and (
+                    str(entry.get("student_id") or "").strip().upper() != user.student_id.upper()
+                ):
+                    return f"{mail} was promised to another student in a sent notice"
+            return ""
+
+        if action == RowAction.CREATE:
+            if not mail or not sam:
+                return "a create needs a username and an address"
+            if id_matches:
+                dual_role = (
+                    user.user_type == "student"
+                    and mail.lower().endswith("@" + pilot_domain)
+                    and all(_is_staff_account(match) for match in id_matches)
+                )
+                if not dual_role:
+                    return f"campus ID {user.student_id} is already on {id_matches[0].dn}"
+            holders = address_holders()
+            if holders:
+                return f"{holders[0]} already answers to {mail}"
+            if client.find_user_by_sam(sam):
+                return f"username '{sam}' is already taken in AD"
+            error = self._target_ou_error(user) or batch_clash() or reserved_for_someone_else()
+            if error:
+                return error
+            self._claim(user, claims, mail, upn, sam)
+            return ""
+
+        if action in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
+            error = self._verify_write_target(client, user)
+            if error:
+                return f"{action.value} {error}"
+            target = (user.ad_existing or {}).get("distinguished_name", "").strip().lower()
+            if action != RowAction.FILL:
+                # UPDATE/LINK write this row's address onto the target; it must
+                # not already belong to some other object.
+                holders = address_holders(exclude=target)
+                if holders:
+                    return f"{holders[0]} already answers to {mail}"
+            return batch_clash()
+
+        if action == RowAction.MIGRATE:
+            if not pilot_cfg.should_use_pilot_for_id(user.student_id, pilot_enabled=gate["pilot_enabled"]):
+                return "MIGRATE needs the students-domain pilot on for this campus ID"
+            target_dn = (user.ad_existing or {}).get("distinguished_name", "").strip()
+            target = next((m for m in id_matches if m.dn.strip().lower() == target_dn.lower()), None)
+            if target is None:
+                return "MIGRATE target is not the account holding this campus ID — re-run the preview"
+            if _is_staff_account(target) or not _account_on_domain(target, gate["legacy_domain"]):
+                return f"{target.dn} is not a legacy @{gate['legacy_domain']} student account"
+            local, _, domain = mail.partition("@")
+            if domain.lower() != pilot_domain or sam.casefold() != local.casefold() or upn.casefold() != mail.casefold():
+                return f"MIGRATE must move the account to its own @{pilot_domain} address and matching username"
+            holders = address_holders(exclude=target.dn.strip().lower())
+            if holders:
+                return f"{holders[0]} already answers to {mail}"
+            sam_holder = client.find_user_by_sam(sam)
+            if sam_holder and sam_holder.dn.strip().lower() != target.dn.strip().lower():
+                return f"username '{sam}' is already taken in AD"
+            error = batch_clash() or reserved_for_someone_else(target.dn)
+            if error:
+                return error
+            # Write from what AD says now, not from the row's copy.
+            user.ad_existing = {
+                "distinguished_name": target.dn,
+                "user_principal_name": target.user_principal_name,
+                "mail": target.mail,
+                "sam_account_name": target.sam_account_name,
+            }
+            self._claim(user, claims, mail, upn, sam)
+            return ""
+
+        return f"unknown action {action.value!r}"
+
+    @staticmethod
+    def _row_action(user: PlannedUser) -> tuple[RowAction, str]:
+        raw = user.action or user.suggested_action or RowAction.SKIP.value
+        try:
+            return RowAction(raw), ""
+        except ValueError:
+            return RowAction.SKIP, f"unknown action {raw!r}"
+
+    def _checked_preflight(self, client: ADClient, user: PlannedUser, action: RowAction, gate: dict[str, Any]) -> str:
+        # An LDAP failure here is this row's failure, not the batch's: the rows
+        # already written stay recorded, and the job is still saved.
+        try:
+            return self._preflight_row(client, user, action, gate)
+        except Exception as exc:
+            return f"could not check this row against AD: {exc}"
+
+    @staticmethod
+    def _claim(user: PlannedUser, claims: dict[str, int], mail: str, upn: str, sam: str) -> None:
+        for address in {a.casefold() for a in (mail, upn) if a}:
+            claims[f"addr:{address}"] = user.line_number
+        claims[f"sam:{sam.casefold()}"] = user.line_number
+        claims[f"id:{user.student_id.upper()}"] = user.line_number
+
     def _plan_write_actions(
-        self, planned_users: list[Any]
+        self, planned_users: list[Any], skip: set[int] | None = None
     ) -> dict[int, tuple[list[str], str]]:
         """Work out what each FILL/UPDATE/LINK row would actually write.
 
@@ -795,6 +1096,8 @@ class ImportService(ConfigBackedService):
         write_actions = {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}
         targets: list[tuple[int, Any, str]] = []
         for index, user in enumerate(planned_users):
+            if skip and index in skip:
+                continue
             try:
                 action = RowAction(user.action or user.suggested_action or RowAction.SKIP.value)
             except ValueError:
@@ -872,6 +1175,7 @@ class ImportService(ConfigBackedService):
         dry_run: bool,
         adsync_result: dict[str, Any] | None = None,
         run_type: str = "import",
+        student_identity_pilot: bool | None = None,
     ) -> ImportJob:
         self.reload_config()
         target_ou = planned_users[0].target_ou if planned_users else ""
@@ -882,19 +1186,31 @@ class ImportService(ConfigBackedService):
             target_ou=target_ou,
         )
         import_cfg = self.config["import"]
+        gate = self._gate_context(student_identity_pilot)
 
         if dry_run:
-            plans = self._plan_write_actions(planned_users)
+            # The same gate the live run applies, so the rehearsal refuses what
+            # the run would rather than showing DRY_CREATE for a row that fails.
+            refused: dict[int, str] = {}
+            try:
+                with self._ad_client() as client:
+                    for index, user in enumerate(planned_users):
+                        action, error = self._row_action(user)
+                        if not error and action != RowAction.SKIP:
+                            error = self._checked_preflight(client, user, action, gate)
+                        if error:
+                            refused[index] = error
+            except Exception as exc:
+                for index, user in enumerate(planned_users):
+                    if self._row_action(user)[0] != RowAction.SKIP:
+                        refused[index] = f"could not check this row against AD: {exc}"
+            plans = self._plan_write_actions(planned_users, skip=set(refused))
             for index, user in enumerate(planned_users):
                 payload = user.to_dict()
                 payload["status"] = f"DRY_{user.action}"
-                if user.action == RowAction.MIGRATE.value and "PILOT_MIGRATION" not in (user.flags or []):
-                    # Same refusal the live run makes, so the rehearsal says so.
+                if index in refused:
                     payload["status"] = RowStatus.FAILED.value
-                    payload["messages"] = [
-                        *user.messages,
-                        "MIGRATE is only valid on a row planned as a pilot migration (flag PILOT_MIGRATION)",
-                    ]
+                    payload["messages"] = [*user.messages, f"Would refuse: {refused[index]}"]
                     self.audit.append_event(job, payload)
                     continue
                 plan = plans.get(index)
@@ -911,23 +1227,26 @@ class ImportService(ConfigBackedService):
 
         with self._ad_client() as client:
             for user in planned_users:
-                payload = user.to_dict()
-                action = RowAction(user.action or user.suggested_action or RowAction.SKIP.value)
+                action, error = self._row_action(user)
 
-                if action == RowAction.SKIP:
+                if not error and action == RowAction.SKIP:
+                    payload = user.to_dict()
                     payload["status"] = RowStatus.SKIPPED.value
                     payload["messages"] = [*user.messages, "Skipped by reconcile action"]
                     self.audit.append_event(job, payload)
                     continue
 
+                if not error:
+                    error = self._checked_preflight(client, user, action, gate)
+                payload = user.to_dict()
+                if error:
+                    payload["status"] = RowStatus.FAILED.value
+                    payload["messages"] = [*user.messages, f"Refused: {error}"]
+                    self.audit.append_event(job, payload)
+                    continue
+
                 if action in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
                     target_dn = (user.ad_existing or {}).get("distinguished_name", "")
-                    target_error = self._verify_write_target(client, user)
-                    if target_error:
-                        payload["status"] = RowStatus.FAILED.value
-                        payload["messages"] = [*user.messages, f"{action.value} {target_error}"]
-                        self.audit.append_event(job, payload)
-                        continue
                     try:
                         written = client.update_user(
                             target_dn,
@@ -969,17 +1288,10 @@ class ImportService(ConfigBackedService):
                     continue
 
                 if action == RowAction.MIGRATE:
-                    # Only a row the planner built as a pilot migration carries
-                    # the new identity; MIGRATE on any other row would write
-                    # that row's planned (legacy) address over a live account.
-                    if "PILOT_MIGRATION" not in (user.flags or []):
-                        payload["status"] = RowStatus.FAILED.value
-                        payload["messages"] = [
-                            *user.messages,
-                            "MIGRATE is only valid on a row planned as a pilot migration (flag PILOT_MIGRATION)",
-                        ]
-                        self.audit.append_event(job, payload)
-                        continue
+                    # Eligibility (pilot on, legacy student account holding this
+                    # ID, the address and username free, any promised address
+                    # honoured) was re-derived by the gate above — not read from
+                    # the row's PILOT_MIGRATION flag, which the browser sends.
                     target_dn = (user.ad_existing or {}).get("distinguished_name", "")
                     if not target_dn:
                         payload["status"] = RowStatus.FAILED.value
