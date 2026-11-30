@@ -253,6 +253,14 @@ host. Host-specific keys when the Tailscale name or port differs:
   disabled/`opacity-50`/`cursor-not-allowed`/`title` body; the five `apply*Gate` helpers compute a
   reason and call it. Never write those four lines again — `cursor-not-allowed` must appear exactly
   once in `app/static/js/`, and `test_there_is_exactly_one_gate_painter` fails on a second copy.
+- **Generated PowerShell: quote through `app/ad/powershell.py`, nothing else.** `ps_quote` /
+  `ps_escape_single_quoted` double all five characters PowerShell treats as a single quote
+  (`'` and U+2018–U+201B) — four private copies doubled only ASCII `'`, which let a Reader-tier
+  `diagnose-sync` DN run code on MVSU-AZURE. Never put a request value in a double-quoted string or
+  an `@" "@` here-string (they evaluate `$(...)`); build output lines as
+  `Write-Output ('MARKER:' + 'value')`. GUIDs go through `normalize_guid`, executable paths through
+  `safe_executable_path`. `tests/test_powershell_quoting.py` checks scripts against a model of the
+  tokenizer, not against the helper.
 - **`npm run lint:js` before you push browser code.** ESLint 9, flat config in
   `eslint.config.mjs`, in CI after pyflakes. It is scoped the way pyflakes is — correctness only,
   no style — so a finding is a defect, not a preference. Add a rule only if it fails on code that

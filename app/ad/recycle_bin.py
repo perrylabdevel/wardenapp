@@ -7,6 +7,7 @@ import platform
 import re
 from typing import Any
 
+from app.ad.powershell import normalize_guid, ps_quote
 from app.ad.sync import AdSyncError, _run_powershell, _winrm_invoke_script
 
 
@@ -15,14 +16,14 @@ class RecycleBinError(Exception):
 
 
 def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    # Kept as a name for the call sites; the rules live in app.ad.powershell.
+    return ps_quote(value)
 
 
 def _normalize_guid(guid: str) -> str:
-    value = (guid or "").strip()
-    if value.startswith("{") and value.endswith("}"):
-        value = value[1:-1]
-    return value
+    # Refuses anything that is not a GUID: the value is a request field and
+    # goes into Restore-ADObject on a domain controller.
+    return normalize_guid(guid)
 
 
 def _default_dc_host(ad_config: dict[str, Any] | None) -> str:

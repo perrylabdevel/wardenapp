@@ -23,8 +23,9 @@ def test_batch_script_contains_mailbox_markers() -> None:
         organization="mvsu.onmicrosoft.com",
         stop_after_failures=3,
     )
-    assert "WARDEN_MAILBOX_START:a@mvsu.edu" in script
-    assert "WARDEN_MAILBOX_START:b@mvsu.edu" in script
+    # Single-quoted concatenation, never "...{identity}": see test_powershell_quoting.
+    assert "Write-Output ('WARDEN_MAILBOX_START:' + 'a@mvsu.edu')" in script
+    assert "Write-Output ('WARDEN_MAILBOX_START:' + 'b@mvsu.edu')" in script
     assert script.count("Set-Mailbox") >= 4
 
 

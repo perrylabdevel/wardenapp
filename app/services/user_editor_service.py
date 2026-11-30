@@ -321,6 +321,16 @@ class UserEditorService(ConfigBackedService):
         if not adsync.get("enabled", False):
             raise ValueError("AD sync is disabled in config.yaml (adsync.enabled).")
 
+        # The DN arrives in the request body and is written into a script that
+        # runs on the AD Connect server. Diagnose only an account that exists,
+        # and hand the script AD's own spelling of its DN rather than the
+        # request's — quoting is the first defence, this is the second.
+        with self._ad_client() as client:
+            account = client.find_user_by_dn(user_dn.strip())
+        if account is None or not account.dn:
+            raise ValueError(f"No AD account has the distinguished name {user_dn.strip()!r}.")
+        user_dn = account.dn
+
         execution = SyncExecution(adsync.get("execution", "local"))
         try:
             raw = diagnose_object_sync(

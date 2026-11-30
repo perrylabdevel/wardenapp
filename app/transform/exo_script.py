@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.ad.powershell import ps_quote
+
 from app.transform.proxy import (
     _address_key,
     _email_local_part,
@@ -96,7 +98,8 @@ def plan_cloud_alias_fix(
 
 
 def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    # Kept as a name for the call sites; the rules live in app.ad.powershell.
+    return ps_quote(value)
 
 
 def build_alias_fix_script(
@@ -142,7 +145,7 @@ Import-Module ExchangeOnlineManagement
 try {{
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $true
     Set-Mailbox -Identity {identity} -EmailAddresses @{{{email_addresses}}}
-    Write-Output "Cloud aliases updated for {plan.identity}."
+    Write-Output ('Cloud aliases updated for ' + {identity} + '.')
 }}
 finally {{
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false
@@ -188,15 +191,17 @@ def build_batch_alias_fix_script(
             email_parts.append(f"Remove = @({remove_items})")
         email_addresses = "; ".join(email_parts)
         blocks.append(
-            f"""Write-Output "WARDEN_MAILBOX_START:{plan.identity}"
+            # The identity is single-quoted everywhere, including the markers:
+            # inside double quotes PowerShell would evaluate $(...) in it.
+            f"""Write-Output ('WARDEN_MAILBOX_START:' + {identity})
 try {{
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $true
     Set-Mailbox -Identity {identity} -EmailAddresses @{{{email_addresses}}}
     Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false
-    Write-Output "WARDEN_MAILBOX_OK:{plan.identity}"
+    Write-Output ('WARDEN_MAILBOX_OK:' + {identity})
 }} catch {{
     try {{ Set-Mailbox -Identity {identity} -IsExchangeCloudManaged $false }} catch {{ }}
-    Write-Output "WARDEN_MAILBOX_FAIL:{plan.identity}:$($_.Exception.Message)"
+    Write-Output ('WARDEN_MAILBOX_FAIL:' + {identity} + ':' + $_.Exception.Message)
     $script:failCount++
     if ($script:failCount -ge {int(stop_after_failures)}) {{
         throw "Warden batch circuit breaker tripped after {int(stop_after_failures)} consecutive failures."
@@ -261,15 +266,18 @@ def build_batch_fetch_mailbox_script(
     for identity in identities:
         identity_q = _ps_quote(identity)
         blocks.append(
-            f"""Write-Output "WARDEN_MAILBOX_START:{identity}"
+            # The identity stays single-quoted in every position. These marker
+            # lines used to put it raw inside double quotes, where PowerShell
+            # evaluates $(...) - so a mailbox identity was code.
+            f"""Write-Output ('WARDEN_MAILBOX_START:' + {identity_q})
 try {{
     $mbx = Get-Mailbox -Identity {identity_q}
     foreach ($addr in $mbx.EmailAddresses) {{
-        Write-Output "WARDEN_PROXY:{identity}:$addr"
+        Write-Output ('WARDEN_PROXY:' + {identity_q} + ':' + [string]$addr)
     }}
-    Write-Output "WARDEN_MAILBOX_OK:{identity}"
+    Write-Output ('WARDEN_MAILBOX_OK:' + {identity_q})
 }} catch {{
-    Write-Output "WARDEN_MAILBOX_FAIL:{identity}:$($_.Exception.Message)"
+    Write-Output ('WARDEN_MAILBOX_FAIL:' + {identity_q} + ':' + $_.Exception.Message)
 }}"""
         )
 

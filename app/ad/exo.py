@@ -5,6 +5,7 @@ from __future__ import annotations
 import platform
 from typing import Any
 
+from app.ad.powershell import ps_quote
 from app.ad.sync import AdSyncError, _run_powershell, _winrm_invoke_script
 
 
@@ -69,7 +70,8 @@ def run_exo_script(
 
 
 def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    # Kept as a name for the call sites; the rules live in app.ad.powershell.
+    return ps_quote(value)
 
 
 def build_fetch_mailbox_script(

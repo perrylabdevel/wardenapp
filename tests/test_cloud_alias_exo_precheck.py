@@ -27,7 +27,7 @@ def test_batch_fetch_script_contains_identities() -> None:
         certificate_thumbprint="THUMB",
         organization="mvsu.onmicrosoft.com",
     )
-    assert "WARDEN_MAILBOX_START:a@mvsu.edu" in script
+    assert "Write-Output ('WARDEN_MAILBOX_START:' + 'a@mvsu.edu')" in script
     assert "Get-Mailbox -Identity 'b@mvsu.edu'" in script
 
 

@@ -15,6 +15,19 @@ from app.transform.sync_diagnose import (
 DN = "CN=Mikayla Carter,OU=DirsyncTesting OU,DC=mvsu,DC=edu"
 
 
+class _AdHasDn:
+    """An AD client that knows DN — diagnose_sync refuses a DN AD does not have."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def find_user_by_dn(self, dn):
+        return MagicMock(dn=DN) if dn.lower() == DN.lower() else None
+
+
 def payload(**overrides: object) -> dict[str, object]:
     base = {
         "SyncCycleEnabled": True,
@@ -424,6 +437,7 @@ def test_diagnose_sync_service_interprets_the_payload(mock_cloud_check) -> None:
     service.editor_cfg = {"enabled": True}
     service.config = {"adsync": {"enabled": True, "execution": "winrm", "winrm_host": "MVSU-AZURE"}}
     service.settings = MagicMock(ad_bind_user="svc", ad_bind_password="pw")
+    service._ad_client = lambda: _AdHasDn()
 
     with patch(
         "app.ad.sync.diagnose_object_sync",
@@ -444,6 +458,7 @@ def test_diagnose_sync_survives_a_failing_cloud_check(mock_cloud_check) -> None:
     service.editor_cfg = {"enabled": True}
     service.config = {"adsync": {"enabled": True, "execution": "local"}}
     service.settings = MagicMock(ad_bind_user="svc", ad_bind_password="pw")
+    service._ad_client = lambda: _AdHasDn()
 
     with patch(
         "app.ad.sync.diagnose_object_sync",

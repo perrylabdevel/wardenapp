@@ -10,6 +10,8 @@ import uuid
 from enum import Enum
 from typing import Any
 
+from app.ad.powershell import ps_escape_single_quoted, safe_executable_path
+
 
 class SyncPolicyType(str, Enum):
     DELTA = "delta"
@@ -47,6 +49,9 @@ def host_matches(expected: str) -> bool:
 
 
 def _adsync_script(policy: str) -> str:
+    # Unquoted in the script, so only the two values the cmdlet accepts.
+    if policy not in {"Delta", "Initial"}:
+        raise AdSyncError(f"Unknown sync policy {policy!r}.")
     return f"""
 Import-Module ADSync
 Start-ADSyncSyncCycle -PolicyType {policy}
@@ -504,7 +509,8 @@ $message = 'Full sync cycle started. It re-evaluates every object, so expect it 
 
 
 def _escape_ps_single_quoted(value: str) -> str:
-    return value.replace("'", "''")
+    # Kept as a name for the call sites; the rules live in app.ad.powershell.
+    return ps_escape_single_quoted(value)
 
 
 def _credential_env(bind_user: str, bind_password: str, adsync: dict[str, Any]) -> dict[str, str]:
@@ -662,6 +668,12 @@ def _winrm_invoke_script_via_scheduled_task(
     A one-shot scheduled task running as SYSTEM on the sync host does answer,
     which is the only remote path that can read run history from here.
     """
+    # The path is written into an expandable here-string on the sync host
+    # below, where quoting would not help, so it must be a plain path.
+    try:
+        powershell_path = safe_executable_path(powershell_path)
+    except ValueError as exc:
+        raise AdSyncError(str(exc)) from exc
     escaped_host = _escape_ps_single_quoted(remote_host)
     task_id = uuid.uuid4().hex
     script_b64 = base64.b64encode(inner_script.encode("utf-8-sig")).decode("ascii")

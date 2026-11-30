@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from app.ad.deleted_search import DeletedUserSearch
+from app.ad.powershell import normalize_guid
 from app.ad.recycle_bin import RecycleBinError, read_recycle_bin_status, restore_ad_object
 from app.audit.logger import ImportJob
 from app.services.base import ConfigBackedService
@@ -410,6 +411,17 @@ class AdRecycleService(ConfigBackedService):
                 "last_known_parent": item.get("last_known_parent") or item.get("lastKnownParent") or "",
             }
 
+            if guid:
+                try:
+                    guid = normalize_guid(guid)
+                except ValueError:
+                    guid = ""
+                    row["status"] = "FAILED"
+                    row["details"] = f"object_guid {row['object_guid']!r} is not a GUID"
+                    row["messages"] = [row["details"]]
+                    job.rows.append(row)
+                    self._save_progress(job)
+                    continue
             if not guid:
                 row["status"] = "FAILED"
                 row["details"] = "object_guid is required"
