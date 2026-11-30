@@ -461,6 +461,23 @@ class AuditLogger:
             jobs[item["job_id"]] = item
             self._write_index(jobs)
 
+    def _close_interrupted_licensing(self, job: ImportJob) -> None:
+        message = (
+            "The server stopped while M365 licenses were being assigned for this import. "
+            "Run Assign M365 licenses again: accounts already licensed read as ALREADY_ASSIGNED, "
+            "so a second pass only does what the first did not."
+        )
+        job.summary = {k: v for k, v in (job.summary or {}).items() if not k.startswith("PROGRESS_")}
+        job.licensing = {**(job.licensing or {}), "status": PROGRESS_INTERRUPTED, "message": message}
+        job.issues.append(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "code": "LICENSING_INTERRUPTED",
+                "message": message,
+            }
+        )
+        self.save_job(job)
+
     def running_job_ids(self) -> list[str]:
         return [
             str(item.get("job_id") or "")
@@ -483,6 +500,12 @@ class AuditLogger:
         for job_id in self.running_job_ids():
             job = self.load_job(job_id)
             if job is None:
+                continue
+            if (job.summary or {}).get("PROGRESS_PHASE") == "licensing":
+                # The import itself finished; only the licence pass after it
+                # was cut off. Say that, and leave the job's own result alone.
+                self._close_interrupted_licensing(job)
+                closed.append(job_id)
                 continue
             done = len(job.rows)
             total = int((job.summary or {}).get("PROGRESS_TOTAL") or 0)

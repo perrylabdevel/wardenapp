@@ -263,3 +263,116 @@ def test_update_is_refused_while_a_job_runs_before_touching_code(busy_server) ->
         refused = client.post("/api/server/update")
         assert refused.status_code == 409
         apply.assert_not_called()
+
+
+# ---------- POST /api/jobs/{id}/assign-licenses with background: true ----------
+
+
+def _imported_job(svc, count=3):
+    return svc.execute_import(_rows(count), source_files=["students.csv"], dry_run=False)
+
+
+def _wait_for_licensing(client, job_id, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        meta = client.get(f"/api/jobs/{job_id}", params={"include_rows": "false"}).json()
+        if (meta.get("licensing") or {}).get("status") != "running":
+            return meta
+        time.sleep(0.05)
+    raise AssertionError("licence pass never finished")
+
+
+def test_a_background_licence_pass_answers_at_once_and_records_its_result(api, monkeypatch) -> None:
+    client, svc, _directory = api
+    job = _imported_job(svc)
+    gate = threading.Event()
+
+    def assign(self, job, **kwargs):
+        gate.wait(5)
+        job.summary["LICENSE_ASSIGNED"] = 3
+        return {"status": "completed", "summary": {"ASSIGNED": 3}, "message": ""}
+
+    monkeypatch.setattr(type(svc), "assign_licenses_for_job", assign)
+    started = client.post(f"/api/jobs/{job.job_id}/assign-licenses", json={"background": True}).json()
+    assert started["licensing"]["status"] == "running"
+    # Visible to restart / update / the startup sweep while it runs.
+    assert svc.audit.running_job_ids() == [job.job_id]
+
+    gate.set()
+    meta = _wait_for_licensing(client, job.job_id)
+    assert meta["licensing"]["status"] == "completed"
+    assert meta["summary"] == {"CREATED": 3, "LICENSE_ASSIGNED": 3}
+    # The job file is written before the index entry, so give the index a beat.
+    deadline = time.time() + 5
+    while svc.audit.running_job_ids() and time.time() < deadline:
+        time.sleep(0.02)
+    assert svc.audit.running_job_ids() == []
+
+
+def test_a_second_request_attaches_to_the_running_pass(api, monkeypatch) -> None:
+    client, svc, _directory = api
+    job = _imported_job(svc)
+    gate = threading.Event()
+    calls = []
+
+    def assign(self, job, **kwargs):
+        calls.append(job.job_id)
+        gate.wait(5)
+        return {"status": "completed", "summary": {}, "message": ""}
+
+    monkeypatch.setattr(type(svc), "assign_licenses_for_job", assign)
+    client.post(f"/api/jobs/{job.job_id}/assign-licenses", json={"background": True})
+    again = client.post(f"/api/jobs/{job.job_id}/assign-licenses", json={"background": True}).json()
+    assert again["licensing"]["status"] == "running"
+    gate.set()
+    _wait_for_licensing(client, job.job_id)
+    assert calls == [job.job_id], "a retry started a second pass over the same accounts"
+
+
+def test_a_licence_pass_that_raises_is_recorded_as_failed(api, monkeypatch) -> None:
+    client, svc, _directory = api
+    job = _imported_job(svc)
+
+    def assign(self, job, **kwargs):
+        raise RuntimeError("Graph token request refused")
+
+    monkeypatch.setattr(type(svc), "assign_licenses_for_job", assign)
+    client.post(f"/api/jobs/{job.job_id}/assign-licenses", json={"background": True})
+    meta = _wait_for_licensing(client, job.job_id)
+    assert meta["licensing"]["status"] == "failed"
+    assert "Graph token request refused" in meta["licensing"]["message"]
+    assert "PROGRESS_STATUS" not in meta["summary"]
+
+
+def test_a_licence_pass_cut_off_by_a_restart_is_closed_as_such(tmp_path) -> None:
+    from app.api.routes import _mark_licensing_running
+
+    svc = service(tmp_path, FakeDirectory())
+    job = _imported_job(svc)
+    _mark_licensing_running(svc.audit, job)  # then the process dies
+
+    assert svc.audit.mark_interrupted_jobs() == [job.job_id]
+    reloaded = svc.audit.load_job(job.job_id)
+    # The import itself finished; only the licence pass is reported cut off.
+    assert reloaded.summary == {"CREATED": 3}
+    assert reloaded.licensing["status"] == "interrupted"
+    assert reloaded.issues[-1]["code"] == "LICENSING_INTERRUPTED"
+    assert all(row["status"] == "CREATED" for row in reloaded.rows)
+
+
+def test_restart_names_a_running_licence_pass(tmp_path, monkeypatch) -> None:
+    from app.api import routes
+    from app.api.routes import _mark_licensing_running
+    from app.server_supervision import MODE_WINSW, Supervision
+
+    svc = service(tmp_path, FakeDirectory())
+    job = _imported_job(svc)
+    _mark_licensing_running(svc.audit, job)
+    monkeypatch.setattr(routes, "_get_audit", lambda: svc.audit)
+    test_app = FastAPI()
+    test_app.include_router(routes.router)
+    supervision = Supervision(mode=MODE_WINSW, service_id="Warden", wrapper_path="C:/Warden/Warden.exe")
+    with patch("app.api.routes.detect_supervision", return_value=supervision):
+        refused = TestClient(test_app).post("/api/server/restart")
+    assert refused.status_code == 409
+    assert "licensing" in refused.json()["detail"]

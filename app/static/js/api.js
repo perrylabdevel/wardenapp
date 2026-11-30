@@ -470,16 +470,60 @@ export function jobExportUrl(jobId, { status = "", q = "", sort = "", order = "a
   return `/api/jobs/${encodeURIComponent(jobId)}/export?${params}`;
 }
 
-export async function assignJobLicenses(jobId, { syncCompleted = false, syncWait = null } = {}) {
+/**
+ * One licence pass over an import job's created accounts.
+ *
+ * Runs on the server and is followed here: the pass waits for Entra to see
+ * the accounts and makes several Graph calls per account, so a large import's
+ * pass outlasted the reverse proxy when it was one request. Resolves to the
+ * job with its finished `licensing`, the shape the request used to return. A
+ * second call while a pass is running attaches to it rather than starting
+ * another, so retrying after a dropped connection is safe.
+ */
+export async function assignJobLicenses(jobId, {
+  syncCompleted = false,
+  syncWait = null,
+  onProgress,
+  pollMs = 3000,
+  maxMissedPolls = 30,
+} = {}) {
   const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/assign-licenses`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       sync_completed: syncCompleted,
       sync_wait: syncWait,
+      background: true,
     }),
   });
-  return parseJson(response);
+  let current = await parseJson(response);
+  let missed = 0;
+  const startedAt = Date.now();
+  while (String(current.licensing?.status || "") === "running") {
+    onProgress?.({
+      elapsed: Math.round((Date.now() - startedAt) / 1000),
+      message: current.licensing?.message || "",
+    });
+    await sleep(pollMs);
+    try {
+      current = await fetchJob(jobId, { includeRows: false });
+      missed = 0;
+    } catch (err) {
+      missed += 1;
+      if (missed >= maxMissedPolls) {
+        throw new Error(
+          `Lost contact with the server during license assignment for job ${jobId} `
+          + `(${err.message || err}). It may still be running — check the job in Jobs.`,
+        );
+      }
+    }
+  }
+  if (String(current.licensing?.status || "") === "interrupted") {
+    throw new Error(current.licensing.message || "License assignment was interrupted.");
+  }
+  // The finished job, rows included, as the synchronous request returned it.
+  const finished = await fetchJob(jobId);
+  return { ...finished, licensing: finished.licensing || current.licensing };
 }
 
 /** Record a staged import's sync outcome on its job.
@@ -714,11 +758,18 @@ export async function assignJobLicensesUntilComplete(jobId, {
   syncWait,
   pollSeconds = 15,
   maxAttempts = 0,
+  // Passes in a row that end "failed, retriable" with no fewer accounts
+  // pending. The failed branch had no progress check at all, so with
+  // maxAttempts 0 (the default) an account AD Connect never carries — one in
+  // a filtered OU — was retried every 15 seconds for as long as the tab stayed
+  // open. About five minutes of nothing changing is an answer.
+  maxStalledAttempts = 20,
   onProgress,
 } = {}) {
   let attempt = 0;
   const poll = pollSeconds ?? 15;
   let lastPending = Infinity;
+  let stalled = 0;
 
   while (!maxAttempts || attempt < maxAttempts) {
     attempt += 1;
@@ -732,6 +783,10 @@ export async function assignJobLicensesUntilComplete(jobId, {
     const result = await assignJobLicenses(jobId, {
       syncCompleted: syncWait?.status === "completed",
       syncWait,
+      onProgress: ({ elapsed }) => onProgress?.({
+        attempt,
+        message: `License pass ${attempt} running on the server — ${elapsed}s`,
+      }),
     });
     const lic = result.licensing || {};
     const pending = Number(lic.entra_wait?.pending?.length ?? 0);
@@ -744,9 +799,10 @@ export async function assignJobLicensesUntilComplete(jobId, {
     // account that never arrives would otherwise be waited on forever, since
     // licensing.assign_max_attempts is 0 (unbounded) by default.
     const progressing = pending > 0 && pending < lastPending;
+    stalled = pending < lastPending ? 0 : stalled + 1;
     lastPending = pending;
 
-    if (lic.status === "failed" && retriable) {
+    if (lic.status === "failed" && retriable && stalled < maxStalledAttempts) {
       onProgress?.({
         attempt,
         message: lic.message || "Accounts not visible in Entra yet — retrying…",

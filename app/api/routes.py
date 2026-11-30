@@ -480,6 +480,8 @@ class JobAdsyncRequest(BaseModel):
 class AssignLicensesRequest(BaseModel):
     sync_completed: bool = False
     sync_wait: dict[str, Any] | None = None
+    # Return at once and assign in a server thread; follow job.licensing.
+    background: bool = False
 
 
 class AdRecycleSearchRequest(BaseModel):
@@ -625,7 +627,7 @@ def _refuse_while_jobs_run(force: bool, verb: str) -> None:
     for job_id in running[:5]:
         meta = audit.load_job_meta(job_id) or {}
         summary = meta.get("summary") or {}
-        progress = ""
+        progress = f", {summary['PROGRESS_PHASE']}" if summary.get("PROGRESS_PHASE") else ""
         if summary.get("PROGRESS_TOTAL"):
             progress = f", {summary.get('PROGRESS_DONE', 0)}/{summary.get('PROGRESS_TOTAL')} rows"
         described.append(f"{meta.get('run_type', 'job')} {job_id[:8]}{progress}")
@@ -2428,6 +2430,33 @@ async def assign_job_licenses(job_id: str, request: AssignLicensesRequest | None
         raise HTTPException(status_code=400, detail="No CREATED accounts in this job to license")
 
     service = get_service()
+
+    if body.background:
+        # A licence pass waits for Entra to see the accounts and then makes
+        # several Graph calls per account, so 3,000 of them outlast any reverse
+        # proxy. Run it here, and let the browser follow job.licensing.
+        with _LICENSING_LOCK:
+            if job_id in _LICENSING_RUNNING:
+                # Already under way — a retry after a dropped connection must
+                # attach to it, not start a second pass over the same accounts.
+                current = audit.load_job(job_id) or job
+                return {**_job_response(current, include_rows=False), "background": True}
+            _LICENSING_RUNNING.add(job_id)
+        try:
+            _mark_licensing_running(audit, job)
+        except Exception:
+            with _LICENSING_LOCK:
+                _LICENSING_RUNNING.discard(job_id)
+            raise
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run,
+            args=(_assign_licenses_in_background, service, audit, job_id, body),
+            name=f"licence-{job_id[:8]}",
+            daemon=True,
+        ).start()
+        return {**_job_response(job, include_rows=False), "background": True}
+
     try:
         license_result = await asyncio.to_thread(
             service.assign_licenses_for_job,
@@ -2444,6 +2473,54 @@ async def assign_job_licenses(job_id: str, request: AssignLicensesRequest | None
     response = _job_response(job)
     response["licensing"] = license_result
     return response
+
+
+_LICENSING_LOCK = threading.Lock()
+#: Import jobs whose licence pass is running in this process.
+_LICENSING_RUNNING: set[str] = set()
+
+
+def _mark_licensing_running(audit: Any, job: Any) -> None:
+    """Mark the job busy where restart, update and the startup sweep look.
+
+    `licensing.status` is what the browser follows. PROGRESS_STATUS on the
+    summary is what makes a restart refuse and the next startup close the pass
+    out — the same marker every other background job uses. Both come off when
+    the pass ends.
+    """
+    job.licensing = {
+        **(job.licensing or {}),
+        "status": "running",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "message": "Waiting for Entra, then assigning M365 licenses…",
+    }
+    job.summary = {
+        **{k: v for k, v in (job.summary or {}).items() if not k.startswith("PROGRESS_")},
+        "PROGRESS_STATUS": "running",
+        "PROGRESS_PHASE": "licensing",
+    }
+    audit.save_job_meta(job)
+
+
+def _assign_licenses_in_background(service: Any, audit: Any, job_id: str, body: AssignLicensesRequest) -> None:
+    try:
+        job = audit.load_job(job_id)
+        try:
+            result = service.assign_licenses_for_job(
+                job,
+                after_sync=False,
+                sync_wait=body.sync_wait,
+                require_sync_completed=body.sync_completed,
+            )
+        except Exception as exc:
+            _import_logger.exception("Background licence pass for %s stopped", job_id)
+            result = {"status": "failed", "message": f"License assignment stopped: {exc}"}
+        job.licensing = result
+        job.summary = {k: v for k, v in (job.summary or {}).items() if not k.startswith("PROGRESS_")}
+        audit.save_job(job)
+    finally:
+        with _LICENSING_LOCK:
+            _LICENSING_RUNNING.discard(job_id)
 
 
 @router.get("/jobs/{job_id}/report/{report_type}")
