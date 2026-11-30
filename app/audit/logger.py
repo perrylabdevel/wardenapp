@@ -488,6 +488,34 @@ class AuditLogger:
     def job_count(self) -> int:
         return len(self._sorted_items())
 
+    def query_jobs(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        run_type: str = "",
+        mode: str = "",
+        q: str = "",
+        exclude_run_types: set[str] | frozenset[str] = frozenset(),
+    ) -> tuple[list[dict[str, Any]], int]:
+        """One page of the filtered job index, plus how many jobs matched.
+
+        The Jobs workspace used to download the whole index and filter it in the
+        browser, so a narrowed view still paid for every retained job.
+        """
+        from app.audit.job_rows import filter_job_index
+
+        items = filter_job_index(
+            self._sorted_items(),
+            run_type=run_type,
+            mode=mode,
+            q=q,
+            exclude_run_types=exclude_run_types,
+        )
+        start = max(0, offset)
+        page = items[start:] if limit <= 0 else items[start : start + limit]
+        return page, len(items)
+
     #: Row fields that identify the same person as an AD account does. A job
     #: written by the importer carries the campus ID as `extension_attribute3`;
     #: one written from a paste list calls it `student_id`.

@@ -333,11 +333,19 @@ export async function runAdAudit({ searchBase, staleDays, refresh = false }) {
   return parseJson(response);
 }
 
-export async function fetchJobHistory(limit = 50, offset = 0) {
+export async function fetchJobHistory(
+  limit = 50,
+  offset = 0,
+  { runType = "", mode = "", q = "", excludeRunTypes = [] } = {},
+) {
   const params = new URLSearchParams({
     limit: String(limit),
     offset: String(offset),
   });
+  if (runType) params.set("run_type", runType);
+  if (mode) params.set("mode", mode);
+  if (q) params.set("q", q);
+  if (excludeRunTypes.length) params.set("exclude_run_types", excludeRunTypes.join(","));
   const response = await fetch(`/api/jobs?${params}`);
   return parseJson(response);
 }

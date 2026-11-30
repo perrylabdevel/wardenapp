@@ -186,12 +186,21 @@ def filter_job_index(
     run_type: str = "",
     mode: str = "",
     q: str = "",
+    exclude_run_types: set[str] | frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """Filter job index items with the same semantics as the Jobs workspace list."""
+    """Filter job index items with the same semantics as the Jobs workspace list.
+
+    `exclude_run_types` is the list's "hide previews / hide AD sync jobs"
+    checkboxes. An explicit `run_type` wins over it: picking "Preview" from the
+    type filter while previews are hidden should show previews, not nothing.
+    """
     run_type_key = run_type.strip()
     mode_key = mode.strip().lower()
     query = q.strip().lower()
     filtered = items
+    excluded = {name for name in exclude_run_types if name} - {run_type_key}
+    if excluded:
+        filtered = [item for item in filtered if str(item.get("run_type") or "") not in excluded]
     if run_type_key:
         filtered = [item for item in filtered if str(item.get("run_type") or "") == run_type_key]
     if mode_key == "live":

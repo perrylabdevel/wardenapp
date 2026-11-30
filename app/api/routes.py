@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import os
 import shutil
@@ -2046,14 +2047,41 @@ def list_jobs(
     request: Request,
     limit: int = Query(default=50, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
+    run_type: str = Query(default=""),
+    mode: str = Query(default=""),
+    q: str = Query(default=""),
+    exclude_run_types: str = Query(default="", description="Comma-separated run types to leave out"),
 ) -> Response:
+    """One page of the job index, filtered server-side.
+
+    `total` is every retained job; `matched` is how many pass the filters, so a
+    client can page through a narrowed list without downloading the rest.
+    """
     audit = _get_audit()
-    etag = f'W/"{audit.index_mtime():.0f}-{limit}-{offset}"'
+    excluded = frozenset(part.strip() for part in exclude_run_types.split(",") if part.strip())
+    query_key = hashlib.sha1(
+        "\x1f".join([run_type, mode, q, ",".join(sorted(excluded))]).encode("utf-8")
+    ).hexdigest()[:12]
+    etag = f'W/"{audit.index_mtime():.0f}-{limit}-{offset}-{query_key}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
-    jobs = audit.list_jobs(limit=limit, offset=offset)
+    jobs, matched = audit.query_jobs(
+        limit=limit,
+        offset=offset,
+        run_type=run_type,
+        mode=mode,
+        q=q,
+        exclude_run_types=excluded,
+    )
     return JSONResponse(
-        {"jobs": jobs, "count": len(jobs), "total": audit.job_count(), "offset": offset, "limit": limit},
+        {
+            "jobs": jobs,
+            "count": len(jobs),
+            "total": audit.job_count(),
+            "matched": matched,
+            "offset": offset,
+            "limit": limit,
+        },
         headers={"ETag": etag, "Cache-Control": "no-cache"},
     )
 

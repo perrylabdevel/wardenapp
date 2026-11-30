@@ -114,6 +114,46 @@ def test_jobs_index_export_filters_match_list_semantics(client, audit) -> None:
     assert no_match.count("\n") == 1  # header only
 
 
+def test_jobs_list_filters_and_pages_server_side(client, audit) -> None:
+    imports = [_save_job(audit, run_type="import", dry_run=False) for _ in range(3)]
+    preview = _save_job(audit, run_type="preview", dry_run=True)
+    sync = _save_job(audit, run_type="adsync", dry_run=False)
+
+    page = client.get(
+        "/api/jobs", params={"limit": 2, "exclude_run_types": "preview,adsync"}
+    ).json()
+    assert page["total"] == 5
+    assert page["matched"] == 3
+    assert page["count"] == 2
+    rest = client.get(
+        "/api/jobs", params={"limit": 2, "offset": 2, "exclude_run_types": "preview,adsync"}
+    ).json()
+    paged = {item["job_id"] for item in page["jobs"] + rest["jobs"]}
+    assert paged == {job.job_id for job in imports}
+
+    # An explicit type wins over the hide-this-type checkbox.
+    previews = client.get(
+        "/api/jobs", params={"run_type": "preview", "exclude_run_types": "preview,adsync"}
+    ).json()
+    assert [item["job_id"] for item in previews["jobs"]] == [preview.job_id]
+
+    dry = client.get("/api/jobs", params={"mode": "dry"}).json()
+    assert dry["matched"] == 1
+    live = client.get("/api/jobs", params={"mode": "live", "q": sync.job_id}).json()
+    assert [item["job_id"] for item in live["jobs"]] == [sync.job_id]
+
+
+def test_jobs_list_etag_varies_with_filters(client, audit) -> None:
+    _save_job(audit, run_type="import")
+    first = client.get("/api/jobs", params={"run_type": "import"})
+    second = client.get("/api/jobs", params={"run_type": "cloud_audit"})
+    assert first.headers["etag"] != second.headers["etag"]
+    cached = client.get(
+        "/api/jobs", params={"run_type": "import"}, headers={"If-None-Match": first.headers["etag"]}
+    )
+    assert cached.status_code == 304
+
+
 # ---------- DELETE /api/jobs/{job_id} ----------
 
 

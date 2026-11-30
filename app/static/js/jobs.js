@@ -142,8 +142,20 @@ function sheetCellHtml(row, col) {
 }
 
 const RUNNING_POLL_MS = 5000;
+// The job list is paged from the server. It used to fetch up to 5000 jobs on
+// every visit (and every 5s while a job ran) and filter them in the browser, so
+// narrowing the list never made it cheaper.
+const JOB_LIST_PAGE = 100;
 
+// The loaded pages of the filtered list, newest first.
 let allJobs = [];
+// How many jobs pass the current filters on the server, and how many exist.
+let matchedJobs = 0;
+let retainedJobs = 0;
+// Every job seen on any page, by id — compare and the running poll need a job
+// that a later filter change may have scrolled out of `allJobs`.
+const knownJobs = new Map();
+let listRequestSeq = 0;
 let serverStats = null;
 let selectedJobId = "";
 let selectedMeta = null;
@@ -285,57 +297,55 @@ function columnsFor(runType, rows) {
   return applySavedColumnOrder(runType, keys.slice(0, 12));
 }
 
-function filteredJobs() {
-  const type = $("jobs-filter-type")?.value || "";
-  const mode = $("jobs-filter-mode")?.value || "";
-  const q = ($("jobs-filter-q")?.value || "").trim().toLowerCase();
-  const showPreviews = Boolean($("jobs-show-previews")?.checked);
-  const showSyncs = Boolean($("jobs-show-syncs")?.checked);
-  return allJobs.filter((job) => {
-    if (!showPreviews && job.run_type === "preview") return false;
-    if (!showSyncs && job.run_type === "adsync") return false;
-    if (type && job.run_type !== type) return false;
-    if (mode === "live" && job.dry_run) return false;
-    if (mode === "dry" && !job.dry_run) return false;
-    if (!q) return true;
-    const blob = [
-      job.job_id,
-      job.run_type,
-      job.target_ou,
-      ...(job.source_files || []),
-      compactSummary(job.summary),
-    ].join(" ").toLowerCase();
-    return blob.includes(q);
-  });
+/** The list filters, in the shape `fetchJobHistory` sends to the server. */
+function jobListFilters() {
+  const excludeRunTypes = [];
+  if (!$("jobs-show-previews")?.checked) excludeRunTypes.push("preview");
+  if (!$("jobs-show-syncs")?.checked) excludeRunTypes.push("adsync");
+  return {
+    runType: $("jobs-filter-type")?.value || "",
+    mode: $("jobs-filter-mode")?.value || "",
+    q: ($("jobs-filter-q")?.value || "").trim(),
+    excludeRunTypes,
+  };
+}
+
+function rememberJobs(jobs) {
+  for (const job of jobs) knownJobs.set(job.job_id, job);
+}
+
+function findJob(jobId) {
+  return knownJobs.get(jobId) || null;
 }
 
 function isJobRunning(job) {
   return String(job?.summary?.PROGRESS_STATUS || "") === "running";
 }
 
+function runningJobIds() {
+  if (serverStats) return serverStats.running || [];
+  return allJobs.filter(isJobRunning).map((job) => job.job_id);
+}
+
 function renderSnapshot() {
   const el = $("jobs-snapshot");
   if (!el) return;
-  const visible = filteredJobs();
-  const byType = {};
-  let failed = 0;
-  for (const job of allJobs) {
-    byType[job.run_type] = (byType[job.run_type] || 0) + 1;
-    if ((job.summary?.FAILED || 0) > 0) failed += 1;
-  }
-  const topTypes = Object.entries(byType)
+  const stats = serverStats;
+  const topTypes = Object.entries(stats?.by_type || {})
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4)
     .map(([key, count]) => `${count} ${key}`)
     .join(" · ");
-  const stats = serverStats;
-  const runningCount = stats ? (stats.running || []).length : allJobs.filter(isJobRunning).length;
+  const runningCount = runningJobIds().length;
+  const shown = allJobs.length < matchedJobs
+    ? `showing ${allJobs.length} of ${matchedJobs}`
+    : `showing ${matchedJobs}`;
   const parts = [
-    `${stats?.total ?? allJobs.length} retained`,
-    `showing ${visible.length}`,
+    `${stats?.total ?? retainedJobs} retained`,
+    shown,
   ];
   if (runningCount) parts.push(`${runningCount} running`);
-  const failedCount = stats?.with_failed ?? failed;
+  const failedCount = stats?.with_failed ?? 0;
   if (failedCount) parts.push(`${failedCount} with FAILED`);
   if (stats && Number(stats.last_7d)) parts.push(`${stats.last_7d} in last 7d`);
   if (topTypes) parts.push(topTypes);
@@ -346,7 +356,11 @@ function fillTypeFilter() {
   const select = $("jobs-filter-type");
   if (!select) return;
   const current = select.value;
-  const types = [...new Set(allJobs.map((job) => job.run_type).filter(Boolean))].sort();
+  // From the stats, not the loaded page: a type with no job in the first
+  // hundred is still a type you can filter to.
+  const types = Object.keys(serverStats?.by_type || {}).filter(Boolean);
+  if (current && !types.includes(current)) types.push(current);
+  types.sort();
   select.innerHTML = '<option value="">All types</option>'
     + types.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(runTypeLabel({ run_type: type }))}</option>`).join("");
   if (types.includes(current)) select.value = current;
@@ -355,12 +369,12 @@ function fillTypeFilter() {
 function renderJobList() {
   const el = $("jobs-list");
   if (!el) return;
-  const jobs = filteredJobs();
+  const jobs = allJobs;
   renderSnapshot();
   if (!jobs.length) {
     // Whether there are no jobs or no matches is a real difference: one is a
     // filter to loosen, the other is a history that has not happened yet.
-    const message = allJobs.length
+    const message = retainedJobs
       ? "No jobs match these filters."
       : "No jobs recorded yet — every run in every workspace lands here.";
     el.innerHTML = `<tr><td colspan="6" class="px-3 py-10 text-center text-[11px] theme-text-faint">${message}</td></tr>`;
@@ -406,6 +420,23 @@ function renderJobList() {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       choose();
+    });
+    el.appendChild(row);
+  }
+  if (allJobs.length < matchedJobs) {
+    const remaining = matchedJobs - allJobs.length;
+    const next = Math.min(JOB_LIST_PAGE, remaining);
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td colspan="6" class="px-3 py-3 text-center">
+        <button type="button" class="btn btn-secondary text-xs" data-jobs-load-more>
+          Load ${next} more <span class="theme-text-faint">(${remaining} not shown)</span>
+        </button>
+      </td>
+    `;
+    row.querySelector("[data-jobs-load-more]")?.addEventListener("click", (event) => {
+      withLoading(event.currentTarget, () => loadMoreJobs())
+        .catch((err) => showToast(String(err), "error"));
     });
     el.appendChild(row);
   }
@@ -958,13 +989,15 @@ function jobsWorkspaceVisible() {
 function scheduleRunningPoll() {
   clearTimeout(runningPollTimer);
   runningPollTimer = null;
-  if (!allJobs.some(isJobRunning) || !jobsWorkspaceVisible()) return;
+  if (!runningJobIds().length || !jobsWorkspaceVisible()) return;
   runningPollTimer = setTimeout(async () => {
     try {
-      const wasRunning = isJobRunning(allJobs.find((job) => job.job_id === selectedJobId));
-      await refreshJobsList();
-      const current = allJobs.find((job) => job.job_id === selectedJobId);
-      if (selectedJobId && current && wasRunning && !isJobRunning(current) && !compareMode) {
+      const wasRunning = Boolean(selectedJobId) && runningJobIds().includes(selectedJobId);
+      // Re-read what is on screen, not more: a poll every five seconds that
+      // grew with the history is how this screen got slow in the first place.
+      await refreshJobsList({ keepLoaded: true });
+      const stillRunning = runningJobIds().includes(selectedJobId);
+      if (selectedJobId && wasRunning && !stillRunning && !compareMode) {
         // Selected job just finished — reload its final meta + rows.
         await openJob(selectedJobId);
       }
@@ -1074,8 +1107,8 @@ function renderComparePanel() {
     body.innerHTML = "";
     return;
   }
-  const a = allJobs.find((job) => job.job_id === compareIds[0]);
-  const b = allJobs.find((job) => job.job_id === compareIds[1]);
+  const a = findJob(compareIds[0]);
+  const b = findJob(compareIds[1]);
   if (!a || !b) {
     body.innerHTML = "";
     return;
@@ -1807,16 +1840,50 @@ async function assignLicensesFromJobs(button) {
   }, { loadingLabel: "Assigning licenses…" });
 }
 
-export async function refreshJobsList() {
+/**
+ * Reload the job list from the first page with the current filters.
+ *
+ * `keepLoaded` re-reads as many jobs as are already on screen (for Refresh and
+ * the running poll, so "Load more" is not undone under the operator); without
+ * it the list starts again at one page, which is what a filter change wants.
+ */
+export async function refreshJobsList({ keepLoaded = false } = {}) {
+  const limit = keepLoaded
+    ? Math.min(5000, Math.max(JOB_LIST_PAGE, allJobs.length))
+    : JOB_LIST_PAGE;
+  const seq = ++listRequestSeq;
   const [data, stats] = await Promise.all([
-    fetchJobHistory(5000, 0),
+    fetchJobHistory(limit, 0, jobListFilters()),
     fetchJobStats().catch(() => null),
   ]);
+  // A slower, older request (typing in the search box) must not overwrite a
+  // newer answer.
+  if (seq !== listRequestSeq) return;
   serverStats = stats;
   allJobs = data.jobs || [];
+  matchedJobs = Number(data.matched ?? allJobs.length);
+  retainedJobs = Number(data.total ?? allJobs.length);
+  rememberJobs(allJobs);
   fillTypeFilter();
   renderJobList();
   scheduleRunningPoll();
+}
+
+async function loadMoreJobs() {
+  const seq = listRequestSeq;
+  const data = await fetchJobHistory(JOB_LIST_PAGE, allJobs.length, jobListFilters());
+  if (seq !== listRequestSeq) return;
+  const seen = new Set(allJobs.map((job) => job.job_id));
+  const fresh = (data.jobs || []).filter((job) => !seen.has(job.job_id));
+  allJobs = allJobs.concat(fresh);
+  matchedJobs = Number(data.matched ?? matchedJobs);
+  retainedJobs = Number(data.total ?? retainedJobs);
+  rememberJobs(fresh);
+  renderJobList();
+}
+
+function reloadJobList() {
+  refreshJobsList().catch((err) => showToast(String(err), "error"));
 }
 
 export async function openJobInJobsWorkspace(jobId) {
@@ -1851,14 +1918,16 @@ export function wireJobsDashboard() {
   });
 
   $("jobs-refresh-btn")?.addEventListener("click", () => {
-    refreshJobsList().catch((err) => showToast(String(err), "error"));
+    refreshJobsList({ keepLoaded: true }).catch((err) => showToast(String(err), "error"));
   });
+  // The filters are applied by the server now, so changing one is a fetch of
+  // the first page rather than a re-render of everything already downloaded.
   ["jobs-filter-type", "jobs-filter-mode", "jobs-show-previews", "jobs-show-syncs"].forEach((id) => {
-    $(id)?.addEventListener("change", () => renderJobList());
+    $(id)?.addEventListener("change", reloadJobList);
   });
   $("jobs-filter-q")?.addEventListener("input", () => {
     clearTimeout(rowFilterTimer);
-    rowFilterTimer = setTimeout(() => renderJobList(), 200);
+    rowFilterTimer = setTimeout(reloadJobList, 300);
   });
   // A tag in the report sheet fills in the row filter it corresponds to and
   // re-queries. Both filters are server-side here, so this is a reload rather
@@ -1966,8 +2035,11 @@ export function onJobsWorkspaceShown() {
   refreshJobsList()
     .then(async () => {
       const saved = sessionStorage.getItem("jobs.selectedJobId") || selectedJobId;
-      if (saved && allJobs.some((job) => job.job_id === saved)) {
-        await openJob(saved);
+      // The saved job may be older than the first page, so ask for it directly
+      // rather than requiring it to be in the loaded list; a deleted one just
+      // stays closed.
+      if (saved) {
+        await openJob(saved).catch(() => sessionStorage.removeItem("jobs.selectedJobId"));
       }
     })
     .catch((err) => showToast(String(err), "error"));
