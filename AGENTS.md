@@ -122,7 +122,18 @@ batch. Covered by `tests/test_import_gate.py`.
    other prefix (`x500`, `SIP`, `SPO`, `EUM`, migration tools) is system-owned and must be preserved
    by heal and never reported as drift. `is_preserved_proxy_address` is "not smtp", deliberately not
    an allowlist: an allowlist made each unseen prefix a false positive that a heal would then strip.
-7. **Entra protects directory-role holders.** No application permission lets you delete, disable, or
+7. **Graph: a 404 on a write is a failure, and only safe requests are repeated.** Every Graph call
+   goes through `GraphHttp.send` (`app/azure/graph_http.py`): one long-lived connection per client,
+   429 retried for any method honouring `Retry-After`, 502/503/504 and timeouts retried only for
+   GET/PUT/PATCH/DELETE or a POST declared `idempotent=True` (`assignLicense` is; `sendMail` and
+   `restore` are not), a connection that never opened retried for anything. `_request` used to
+   return `{}` on *any* 404, so a restore/enable/licence write to a vanished object was reported
+   as RESTORED/ENABLED/ASSIGNED; now only a GET's 404 means "not found" and a write raises
+   `GraphNotFound`. A timed-out `sendMail` returns `SendResult(uncertain=True)` worded "may have
+   been delivered — check Sent Items", because re-sending blind mails the student twice.
+   Tested against `httpx.MockTransport` in `tests/test_graph_directory.py` and
+   `tests/test_mail_sender_http.py`.
+8. **Entra protects directory-role holders.** No application permission lets you delete, disable, or
    enable an account holding a directory role — Graph answers `Authorization_RequestDenied`
    regardless of consent. Cloud remediation looks the roles up and names them in the failed row
    (`_explain_graph_failure`); a batch where *every* row fails that way is a missing grant instead.

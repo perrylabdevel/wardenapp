@@ -485,6 +485,7 @@ class SsoDispatchService(ConfigBackedService):
                 # recipients: nobody in the list learns who else received it,
                 # which matters when the list is a student and a parent.
                 result = SendResult(sent=True, detail="")
+                delivered: list[str] = []
                 for recipient in addresses:
                     message = compose_sso_document(
                         display_name=document.display_name,
@@ -505,12 +506,18 @@ class SsoDispatchService(ConfigBackedService):
                     except Exception as exc:  # transport blew up rather than declining
                         result = SendResult(sent=False, detail=str(exc))
                     if not result.sent:
-                        # Report the address that failed, not just that one did.
+                        # Report the address that failed, not just that one did
+                        # — and which ones already have it, so a re-send can
+                        # leave them out instead of mailing them twice.
                         if len(addresses) > 1:
+                            already = f" (already sent to {', '.join(delivered)})" if delivered else ""
                             result = SendResult(
-                                sent=False, detail=f"{recipient}: {result.detail}"
+                                sent=False,
+                                detail=f"{recipient}: {result.detail}{already}",
+                                uncertain=result.uncertain,
                             )
                         break
+                    delivered.append(recipient)
 
                 if result.sent:
                     row["status"] = STATUS_SENT

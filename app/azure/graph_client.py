@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 import msal
+
+from app.azure.graph_http import (
+    GraphHttp,
+    GraphNotFound,
+    GraphRequestError,
+    graph_error_detail,
+    raise_for_graph_error,
+)
+
+__all__ = ["GraphDirectoryClient", "GraphSignInClient", "GraphNotFound", "GraphRequestError"]
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 GRAPH_BETA_ROOT = "https://graph.microsoft.com/beta"
@@ -39,20 +50,34 @@ class GraphSignInSnapshot:
 
 
 class GraphSignInClient:
-    def __init__(self, tenant_id: str, client_id: str, client_secret: str) -> None:
+    def __init__(
+        self,
+        tenant_id: str,
+        client_id: str,
+        client_secret: str,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.tenant_id = tenant_id.strip()
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
+        self._msal_app: msal.ConfidentialClientApplication | None = None
+        self._transport = transport
+        self._sleep = sleep
         if not all([self.tenant_id, self.client_id, self.client_secret]):
             raise ValueError("Azure Graph credentials are incomplete")
 
     def _access_token(self) -> str:
-        app = msal.ConfidentialClientApplication(
-            self.client_id,
-            authority=f"https://login.microsoftonline.com/{self.tenant_id}",
-            client_credential=self.client_secret,
-        )
-        result = app.acquire_token_for_client(scopes=GRAPH_SCOPES)
+        # One MSAL application per client, so its token cache is used: a new
+        # application per call fetched a new token for every request.
+        if self._msal_app is None:
+            self._msal_app = msal.ConfidentialClientApplication(
+                self.client_id,
+                authority=f"https://login.microsoftonline.com/{self.tenant_id}",
+                client_credential=self.client_secret,
+            )
+        result = self._msal_app.acquire_token_for_client(scopes=GRAPH_SCOPES)
         token = result.get("access_token")
         if not token:
             error = result.get("error_description") or result.get("error") or "unknown error"
@@ -61,8 +86,6 @@ class GraphSignInClient:
 
     def fetch_sign_in_by_identity(self) -> GraphSignInSnapshot:
         """Map lowercased UPN/mail to the most recent Entra ID sign-in timestamp."""
-        token = self._access_token()
-        headers = {"Authorization": f"Bearer {token}"}
         lookup: dict[str, datetime] = {}
         url = (
             f"{GRAPH_ROOT}/users?$select=userPrincipalName,mail,signInActivity"
@@ -70,10 +93,11 @@ class GraphSignInClient:
         )
         users_seen = 0
 
-        with httpx.Client(timeout=60.0) as client:
+        http = GraphHttp(self._access_token, transport=self._transport, sleep=self._sleep)
+        try:
             while url:
-                response = client.get(url, headers=headers)
-                response.raise_for_status()
+                response = http.send("GET", url)
+                raise_for_graph_error(response, method="GET", url=url)
                 payload = response.json()
                 for user in payload.get("value", []):
                     users_seen += 1
@@ -88,6 +112,8 @@ class GraphSignInClient:
                         if existing is None or sign_in > existing:
                             lookup[normalized] = sign_in
                 url = payload.get("@odata.nextLink")
+        finally:
+            http.close()
 
         return GraphSignInSnapshot(by_identity=lookup, users_seen=users_seen)
 
@@ -139,13 +165,33 @@ def _escape_odata(value: str) -> str:
 class GraphDirectoryClient:
     """Read-only Entra ID lookups for user editor cloud checks."""
 
-    def __init__(self, tenant_id: str, client_id: str, client_secret: str) -> None:
+    def __init__(
+        self,
+        tenant_id: str,
+        client_id: str,
+        client_secret: str,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.tenant_id = tenant_id.strip()
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
         self._msal_app: msal.ConfidentialClientApplication | None = None
+        self._transport = transport
+        self._sleep = sleep
+        self._http_client: GraphHttp | None = None
         if not all([self.tenant_id, self.client_id, self.client_secret]):
             raise ValueError("Azure Graph credentials are incomplete")
+
+    def _http(self) -> GraphHttp:
+        if self._http_client is None:
+            self._http_client = GraphHttp(self._access_token, transport=self._transport, sleep=self._sleep)
+        return self._http_client
+
+    @staticmethod
+    def _url(path: str) -> str:
+        return path if path.startswith("http") else f"{GRAPH_ROOT}{path}"
 
     def _msal_application(self) -> msal.ConfidentialClientApplication:
         if self._msal_app is None:
@@ -165,15 +211,13 @@ class GraphDirectoryClient:
         return token
 
     def _get(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-        token = self._access_token()
-        headers = {"Authorization": f"Bearer {token}"}
-        url = path if path.startswith("http") else f"{GRAPH_ROOT}{path}"
-        with httpx.Client(timeout=60.0) as client:
-            response = client.get(url, headers=headers, params=params or {})
-            if response.status_code == 404:
-                return {}
-            response.raise_for_status()
-            return response.json()
+        """GET; a 404 is an answer here ("no such object"), so it reads as {}."""
+        url = self._url(path)
+        response = self._http().send("GET", url, params=params or {})
+        if response.status_code == 404:
+            return {}
+        raise_for_graph_error(response, method="GET", url=url)
+        return response.json()
 
     def get_user_by_identity(self, *, upn: str = "", mail: str = "") -> dict[str, Any] | None:
         for value in (upn, mail):
@@ -237,12 +281,7 @@ class GraphDirectoryClient:
 
     def delete_deleted_item(self, object_id: str) -> None:
         """Permanently purge a deleted directory object. Irreversible."""
-        token = self._access_token()
-        headers = {"Authorization": f"Bearer {token}"}
-        url = f"{GRAPH_ROOT}/directory/deletedItems/{object_id.strip()}"
-        with httpx.Client(timeout=60.0) as client:
-            response = client.delete(url, headers=headers)
-            response.raise_for_status()
+        self._request("DELETE", f"/directory/deletedItems/{object_id.strip()}")
 
     def _request(
         self,
@@ -251,30 +290,29 @@ class GraphDirectoryClient:
         *,
         json_body: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
+        idempotent: bool | None = None,
     ) -> dict[str, Any]:
-        token = self._access_token()
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        url = path if path.startswith("http") else f"{GRAPH_ROOT}{path}"
-        with httpx.Client(timeout=60.0) as client:
-            response = client.request(method, url, headers=headers, json=json_body, params=params or {})
-            if response.status_code == 404:
-                return {}
-            if response.status_code >= 400:
-                detail = self._graph_error_detail(response)
-                raise RuntimeError(detail)
-            if not response.content:
-                return {}
-            return response.json()
+        """Any Graph request. A 404 reads as {} only for a GET.
 
-    def _graph_error_detail(self, response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-            err = payload.get("error", {})
-            message = err.get("message") or response.text
-            code = err.get("code")
-            return f"{code}: {message}" if code else str(message)
-        except Exception:
-            return response.text or f"HTTP {response.status_code}"
+        It used to read as {} for every method, so a restore, enable, licence
+        assignment or usage-location write aimed at an object that no longer
+        existed came back as success — and the job report said RESTORED or
+        ASSIGNED for something that never happened. A write that finds nothing
+        to write to raises GraphNotFound.
+        """
+        url = self._url(path)
+        method = method.upper()
+        response = self._http().send(method, url, json_body=json_body, params=params or {}, idempotent=idempotent)
+        if response.status_code == 404 and method == "GET":
+            return {}
+        raise_for_graph_error(response, method=method, url=url)
+        if not response.content:
+            return {}
+        return response.json()
+
+    @staticmethod
+    def _graph_error_detail(response: httpx.Response) -> str:
+        return graph_error_detail(response)[1]
 
     def list_subscribed_skus(self) -> list[dict[str, Any]]:
         payload = self._request("GET", "/subscribedSkus")
@@ -321,6 +359,9 @@ class GraphDirectoryClient:
         return self._request(
             "POST",
             f"/users/{user_id.strip()}/assignLicense",
+            # Adding a SKU the user already holds is a no-op, so a pass that
+            # timed out may safely be sent again.
+            idempotent=True,
             json_body={
                 "addLicenses": add_licenses,
                 "removeLicenses": list(remove_sku_ids or []),
@@ -345,13 +386,14 @@ class GraphDirectoryClient:
         one line. Needs no permission beyond the Directory.Read.All the audit
         already uses.
         """
-        payload = self._request(
-            "GET",
-            f"/users/{user_id.strip()}/transitiveMemberOf",
-            params={"$select": "id,displayName"},
+        # Every page: an account in more than 100 groups had its role on page
+        # two, and the explanation said it held none.
+        entries = self._paginate_graph_collection(
+            self._url(f"/users/{user_id.strip()}/transitiveMemberOf"),
+            initial_params={"$select": "id,displayName"},
         )
         roles = []
-        for entry in payload.get("value", []) or []:
+        for entry in entries:
             if str(entry.get("@odata.type", "")).endswith("directoryRole"):
                 name = (entry.get("displayName") or "").strip()
                 if name:
@@ -381,17 +423,17 @@ class GraphDirectoryClient:
         items: list[dict[str, Any]] = []
         params = initial_params
         url: str | None = start_url
-        with httpx.Client(timeout=timeout) as client:
-            while url:
-                headers = {"Authorization": f"Bearer {self._access_token()}"}
-                response = client.get(url, headers=headers, params=params)
-                if response.status_code >= 400:
-                    detail = self._graph_error_detail(response)
-                    raise RuntimeError(detail)
-                payload = response.json()
-                items.extend(payload.get("value", []))
-                url = payload.get("@odata.nextLink")
-                params = None
+        http = self._http()
+        while url:
+            # A token per page (the MSAL cache makes it cheap) so a long scan
+            # cannot expire mid-pagination, and a throttled page is retried
+            # rather than throwing away every page before it.
+            response = http.send("GET", url, params=params)
+            raise_for_graph_error(response, method="GET", url=url)
+            payload = response.json()
+            items.extend(payload.get("value", []))
+            url = payload.get("@odata.nextLink")
+            params = None
         return items
 
     def iter_all_users(

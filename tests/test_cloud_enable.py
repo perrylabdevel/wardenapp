@@ -177,14 +177,12 @@ def test_directory_roles_reads_only_role_memberships() -> None:
     from app.azure.graph_client import GraphDirectoryClient
 
     client = GraphDirectoryClient.__new__(GraphDirectoryClient)
-    client._request = MagicMock(  # type: ignore[method-assign]
-        return_value={
-            "value": [
-                {"@odata.type": "#microsoft.graph.group", "displayName": "All Staff"},
-                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "Exchange Administrator"},
-                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "User Administrator"},
-                {"@odata.type": "#microsoft.graph.directoryRole", "displayName": ""},
-            ]
-        }
+    client._paginate_graph_collection = MagicMock(  # type: ignore[method-assign]
+        return_value=[
+            {"@odata.type": "#microsoft.graph.group", "displayName": "All Staff"},
+            {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "Exchange Administrator"},
+            {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "User Administrator"},
+            {"@odata.type": "#microsoft.graph.directoryRole", "displayName": ""},
+        ]
     )
     assert client.directory_roles_for(CLOUD_ID) == ["Exchange Administrator", "User Administrator"]
