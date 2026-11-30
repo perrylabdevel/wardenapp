@@ -23,11 +23,17 @@ def _isolate_pid_file(tmp_path_factory: pytest.TempPathFactory):
 
     pid_path = tmp_path_factory.mktemp("pid") / "server.pid"
     original = main.pid_file_path
+    original_close = main.close_interrupted_jobs
     main.pid_file_path = lambda config: Path(pid_path)
+    # Same reason, one level up: startup marks every "running" job in the real
+    # data/audit as interrupted. A suite run while a live import is in flight
+    # on this machine would close that import's job out from under it.
+    main.close_interrupted_jobs = lambda config: []
     try:
         yield pid_path
     finally:
         main.pid_file_path = original
+        main.close_interrupted_jobs = original_close
 
 
 @pytest.fixture(autouse=True, scope="session")

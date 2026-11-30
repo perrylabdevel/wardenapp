@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.banner_routes import router as banner_router
 from app.api.routes import router
 from app.api.sync_remediation_routes import router as sync_remediation_router
+from app.audit.logger import build_audit_logger
 from app.config import ensure_data_dirs, load_yaml_config, project_root
 from app.security import runtime as security_runtime
 from app.security.middleware import SecurityMiddleware
@@ -77,6 +78,26 @@ def apply_security_startup_checks(config: dict) -> list[str]:
     return warnings
 
 
+def close_interrupted_jobs(config: dict) -> list[str]:
+    """Mark jobs the previous process left "running" as interrupted.
+
+    Background work dies with the process that ran it. Before this, such a job
+    read "running" for ever: the badge never cleared, a polling browser waited
+    on it, and it could not be deleted. Best effort — a job store that cannot
+    be read must not keep the server from starting.
+    """
+    try:
+        closed = build_audit_logger(config, project_root()).mark_interrupted_jobs()
+    except Exception:
+        logging.getLogger("warden").exception("Could not close out interrupted jobs at startup")
+        return []
+    if closed:
+        logging.getLogger("warden").warning(
+            "Marked %d job(s) interrupted by the last shutdown: %s", len(closed), ", ".join(closed)
+        )
+    return closed
+
+
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -91,6 +112,7 @@ def create_app() -> FastAPI:
         # whole question, and nothing about uptime or the host need be answerable
         # by an unauthenticated caller.
         _app.state.boot_id = uuid.uuid4().hex
+        close_interrupted_jobs(config)
         try:
             yield
         finally:

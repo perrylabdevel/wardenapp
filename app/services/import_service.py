@@ -1176,15 +1176,97 @@ class ImportService(ConfigBackedService):
         adsync_result: dict[str, Any] | None = None,
         run_type: str = "import",
         student_identity_pilot: bool | None = None,
+        job: ImportJob | None = None,
+        keep_running: bool = False,
     ) -> ImportJob:
+        """Run the planned rows and record every one of them as it goes.
+
+        The job is saved as running before the first write and checkpointed
+        while rows are written, so a run cut short — a proxy timeout, a restart,
+        a crash — leaves a record of what it did instead of accounts in AD and
+        no job at all. `job` is passed by a background run, which created it up
+        front to hand its id to the browser; `keep_running` leaves the job
+        marked running at the end because that caller still has Banner, sync
+        and licensing steps to do before the run is over.
+        """
         self.reload_config()
-        target_ou = planned_users[0].target_ou if planned_users else ""
-        job = self.audit.create_job(
-            dry_run=dry_run,
-            source_files=source_files,
-            run_type=run_type,
-            target_ou=target_ou,
+        if job is None:
+            job = self.audit.create_job(
+                dry_run=dry_run,
+                source_files=source_files,
+                run_type=run_type,
+                target_ou=planned_users[0].target_ou if planned_users else "",
+            )
+        total = len(planned_users)
+        self._checkpoint(job, total)
+        try:
+            self._execute_rows(
+                job,
+                planned_users,
+                dry_run=dry_run,
+                adsync_result=adsync_result,
+                student_identity_pilot=student_identity_pilot,
+                total=total,
+            )
+        except Exception as exc:
+            self.mark_import_failed(job, exc)
+            raise
+        self.audit.summarize(job)
+        if keep_running:
+            job.summary.update(
+                {"PROGRESS_STATUS": "running", "PROGRESS_DONE": len(job.rows), "PROGRESS_TOTAL": total}
+            )
+        self.audit.save_job(job)
+        return job
+
+    #: Rows between checkpoints of a live run. Each checkpoint rewrites the row
+    #: sidecar, so this trades a little disk for how much a crash can lose.
+    CHECKPOINT_EVERY = 10
+
+    def _checkpoint(self, job: ImportJob, total: int, *, status: str = "running") -> None:
+        counts: dict[str, int] = {}
+        for row in job.rows:
+            key = str(row.get("status") or "UNKNOWN")
+            counts[key] = counts.get(key, 0) + 1
+        job.summary = {
+            **counts,
+            "PROGRESS_STATUS": status,
+            "PROGRESS_DONE": len(job.rows),
+            "PROGRESS_TOTAL": total,
+        }
+        self.audit.save_job_meta(job)
+
+    def _record(self, job: ImportJob, payload: dict[str, Any], total: int) -> None:
+        self.audit.append_event(job, payload)
+        if len(job.rows) % self.CHECKPOINT_EVERY == 0:
+            self._checkpoint(job, total)
+
+    def mark_import_failed(self, job: ImportJob, exc: BaseException) -> None:
+        """Record a run that stopped on an error outside any one row."""
+        total = int((job.summary or {}).get("PROGRESS_TOTAL") or len(job.rows))
+        self.audit.append_issue(
+            job,
+            {
+                "code": "IMPORT_STOPPED",
+                "message": (
+                    f"The run stopped after {len(job.rows)} of {total} row(s): {exc}. "
+                    "The rows recorded here were processed; the rest were not."
+                ),
+            },
         )
+        self._checkpoint(job, total, status="failed")
+        self.audit.save_job(job)
+
+    def _execute_rows(
+        self,
+        job: ImportJob,
+        planned_users: list[PlannedUser],
+        *,
+        dry_run: bool,
+        adsync_result: dict[str, Any] | None,
+        student_identity_pilot: bool | None,
+        total: int,
+    ) -> None:
         import_cfg = self.config["import"]
         gate = self._gate_context(student_identity_pilot)
 
@@ -1221,9 +1303,7 @@ class ImportService(ConfigBackedService):
                 self.audit.append_event(job, payload)
             self.annotate_dry_run_licenses(job)
             job.adsync = adsync_result
-            self.audit.summarize(job)
-            self.audit.save_job(job)
-            return job
+            return
 
         with self._ad_client() as client:
             for user in planned_users:
@@ -1233,7 +1313,7 @@ class ImportService(ConfigBackedService):
                     payload = user.to_dict()
                     payload["status"] = RowStatus.SKIPPED.value
                     payload["messages"] = [*user.messages, "Skipped by reconcile action"]
-                    self.audit.append_event(job, payload)
+                    self._record(job, payload, total)
                     continue
 
                 if not error:
@@ -1242,7 +1322,7 @@ class ImportService(ConfigBackedService):
                 if error:
                     payload["status"] = RowStatus.FAILED.value
                     payload["messages"] = [*user.messages, f"Refused: {error}"]
-                    self.audit.append_event(job, payload)
+                    self._record(job, payload, total)
                     continue
 
                 if action in {RowAction.UPDATE, RowAction.LINK, RowAction.FILL}:
@@ -1284,7 +1364,7 @@ class ImportService(ConfigBackedService):
                     except Exception as exc:
                         payload["status"] = RowStatus.FAILED.value
                         payload["messages"] = [*user.messages, str(exc)]
-                    self.audit.append_event(job, payload)
+                    self._record(job, payload, total)
                     continue
 
                 if action == RowAction.MIGRATE:
@@ -1296,7 +1376,7 @@ class ImportService(ConfigBackedService):
                     if not target_dn:
                         payload["status"] = RowStatus.FAILED.value
                         payload["messages"] = [*user.messages, "MIGRATE requires ad_existing.distinguished_name"]
-                        self.audit.append_event(job, payload)
+                        self._record(job, payload, total)
                         continue
                     try:
                         existing = user.ad_existing or {}
@@ -1335,13 +1415,13 @@ class ImportService(ConfigBackedService):
                     except Exception as exc:
                         payload["status"] = RowStatus.FAILED.value
                         payload["messages"] = [*user.messages, str(exc)]
-                    self.audit.append_event(job, payload)
+                    self._record(job, payload, total)
                     continue
 
                 if user.status in {RowStatus.FAILED, RowStatus.DUPLICATE_ID}:
                     payload["status"] = RowStatus.SKIPPED.value
                     payload["messages"] = [*user.messages, "Skipped — row not eligible for create"]
-                    self.audit.append_event(job, payload)
+                    self._record(job, payload, total)
                     continue
 
                 try:
@@ -1370,15 +1450,12 @@ class ImportService(ConfigBackedService):
                     payload["status"] = RowStatus.FAILED.value
                     payload["messages"] = [*user.messages, str(exc)]
 
-                self.audit.append_event(job, payload)
+                self._record(job, payload, total)
 
         job.adsync = adsync_result
         StudentSsoDocumentService(self.config, self.audit).generate_for_job(job)
         # Ordering matters: the notice attaches the PDF the pass above just wrote.
         AccountNotificationService(self.config, self.audit).notify_for_job(job)
-        self.audit.summarize(job)
-        self.audit.save_job(job)
-        return job
 
     def log_adsync_job(self, result: dict[str, Any]) -> ImportJob:
         """Persist a standalone AD Connect sync run in job history."""

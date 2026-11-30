@@ -20,6 +20,7 @@
 
 import {
   applyServerUpdate,
+  fetchJobStats,
   fetchServerStatus,
   fetchSnapshotStatus,
   fetchUpdateStatus,
@@ -211,13 +212,40 @@ export async function refreshServerStatus() {
   }
 }
 
+/**
+ * Jobs running on the server right now, as a sentence for a consent dialog.
+ *
+ * Background work is threads in the server process, so a restart stops it
+ * part-way. The server refuses a restart or update while jobs run unless the
+ * request says `force`; this is how the operator gets to decide with the facts
+ * in front of them. A failed read returns nothing and sends no `force`, so the
+ * server's own check still stands.
+ */
+async function runningJobsWarning() {
+  try {
+    const stats = await fetchJobStats();
+    const running = stats?.running || [];
+    if (!running.length) return { running: [], note: "" };
+    return {
+      running,
+      note:
+        `${running.length} job(s) are running right now (${running.map((id) => id.slice(0, 8)).join(", ")}). `
+        + "They will stop part-way and be marked interrupted; rows they finished are kept. "
+        + "Waiting for them is safer.",
+    };
+  } catch {
+    return { running: [], note: "" };
+  }
+}
+
 export async function handleServerRestart(button) {
+  const busy = await runningJobsWarning();
   const choice = await confirmAction({
     title: "Restart the Warden server",
     tier: "high",
     intent: "The running process is replaced so the latest code and config.yaml are loaded.",
     notes: [
-      "In-flight imports and background jobs may be interrupted.",
+      ...(busy.note ? [busy.note] : ["No jobs are running."]),
       "Every signed-in operator, including you, is signed out — sessions live in the process being replaced.",
     ],
     phrase: "RESTART",
@@ -237,7 +265,7 @@ export async function handleServerRestart(button) {
       } catch {
         // Non-fatal — waitForServerRestart falls back to "went away and came back".
       }
-      await restartServer({ confirm: "RESTART" });
+      await restartServer({ confirm: "RESTART", force: busy.running.length > 0 });
       showToast("Server is restarting…", "info");
       await waitForServerRestart(previousBootId);
       // Reloading lands on the login page when the session went with the old
@@ -297,6 +325,8 @@ export async function handleServerUpdate(button) {
     );
   }
   notes.push("Every signed-in operator, including you, is signed out by the restart.");
+  const busy = await runningJobsWarning();
+  if (busy.note) notes.unshift(busy.note);
 
   const choice = await confirmAction({
     title: "Update Warden and restart",
@@ -317,7 +347,7 @@ export async function handleServerUpdate(button) {
       } catch {
         // Non-fatal — waitForServerRestart falls back to "went away and came back".
       }
-      const result = await applyServerUpdate({ confirm: "UPDATE" });
+      const result = await applyServerUpdate({ confirm: "UPDATE", force: busy.running.length > 0 });
       if (!result.updated) {
         showToast(result.detail || "Already up to date.", "info");
         return;

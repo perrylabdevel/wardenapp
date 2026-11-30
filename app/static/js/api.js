@@ -45,8 +45,8 @@ export async function fetchServerStatus() {
   return parseJson(response);
 }
 
-export async function restartServer({ confirm = "" } = {}) {
-  const response = await fetch("/api/server/restart", {
+export async function restartServer({ confirm = "", force = false } = {}) {
+  const response = await fetch(`/api/server/restart${force ? "?force=true" : ""}`, {
     method: "POST",
     headers: confirmHeaders(confirm),
   });
@@ -58,8 +58,8 @@ export async function fetchUpdateStatus() {
   return parseJson(response);
 }
 
-export async function applyServerUpdate({ confirm = "" } = {}) {
-  const response = await fetch("/api/server/update", {
+export async function applyServerUpdate({ confirm = "", force = false } = {}) {
+  const response = await fetch(`/api/server/update${force ? "?force=true" : ""}`, {
     method: "POST",
     headers: confirmHeaders(confirm),
   });
@@ -234,6 +234,8 @@ export async function runImport({
   // The pilot setting the rows were previewed under; the server re-checks
   // MIGRATE and pilot creates against it. Undefined leaves the config default.
   studentIdentityPilot = undefined,
+  // Return the job id at once and run on the server; pair with followImportJob.
+  background = false,
 }) {
   const response = await fetch("/api/import", {
     method: "POST",
@@ -246,9 +248,63 @@ export async function runImport({
       assign_license: assignLicense,
       post_banner: postBanner,
       student_identity_pilot: studentIdentityPilot ?? null,
+      background,
     }),
   });
   return parseJson(response);
+}
+
+/**
+ * Follow a background import until the server says it is over.
+ *
+ * Polls the job's metadata (no rows) and reports PROGRESS_DONE / TOTAL, then
+ * reads the finished job once, in the shape `runImport` used to return. A run
+ * the server marks failed or interrupted is an error naming how far it got —
+ * the rows it did finish are in the job either way.
+ *
+ * A dropped poll is retried rather than fatal: the run does not depend on this
+ * tab, and a restart of the proxy or a blip on the VPN should not read as the
+ * import failing. After `maxMissedPolls` in a row it gives up *watching* and
+ * says so, pointing at Jobs, where the run can still be followed.
+ */
+export async function followImportJob(jobId, { onProgress, pollMs = 2000, maxMissedPolls = 30 } = {}) {
+  let missed = 0;
+  for (;;) {
+    let meta;
+    try {
+      meta = await fetchJob(jobId, { includeRows: false });
+      missed = 0;
+    } catch (err) {
+      missed += 1;
+      if (missed >= maxMissedPolls) {
+        throw new Error(
+          `Lost contact with the server while job ${jobId} was running (${err.message || err}). `
+          + "The import may still be running — follow it in Jobs.",
+        );
+      }
+      await sleep(pollMs);
+      continue;
+    }
+    const summary = meta.summary || {};
+    const status = String(summary.PROGRESS_STATUS || "");
+    if (status === "running") {
+      onProgress?.({
+        done: Number(summary.PROGRESS_DONE || 0),
+        total: Number(summary.PROGRESS_TOTAL || 0),
+        summary,
+      });
+      await sleep(pollMs);
+      continue;
+    }
+    const job = await fetchJob(jobId);
+    if (status === "failed" || status === "interrupted") {
+      const issue = (job.issues || []).slice(-1)[0];
+      const error = new Error(issue?.message || `Import ${status}.`);
+      error.job = job;
+      throw error;
+    }
+    return job;
+  }
 }
 
 export async function compareCsvToAd({ files, searchBase, userType, refresh = false }) {

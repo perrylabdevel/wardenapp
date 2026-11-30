@@ -208,7 +208,7 @@ Port conflicts: startup auto-stops a prior Warden instance when `server.auto_sto
 - `POST /api/ad/users/migrate-student-pilot/batch` (move a Directory selection to `@students.mvsu.edu` as one `user_pilot_migration` job; `user.update` + typed `MIGRATE`; `require_notice` (default true) skips students never sent the notice; cap `student_identity_pilot.migration_bulk_max`, default 250), `POST /api/notifications/pilot-migration-notice` (email each selected student their future address and username at their current mailbox; `notification.send` + typed `SEND` + `notifications.pilot_migration_notice.enabled` for a live send; writes a `pilot_migration_notice` job). A **sent** notice reserves the address in `data/audit/pilot-identity-reservations.json`; migration (single, batch or import MIGRATE) assigns exactly that address or reports `CONFLICT`, and import allocation skips addresses promised to someone else
 - `GET /api/ad/users/create-template`, `POST /api/ad/users/plan-create`, `POST /api/ad/users/create` (manual single-user create)
 - `POST /api/preview` (multipart CSV + query params incl. `batch_mode=strict|mixed`; mixed uploads rejected with `400 MIXED_BATCH` unless `import.allow_mixed_batch`)
-- `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`)
+- `POST /api/import` (JSON with `planned_rows`, `dry_run`, optional `run_adsync`; `background: true` — what the UI sends — returns the running job at once and runs rows, Banner, sync and licensing in a server thread; the browser follows it with `followImportJob` in `api.js`)
 - `GET /api/jobs` (`limit` up to 5000, `offset`, server-side `run_type` / `mode` / `q` / `exclude_run_types` filters; `matched` is the filtered count, `total` every retained job — the Jobs list pages 100 at a time with Load more rather than downloading the index), `GET /api/jobs/stats` (counts by type, FAILED, running ids, last 24h/7d), `GET /api/jobs/export` (job-index CSV; `run_type`/`mode`/`q` filters)
 - `GET /api/jobs/{job_id}`, `GET /api/jobs/{job_id}/rows`, `GET /api/jobs/{job_id}/export`, `GET /api/jobs/{job_id}/report/{type}`, `DELETE /api/jobs/{job_id}` (409 while running; only removes that job's files under `data/audit/`)
 - `POST /api/jobs/{job_id}/assign-licenses` — assign M365 licenses for CREATED rows in a past live import job
@@ -289,6 +289,20 @@ host. Host-specific keys when the Tailscale name or port differs:
 ## Status (as of 2026-07-27)
 
 - **Import:** source CSV preview/import, reconcile mode, dry-run/live, audit, AD sync via WinRM, optional M365 license assign
+- **A job outlives the request, the process and the proxy.** A live import used to run inside one
+  HTTP request and save nothing until the end — a 3,000-row run outlasted nginx's 600 s, read as a
+  failure while the thread kept writing to AD, and a restart left accounts in AD with no job at all.
+  Now `execute_import` saves the job `running` before the first write and checkpoints every
+  `CHECKPOINT_EVERY` rows; an error outside the rows marks it `failed` (`IMPORT_STOPPED`). At
+  startup `close_interrupted_jobs` (in `main.py`) marks anything still `running` as `interrupted`
+  (`JOB_INTERRUPTED`), keeping its finished rows — threads die with the process, so at that moment
+  nothing can legitimately be running; `tests/conftest.py` stubs it so a suite run cannot close a
+  live dev-server job. `POST /api/server/restart` and `/update` return 409 naming the running jobs
+  unless `?force=true`; the rail's dialog lists them and sends `force` only when the operator
+  confirmed knowing, and `Update-Warden.ps1` refuses the same way unless `-IgnoreRunningJobs`. Every
+  read-modify-write of `_index.json` holds `_INDEX_LOCK` (a checkpointing thread and another
+  operator's save used to lose an index entry), and retention never deletes a running job.
+  Covered by `tests/test_job_durability.py`.
 - **A staged import records its own sync.** The live import runs the AD Connect cycle from the
   browser so the Activity pane can show progress, and nothing wrote the result back — so
   `job.adsync` was `null` on **every** staged import, successful or not, and a report could not

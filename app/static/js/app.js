@@ -30,6 +30,7 @@ import {
   runAdAudit,
   recordJobAdsync,
   runImport,
+  followImportJob,
   runRemediation,
   saveConfigSettings,
   testConnection,
@@ -1671,7 +1672,7 @@ async function handleImport(dryRun, button) {
         async ({ setPhase, log }) => {
           setPhase("import", "active", dryRun ? "Simulating…" : "Importing…");
           setLoadingLabel(button, dryRun ? "Dry running…" : "Importing…");
-          const result = await runImport({
+          const started = await runImport({
             plannedRows: importRows,
             sourceFiles: lastPreview.source_files,
             dryRun,
@@ -1679,6 +1680,14 @@ async function handleImport(dryRun, button) {
             assignLicense: wantsLicense,
             postBanner: wantsBanner,
             studentIdentityPilot: lastPreview.student_identity_pilot_used,
+            background: true,
+          });
+          if (started.job_id) log(`Job ${started.job_id} started`);
+          const result = await followImportJob(started.job_id, {
+            onProgress: ({ done, total }) => {
+              const verb = dryRun ? "Simulating" : "Importing";
+              setPhase("import", "active", total ? `${verb}… ${done} of ${total} row(s)` : `${verb}…`);
+            },
           });
           setPhase("import", "done", formatImportResultSummary(result.summary));
           if (result.job_id) log(`Job ${result.job_id}`);
@@ -1719,7 +1728,7 @@ async function handleImport(dryRun, button) {
       startActivityPhaseTimer("create", createDetail);
       setLoadingLabel(button, `Importing ${rowCounts.actionable} row(s)…`);
       try {
-        data = await runImport({
+        const started = await runImport({
           plannedRows: importRows,
           sourceFiles: lastPreview.source_files,
           dryRun: false,
@@ -1729,6 +1738,17 @@ async function handleImport(dryRun, button) {
           // needs nothing from the sync or licensing steps that follow.
           postBanner: wantsBanner,
           studentIdentityPilot: lastPreview.student_identity_pilot_used,
+          // Runs on the server; this tab follows the job. A long run used to
+          // outlast the reverse proxy's timeout and read as a failure while
+          // the server carried on creating accounts.
+          background: true,
+        });
+        data = await followImportJob(started.job_id, {
+          onProgress: ({ done, total }) => {
+            const detail = total ? `${createDetail} — ${done} of ${total} row(s)` : createDetail;
+            setActivityPhase("create", "active", detail);
+            setLoadingLabel(button, total ? `Importing ${done}/${total}…` : `Importing…`);
+          },
         });
         setActivityPhase(
           "create",

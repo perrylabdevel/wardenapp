@@ -61,6 +61,12 @@
     Do not attempt to install git. Use on a locked-down host where software
     installation goes through a change process.
 
+.PARAMETER IgnoreRunningJobs
+    Update even though jobs are running. Background jobs (imports, cloud
+    remediation, recycle-bin restores) are threads inside the service, so
+    stopping it stops them part-way; the next start marks them interrupted and
+    keeps every row they finished. Without this switch the script refuses.
+
 .PARAMETER WhatIf
     Show what would happen - including whether the pull would conflict - and
     change nothing. Worth running first on a host you have not updated before.
@@ -79,7 +85,8 @@ param(
     [string]$AppRoot = 'C:\Warden',
     [string]$Branch = 'master',
     [string]$ServiceId = 'Warden',
-    [switch]$SkipPrereqs
+    [switch]$SkipPrereqs,
+    [switch]$IgnoreRunningJobs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -268,6 +275,43 @@ Create it and install dependencies:
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 "@
 }
+
+# ---------------------------------------------------------------------------
+# 1b. Running jobs
+# ---------------------------------------------------------------------------
+# Checked before anything changes. The in-app Update button refuses while jobs
+# run; this script stops the service with -Force, so it has to ask the same
+# question itself - from the job index on disk, since it may be run precisely
+# because the web UI is down.
+
+Write-Step 'Checking for running jobs'
+$indexPath = Join-Path $AppRoot 'data\audit\_index.json'
+if (Test-Path $indexPath) {
+    $running = @()
+    try {
+        $index = Get-Content -Path $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($entry in $index.jobs.PSObject.Properties) {
+            if ($entry.Value.summary.PROGRESS_STATUS -eq 'running') {
+                $running += ('{0} {1}' -f $entry.Value.run_type, $entry.Name.Substring(0, 8))
+            }
+        }
+    }
+    catch { Write-Warn "Could not read $indexPath ($($_.Exception.Message)) - not checking for running jobs." }
+    if ($running.Count -gt 0) {
+        if ($IgnoreRunningJobs) {
+            Write-Warn ("{0} job(s) running and will be interrupted: {1}" -f $running.Count, ($running -join ', '))
+        }
+        else {
+            Stop-WithGuidance ("{0} job(s) are running: {1}" -f $running.Count, ($running -join ', ')) @"
+Stopping the service now would stop them part-way. Wait for them to finish
+(the Jobs screen shows progress), or re-run with -IgnoreRunningJobs to update
+anyway - they will be marked interrupted, with every finished row kept.
+"@
+        }
+    }
+    else { Write-Ok 'No jobs running.' }
+}
+else { Write-Info "No job index at $indexPath - nothing to check." }
 
 # ---------------------------------------------------------------------------
 # 2. Repository sanity

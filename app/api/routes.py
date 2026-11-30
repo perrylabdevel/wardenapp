@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import io
+import logging
 import os
 import shutil
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -202,6 +205,9 @@ def _job_response(job, *, include_rows: bool = True) -> dict[str, Any]:
         "issues": job.issues,
         "adsync": job.adsync,
         "licensing": job.licensing,
+        # A background import's result is read back from the job, so anything
+        # the run reports has to live on it.
+        "banner": getattr(job, "banner", None),
         "artifacts": getattr(job, "artifacts", []),
         "document_summary": getattr(job, "document_summary", {}),
         "notification_summary": getattr(job, "notification_summary", {}),
@@ -230,6 +236,8 @@ def _get_audit() -> AuditLogger:
 class ImportRequest(DryRunnable):
     planned_rows: list[dict[str, Any]]
     source_files: list[str] = Field(default_factory=list)
+    # Return the job id at once and run in a server thread; follow the job.
+    background: bool = False
     run_adsync: bool = False
     assign_license: bool = True
     adsync_policy: SyncPolicyType | None = None
@@ -598,14 +606,51 @@ def server_update_status() -> dict[str, Any]:
         return {**server_update.UpdateStatus().to_dict(), "blocked_reason": str(exc)}
 
 
+def _refuse_while_jobs_run(force: bool, verb: str) -> None:
+    """409 while background work is running, unless the operator said to go ahead.
+
+    Background jobs are threads inside this process; a restart ends them
+    mid-row. That used to happen silently, from a button any admin could press
+    while another operator's import was writing to AD. The interrupted jobs are
+    still closed out honestly at the next startup — this is about not doing it
+    by accident.
+    """
+    if force:
+        return
+    audit = _get_audit()
+    running = audit.running_job_ids()
+    if not running:
+        return
+    described = []
+    for job_id in running[:5]:
+        meta = audit.load_job_meta(job_id) or {}
+        summary = meta.get("summary") or {}
+        progress = ""
+        if summary.get("PROGRESS_TOTAL"):
+            progress = f", {summary.get('PROGRESS_DONE', 0)}/{summary.get('PROGRESS_TOTAL')} rows"
+        described.append(f"{meta.get('run_type', 'job')} {job_id[:8]}{progress}")
+    more = f" and {len(running) - 5} more" if len(running) > 5 else ""
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            f"{len(running)} job(s) are still running ({'; '.join(described)}{more}). "
+            f"A {verb} would stop them part-way. Wait for them to finish, or {verb} "
+            "anyway — they will be marked interrupted, with every row they finished kept."
+        ),
+    )
+
+
 @router.post("/server/update")
-def server_update_apply(request: Request) -> dict[str, Any]:
+def server_update_apply(
+    request: Request, force: bool = Query(default=False)
+) -> dict[str, Any]:
     """Pull the latest code and restart into it.
 
     The two are one endpoint because doing the first without the second leaves
     the process running code that is no longer on disk — which reads as "the
     update did nothing" and invites a second click.
     """
+    _refuse_while_jobs_run(force, "update")
     supervision = detect_supervision()
     if not supervision.can_restart:
         # Refuse before touching the working tree: updating code we cannot then
@@ -655,7 +700,9 @@ def server_update_apply(request: Request) -> dict[str, Any]:
 
 
 @router.post("/server/restart")
-def restart_server(request: Request) -> dict[str, Any]:
+def restart_server(
+    request: Request, force: bool = Query(default=False)
+) -> dict[str, Any]:
     """Restart Warden through whatever supervises it.
 
     Under a service manager this asks the manager and returns; it must never
@@ -673,6 +720,7 @@ def restart_server(request: Request) -> dict[str, Any]:
         # A refusal that names the supported command beats scheduling something
         # that cannot work and reporting success.
         raise HTTPException(status_code=409, detail=supervision.detail)
+    _refuse_while_jobs_run(force, "restart")
 
     try:
         if supervision.mode == MODE_BARE:
@@ -1944,20 +1992,28 @@ async def preview_paste_list(request: PasteListPreviewRequest) -> dict[str, Any]
     return response
 
 
-@router.post("/import")
-async def import_users(request: ImportRequest) -> dict[str, Any]:
-    planned_users = dicts_to_planned_users(request.planned_rows)
-    service = get_service()
-    try:
-        job = await asyncio.to_thread(
-            service.execute_import,
-            planned_users,
-            source_files=request.source_files,
-            dry_run=request.dry_run,
-            student_identity_pilot=request.student_identity_pilot,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+def _run_import_pipeline(
+    service: Any,
+    planned_users: list[Any],
+    request: "ImportRequest",
+    *,
+    job: Any = None,
+    background: bool = False,
+) -> dict[str, Any]:
+    """The whole of an import run: rows, then Banner, AD Connect and licensing.
+
+    Synchronous, so the same code serves a request that waits for it and a
+    background thread that does not. `background` leaves the job marked
+    running until the last step is done, then the caller closes it.
+    """
+    job = service.execute_import(
+        planned_users,
+        source_files=request.source_files,
+        dry_run=request.dry_run,
+        student_identity_pilot=request.student_identity_pilot,
+        job=job,
+        keep_running=background,
+    )
 
     # Before the sync, deliberately. Banner needs nothing from Entra, an AD
     # Connect cycle takes minutes and can fail, and the whole point of doing
@@ -1981,9 +2037,7 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
                 "reason": f"Posting to Banner needs the {USER_UPDATE} permission.",
             }
         else:
-            banner_result = await asyncio.to_thread(
-                BannerEmailService().post_for_job, job
-            )
+            banner_result = BannerEmailService().post_for_job(job)
         if banner_result.get("status") != "skipped":
             job.banner = banner_result
             service.audit.save_job(job)
@@ -2041,6 +2095,56 @@ async def import_users(request: ImportRequest) -> dict[str, Any]:
     if banner_result:
         response["banner"] = banner_result
     return response
+
+
+_import_logger = logging.getLogger("warden.import")
+
+
+def _run_import_in_background(service: Any, job: Any, planned_users: list[Any], request: "ImportRequest") -> None:
+    try:
+        _run_import_pipeline(service, planned_users, request, job=job, background=True)
+        job.summary = {k: v for k, v in (job.summary or {}).items() if not k.startswith("PROGRESS_")}
+        service.audit.save_job(job)
+    except Exception as exc:
+        _import_logger.exception("Background import %s stopped", job.job_id)
+        if str((job.summary or {}).get("PROGRESS_STATUS") or "") == "running":
+            service.mark_import_failed(job, exc)
+
+
+@router.post("/import")
+async def import_users(request: ImportRequest) -> dict[str, Any]:
+    planned_users = dicts_to_planned_users(request.planned_rows)
+    service = get_service()
+
+    if request.background:
+        # The browser gets the job id now and follows the job, instead of
+        # holding one request open for the whole run. A 3,000-row import takes
+        # longer than a reverse proxy will wait, and when the proxy gave up the
+        # operator saw a failure while the thread kept writing to AD.
+        job = service.audit.create_job(
+            dry_run=request.dry_run,
+            source_files=request.source_files,
+            run_type="import",
+            target_ou=planned_users[0].target_ou if planned_users else "",
+        )
+        service.audit.summarize(job)
+        job.summary.update({"PROGRESS_STATUS": "running", "PROGRESS_DONE": 0, "PROGRESS_TOTAL": len(planned_users)})
+        service.audit.save_job_meta(job)
+        # Copied context: the thread acts as this operator (job attribution,
+        # the Banner permission check, per-operator preferences).
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run,
+            args=(_run_import_in_background, service, job, planned_users, request),
+            name=f"import-{job.job_id[:8]}",
+            daemon=True,
+        ).start()
+        return {**_job_response(job, include_rows=False), "background": True}
+
+    try:
+        return await asyncio.to_thread(_run_import_pipeline, service, planned_users, request)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/jobs")

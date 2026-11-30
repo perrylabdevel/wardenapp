@@ -28,6 +28,15 @@ from app.security.identity import attribution_snapshot
 # Value is (index_mtime, sorted_items). Invalidated when the index file changes.
 _LIST_CACHE: dict[str, tuple[float | None, list[dict[str, Any]]]] = {}
 _LIST_CACHE_LOCK = threading.Lock()
+# Every read-modify-write of _index.json holds this. Each write is atomic on its
+# own, but two threads that both read the index and then both write it lose one
+# job's entry — a checkpointing import thread and another operator's finished
+# audit are exactly that pair. Re-entrant because delete and retention call
+# helpers that read the index again.
+_INDEX_LOCK = threading.RLock()
+
+#: Summary PROGRESS_STATUS of a job whose process ended before the job did.
+PROGRESS_INTERRUPTED = "interrupted"
 
 INDEX_FILENAME = "_index.json"
 
@@ -425,6 +434,10 @@ class AuditLogger:
 
     def rebuild_index(self) -> dict[str, dict[str, Any]]:
         """Reconstruct the index from job JSON files. Self-healing fallback."""
+        with _INDEX_LOCK:
+            return self._rebuild_index_locked()
+
+    def _rebuild_index_locked(self) -> dict[str, dict[str, Any]]:
         jobs: dict[str, dict[str, Any]] = {}
         for path in self.audit_dir.glob("*.json"):
             if path.name == INDEX_FILENAME:
@@ -441,11 +454,63 @@ class AuditLogger:
         return jobs
 
     def _upsert_index(self, item: dict[str, Any]) -> None:
-        jobs = self._read_index()
-        if jobs is None:
-            jobs = self.rebuild_index()
-        jobs[item["job_id"]] = item
-        self._write_index(jobs)
+        with _INDEX_LOCK:
+            jobs = self._read_index()
+            if jobs is None:
+                jobs = self.rebuild_index()
+            jobs[item["job_id"]] = item
+            self._write_index(jobs)
+
+    def running_job_ids(self) -> list[str]:
+        return [
+            str(item.get("job_id") or "")
+            for item in self._sorted_items()
+            if str((item.get("summary") or {}).get("PROGRESS_STATUS") or "") == "running"
+        ]
+
+    def mark_interrupted_jobs(self) -> list[str]:
+        """Close out every job a previous process left marked as running.
+
+        Background work runs on threads inside the server process, so when the
+        process ends — a restart, an update, a crash — that work ends with it,
+        and nothing used to say so: the job read "running" forever, its badge
+        never cleared, polling browsers waited on it, and delete refused it with
+        409. Call this once at startup, before anything new can start; at that
+        moment nothing can legitimately be running. What the job wrote before it
+        stopped stays in its rows: those writes happened.
+        """
+        closed: list[str] = []
+        for job_id in self.running_job_ids():
+            job = self.load_job(job_id)
+            if job is None:
+                continue
+            done = len(job.rows)
+            total = int((job.summary or {}).get("PROGRESS_TOTAL") or 0)
+            counts: dict[str, int] = {}
+            for row in job.rows:
+                status = str(row.get("status") or "UNKNOWN")
+                counts[status] = counts.get(status, 0) + 1
+            job.summary = {
+                **counts,
+                "PROGRESS_STATUS": PROGRESS_INTERRUPTED,
+                "PROGRESS_DONE": done,
+                "PROGRESS_TOTAL": total,
+            }
+            job.issues.append(
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "code": "JOB_INTERRUPTED",
+                    "message": (
+                        f"The server stopped while this job was running, after {done}"
+                        + (f" of {total}" if total else "")
+                        + " row(s). The rows above were processed; the rest were not. "
+                        "Re-run the preview before running the remainder."
+                    ),
+                }
+            )
+            self.save_job(job)
+            closed.append(job_id)
+        return closed
 
     def index_mtime(self) -> float:
         try:
@@ -651,14 +716,15 @@ class AuditLogger:
         """
         if not job_id or any(token in job_id for token in ("/", "\\", "..")):
             return False
-        jobs = self._read_index()
-        if jobs is None:
-            jobs = self.rebuild_index()
-        if job_id not in jobs:
-            return False
-        self._delete_job_files(job_id)
-        jobs.pop(job_id, None)
-        self._write_index(jobs)
+        with _INDEX_LOCK:
+            jobs = self._read_index()
+            if jobs is None:
+                jobs = self.rebuild_index()
+            if job_id not in jobs:
+                return False
+            self._delete_job_files(job_id)
+            jobs.pop(job_id, None)
+            self._write_index(jobs)
         return True
 
     def _delete_job_files(self, job_id: str) -> None:
@@ -687,6 +753,10 @@ class AuditLogger:
     def _enforce_retention(self) -> None:
         if not self.retention_max_jobs and not self.retention_max_age_days:
             return
+        with _INDEX_LOCK:
+            self._enforce_retention_locked()
+
+    def _enforce_retention_locked(self) -> None:
         jobs = self._read_index()
         if jobs is None:
             return
@@ -708,6 +778,14 @@ class AuditLogger:
                 if ts < cutoff and item["job_id"] not in doomed:
                     doomed.append(item["job_id"])
 
+        # Never a job that is still being written: its thread would recreate
+        # the files a moment later, minus the index entry.
+        running = {
+            job_id
+            for job_id, item in jobs.items()
+            if str((item.get("summary") or {}).get("PROGRESS_STATUS") or "") == "running"
+        }
+        doomed = [job_id for job_id in doomed if job_id not in running]
         if not doomed:
             return
         for job_id in doomed:
