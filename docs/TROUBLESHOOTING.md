@@ -81,6 +81,23 @@ Authentication* / *Domain Controller Authentication* certificate); or a `host:` 
 Set `verify: false` again to restore service while you fix it — that is the documented fallback,
 not a workaround.
 
+## `git pull`: "Your local changes to the following files would be overwritten by merge: config.yaml"
+
+The host has edited the tracked `config.yaml` in place, and the update changes it too. Move the
+host's values into `config.local.yaml` once and this stops happening:
+
+```powershell
+git stash push config.yaml -m "local config"
+git pull
+git stash pop
+python scripts\split_local_config.py           # lists what will move
+python scripts\split_local_config.py --apply   # writes config.local.yaml, restores config.yaml
+Restart-Service Warden
+```
+
+`config.local.yaml` is gitignored and laid over `config.yaml` at startup; Settings saves keep each
+overridden key in it. Back it up with `.env` — both exist only on this host.
+
 ## Port 8080 already in use
 
 ```

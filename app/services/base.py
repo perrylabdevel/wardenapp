@@ -22,7 +22,7 @@ from typing import Any, ClassVar
 from app.ad.client import ADClient, build_ad_config, excluded_ous_from_config
 from app.audit.logger import build_audit_logger
 from app.azure.graph_client import GraphDirectoryClient, GraphSignInClient
-from app.config import get_settings, load_yaml_config, project_root
+from app.config import get_settings, load_yaml_config, local_config_path, project_root
 
 AD_CREDENTIALS_MISSING = (
     "AD credentials are not configured. Copy .env.example to .env and set "
@@ -56,7 +56,13 @@ def _load_config(path: Path) -> dict[str, Any]:
     """
     try:
         info = path.stat()
-        stamp = (info.st_mtime_ns, info.st_size)
+        stamp: tuple = (info.st_mtime_ns, info.st_size)
+        # The host override is part of the config too: an edit to it alone
+        # must be picked up as promptly as one to config.yaml.
+        local = local_config_path(path)
+        if local.exists():
+            local_info = local.stat()
+            stamp += (local_info.st_mtime_ns, local_info.st_size)
     except OSError:
         return load_yaml_config(path)
 

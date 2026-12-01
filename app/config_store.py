@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ruamel.yaml import YAML
 
-from app.config import load_yaml_config, project_root
+from app.config import deep_merge, load_yaml_config, project_root
 from app.file_store import atomic_replace
 
 # Keys operators may change from the Settings UI. Secrets and server bind options
@@ -329,6 +329,47 @@ def apply_editable_updates(config: dict[str, Any], updates: dict[str, Any]) -> t
             changed.append(path)
 
     return merged, changed
+
+
+def _has_path(data: dict[str, Any], dotted: str) -> bool:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
+def save_editable_updates(updates: dict[str, Any], path: Path | None = None) -> list[str]:
+    """Apply Settings edits, each to the file that owns that key. Returns what changed.
+
+    Validation runs against the effective config (both files merged), exactly
+    as before. The write is per key: a key this host overrides in
+    config.local.yaml is written there, everything else to config.yaml. Saving
+    the merged result to config.yaml — what this used to do — would copy every
+    host-specific value back into the tracked file and bring back the pull
+    conflict the override file exists to end.
+    """
+    from app.config import load_config_layers, local_config_path
+
+    target = path or config_path()
+    base, local = load_config_layers(target)
+    _merged, changed = apply_editable_updates(deep_merge(base, local), updates)
+    if not changed:
+        return []
+    new_base = copy.deepcopy(base)
+    new_local = copy.deepcopy(local)
+    for dotted in changed:
+        value = _get_path(_merged, dotted)
+        if _has_path(local, dotted):
+            _set_path(new_local, dotted, value)
+        else:
+            _set_path(new_base, dotted, value)
+    if new_base != base:
+        save_yaml_config(new_base, target)
+    if new_local != local:
+        save_yaml_config(new_local, local_config_path(target))
+    return changed
 
 
 def save_yaml_config(config: dict[str, Any], path: Path | None = None) -> None:

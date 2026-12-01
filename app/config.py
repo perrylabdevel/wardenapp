@@ -66,12 +66,58 @@ class Settings(BaseSettings):
     banner_email_verify_tls: bool = Field(default=True, alias="BANNER_EMAIL_VERIFY_TLS")
 
 
-def load_yaml_config(path: str | Path = "config.yaml") -> dict[str, Any]:
+#: This host's own settings, layered over `config.yaml`. Gitignored.
+#:
+#: `config.yaml` is tracked so application settings follow every clone, and
+#: every server also has values that are its own — `server.port`, the sign-in
+#: redirect URL, trusted hosts, a switch it is trying out. Kept in the tracked
+#: file, they made every `git pull` that touched config.yaml stop with "your
+#: local changes would be overwritten". In here, a pull never sees them.
+LOCAL_CONFIG_NAME = "config.local.yaml"
+
+
+def local_config_path(config_path: str | Path) -> Path:
+    return Path(config_path).with_name(LOCAL_CONFIG_NAME)
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a YAML mapping at the top level")
+    return data
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """`base` with `override` laid over it. Mappings merge key by key; anything
+    else (a list, a scalar) in `override` replaces the base value whole."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_config_layers(path: str | Path = "config.yaml") -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the tracked config, this host's overrides) — read separately, for writers."""
     config_path = Path(path)
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
-    with config_path.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle) or {}
+    base = _read_yaml(config_path)
+    local = {}
+    if config_path.name == "config.yaml":
+        local_path = local_config_path(config_path)
+        if local_path.exists():
+            local = _read_yaml(local_path)
+    return base, local
+
+
+def load_yaml_config(path: str | Path = "config.yaml") -> dict[str, Any]:
+    """The effective configuration: `config.yaml` with `config.local.yaml` over it."""
+    base, local = load_config_layers(path)
+    return deep_merge(base, local) if local else base
 
 
 def get_settings() -> Settings:

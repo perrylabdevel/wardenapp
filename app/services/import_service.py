@@ -11,7 +11,7 @@ from app.services.snapshot_service import SnapshotService
 from app.ad.sync import SyncExecution, SyncPolicyType, current_host, get_adsync_status, trigger_adsync
 from app.audit.logger import ImportJob
 from app.azure.licensing import assign_license_for_user, license_label_for_user_type
-from app.config_store import apply_editable_updates, get_editable_settings, save_yaml_config
+from app.config_store import get_editable_settings, save_editable_updates
 from app.documents.student_sso import StudentSsoDocumentService
 from app.preferences.store import for_current_operator
 from app.notifications.service import AccountNotificationService
@@ -191,9 +191,8 @@ class ImportService(ConfigBackedService):
 
     def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
         self.reload_config()
-        merged, changed = apply_editable_updates(self.config, updates)
-        if changed:
-            save_yaml_config(merged)
+        # Each key to the file that owns it (config.yaml or config.local.yaml).
+        changed = save_editable_updates(updates)
         self.reload_config()
         return {
             "changed": changed,

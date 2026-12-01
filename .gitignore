@@ -5,6 +5,8 @@
 __pycache__/
 *.py[cod]
 .env
+# This host's own settings over config.yaml (app/config.py LOCAL_CONFIG_NAME).
+config.local.yaml
 .venv/
 venv/
 data/uploads/*

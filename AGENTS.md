@@ -273,6 +273,15 @@ repo) so application settings follow every clone; only `.env` stays local per
 host. Host-specific keys when the Tailscale name or port differs:
 `server.port`, `security.auth.redirect_url`, `security.web.trusted_hosts`.
 
+**A host's own values go in `config.local.yaml`, not in `config.yaml`.** It is
+gitignored and deep-merged over `config.yaml` by `load_yaml_config` (mappings key
+by key, lists and scalars replace), so `git pull` never collides with it — edits
+made in place in the tracked file stopped every pull that touched it. The
+Settings UI writes each key to the file that owns it (`save_editable_updates`):
+a key the host overrides stays in `config.local.yaml`, never copied back into the
+tracked file. `scripts/split_local_config.py [--apply]` moves an existing host's
+in-place edits out. Tests: `tests/test_config_local.py`.
+
 ## When editing code
 
 - **Minimal diffs** — match existing style (FastAPI, ldap3, dataclasses).
