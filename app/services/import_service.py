@@ -1393,15 +1393,17 @@ class ImportService(ConfigBackedService):
                         )
                         proxy_addresses = plan["proxy_addresses_after"]
                         payload["legacy_aliases"] = plan["legacy_aliases"]
+                        # One modify for the whole identity — see the pilot
+                        # migration service for what two writes left behind.
                         client.update_user_attributes(
                             target_dn,
                             {
                                 "sAMAccountName": user.sam_account_name,
                                 "userPrincipalName": user.user_principal_name or user.mail,
                                 "mail": user.mail,
+                                "proxyAddresses": list(proxy_addresses),
                             },
                         )
-                        client.set_proxy_addresses(target_dn, proxy_addresses)
                         payload["status"] = RowStatus.MIGRATED.value
                         payload["distinguished_name"] = target_dn
                         try:

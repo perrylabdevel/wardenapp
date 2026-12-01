@@ -15,6 +15,7 @@ from app.notifications.sender import SendResult
 from app.security.permissions import DESTRUCTIVE_ROUTES, NOTIFICATION_SEND, ROUTE_PERMISSIONS, USER_UPDATE
 from app.services.pilot_notice_service import PilotMigrationNoticeService
 from app.services.student_pilot_migration_service import StudentPilotMigrationService
+from tests.pilot_graph_fakes import attach
 
 STUDENT_OU = "OU=process,OU=MVSU Students,DC=mvsu,DC=edu"
 JOHN_A = f"CN=John Smith,{STUDENT_OU}"
@@ -93,11 +94,21 @@ class FakeAD:
                 return Hit(dn)
         return None
 
+    def find_address_holders(self, address):
+        return [
+            dn
+            for dn, user in self.users.items()
+            if address.lower() in {user["mail"].lower(), user["user_principal_name"].lower()}
+        ]
+
     def update_user_attributes(self, dn, changes):
         self.writes.append((dn, changes))
         self.users[dn]["sam_account_name"] = changes["sAMAccountName"]
         self.users[dn]["mail"] = changes["mail"]
         self.users[dn]["user_principal_name"] = changes["userPrincipalName"]
+        if "proxyAddresses" in changes:
+            # One modify now carries the proxies too.
+            self.proxies[dn] = list(changes["proxyAddresses"])
 
     def set_proxy_addresses(self, dn, proxies):
         self.proxies[dn] = proxies
@@ -118,6 +129,7 @@ def _wire(service, tmp_path, ad, config):
     service.audit = AuditLogger(tmp_path / "audit")
     service.reload_config = lambda: None
     service._ad_client = lambda: ad
+    attach(service)
     return service
 
 

@@ -1310,6 +1310,20 @@ async def migrate_student_pilot_batch(request: StudentPilotBatchMigrationRequest
     return _job_response(job)
 
 
+@router.post("/jobs/{job_id}/verify-pilot-migration")
+async def verify_pilot_migration(job_id: str) -> dict[str, Any]:
+    """Read each migrated account in Entra: new sign-in synced, licenses still held."""
+    try:
+        job = await asyncio.to_thread(get_student_pilot_migration_service().verify_job, job_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return _job_response(job)
+
+
 @router.post("/notifications/pilot-migration-notice")
 async def send_pilot_migration_notice(request: PilotMigrationNoticeRequest) -> dict[str, Any]:
     """Email each selected student their new address before the switch."""

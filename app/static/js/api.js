@@ -1428,3 +1428,11 @@ export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicens
   });
   return parseJson(response);
 }
+
+/** Check a live pilot migration job's accounts in Entra; returns the updated job. */
+export async function verifyPilotMigration(jobId) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/verify-pilot-migration`, {
+    method: "POST",
+  });
+  return parseJson(response);
+}

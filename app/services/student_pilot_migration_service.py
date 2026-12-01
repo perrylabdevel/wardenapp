@@ -7,12 +7,14 @@ the old address still delivers. Sign-in is always the new assigned UPN.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from app.audit.logger import ImportJob
 from app.audit.pilot_reservations import PilotReservationStore
 from app.documents.student_sso import StudentSsoDocumentService
 from app.transform.names import primary_first_name, primary_last_name, sanitize_account_part
+from app.transform.pilot_license_guard import assess_licenses, compare_licenses, pilot_domain_problem
 from app.transform.student_pilot_migration import build_migration_plan
 from app.services.base import ConfigBackedService
 
@@ -29,6 +31,15 @@ STATUS_NOT_NOTIFIED = "NOT_NOTIFIED"
 STATUS_FAILED = "FAILED"
 STATUS_DRY_MIGRATE = "DRY_MIGRATE"
 STATUS_MIGRATED = "MIGRATED"
+#: Held back because the student's license would not survive the rename.
+STATUS_LICENSE_AT_RISK = "LICENSE_AT_RISK"
+
+#: After-the-fact checks on a migrated account, read from Entra.
+VERIFY_OK = "VERIFIED"
+VERIFY_NOT_SYNCED = "NOT_SYNCED_YET"
+VERIFY_LICENSE_MISSING = "LICENSE_MISSING"
+VERIFY_NO_CLOUD = "NO_CLOUD_ACCOUNT"
+VERIFY_ERROR = "VERIFY_FAILED"
 
 
 def pilot_settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -199,8 +210,11 @@ def plan_account_migration(
         existing = client.find_user_by_sam(local)
         if existing and existing.dn.casefold() != user_dn.casefold():
             return True
-        existing = client.find_user_by_mail(f"{local}@{cfg['domain']}")
-        if existing and existing.dn.casefold() != user_dn.casefold():
+        # Any object answering to the address — mail, UPN or an smtp: alias,
+        # on a user, contact or group — makes it taken; a primary-mail lookup
+        # alone missed the aliases rename and migration deliberately keep.
+        holders = client.find_address_holders(f"{local}@{cfg['domain']}")
+        if any(dn.casefold() != user_dn.casefold() for dn in holders):
             return True
         return False
 
@@ -255,8 +269,84 @@ def _migration_row(user_dn: str, planned: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class CloudLicenseCheck:
+    """The Entra reads a migration run makes once, and the per-account check.
+
+    Once per run: whether the pilot domain can carry sign-ins, every group's
+    membership rule, and the tenant's SKU names. Per account: where each of the
+    student's licenses comes from (`pilot_license_guard.assess_licenses`).
+    """
+
+    def __init__(self, graph: Any, pilot_domain: str) -> None:
+        self.graph = graph
+        self.domain_problem = pilot_domain_problem(graph.get_domain(pilot_domain), pilot_domain)
+        self.groups = {str(g.get("id") or "").lower(): g for g in graph.iter_dynamic_groups()}
+        self.sku_names = {
+            str(s.get("skuId") or "").lower(): str(s.get("skuPartNumber") or s.get("skuId") or "")
+            for s in graph.list_subscribed_skus()
+        }
+
+    def account(self, before: dict[str, Any]) -> dict[str, Any]:
+        user = self.graph.get_user_by_identity(
+            upn=str(before.get("user_principal_name") or ""), mail=str(before.get("mail") or "")
+        )
+        if not user or not user.get("id"):
+            return {
+                "cloud_id": "",
+                "licenses": [],
+                "at_risk": [],
+                "note": "no Entra account found for this student, so there is no license to keep",
+            }
+        states = self.graph.get_license_assignment_states(user["id"])
+        return {"cloud_id": str(user["id"]), **assess_licenses(states, self.groups, self.sku_names), "note": ""}
+
+
+def describe_licenses(licenses: list[dict[str, Any]]) -> str:
+    if not licenses:
+        return "none"
+    return "; ".join(f"{item['sku']} ({item['source']})" for item in licenses)
+
+
 class StudentPilotMigrationService(ConfigBackedService):
     """Migrate legacy student accounts to the pilot identity scheme."""
+
+    def _cloud_check(self, cfg: dict[str, Any]) -> CloudLicenseCheck:
+        graph = self._graph_client(required=False)
+        if graph is None:
+            raise ValueError(
+                "Pilot migration checks each student's M365 license in Entra before changing their "
+                "sign-in, and Microsoft Graph is not configured (AZURE_* in .env)."
+            )
+        return CloudLicenseCheck(graph, cfg["domain"])
+
+    def _license_gate(self, check: CloudLicenseCheck, planned: dict[str, Any], row: dict[str, Any]) -> bool:
+        """Snapshot the student's licenses onto the row; False when the migration must not run.
+
+        A license the rename would drop holds the row back. So does not being
+        able to read them — "could not check" must not read as "safe".
+        """
+        try:
+            cloud = check.account(planned["before"])
+        except Exception as exc:
+            row["status"] = STATUS_LICENSE_AT_RISK
+            row["details"] = f"Not migrated — could not read this student's licenses in Entra: {exc}"
+            row["messages"] = [row["details"]]
+            return False
+        row["cloud_id"] = cloud["cloud_id"]
+        row["licenses_before"] = cloud["licenses"]
+        row["license_summary"] = describe_licenses(cloud["licenses"])
+        if cloud["at_risk"]:
+            reasons = "; ".join(item["reason"] for item in cloud["at_risk"])
+            row["status"] = STATUS_LICENSE_AT_RISK
+            row["details"] = (
+                f"Not migrated — {reasons}. Change that group's rule to key on something the "
+                "migration does not touch (extensionAttribute1 or extensionAttribute4), then run again."
+            )
+            row["messages"] = [row["details"]]
+            return False
+        if cloud["note"]:
+            row["license_note"] = cloud["note"]
+        return True
 
     def _store(self) -> PilotReservationStore:
         return PilotReservationStore(self.audit.audit_dir)
@@ -268,21 +358,24 @@ class StudentPilotMigrationService(ConfigBackedService):
             promised = " (the address in the notice already sent)" if row.get("noticed_in_job") else ""
             row["messages"] = [
                 f"Would migrate identity to {plan['new']['user_principal_name']}{promised} "
-                f"and keep {len(plan['legacy_aliases'])} legacy alias(es)"
+                f"and keep {len(plan['legacy_aliases'])} legacy alias(es); "
+                f"licenses kept: {row.get('license_summary') or 'not checked'}"
             ]
             row["details"] = row["messages"][0]
             return
+        # One modify for the whole identity. As two (attributes, then
+        # proxies), a failure between them left the new UPN and mail beside the
+        # old primary SMTP — an account Exchange and AD Connect disagree about.
         ldap_changes = {
             "userPrincipalName": plan["new"]["user_principal_name"],
             "mail": plan["new"]["mail"],
             "sAMAccountName": plan["new"]["sam_account_name"],
+            "proxyAddresses": list(plan["proxy_addresses_after"]),
         }
         steps: list[dict[str, Any]] = []
         try:
             client.update_user_attributes(user_dn, ldap_changes)
-            steps.append({"step": "update_attributes", "status": "OK", "changes": ldap_changes})
-            client.set_proxy_addresses(user_dn, plan["proxy_addresses_after"])
-            steps.append({"step": "set_proxy_addresses", "status": "OK", "after": plan["proxy_addresses_after"]})
+            steps.append({"step": "update_identity", "status": "OK", "changes": ldap_changes})
             row["status"] = STATUS_MIGRATED
             row["messages"] = [
                 f"Identity migrated to {plan['new']['user_principal_name']}; "
@@ -317,6 +410,10 @@ class StudentPilotMigrationService(ConfigBackedService):
 
     def migrate(self, user_dn: str, *, dry_run: bool = True, run_adsync: bool = False) -> ImportJob:
         self.reload_config()
+        cfg = pilot_settings(self.config)
+        check = self._cloud_check(cfg)
+        if check.domain_problem and not dry_run:
+            raise ValueError(check.domain_problem)
         store = self._store()
         with self._ad_client() as client:
             planned = plan_account_migration(
@@ -326,13 +423,91 @@ class StudentPilotMigrationService(ConfigBackedService):
                 raise ValueError("Account is not eligible for pilot migration: " + planned["reason"])
             if planned["status"] == STATUS_CONFLICT:
                 raise ValueError(planned["reason"])
+            row = _migration_row(user_dn, planned)
+            if not self._license_gate(check, planned, row):
+                raise ValueError(row["details"])
             job = self.audit.create_job(
                 dry_run=dry_run, source_files=[], run_type="user_pilot_migration", target_ou=""
             )
-            row = _migration_row(user_dn, planned)
+            self._note_domain(job, check)
             self._apply(client, user_dn, row, dry_run=dry_run)
             self.audit.append_event(job, row)
         return self._finish(job, dry_run=dry_run, run_adsync=run_adsync)
+
+    def _note_domain(self, job: ImportJob, check: CloudLicenseCheck) -> None:
+        if check.domain_problem:
+            self.audit.append_issue(job, {"code": "PILOT_DOMAIN_NOT_READY", "message": check.domain_problem})
+
+    def verify_job(self, job_id: str) -> ImportJob:
+        """Check every migrated account of a live migration job in Entra.
+
+        A migration is done in AD the moment the modify returns; it is done for
+        the student when AD Connect has carried the new UPN to Entra and their
+        license is still there. This reads both, per account, against the
+        license snapshot taken at migration time, and records the answer on the
+        row — so "did anyone lose a license?" is a filter on the report, run
+        again until nothing says NOT_SYNCED_YET.
+        """
+        self.reload_config()
+        job = self.audit.load_job(job_id)
+        if job is None:
+            raise LookupError("Job not found")
+        if job.run_type != "user_pilot_migration" or job.dry_run:
+            raise ValueError("Verify reads a live pilot migration job; this is not one.")
+        graph = self._graph_client(required=False)
+        if graph is None:
+            raise ValueError("Verifying a migration reads Entra, and Microsoft Graph is not configured.")
+        checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        counts: dict[str, int] = {}
+        for row in job.rows:
+            if row.get("status") != STATUS_MIGRATED:
+                continue
+            status, details = self._verify_row(graph, row)
+            row["verify_status"] = status
+            row["verify_details"] = details
+            row["verified_at"] = checked_at
+            counts[status] = counts.get(status, 0) + 1
+        for key in [k for k in job.summary if k.startswith("VERIFY_")]:
+            job.summary.pop(key, None)
+        for status, count in counts.items():
+            job.summary[f"VERIFY_{status}"] = count
+        self.audit.save_job(job)
+        return job
+
+    @staticmethod
+    def _verify_row(graph: Any, row: dict[str, Any]) -> tuple[str, str]:
+        new_upn = str(row.get("user_principal_name") or "").lower()
+        try:
+            user = graph.get_user_by_id(row["cloud_id"]) if row.get("cloud_id") else None
+            if user is None:
+                user = graph.get_user_by_identity(upn=new_upn, mail=str(row.get("previous_mail") or ""))
+            if not user or not user.get("id"):
+                if not row.get("licenses_before"):
+                    return VERIFY_NO_CLOUD, "No Entra account found, and none was found before the migration either"
+                return VERIFY_NO_CLOUD, "The Entra account seen before the migration can no longer be found"
+            if str(user.get("userPrincipalName") or "").lower() != new_upn:
+                return (
+                    VERIFY_NOT_SYNCED,
+                    f"Entra still shows {user.get('userPrincipalName')}; AD Connect has not carried the "
+                    "new sign-in yet. Run a sync or wait for the next cycle, then verify again.",
+                )
+            held = {
+                str(state.get("skuId") or "").lower()
+                for state in graph.get_license_assignment_states(user["id"])
+                if str(state.get("state") or "Active").lower() in {"active", "activewithwarning"}
+            }
+        except Exception as exc:
+            return VERIFY_ERROR, f"Could not read this account in Entra: {exc}"
+        missing = compare_licenses(row.get("licenses_before") or [], held)
+        if missing:
+            names = ", ".join(f"{item['sku']} (was {item['source']})" for item in missing)
+            return (
+                VERIFY_LICENSE_MISSING,
+                f"Signs in as {new_upn} but no longer holds {names}. Re-license from the Licensing "
+                "workspace, and check that group's rule before migrating more students.",
+            )
+        kept = ", ".join(item["sku"] for item in row.get("licenses_before") or []) or "none to keep"
+        return VERIFY_OK, f"Signs in as {new_upn}; licenses kept: {kept}"
 
     def migrate_batch(
         self,
@@ -370,6 +545,11 @@ class StudentPilotMigrationService(ConfigBackedService):
             )
         if not cfg["migration_enabled"]:
             raise ValueError("Pilot migration is disabled (student_identity_pilot.migration_enabled)")
+        check = self._cloud_check(cfg)
+        # A rehearsal still runs, with the problem on the report, so the rest
+        # of the plan can be checked while the domain is being set up.
+        if check.domain_problem and not dry_run:
+            raise ValueError(check.domain_problem)
 
         store = self._store()
         reservations = store.load()
@@ -377,6 +557,7 @@ class StudentPilotMigrationService(ConfigBackedService):
         job = self.audit.create_job(
             dry_run=dry_run, source_files=[], run_type="user_pilot_migration", target_ou=""
         )
+        self._note_domain(job, check)
         with self._ad_client() as client:
             for user_dn in targets:
                 try:
@@ -405,7 +586,7 @@ class StudentPilotMigrationService(ConfigBackedService):
                         "Send the notice first, or untick 'Only notified accounts'."
                     )
                     row["messages"] = [row["details"]]
-                else:
+                elif self._license_gate(check, planned, row):
                     self._apply(client, user_dn, row, dry_run=dry_run)
                 self.audit.append_event(job, row)
         return self._finish(job, dry_run=dry_run, run_adsync=run_adsync)

@@ -314,6 +314,11 @@ class GraphDirectoryClient:
     def _graph_error_detail(response: httpx.Response) -> str:
         return graph_error_detail(response)[1]
 
+    def get_domain(self, name: str) -> dict[str, Any] | None:
+        """The tenant's record of one domain (isVerified, supportedServices), or None."""
+        payload = self._get(f"/domains/{name.strip().lower()}")
+        return payload or None
+
     def list_subscribed_skus(self) -> list[dict[str, Any]]:
         payload = self._request("GET", "/subscribedSkus")
         return list(payload.get("value", []))

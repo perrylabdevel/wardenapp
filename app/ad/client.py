@@ -725,6 +725,11 @@ class ADClient:
                 continue
             if key == "msNPAllowDialin":
                 ldap_changes[key] = [(MODIFY_REPLACE, [bool(value)])]
+            elif isinstance(value, (list, tuple)):
+                # Multi-valued replace (proxyAddresses). Lets a caller change
+                # an account's identity in one modify, which AD applies whole
+                # or not at all.
+                ldap_changes[key] = [(MODIFY_REPLACE, list(value))]
             elif value == "":
                 continue
             else:

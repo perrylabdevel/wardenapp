@@ -386,6 +386,8 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/ad/users/fix-cloud-alias"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot"): USER_UPDATE,
     ("POST", "/api/ad/users/migrate-student-pilot/batch"): USER_UPDATE,
+    # Reads Entra and annotates the job; offered to whoever may migrate.
+    ("POST", "/api/jobs/{job_id}/verify-pilot-migration"): USER_UPDATE,
     ("POST", "/api/ad/users/remove-deleted-object"): ENTRA_DELETE,
     # --- Banner (SIS) student email ---
     # These write to the system of record, not just to AD. Operator-level for

@@ -524,6 +524,16 @@ host. Host-specific keys when the Tailscale name or port differs:
   the tab to `/auth/login` on any 401, so an unattended tab went through Microsoft sign-in after
   every idle timeout — and anything on that machine holding a stale password then failed there and
   counted towards the account's lockout. A signed-out *page load* is still redirected by the server.
+- **A pilot migration keeps the student's licence, or does not run.** Before writing, each run
+  checks that the pilot domain is verified (live refused otherwise — AD Connect would hand out
+  `@…onmicrosoft.com` sign-ins) and reads every student's `licenseAssignmentStates` against every
+  group's rule (`transform/pilot_license_guard.py`); a licence held through a dynamic group whose
+  rule reads UPN/mail/proxyAddresses/onPremisesSamAccountName holds the row back as
+  `LICENSE_AT_RISK`, and so does being unable to read it. The identity change is **one** LDAP modify
+  (`update_user_attributes` takes a list for a multi-valued replace). `POST
+  /api/jobs/{job_id}/verify-pilot-migration` (Jobs → **Verify in Entra**) compares Entra with the
+  `licenses_before` snapshot: `VERIFIED` / `NOT_SYNCED_YET` / `LICENSE_MISSING`. Rollout runbook in
+  docs/design/STUDENTS-DOMAIN-PILOT.md. Tests: `tests/test_pilot_license_guard.py`.
 - **One migration plan.** `transform/student_pilot_migration.build_migration_plan` is used by the Directory batch, the single migration and an Import MIGRATE row, so an account gets the same aliases whichever screen moved it (heal rules: every old `@mvsu.edu` address kept, stale cloud aliases dropped).
 - **A refused AD bind is tried once.** `ADClient.connect()` used to retry a wrong password on every
   DC, host and port (twelve binds per request) and now stops at the first credential refusal and

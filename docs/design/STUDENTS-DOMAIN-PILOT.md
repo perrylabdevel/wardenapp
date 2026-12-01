@@ -343,6 +343,48 @@ Users → Directory selection bar, for the whole-student-body switch:
 
 After a live migration, send the SSO handout from the job report to confirm the new sign-in.
 
+### Phase 4c — Licences survive the switch (implemented)
+
+A migration rewrites UPN, mail, sAMAccountName and proxyAddresses in **one** LDAP modify (as two,
+a failure between them left the new UPN beside the old primary SMTP). What that does to a student's
+M365 licence depends on where the licence comes from, and Warden reads it per account rather than
+assuming (`app/transform/pilot_license_guard.py`):
+
+| Licence source | After the rename |
+|---|---|
+| Assigned directly to the user | Kept — it is on the user object |
+| Static group | Kept — membership is a list, not a rule |
+| Dynamic group, rule reads none of UPN / mail / proxyAddresses / onPremisesSamAccountName | Kept |
+| Dynamic group whose rule reads one of those | **Dropped** once AD Connect syncs — so the row is held back as `LICENSE_AT_RISK`, naming the group and attribute |
+| A group Warden cannot read, or licences it cannot read at all | Held back as `LICENSE_AT_RISK` — "could not check" is not "safe" |
+
+Before any write the run also checks the tenant: `students.mvsu.edu` must be a **verified** domain
+with the Email service, or AD Connect gives every migrated student an `@…onmicrosoft.com` sign-in.
+A live run is refused until it is; a dry run still runs and names the problem
+(`PILOT_DOMAIN_NOT_READY`). Each row records `licenses_before` (SKU and source).
+
+**Verify in Entra** (Jobs → a live `user_pilot_migration` report) re-reads every `MIGRATED` account:
+`VERIFIED` (new sign-in synced, every licence still held), `NOT_SYNCED_YET` (Entra still shows the
+old UPN — sync, then verify again), `LICENSE_MISSING` (names the SKU it lost), `NO_CLOUD_ACCOUNT`,
+or `VERIFY_FAILED`. Counts land on the summary as `VERIFY_*` badges, which filter the grid.
+
+### Rollout runbook — switching the student body
+
+1. **Tenant:** `students.mvsu.edu` verified, Email enabled. Warden refuses a live migration otherwise.
+2. **Licence rules:** if a student licence comes from a dynamic group, its rule must not read
+   UPN, mail or proxy addresses (key it on `extensionAttribute1` or `extensionAttribute4`). The
+   migration dry run lists every student it would hold back as `LICENSE_AT_RISK` and why — fix the
+   rule, then re-run the dry run until there are none.
+3. **New accounts:** set `student_identity_pilot.enabled: true` at switch-over, or imports keep
+   creating `@mvsu.edu` students after everyone else has moved.
+4. **Notice:** Directory selection → *Send address notice* (reserves each address).
+5. **Migrate** in slices of up to `migration_bulk_max` (250): dry run, then live with *Run AD sync*.
+6. **Verify:** once the sync has run, Jobs → the migration report → **Verify in Entra**. Repeat until
+   nothing reads `NOT_SYNCED_YET`. Re-license any `LICENSE_MISSING` row from the Licensing workspace
+   and stop to fix the group rule before the next slice.
+7. **Banner:** *Post to Banner* from the same report (GOREMAL gets the new address).
+8. **Handout:** *Send SSO document* from the same report, to the new campus address.
+
 ### Infrastructure (done / in scope)
 
 - On-prem + Entra already accept either UPN (`@mvsu.edu` or `@students.mvsu.edu`).

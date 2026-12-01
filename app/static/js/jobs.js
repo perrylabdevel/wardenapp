@@ -1,5 +1,6 @@
 import {
   assignJobLicensesUntilComplete,
+  verifyPilotMigration,
   deleteAdAccounts,
   deleteJob,
   enableAdAccounts,
@@ -72,6 +73,9 @@ const COLUMN_PRESETS = {
   ad_enable: ["status", "action", "display_name", "sam_account_name", "extension_attribute3", "mail", "target_ou", "distinguished_name", "details"],
   cloud_alias_audit: ["category", "display_name", "mail", "user_principal_name", "cloud_id", "details", "actionable"],
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
+  // A migration report answers: who moved to what, did their licence come
+  // with them, and has Entra caught up — the last two filled by Verify.
+  user_pilot_migration: ["status", "display_name", "previous_mail", "mail", "extension_attribute3", "license_summary", "verify_status", "verify_details", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "notification_alternates", "details", "messages"],
   // A dispatch report answers one question — who was mailed, at what address —
   // so the address and its source lead, ahead of the identity columns that say
@@ -720,6 +724,18 @@ function updateActionVisibility() {
     "jobs-action-assign-licenses-btn",
     type === "import" && !selectedMeta?.dry_run && (selectedMeta?.summary?.CREATED || 0) > 0,
   );
+  // A migration is finished for the student only once AD Connect has carried
+  // the new sign-in and their licence is still there; this reads both.
+  const verifiable = type === "user_pilot_migration"
+    && !selectedMeta?.dry_run
+    && (selectedMeta?.summary?.MIGRATED || 0) > 0;
+  show("jobs-action-verify-migration-btn", verifiable);
+  if (verifiable) {
+    applyPermissionGate($("jobs-action-verify-migration-btn"), "user.update", {
+      enabledTitle: "Read each migrated account in Entra: new sign-in synced, licenses still held",
+      roleHint: "Operator and above",
+    });
+  }
   // Any live job that gave a student their campus identity, not just an import
   // that created accounts: a rename or a pilot migration changes the address
   // Banner needs just as much, and an import reports UPDATED and LINKED rows
@@ -1792,6 +1808,24 @@ async function runBannerPostFromJobs(dryRun) {
   }
 }
 
+async function verifyMigrationFromJobs() {
+  if (!selectedJobId) return;
+  const job = await verifyPilotMigration(selectedJobId);
+  const summary = job.summary || {};
+  const parts = [
+    ["VERIFY_VERIFIED", "verified"],
+    ["VERIFY_NOT_SYNCED_YET", "not synced yet"],
+    ["VERIFY_LICENSE_MISSING", "license missing"],
+    ["VERIFY_NO_CLOUD_ACCOUNT", "no Entra account"],
+    ["VERIFY_VERIFY_FAILED", "could not check"],
+  ]
+    .filter(([key]) => summary[key])
+    .map(([key, label]) => `${summary[key]} ${label}`);
+  const bad = summary.VERIFY_LICENSE_MISSING || summary.VERIFY_VERIFY_FAILED;
+  showToast(`Verified in Entra: ${parts.join(" · ") || "nothing migrated to check"}`, bad ? "error" : "success");
+  await openJob(selectedJobId);
+}
+
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
   const licenceChoice = await confirmAction({
@@ -2014,6 +2048,7 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-ad-disable-dry-btn", () => runAdDisableFromJobs(true));
   bindAction("jobs-action-ad-disable-btn", () => runAdDisableFromJobs(false));
   registerRestoreOuSelect($("jobs-action-enable-ou"));
+  bindAction("jobs-action-verify-migration-btn", () => verifyMigrationFromJobs());
   bindAction("jobs-action-ad-enable-dry-btn", () => runAdEnableFromJobs(true));
   bindAction("jobs-action-ad-enable-btn", () => runAdEnableFromJobs(false));
   bindAction("jobs-action-ad-delete-dry-btn", () => runAdDeleteFromJobs(true));

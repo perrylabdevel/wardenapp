@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.audit.logger import AuditLogger
+from tests.pilot_graph_fakes import attach
 from app.services.student_pilot_migration_service import (
     StudentPilotMigrationService,
     allocate_pilot_local,
@@ -210,6 +211,9 @@ class FakeADClient:
     def find_user_by_mail(self, mail):
         return None
 
+    def find_address_holders(self, address):
+        return []
+
 
 def make_service(tmp_path, fake_client) -> StudentPilotMigrationService:
     service = StudentPilotMigrationService.__new__(StudentPilotMigrationService)
@@ -219,6 +223,7 @@ def make_service(tmp_path, fake_client) -> StudentPilotMigrationService:
     service.audit = AuditLogger(audit_dir)
     service._ad_client = lambda: fake_client  # type: ignore[method-assign]
     service.reload_config = lambda: None  # type: ignore[method-assign]
+    attach(service)
     return service
 
 
@@ -294,6 +299,9 @@ class FakeImportAD:
 
     def update_user_attributes(self, dn, changes):
         self.updated = changes
+        if "proxyAddresses" in changes:
+            # The identity and the proxies are one modify now.
+            self.set_proxies = list(changes["proxyAddresses"])
 
     def set_proxy_addresses(self, dn, proxies):
         self.set_proxies = proxies
