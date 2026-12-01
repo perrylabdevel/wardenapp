@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.banner_routes import router as banner_router
 from app.api.routes import router
 from app.api.sync_remediation_routes import router as sync_remediation_router
+from app.ad.client import build_ad_config, tls_posture
 from app.audit.logger import build_audit_logger
 from app.config import ensure_data_dirs, load_yaml_config, project_root
 from app.security import runtime as security_runtime
@@ -78,6 +79,25 @@ def apply_security_startup_checks(config: dict) -> list[str]:
     return warnings
 
 
+def log_ldap_tls_posture(config: dict) -> None:
+    """Say at startup whether DC certificates are verified, every time.
+
+    Running unverified is allowed while the CA is being put in place, but it
+    is not a state to forget about, so it goes in the service log on every
+    start — and as an error when verification is on but cannot work.
+    """
+    log = logging.getLogger("warden.ldap")
+    try:
+        posture = tls_posture(build_ad_config(config))
+    except Exception:
+        log.exception("Could not read the ad: section to report certificate verification")
+        return
+    if not posture["verified"]:
+        log.warning("%s", posture["detail"])
+    for problem in posture["problems"]:
+        log.error("ad.tls: %s", problem)
+
+
 def close_interrupted_jobs(config: dict) -> list[str]:
     """Mark jobs the previous process left "running" as interrupted.
 
@@ -113,6 +133,7 @@ def create_app() -> FastAPI:
         # by an unauthenticated caller.
         _app.state.boot_id = uuid.uuid4().hex
         close_interrupted_jobs(config)
+        log_ldap_tls_posture(config)
         try:
             yield
         finally:

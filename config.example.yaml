@@ -20,6 +20,13 @@ ad:
   fallback_port: 389            # used with StartTLS, so the password is still encrypted
   connect_timeout: 10
   # allow_plaintext_bind: false  # true only if no DC offers LDAPS or StartTLS - sends the bind password in clear text
+  # Verify each domain controller's certificate: the chain against a trusted CA
+  # and the name against `host:` above (also when the `ip:` fallback connects).
+  # Without it LDAPS encrypts but does not prove it reached a DC, so anyone who
+  # can intercept LDAP traffic can read the bind password. List DCs by DNS name.
+  tls:
+    verify: false        # set true once the enterprise root CA is trusted here
+    ca_file: ''          # root CA (.cer DER or PEM); empty = this machine's trust store
 domains:
   student: mvsu.edu
   staff: mvsu.edu

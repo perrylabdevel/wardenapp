@@ -53,6 +53,34 @@ so a create that dies at the password step leaves no disabled account in the tar
 The typed-password path in the Users workspace has its own floor
 (`user_editor.password_min_length`), and the dice generates twelve characters, so neither hits this.
 
+## LDAPS certificate verification
+
+`ad.tls.verify` decides whether Warden checks each domain controller's certificate. Off, LDAPS and
+StartTLS still encrypt, but nothing proves the other end is a DC: anyone able to intercept LDAP
+traffic (ARP or DNS spoofing on the server VLAN) can present any certificate and read
+`AD_BIND_PASSWORD`, an account that can create, disable and delete users. While it is off, every
+start logs a warning and **Health → dependencies** reports `ldap_tls: disabled`.
+
+**Turning it on**
+
+1. Make the enterprise root CA trusted on the Warden host. On a domain-joined server it is usually
+   already in *Trusted Root Certification Authorities* (pushed by Group Policy) — check with
+   `certutil -store Root`. If it is, leave `ca_file` empty. Otherwise export it on the CA with
+   `certutil -ca.cert C:\Warden\mvsu-root.cer` and set `ca_file: C:\Warden\mvsu-root.cer`
+   (DER or PEM both work).
+2. Each `ad.servers[].host` must be the DC's DNS name as it appears on the DC certificate
+   (`MVSU-DC6.mvsu.edu`, not an IP). The `ip:` fallback is still used when DNS fails, and is
+   checked against that same hostname.
+3. Set `ad.tls.verify: true`, restart, and open **Health → dependencies**: `ldap_tls` should read
+   `ok` and `ldap` should connect.
+
+**If LDAP stops connecting after turning it on**, the error ends with a certificate hint. Common
+causes: the DC certificate was issued by a CA this host does not trust (fix the trust store or
+`ca_file`); the certificate does not carry the DC's FQDN (reissue the DC's *Kerberos
+Authentication* / *Domain Controller Authentication* certificate); or a `host:` entry is an IP.
+Set `verify: false` again to restore service while you fix it — that is the documented fallback,
+not a workaround.
+
 ## Port 8080 already in use
 
 ```

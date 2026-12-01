@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 import ssl
 import threading
 import time
 import uuid
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
@@ -90,6 +92,16 @@ class ADConfig:
     #: Simple bind over plain LDAP sends the bind password unencrypted. Off
     #: unless an install explicitly needs it; StartTLS on 389 is tried instead.
     allow_plaintext_bind: bool = False
+    #: Verify each domain controller's certificate: the chain against the
+    #: trusted CAs and the name against the DC's configured hostname. Without
+    #: it, LDAPS and StartTLS encrypt but do not authenticate the server, so
+    #: anyone who can intercept traffic to a DC can present any certificate
+    #: and read the bind account's password. Off until the CA is in place.
+    tls_verify: bool = False
+    #: The enterprise root CA (PEM or DER .cer). Empty uses the machine's trust
+    #: store — on a domain-joined Windows server that usually already holds
+    #: the enterprise root, pushed by Group Policy.
+    tls_ca_file: str = ""
 
 
 @dataclass
@@ -337,7 +349,13 @@ class ADClient:
             for host in hosts:
                 for use_ssl, port, start_tls in self._connection_modes():
                     try:
-                        connection = self._open_connection(host, port, use_ssl, start_tls=start_tls)
+                        # The certificate must name the configured hostname,
+                        # including when the IP fallback is what connected —
+                        # that is what lets the fallback survive DNS trouble
+                        # without accepting just any certificate at that IP.
+                        connection = self._open_connection(
+                            host, port, use_ssl, start_tls=start_tls, expected_name=server_cfg.host
+                        )
                         self._connection = connection
                         self._connected_host = host
                         with _refused_lock:
@@ -360,7 +378,9 @@ class ADClient:
                             ) from exc
                         last_error = exc
         if last_error:
-            raise ConnectionError(f"Unable to connect to any domain controller: {last_error}") from last_error
+            raise ConnectionError(
+                f"Unable to connect to any domain controller: {last_error}{self._tls_hint(last_error)}"
+            ) from last_error
         raise ConnectionError("No domain controllers configured")
 
     def _connection_modes(self) -> list[tuple[bool, int, bool]]:
@@ -379,8 +399,46 @@ class ADClient:
             modes.append((False, self.config.fallback_port, False))
         return modes
 
-    def _open_connection(self, host: str, port: int, use_ssl: bool, *, start_tls: bool = False) -> Connection:
-        tls = Tls(validate=ssl.CERT_NONE)
+    def _tls(self, expected_name: str) -> Tls:
+        if not self.config.tls_verify:
+            return Tls(validate=ssl.CERT_NONE)
+        kwargs: dict[str, Any] = {
+            "validate": ssl.CERT_REQUIRED,
+            "valid_names": [expected_name] if expected_name else None,
+        }
+        ca_file = self.config.tls_ca_file
+        if ca_file:
+            path = Path(ca_file)
+            if not path.is_file():
+                raise ConnectionError(
+                    f"ad.tls.verify is on but ad.tls.ca_file {ca_file} does not exist. Export the "
+                    "enterprise root CA (certutil -ca.cert root.cer on the CA) and point ca_file at it, "
+                    "or clear ca_file to use this machine's trust store."
+                )
+            data = path.read_bytes()
+            # `certutil -ca.cert` writes DER; an exported .cer may be either.
+            if data.lstrip().startswith(b"-----BEGIN"):
+                kwargs["ca_certs_file"] = str(path)
+            else:
+                kwargs["ca_certs_data"] = data
+        return Tls(**kwargs)
+
+    def _tls_hint(self, exc: Exception) -> str:
+        text = str(exc).lower()
+        if not self.config.tls_verify or not any(
+            marker in text for marker in ("certificate", "cert_", "ssl", "handshake")
+        ):
+            return ""
+        return (
+            " — certificate verification is on (ad.tls.verify): check that the DC's certificate "
+            "chains to the CA in ad.tls.ca_file (or the machine's trust store) and names the "
+            "host: configured for that DC. Set ad.tls.verify: false to connect unverified meanwhile."
+        )
+
+    def _open_connection(
+        self, host: str, port: int, use_ssl: bool, *, start_tls: bool = False, expected_name: str = ""
+    ) -> Connection:
+        tls = self._tls(expected_name or host)
         server = Server(
             host,
             port=port,
@@ -1337,7 +1395,47 @@ def build_ad_config(raw: dict[str, Any]) -> ADConfig:
         fallback_port=ad.get("fallback_port", 389),
         connect_timeout=ad.get("connect_timeout", 10),
         allow_plaintext_bind=bool(ad.get("allow_plaintext_bind", False)),
+        tls_verify=bool((ad.get("tls") or {}).get("verify", False)),
+        tls_ca_file=str((ad.get("tls") or {}).get("ca_file") or "").strip(),
     )
+
+
+def tls_posture(config: ADConfig) -> dict[str, Any]:
+    """Whether DC certificates are verified, and anything that will stop it working.
+
+    For the startup log and the dependency health check: an install running
+    unverified should be told so in the places an operator looks, not only in
+    the code.
+    """
+    problems: list[str] = []
+    if config.tls_verify:
+        if config.tls_ca_file and not Path(config.tls_ca_file).is_file():
+            problems.append(f"ad.tls.ca_file {config.tls_ca_file} does not exist")
+        for server in config.servers:
+            if _looks_like_ip(server.host):
+                problems.append(
+                    f"{server.host} is an IP address; a certificate names the DC's hostname, "
+                    "so set host: to the DC's DNS name (keep the IP in ip:)"
+                )
+        detail = (
+            "DC certificates are verified (chain and hostname) against "
+            + (config.tls_ca_file or "the machine's trust store")
+        )
+    else:
+        detail = (
+            "DC certificates are NOT verified (ad.tls.verify: false): LDAPS encrypts but does not "
+            "prove it is talking to a domain controller, so the bind password could be read by "
+            "anyone able to intercept LDAP traffic. Turn it on once the enterprise root CA is trusted."
+        )
+    return {"verified": config.tls_verify, "detail": detail, "problems": problems}
+
+
+def _looks_like_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip())
+    except ValueError:
+        return False
+    return True
 
 
 def excluded_ous_from_config(raw: dict[str, Any]) -> list[str]:

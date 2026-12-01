@@ -12,6 +12,12 @@ ad:
   port: 636
   fallback_port: 389
   connect_timeout: 10
+  # Verify each DC's certificate (chain + hostname). Off until the enterprise
+  # root CA is trusted on this host; see docs/TROUBLESHOOTING.md "LDAPS
+  # certificate verification". ca_file empty = the machine's trust store.
+  tls:
+    verify: false
+    ca_file: ''
 domains:
   student: mvsu.edu
   staff: mvsu.edu

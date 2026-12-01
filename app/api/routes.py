@@ -15,6 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Respon
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.ad.client import build_ad_config, tls_posture
 from app.ad.sync import SyncPolicyType
 from app.audit.logger import (
     REPORT_CATALOG,
@@ -576,6 +577,16 @@ def health_dependencies() -> dict[str, Any]:
             "free_bytes": shutil.disk_usage(audit_dir).free,
         },
     )
+
+    try:
+        posture = tls_posture(build_ad_config(config))
+        checks["ldap_tls"] = {
+            # "disabled" like auth: not broken, but not the posture to run in.
+            "status": "error" if posture["problems"] else ("ok" if posture["verified"] else "disabled"),
+            **posture,
+        }
+    except Exception as exc:
+        checks["ldap_tls"] = {"status": "error", "detail": str(exc)}
 
     security = runtime.security_config()
     checks["auth"] = {

@@ -116,6 +116,13 @@ batch. Covered by `tests/test_import_gate.py`.
 1. **Password on live import:** Passwords never leave the server — `PlannedUser.to_dict()` excludes `password`, so API responses and audit sidecars contain none. `dicts_to_planned_users()` always regenerates via `build_password()` (never trusts the client payload) — empty password causes `WILL_NOT_PERFORM`.
 2. **`usageLocation`:** Not in this forest's AD schema. App sets **`c=US`** instead. Do not fail import trying to write `usageLocation` unless schema is extended.
 3. **Encrypted bind only.** `unicodePwd` needs LDAPS or StartTLS. Connection tries LDAPS on 636, then StartTLS on 389; a plain simple bind (password in clear text) only with `ad.allow_plaintext_bind: true`.
+   **Certificates are verified only with `ad.tls.verify: true`** (off until the enterprise root CA is
+   trusted on the host). On: `CERT_REQUIRED` against `ad.tls.ca_file` (DER or PEM) or the machine's
+   trust store, and the hostname must match `servers[].host` — passed as ldap3 `valid_names`, so the
+   `ip:` fallback is checked against the DC's name too. Off: every start logs a warning and
+   `/api/health/dependencies` reports `ldap_tls: disabled`. Runbook: docs/TROUBLESHOOTING.md
+   "LDAPS certificate verification". `tests/test_ldap_tls_verify.py` handshakes with a real TLS
+   endpoint and a throwaway CA (which needs SKI/AKI: Python 3.13 verifies X.509 strictly).
 4. **User create flow:** add disabled (514) → set password → enable (512) → set `c` → set `msNPAllowDialin` (separate modifies).
 5. **`Connection(raise_exceptions=True)`:** LDAP errors throw; wrap in `_modify()` with step names.
 6. **`proxyAddresses` holds more than email.** Only `smtp:`/`SMTP:` entries are Warden's — every

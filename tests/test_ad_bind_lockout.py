@@ -41,7 +41,7 @@ def _fresh():
 def _client(monkeypatch, behaviour, password="wrong"):
     attempts: list[tuple[str, int]] = []
 
-    def fake_open(self, host, port, use_ssl, start_tls=False):
+    def fake_open(self, host, port, use_ssl, start_tls=False, expected_name=""):
         attempts.append((host, port))
         return behaviour(host, port)
 
@@ -75,7 +75,7 @@ def test_a_corrected_password_is_tried_at_once(monkeypatch):
     client, attempts = _client(monkeypatch, _refuse)
     with pytest.raises(ADCredentialsRejected):
         client.connect()
-    monkeypatch.setattr(ADClient, "_open_connection", lambda self, host, port, use_ssl, start_tls=False: object())
+    monkeypatch.setattr(ADClient, "_open_connection", lambda self, host, port, use_ssl, start_tls=False, expected_name="": object())
     assert ADClient(_config(), "MVSU\\svc-warden", "right").connect() == "dc6.mvsu.edu"
 
 
