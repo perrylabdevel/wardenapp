@@ -1691,10 +1691,16 @@
             </div>
 
             <section id="jobs-report-panel" class="panel shell-pane shell-inspector hidden flex min-h-0 min-w-0 flex-col overflow-hidden">
-              <button type="button" id="jobs-report-close" class="shell-pane-close" title="Close the report (Esc)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                <span class="sr-only">Close the report</span>
-              </button>
+              <!-- The same padded head the other three drawers have. The close
+                   button used to sit bare in the corner, touching the panel's
+                   edge, because this was the one drawer without it. -->
+              <div class="shell-pane-head">
+                <h2 class="text-sm font-semibold text-slate-200">Report</h2>
+                <button type="button" id="jobs-report-close" class="shell-pane-close" title="Close the report (Esc)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  <span class="sr-only">Close the report</span>
+                </button>
+              </div>
               <div class="shell-pane-body shell-pane-body-pad flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <!-- "Select a job to open its report sheet" used to live here, in a
                    panel that held two-thirds of the window whether or not a job

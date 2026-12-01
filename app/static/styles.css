@@ -2901,3 +2901,12 @@ td:has(.grid-tag-row) { white-space: normal; }
 .data-sheet tbody tr:hover td.grid-col-frozen {
   background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--table-sticky-bg);
 }
+
+
+/* The report scrolls inside the drawer, and its scrollbar sat flush against
+   the header's Delete job button. Reserve the gutter and keep content clear. */
+#jobs-detail,
+#jobs-compare {
+  scrollbar-gutter: stable;
+  padding-right: 0.35rem;
+}
