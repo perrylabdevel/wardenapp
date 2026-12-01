@@ -231,3 +231,71 @@ def test_verify_refuses_a_dry_run_job(tmp_path) -> None:
     job = service.migrate_batch([JOHN_A], dry_run=True)
     with pytest.raises(ValueError, match="live pilot migration"):
         service.verify_job(job.job_id)
+
+
+# ---------- the rehearsal answers the licence question before any notice ----------
+
+
+def test_a_student_never_notified_still_has_their_licenses_checked(tmp_path) -> None:
+    ad = _two_johns()
+    job = _migrator(tmp_path, ad, FakePilotGraph()).migrate_batch([JOHN_A], dry_run=True, require_notice=True)
+    row = job.rows[0]
+    assert row["status"] == "NOT_NOTIFIED"
+    assert row["license_summary"] == "STANDARDWOFFPACK_STUDENT (direct)"
+    assert "kept by the migration" in row["details"]
+
+
+def test_a_licence_at_risk_is_reported_ahead_of_a_missing_notice(tmp_path) -> None:
+    risky = _group("g-upn", '(user.userPrincipalName -endsWith "@mvsu.edu")')
+    graph = FakePilotGraph(groups=[risky], licenses={"john.smith@mvsu.edu": [_state("a1-sku", "g-upn")]})
+    job = _migrator(tmp_path, _two_johns(), graph).migrate_batch([JOHN_A], dry_run=True, require_notice=True)
+    assert job.rows[0]["status"] == "LICENSE_AT_RISK"
+
+
+# ---------- an empty display name is filled, never changed ----------
+
+
+def _nameless_john():
+    user = _user(JOHN_A, "john.smith", "V001")
+    user["display_name"] = ""
+    return FakeAD([user])
+
+
+def test_an_empty_display_name_is_filled_with_first_last(tmp_path) -> None:
+    ad = _nameless_john()
+    service = _migrator(tmp_path, ad, FakePilotGraph())
+    rehearsal = service.migrate_batch([JOHN_A], dry_run=True)
+    assert "would set the empty display name to 'John Smith'" in rehearsal.rows[0]["details"]
+    assert ad.writes == []
+
+    job = service.migrate_batch([JOHN_A], dry_run=False)
+    [(_dn, changes)] = ad.writes
+    assert changes["displayName"] == "John Smith"
+    assert job.rows[0]["display_name"] == "John Smith"
+    assert "display name set to 'John Smith' (was empty)" in job.rows[0]["details"]
+
+
+def test_an_existing_display_name_is_not_written(tmp_path) -> None:
+    ad = _two_johns()
+    _migrator(tmp_path, ad, FakePilotGraph()).migrate_batch([JOHN_A], dry_run=False)
+    [(_dn, changes)] = ad.writes
+    assert "displayName" not in changes
+
+
+# ---------- the CSV carries what the report shows ----------
+
+
+def test_the_results_csv_has_the_migration_columns(tmp_path) -> None:
+    import csv
+
+    ad = _two_johns()
+    service = _migrator(tmp_path, ad, FakePilotGraph())
+    job = service.migrate_batch([JOHN_A], dry_run=True, require_notice=True)
+    path = tmp_path / "audit" / f"{job.job_id}-results.csv"
+    with path.open(encoding="utf-8-sig") as handle:
+        [record] = list(csv.DictReader(handle))
+    assert record["previous_mail"] == "john.smith@mvsu.edu"
+    assert record["mail"] == "jsmith1@students.mvsu.edu"
+    assert record["license_summary"] == "STANDARDWOFFPACK_STUDENT (direct)"
+    assert record["status"] == "NOT_NOTIFIED"
+    assert "notice" in record["details"]

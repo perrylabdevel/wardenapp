@@ -153,6 +153,30 @@ LICENSE_ROSTER_COLUMNS = [
 ]
 
 
+#: A pilot migration report answers: who, from what to what, did the licence
+#: come along, and has Entra caught up. It used to be written in the import
+#: layout, which has none of those columns — the old address, the licence
+#: summary and the Verify result were on screen and missing from the file.
+PILOT_MIGRATION_COLUMNS = [
+    "status",
+    "display_name",
+    "extension_attribute3",
+    "previous_mail",
+    "mail",
+    "previous_sam_account_name",
+    "sam_account_name",
+    "user_principal_name",
+    "license_summary",
+    "license_note",
+    "verify_status",
+    "verify_details",
+    "verified_at",
+    "noticed_in_job",
+    "details",
+    "distinguished_name",
+    "timestamp",
+]
+
 NAME_LOOKUP_COLUMNS = [
     "line_number",
     "raw_line",
@@ -251,6 +275,22 @@ def write_ad_audit_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
                     "details": str(row.get("details", "")),
                 }
             )
+
+
+def _csv_safe(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def write_pilot_migration_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=PILOT_MIGRATION_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            record = {column: _csv_safe(row.get(column, "")) for column in PILOT_MIGRATION_COLUMNS}
+            if not record["details"]:
+                messages = row.get("messages") or []
+                record["details"] = _csv_safe("; ".join(str(m) for m in messages))
+            writer.writerow(record)
 
 
 def write_sync_health_results_csv(path: Path, rows: list[dict[str, Any]]) -> None:

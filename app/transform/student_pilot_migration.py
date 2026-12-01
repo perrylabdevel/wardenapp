@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.transform.names import display_name as build_display_name
 from app.transform.proxy import expected_proxy_addresses, merge_proxy_addresses
 
 
@@ -53,17 +54,29 @@ def build_migration_plan(
         sam=new_sam,
     )
 
+    # An account with no displayName migrates with one: "First Last", the
+    # mapping rule every import uses. Without it the SSO handout that follows
+    # the migration refuses the account, and Entra and the address book show
+    # it by username. Only ever filled, never changed.
+    old_display = str(user.get("display_name") or "").strip()
+    new_display = old_display or build_display_name(
+        str(user.get("given_name") or ""), str(user.get("surname") or "")
+    )
+
     return {
         "old": {
             "user_principal_name": old_upn,
             "mail": old_mail,
             "sam_account_name": old_sam,
+            "display_name": old_display,
         },
         "new": {
             "user_principal_name": new_upn,
             "mail": new_mail,
             "sam_account_name": new_sam,
+            "display_name": new_display,
         },
+        "display_name_filled": bool(new_display and not old_display),
         "legacy_aliases": legacy_aliases,
         "proxy_addresses_after": proxy_after,
     }

@@ -257,7 +257,7 @@ def _migration_row(user_dn: str, planned: dict[str, Any]) -> dict[str, Any]:
         "extension_attribute3": before.get("extension_attribute3", ""),
         "given_name": before.get("given_name", ""),
         "surname": before.get("surname", ""),
-        "display_name": before.get("display_name", ""),
+        "display_name": new.get("display_name") or before.get("display_name", ""),
         "sam_account_name": new.get("sam_account_name", before.get("sam_account_name", "")),
         "mail": new.get("mail", before.get("mail", "")),
         "user_principal_name": new.get("user_principal_name", before.get("user_principal_name", "")),
@@ -360,6 +360,11 @@ class StudentPilotMigrationService(ConfigBackedService):
                 f"Would migrate identity to {plan['new']['user_principal_name']}{promised} "
                 f"and keep {len(plan['legacy_aliases'])} legacy alias(es); "
                 f"licenses kept: {row.get('license_summary') or 'not checked'}"
+                + (
+                    f"; would set the empty display name to '{plan['new']['display_name']}'"
+                    if plan.get("display_name_filled")
+                    else ""
+                )
             ]
             row["details"] = row["messages"][0]
             return
@@ -372,6 +377,8 @@ class StudentPilotMigrationService(ConfigBackedService):
             "sAMAccountName": plan["new"]["sam_account_name"],
             "proxyAddresses": list(plan["proxy_addresses_after"]),
         }
+        if plan.get("display_name_filled"):
+            ldap_changes["displayName"] = plan["new"]["display_name"]
         steps: list[dict[str, Any]] = []
         try:
             client.update_user_attributes(user_dn, ldap_changes)
@@ -380,6 +387,11 @@ class StudentPilotMigrationService(ConfigBackedService):
             row["messages"] = [
                 f"Identity migrated to {plan['new']['user_principal_name']}; "
                 f"legacy address kept as secondary alias"
+                + (
+                    f"; display name set to '{plan['new']['display_name']}' (was empty)"
+                    if plan.get("display_name_filled")
+                    else ""
+                )
             ]
         except Exception as exc:
             row["status"] = STATUS_FAILED
@@ -579,14 +591,22 @@ class StudentPilotMigrationService(ConfigBackedService):
                     row["status"] = planned["status"]
                     row["details"] = planned["reason"]
                     row["messages"] = [planned["reason"]]
+                # The licence check first, for every account it can plan: it only
+                # reads, and a rehearsal is how the licence question gets
+                # answered — before students are emailed a new address, not
+                # after. A student never sent the notice is still skipped,
+                # with their licences reported alongside.
+                elif not self._license_gate(check, planned, row):
+                    pass
                 elif require_notice and not planned["reservation"]:
                     row["status"] = STATUS_NOT_NOTIFIED
                     row["details"] = (
                         "Skipped — no migration notice has been sent to this student. "
-                        "Send the notice first, or untick 'Only notified accounts'."
+                        "Send the notice first, or untick 'Only notified accounts'. "
+                        f"Licenses checked: {row.get('license_summary') or 'none'} — kept by the migration."
                     )
                     row["messages"] = [row["details"]]
-                elif self._license_gate(check, planned, row):
+                else:
                     self._apply(client, user_dn, row, dry_run=dry_run)
                 self.audit.append_event(job, row)
         return self._finish(job, dry_run=dry_run, run_adsync=run_adsync)

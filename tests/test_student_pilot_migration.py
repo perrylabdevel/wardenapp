@@ -163,7 +163,9 @@ def test_build_migration_plan_preserves_legacy_alias() -> None:
         "user_principal_name": "jsmith1@students.mvsu.edu",
         "mail": "jsmith1@students.mvsu.edu",
         "sam_account_name": "jsmith1",
+        "display_name": "John Smith",
     }
+    assert plan["display_name_filled"] is False  # already had one: never rewritten
     assert plan["old"]["mail"] == "john.smith@mvsu.edu"
     assert plan["legacy_aliases"] == ["smtp:john.smith@mvsu.edu"]
     after = plan["proxy_addresses_after"]

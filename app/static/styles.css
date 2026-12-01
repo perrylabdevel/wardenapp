@@ -2859,3 +2859,45 @@ td:has(.grid-tag-row) { white-space: normal; }
   color: var(--warning);
   border-bottom: 1px solid var(--warning);
 }
+
+
+/* Directory selection bar: one action group at a time (directory.js
+   initActionTabs). The strip sits inline with the count, so it drops the
+   page-level tab margins. */
+.dir-action-tabs { flex: 1 1 0; margin-bottom: 0; min-width: 0; }
+.dir-action-tabs .workspace-tab-item { font-size: 0.75rem; padding: 0.3rem 0.6rem; }
+.dir-action-panel { display: none; }
+.dir-action-panel.is-active { display: flex; }
+.dir-action-step {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+/* A numbered step wraps as one unit, so "2. Migrate" never sits stranded at
+   the end of step 1's line. */
+.dir-action-stepgroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-right: 0.75rem;
+}
+.dir-action-stepgroup + .dir-action-stepgroup {
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border);
+}
+
+/* Pinned columns stay opaque on highlighted rows. The selected and hover
+   tints are translucent and outrank the sticky background, so the columns
+   scrolling underneath showed through the pinned ones ("Donovan Sa@ders…").
+   Layer the tint over the opaque sticky colour instead. */
+.data-sheet tbody tr.grid-row-selected td.grid-col-check,
+.data-sheet tbody tr.grid-row-selected td.grid-col-frozen {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--table-sticky-bg);
+}
+.data-sheet tbody tr:hover td.grid-col-check,
+.data-sheet tbody tr:hover td.grid-col-frozen {
+  background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--table-sticky-bg);
+}

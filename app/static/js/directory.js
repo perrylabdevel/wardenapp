@@ -1069,14 +1069,12 @@ function bannerBatchArmed() {
  */
 function syncBannerBatchControls() {
   const ucidGroup = $("ue-dir-ucid-group");
-  const ucidSeparator = $("ue-dir-ucid-sep");
   // The UCID fill reads Banner directly, so it needs the Oracle backend rather
   // than merely "some Banner integration" — the ORDS path exposes one email
   // endpoint and cannot answer this at all.
   const canReadBanner = bannerStatus?.backend === "oracle";
   ucidGroup?.classList.toggle("hidden", !canReadBanner);
   ucidGroup?.classList.toggle("flex", canReadBanner);
-  ucidSeparator?.classList.toggle("hidden", !canReadBanner);
   if (canReadBanner) {
     applyPermissionGate($("ue-dir-ucid-dry-btn"), "user.update", {
       enabledTitle: "Show which selected accounts Banner has a UCID for — writes nothing",
@@ -1090,11 +1088,9 @@ function syncBannerBatchControls() {
   }
 
   const group = $("ue-dir-banner-group");
-  const separator = $("ue-dir-banner-sep");
   const configured = Boolean(bannerStatus?.configured);
   group?.classList.toggle("hidden", !configured);
   group?.classList.toggle("flex", configured);
-  separator?.classList.toggle("hidden", !configured);
   if (!configured) return;
 
   const label = $("ue-dir-banner-label");
@@ -1307,8 +1303,73 @@ export async function onDirectoryShown() {
   }
 }
 
+const ACTION_TAB_KEY = "warden.directory.actionTab";
+
+/**
+ * The selection bar shows one action group at a time, chosen by a tab strip.
+ *
+ * Tabs are built from the panels' `data-label`, so adding an action group is
+ * adding a panel in index.html. A panel with `data-requires` names an inner
+ * element that other code shows or hides (UCID, Banner — only when their
+ * integration is configured); its tab follows that element, watched so a
+ * status that arrives later still adds the tab. The chosen tab is remembered
+ * per browser — it is a convenience, so a storage failure only forgets it.
+ */
+function initActionTabs() {
+  const strip = $("ue-dir-action-tabs");
+  const panels = [...document.querySelectorAll("#ue-dir-selection-bar .dir-action-panel")];
+  if (!strip || !panels.length) return;
+  let active = "";
+  try {
+    active = localStorage.getItem(ACTION_TAB_KEY) || "";
+  } catch {
+    active = "";
+  }
+  const available = (panel) => {
+    const gate = panel.dataset.requires;
+    return !gate || !$(gate)?.classList.contains("hidden");
+  };
+  const render = () => {
+    const usable = panels.filter(available);
+    if (!usable.some((panel) => panel.dataset.panel === active)) {
+      active = usable[0]?.dataset.panel || "";
+    }
+    strip.innerHTML = "";
+    for (const panel of usable) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.role = "tab";
+      tab.className = "workspace-tab-item";
+      const selectedTab = panel.dataset.panel === active;
+      tab.classList.toggle("workspace-tab-item-active", selectedTab);
+      tab.setAttribute("aria-selected", selectedTab ? "true" : "false");
+      tab.textContent = panel.dataset.label || panel.dataset.panel;
+      tab.addEventListener("click", () => {
+        active = panel.dataset.panel;
+        try {
+          localStorage.setItem(ACTION_TAB_KEY, active);
+        } catch {
+          /* remembered for this page only */
+        }
+        render();
+      });
+      strip.appendChild(tab);
+    }
+    for (const panel of panels) {
+      panel.classList.toggle("is-active", panel.dataset.panel === active && available(panel));
+    }
+  };
+  const watcher = new MutationObserver(render);
+  for (const panel of panels) {
+    const gate = panel.dataset.requires && $(panel.dataset.requires);
+    if (gate) watcher.observe(gate, { attributes: true, attributeFilter: ["class"] });
+  }
+  render();
+}
+
 export function wireDirectory({ onSelect } = {}) {
   onSelectUser = onSelect;
+  initActionTabs();
 
   // Tags drive the selects on the toolbar. "all" rather than "" is the cleared
   // value here — these two selects have no empty option, so toggling a tag off

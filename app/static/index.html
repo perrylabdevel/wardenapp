@@ -735,67 +735,101 @@
 
             <div id="ue-dir-notice" class="mb-2 hidden rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-100"></div>
 
-            <div id="ue-dir-selection-bar" class="mb-2 hidden flex-wrap items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/5 px-2.5 py-2 text-xs">
-              <span id="ue-dir-selection-count" class="font-medium text-sky-100">0 selected</span>
-              <span class="text-slate-500">·</span>
-              <button type="button" id="ue-dir-heal-dry-btn" class="btn btn-secondary text-xs">Dry-run proxy heal</button>
-              <button type="button" id="ue-dir-heal-btn" class="btn btn-primary text-xs">Heal proxies</button>
-              <span class="text-slate-600">|</span>
-              <button type="button" id="ue-dir-disable-dry-btn" class="btn btn-secondary text-xs">Dry-run disable</button>
-              <button type="button" id="ue-dir-disable-btn" class="btn btn-danger text-xs">Disable accounts</button>
-              <span class="text-slate-600">|</span>
-              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where re-enabled accounts should land — AD does not record which OU they were retired from">
-                Restore to
-                <select id="ue-dir-enable-ou" class="field-input field-input-compact max-w-[16rem]" aria-label="OU to restore re-enabled accounts to">
-                  <option value="">Leave in current OU</option>
-                </select>
-              </label>
-              <button type="button" id="ue-dir-enable-dry-btn" class="btn btn-secondary text-xs">Dry-run enable</button>
-              <button type="button" id="ue-dir-enable-btn" class="btn btn-primary text-xs">Enable accounts</button>
-              <span class="text-slate-600">|</span>
-              <button type="button" id="ue-dir-delete-dry-btn" class="btn btn-secondary text-xs">Dry-run delete</button>
-              <button type="button" id="ue-dir-delete-btn" class="btn btn-danger text-xs">Delete accounts</button>
-              <span class="text-slate-600">|</span>
-              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where the SSO handout should be emailed for each selected account">
-                SSO doc to
-                <select id="ue-dir-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
-                  <option value="campus">Each campus mailbox</option>
-                  <option value="personal">Each personal address on file</option>
-                  <option value="custom">One address…</option>
-                </select>
-              </label>
-              <div id="ue-dir-sso-address-wrap" class="hidden items-center gap-1.5">
-                <input id="ue-dir-sso-address" type="email" multiple class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org, second@…" aria-label="Address to send the SSO documents to" />
+            <!--
+              One action group at a time. All of them inline wrapped into four
+              rows of fifteen-odd buttons, where the dry run and the live button
+              of one action were as far apart as two unrelated actions. The tabs
+              are built by directory.js from the panels' data-label; UCID and
+              Banner appear only when their integration is configured (their
+              inner group is shown by syncBannerBatchControls, as before).
+            -->
+            <div id="ue-dir-selection-bar" class="dir-selection-bar mb-2 hidden flex-col gap-2 rounded-md border border-sky-500/30 bg-sky-500/5 px-2.5 py-2 text-xs">
+              <div class="flex items-center gap-2">
+                <span id="ue-dir-selection-count" class="shrink-0 font-medium text-sky-100">0 selected</span>
+                <div id="ue-dir-action-tabs" class="workspace-tabs dir-action-tabs" role="tablist" aria-label="Actions for the selected accounts"></div>
+                <div class="ml-auto flex shrink-0 items-center gap-2">
+                  <button type="button" id="ue-dir-copy-btn" class="btn btn-secondary text-xs">Copy TSV</button>
+                  <button type="button" id="ue-dir-clear-selection-btn" class="btn btn-secondary text-xs">Clear</button>
+                </div>
               </div>
-              <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
-              <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
-              <span class="text-slate-600">|</span>
-              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Printed in the address change notice, e.g. Monday, January 5. Leave blank to say 'soon'.">
-                Switch date
-                <input id="ue-dir-pilot-date" type="text" maxlength="60" class="field-input field-input-compact max-w-[16rem]" placeholder="e.g. Monday, January 5" aria-label="Date the student address switch happens" />
-              </label>
-              <button type="button" id="ue-dir-pilot-notice-dry-btn" class="btn btn-secondary text-xs">Dry-run address notice</button>
-              <button type="button" id="ue-dir-pilot-notice-send-btn" class="btn btn-primary text-xs">Send address notice</button>
-              <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Skip students who were never sent the address change notice, so nobody's sign-in changes without warning">
-                <input id="ue-dir-pilot-require-notice" type="checkbox" class="rounded border-slate-600 bg-slate-800" checked />
-                Only notified
-              </label>
-              <button type="button" id="ue-dir-pilot-migrate-dry-btn" class="btn btn-secondary text-xs">Dry-run migrate</button>
-              <button type="button" id="ue-dir-pilot-migrate-btn" class="btn btn-danger text-xs" disabled>Migrate to @students</button>
-              <span id="ue-dir-ucid-sep" class="hidden text-slate-600">|</span>
-              <div id="ue-dir-ucid-group" class="hidden flex-wrap items-center gap-2">
-                <button type="button" id="ue-dir-ucid-dry-btn" class="btn btn-secondary text-xs">Dry-run UCID fill</button>
-                <button type="button" id="ue-dir-ucid-btn" class="btn btn-primary text-xs">Fill UCID from Banner</button>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="heal" data-label="Proxies" role="tabpanel">
+                <button type="button" id="ue-dir-heal-dry-btn" class="btn btn-secondary text-xs">Dry-run proxy heal</button>
+                <button type="button" id="ue-dir-heal-btn" class="btn btn-primary text-xs">Heal proxies</button>
               </div>
-              <span id="ue-dir-banner-sep" class="hidden text-slate-600">|</span>
-              <div id="ue-dir-banner-group" class="hidden flex-wrap items-center gap-2">
-                <span id="ue-dir-banner-label" class="text-[11px] text-slate-400"></span>
-                <button type="button" id="ue-dir-banner-dry-btn" class="btn btn-secondary text-xs">Dry-run Banner post</button>
-                <button type="button" id="ue-dir-banner-btn" class="btn btn-danger text-xs" disabled>Post to Banner</button>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="disable" data-label="Disable" role="tabpanel">
+                <button type="button" id="ue-dir-disable-dry-btn" class="btn btn-secondary text-xs">Dry-run disable</button>
+                <button type="button" id="ue-dir-disable-btn" class="btn btn-danger text-xs">Disable accounts</button>
               </div>
-              <span class="text-slate-600">|</span>
-              <button type="button" id="ue-dir-copy-btn" class="btn btn-secondary text-xs">Copy TSV</button>
-              <button type="button" id="ue-dir-clear-selection-btn" class="btn btn-secondary ml-auto text-xs">Clear</button>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="enable" data-label="Enable" role="tabpanel">
+                <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where re-enabled accounts should land — AD does not record which OU they were retired from">
+                  Restore to
+                  <select id="ue-dir-enable-ou" class="field-input field-input-compact max-w-[16rem]" aria-label="OU to restore re-enabled accounts to">
+                    <option value="">Leave in current OU</option>
+                  </select>
+                </label>
+                <button type="button" id="ue-dir-enable-dry-btn" class="btn btn-secondary text-xs">Dry-run enable</button>
+                <button type="button" id="ue-dir-enable-btn" class="btn btn-primary text-xs">Enable accounts</button>
+              </div>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="delete" data-label="Delete" role="tabpanel">
+                <button type="button" id="ue-dir-delete-dry-btn" class="btn btn-secondary text-xs">Dry-run delete</button>
+                <button type="button" id="ue-dir-delete-btn" class="btn btn-danger text-xs">Delete accounts</button>
+              </div>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="sso" data-label="SSO handout" role="tabpanel">
+                <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Where the SSO handout should be emailed for each selected account">
+                  Send to
+                  <select id="ue-dir-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
+                    <option value="campus">Each campus mailbox</option>
+                    <option value="personal">Each personal address on file</option>
+                    <option value="custom">One address…</option>
+                  </select>
+                </label>
+                <div id="ue-dir-sso-address-wrap" class="hidden items-center gap-1.5">
+                  <input id="ue-dir-sso-address" type="email" multiple class="field-input field-input-compact max-w-[16rem] font-mono" placeholder="name@example.org, second@…" aria-label="Address to send the SSO documents to" />
+                </div>
+                <button type="button" id="ue-dir-sso-dry-btn" class="btn btn-secondary text-xs">Dry-run SSO email</button>
+                <button type="button" id="ue-dir-sso-send-btn" class="btn btn-primary text-xs">Send SSO document</button>
+              </div>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="pilot" data-label="@students migration" role="tabpanel">
+                <div class="dir-action-stepgroup">
+                  <span class="dir-action-step">1. Notice</span>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Printed in the address change notice, e.g. Monday, January 5. Leave blank to say 'soon'.">
+                    Switch date
+                    <input id="ue-dir-pilot-date" type="text" maxlength="60" class="field-input field-input-compact max-w-[16rem]" placeholder="e.g. Monday, January 5" aria-label="Date the student address switch happens" />
+                  </label>
+                  <button type="button" id="ue-dir-pilot-notice-dry-btn" class="btn btn-secondary text-xs">Dry-run notice</button>
+                  <button type="button" id="ue-dir-pilot-notice-send-btn" class="btn btn-primary text-xs">Send notice</button>
+                </div>
+                <div class="dir-action-stepgroup">
+                  <span class="dir-action-step">2. Migrate</span>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="Skip students who were never sent the address change notice, so nobody's sign-in changes without warning">
+                    <input id="ue-dir-pilot-require-notice" type="checkbox" class="rounded border-slate-600 bg-slate-800" checked />
+                    Only notified
+                  </label>
+                  <button type="button" id="ue-dir-pilot-migrate-dry-btn" class="btn btn-secondary text-xs">Dry-run migrate</button>
+                  <button type="button" id="ue-dir-pilot-migrate-btn" class="btn btn-danger text-xs" disabled>Migrate to @students</button>
+                </div>
+              </div>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="ucid" data-label="UCID" data-requires="ue-dir-ucid-group" role="tabpanel">
+                <div id="ue-dir-ucid-group" class="hidden flex-wrap items-center gap-2">
+                  <button type="button" id="ue-dir-ucid-dry-btn" class="btn btn-secondary text-xs">Dry-run UCID fill</button>
+                  <button type="button" id="ue-dir-ucid-btn" class="btn btn-primary text-xs">Fill UCID from Banner</button>
+                </div>
+              </div>
+
+              <div class="dir-action-panel flex-wrap items-center gap-2" data-panel="banner" data-label="Banner" data-requires="ue-dir-banner-group" role="tabpanel">
+                <div id="ue-dir-banner-group" class="hidden flex-wrap items-center gap-2">
+                  <span id="ue-dir-banner-label" class="text-[11px] text-slate-400"></span>
+                  <button type="button" id="ue-dir-banner-dry-btn" class="btn btn-secondary text-xs">Dry-run Banner post</button>
+                  <button type="button" id="ue-dir-banner-btn" class="btn btn-danger text-xs" disabled>Post to Banner</button>
+                </div>
+              </div>
             </div>
 
             <div class="table-wrap min-h-0 flex-1 overflow-auto">
