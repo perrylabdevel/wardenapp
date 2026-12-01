@@ -39,7 +39,7 @@ from app.preferences.store import (
 from app import server_update
 from app.security import runtime
 from app.security.identity import current_operator
-from app.security.permissions import USER_UPDATE
+from app.security.permissions import ARTIFACT_DOWNLOAD, USER_UPDATE
 from app.services.banner_email_service import BannerEmailService
 from app.security.dry_run import DryRunnable
 from app.security.sessions import session_store
@@ -2527,6 +2527,17 @@ def _assign_licenses_in_background(service: Any, audit: Any, job_id: str, body: 
 def download_job_report(job_id: str, report_type: str) -> FileResponse:
     key = report_type if report_type in REPORT_CATALOG else f"{report_type}_csv"
     definition = REPORT_CATALOG.get(key)
+    if key == "student_sso_zip":
+        # The zip is every SSO packet of the job in one file. This route is
+        # REPORT_VIEW (readers have it, for the CSVs); the packets are guarded
+        # by ARTIFACT_DOWNLOAD on the artifact route, and reaching all of them
+        # through here at once was a way round that.
+        operator = current_operator()
+        if operator is not None and not operator.has(ARTIFACT_DOWNLOAD):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Downloading SSO documents needs the {ARTIFACT_DOWNLOAD} permission.",
+            )
     path = _get_audit().report_file_path(job_id, key)
     if definition is None or path is None:
         raise HTTPException(status_code=404, detail="Report not found")

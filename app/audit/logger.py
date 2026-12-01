@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import shutil
 import threading
 import uuid
@@ -34,6 +35,18 @@ _LIST_CACHE_LOCK = threading.Lock()
 # audit are exactly that pair. Re-entrant because delete and retention call
 # helpers that read the index again.
 _INDEX_LOCK = threading.RLock()
+
+_JOB_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def is_job_id(value: str) -> bool:
+    """Whether `value` is shaped like a job id Warden issues (a lowercase uuid4)."""
+    return bool(_JOB_ID.match(value))
+
+
+class InvalidJobId(ValueError):
+    """A job id that is not one Warden could have issued — never a path."""
+
 
 #: Summary PROGRESS_STATUS of a job whose process ended before the job did.
 PROGRESS_INTERRUPTED = "interrupted"
@@ -197,21 +210,35 @@ class AuditLogger:
         )
 
     # ---------- paths ----------
+    #
+    # A job id arrives in URLs (/api/jobs/{job_id}/...) and becomes part of a
+    # file name, so every path below goes through `_checked`. Starlette decodes
+    # %5C to "\" and the route segment matches anything but "/", so on Windows
+    # `..\..\x` or `C:\...\x` used to escape data/audit and read any JSON file
+    # on the host; and `pilot-identity-reservations` read a non-job file from
+    # the folder itself. Every id Warden has ever issued is a uuid4, so nothing
+    # else is a job.
+
+    def _checked(self, job_id: str) -> str:
+        text = str(job_id or "")
+        if not is_job_id(text):
+            raise InvalidJobId(text)
+        return text
 
     def _json_path(self, job_id: str) -> Path:
-        return self.audit_dir / f"{job_id}.json"
+        return self.audit_dir / f"{self._checked(job_id)}.json"
 
     def _rows_path(self, job_id: str) -> Path:
-        return self.audit_dir / f"{job_id}-rows.json.gz"
+        return self.audit_dir / f"{self._checked(job_id)}-rows.json.gz"
 
     def artifact_dir(self, job_id: str) -> Path:
-        return self.audit_dir / f"{job_id}-student-sso"
+        return self.audit_dir / f"{self._checked(job_id)}-student-sso"
 
     def artifact_path(self, job_id: str, artifact_id: str) -> Path:
         return self.artifact_dir(job_id) / f"{artifact_id}.pdf"
 
     def student_sso_zip_path(self, job_id: str) -> Path:
-        return self.audit_dir / f"{job_id}-student-sso-documents.zip"
+        return self.audit_dir / f"{self._checked(job_id)}-student-sso-documents.zip"
 
     def _index_path(self) -> Path:
         return self.audit_dir / INDEX_FILENAME
@@ -308,14 +335,26 @@ class AuditLogger:
             rows_path.unlink()
         self._upsert_index(self._list_item_from_meta(meta))
 
-    def load_job_meta(self, job_id: str) -> dict[str, Any] | None:
+    def _read_job_payload(self, job_id: str) -> dict[str, Any] | None:
+        """The job's JSON, or None — for a malformed id, a missing file, or a
+        file that is not that job (it must name itself)."""
+        if not is_job_id(str(job_id or "")):
+            return None
         json_path = self._json_path(job_id)
         if not json_path.exists():
             return None
         with json_path.open(encoding="utf-8") as handle:
-            return json.load(handle)
+            payload = json.load(handle)
+        if not isinstance(payload, dict) or payload.get("job_id") != job_id:
+            return None
+        return payload
+
+    def load_job_meta(self, job_id: str) -> dict[str, Any] | None:
+        return self._read_job_payload(job_id)
 
     def _load_rows(self, job_id: str) -> list[dict[str, Any]]:
+        if not is_job_id(str(job_id or "")):
+            return []
         rows_path = self._rows_path(job_id)
         if not rows_path.exists():
             return []
@@ -326,11 +365,9 @@ class AuditLogger:
             return []
 
     def load_job(self, job_id: str) -> ImportJob | None:
-        json_path = self._json_path(job_id)
-        if not json_path.exists():
+        payload = self._read_job_payload(job_id)
+        if payload is None:
             return None
-        with json_path.open(encoding="utf-8") as handle:
-            payload = json.load(handle)
         rows = payload.get("rows") or []
         if not rows and payload.get("rows_external"):
             rows = self._load_rows(job_id)
@@ -374,7 +411,7 @@ class AuditLogger:
 
     def report_file_path(self, job_id: str, report_name: str) -> Path | None:
         definition = REPORT_CATALOG.get(report_name)
-        if not definition:
+        if not definition or not is_job_id(str(job_id or "")):
             return None
         path = self.audit_dir / f"{job_id}{definition['suffix']}"
         return path if path.exists() else None
@@ -741,7 +778,7 @@ class AuditLogger:
         job must exist in the index (rebuilt if missing) so arbitrary paths can
         never be deleted.
         """
-        if not job_id or any(token in job_id for token in ("/", "\\", "..")):
+        if not is_job_id(str(job_id or "")):
             return False
         with _INDEX_LOCK:
             jobs = self._read_index()

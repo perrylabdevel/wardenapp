@@ -124,7 +124,7 @@ def test_cloud_remediation_saves_progress_each_step_small_batch(tmp_path, monkey
         real_save_meta(job)
 
     job = ImportJob(
-        job_id="progress-test",
+        job_id="00000000-0000-4000-8000-00000000beef",
         created_at="2026-01-01T00:00:00+00:00",
         dry_run=False,
         run_type="cloud_remediate",
