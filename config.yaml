@@ -256,7 +256,7 @@ notifications:
     stop_after_failures: 5
   sso_document:
     enabled: true
-    subject: "Your MVSU SSO account \u2014 login instructions"
+    subject: "Your MVSU SSO account — login instructions"
     max_per_run: 250
     stop_after_failures: 5
   # Advance notice of the @students.mvsu.edu switch (Users -> Directory ->

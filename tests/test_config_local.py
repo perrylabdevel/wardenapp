@@ -127,3 +127,30 @@ def test_the_script_moves_local_edits_and_restores_the_tracked_file(tmp_path, mo
     assert load_yaml_config(repo / "config.yaml")["server"] == {"host": "10.0.0.10", "port": 8081}
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
     assert "config.yaml" not in status.replace("config.local.yaml", "")
+
+
+def test_a_formatting_only_difference_is_named_and_restored(tmp_path, monkeypatch, capsys) -> None:
+    repo = tmp_path / "warden"
+    repo.mkdir()
+    (repo / "config.yaml").write_text('subject: "dash \\u2014 here"\n', encoding="utf-8")
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "config.yaml")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base")
+    # What a Settings save does to it: same value, literal character.
+    (repo / "config.yaml").write_text('subject: "dash \u2014 here"\n', encoding="utf-8")
+
+    script = _script()
+    monkeypatch.setattr(script, "ROOT", repo)
+    monkeypatch.setattr("sys.argv", ["split_local_config.py"])
+    assert script.main() == 0
+    assert "formatting only" in capsys.readouterr().out
+
+    monkeypatch.setattr("sys.argv", ["split_local_config.py", "--apply"])
+    assert script.main() == 0
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
+    assert status.strip() == ""
+    assert not (repo / "config.local.yaml").exists()

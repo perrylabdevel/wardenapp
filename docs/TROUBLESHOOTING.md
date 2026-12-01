@@ -90,10 +90,19 @@ host's values into `config.local.yaml` once and this stops happening:
 git stash push config.yaml -m "local config"
 git pull
 git stash pop
-python scripts\split_local_config.py           # lists what will move
-python scripts\split_local_config.py --apply   # writes config.local.yaml, restores config.yaml
+.\.venv\Scripts\python.exe scripts\split_local_config.py           # lists what will move
+.\.venv\Scripts\python.exe scripts\split_local_config.py --apply   # writes config.local.yaml, restores config.yaml
 Restart-Service Warden
 ```
+
+Use Warden's own Python (`.venv\Scripts\python.exe`): a bare `python` on the server is a
+different interpreter without Warden's packages and fails with `No module named 'yaml'`.
+
+If the script reports **"formatting only"**, every setting already matches the committed file and
+the difference is text alone, typically a Settings save writing `\u2014` as a literal `—`.
+`--apply` then just restores the committed file. The tracked `config.yaml` is kept in the form a
+save produces (`tests/test_config_round_trip.py`), so a save of unchanged settings no longer leaves
+a change behind.
 
 `config.local.yaml` is gitignored and laid over `config.yaml` at startup; Settings saves keep each
 overridden key in it. Back it up with `.env` — both exist only on this host.

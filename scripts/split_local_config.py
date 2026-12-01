@@ -88,7 +88,24 @@ def main() -> int:
 
     overrides, removed = split(committed, working)
     if not overrides and not removed:
-        print("config.yaml matches the committed version — nothing to move.")
+        # Same settings, different text: an escape written out by a Settings
+        # save, quoting, spacing. Git still calls it a local change and still
+        # refuses the pull, so say that and offer the fix rather than "nothing".
+        text_differs = subprocess.run(
+            ["git", "diff", "--quiet", "--", "config.yaml"], cwd=ROOT
+        ).returncode != 0
+        if not text_differs:
+            print("config.yaml matches the committed version — nothing to move.")
+            return 0
+        if not args.apply:
+            print(
+                "config.yaml differs from the committed version in formatting only — every setting "
+                "is the same. Git still counts it as a local change and blocks `git pull`.\n"
+                "Re-run with --apply to restore the committed file (no setting changes)."
+            )
+            return 0
+        subprocess.run(["git", "checkout", "--", "config.yaml"], cwd=ROOT, check=True)
+        print("Restored the committed config.yaml (the difference was formatting only).")
         return 0
 
     new_local = deep_merge(existing_local, overrides)
