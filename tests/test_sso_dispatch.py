@@ -339,7 +339,12 @@ def test_personal_mode_uses_the_source_row_address(tmp_path) -> None:
     service = _service(tmp_path, sender=sender)
     with _patched_render():
         service.dispatch(
-            [{"distinguished_name": DETAIL["distinguished_name"], "finaid": "jsmith@gmail.com"}],
+            # What a Jobs report row sends: its DN, its own campus ID, its FINAID.
+            [{
+                "distinguished_name": DETAIL["distinguished_name"],
+                "extension_attribute3": DETAIL["extension_attribute3"],
+                "finaid": "jsmith@gmail.com",
+            }],
             address_mode=ADDRESS_PERSONAL,
             dry_run=False,
         )
@@ -659,6 +664,7 @@ def test_an_address_on_the_row_still_wins_over_history(tmp_path) -> None:
         service.dispatch(
             [{
                 "distinguished_name": DETAIL["distinguished_name"],
+                "extension_attribute3": DETAIL["extension_attribute3"],
                 "finaid": "current@example.org",
             }],
             address_mode=ADDRESS_PERSONAL,
@@ -746,3 +752,136 @@ def test_disabling_self_service_reset_falls_back_to_the_help_desk(tmp_path) -> N
     body = " ".join(sender.sent[0].body_text.split())
     assert "passwordreset" not in body
     assert "we will reset it" in body
+
+
+# ---------------------------------------------------------------------------
+# the personal address must be this person's — never a collision's
+# ---------------------------------------------------------------------------
+#
+# A new student named John Smith collides with the existing john.smith@ at
+# import: the row is NEEDS_REVIEW, its derived mail and its candidate DN are the
+# *existing* account's, and its FINAID is the *new* student's. Both the Jobs
+# report path and the history lookup used to hand that FINAID to the existing
+# John Smith's handout.
+
+NEW_PERSON_ID = "V00777777"
+
+
+def test_a_collided_report_row_does_not_send_one_persons_handout_to_another(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        job = service.dispatch(
+            [{
+                "distinguished_name": DETAIL["distinguished_name"],  # the existing account
+                "extension_attribute3": NEW_PERSON_ID,                # the new person's row
+                "finaid": "new.person@gmail.com",
+            }],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+    assert sender.sent == []
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+    assert NEW_PERSON_ID in job.rows[0]["details"]
+    assert "different person" in job.rows[0]["details"]
+
+
+def test_a_report_row_with_no_account_sends_nothing(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    with _patched_render():
+        job = service.dispatch(
+            [{
+                "sam_account_name": "john.smith2",
+                "mail": "john.smith2@mvsu.edu",
+                "display_name": "John Smith",
+                "extension_attribute3": NEW_PERSON_ID,
+                "finaid": "new.person@gmail.com",
+            }],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+    assert sender.sent == []
+    assert job.rows[0]["status"] in {STATUS_NO_ADDRESS, "NOT_ELIGIBLE"}
+
+
+def test_an_account_with_no_campus_id_gets_no_carried_address(tmp_path) -> None:
+    sender = RecordingSender()
+    no_id = {**DETAIL, "extension_attribute3": ""}
+    service = _service(tmp_path, sender=sender, details={DETAIL["distinguished_name"]: no_id})
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"], "extension_attribute3": "", "finaid": "x@gmail.com"}],
+        address_mode=ADDRESS_PERSONAL,
+        dry_run=True,
+    )
+    assert job.rows[0]["status"] in {STATUS_NO_ADDRESS, "NOT_ELIGIBLE"}
+
+
+def test_history_ignores_a_collided_row_that_shares_the_accounts_address(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(
+        service.audit,
+        status="NEEDS_REVIEW",
+        extension_attribute3=NEW_PERSON_ID,
+        sam_account_name=DETAIL["sam_account_name"],
+        mail=DETAIL["mail"],
+        finaid="new.person@gmail.com",
+    )
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_PERSONAL,
+        dry_run=False,
+    )
+    assert sender.sent == []
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+
+
+def test_history_ignores_a_created_row_for_another_campus_id_with_the_same_username(tmp_path) -> None:
+    # The username was someone else's once (renamed or deleted since).
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(
+        service.audit,
+        extension_attribute3=NEW_PERSON_ID,
+        finaid="previous.holder@gmail.com",
+    )
+    job = service.dispatch(
+        [{"distinguished_name": DETAIL["distinguished_name"]}],
+        address_mode=ADDRESS_PERSONAL,
+        dry_run=True,
+    )
+    assert job.rows[0]["status"] == STATUS_NO_ADDRESS
+
+
+def test_history_finds_the_address_by_campus_id_after_a_rename(tmp_path) -> None:
+    sender = RecordingSender()
+    service = _service(tmp_path, sender=sender)
+    _job_with_personal_address(service.audit, sam_account_name="jsmith.old", mail="jsmith.old@mvsu.edu")
+    with _patched_render():
+        service.dispatch(
+            [{"distinguished_name": DETAIL["distinguished_name"]}],
+            address_mode=ADDRESS_PERSONAL,
+            dry_run=False,
+        )
+    assert [m.to_address for m in sender.sent] == ["john.personal@gmail.com"]
+
+
+@pytest.mark.parametrize(
+    "job_kwargs",
+    [
+        {"dry_run": True, "run_type": "import"},
+        {"dry_run": False, "run_type": "sso_dispatch"},
+        {"dry_run": False, "run_type": "preview"},
+    ],
+)
+def test_history_reads_only_live_issuance_jobs(tmp_path, job_kwargs) -> None:
+    service = _service(tmp_path, sender=RecordingSender())
+    job = service.audit.create_job(source_files=["roster.csv"], **job_kwargs)
+    job.rows.append({
+        "status": "CREATED",
+        "extension_attribute3": DETAIL["extension_attribute3"],
+        "finaid": "wrong.place@gmail.com",
+    })
+    service.audit.save_job(job)
+    assert service.audit.find_personal_addresses() == {}

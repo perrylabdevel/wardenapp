@@ -27,7 +27,7 @@ import logging
 from contextlib import ExitStack
 from typing import Any
 
-from app.audit.logger import ImportJob
+from app.audit.logger import AuditLogger, ImportJob
 from app.config_store import password_reset_url
 from app.documents.student_sso import StudentSsoDocumentService, document_from_row
 from app.notifications.addresses import is_deliverable, resolve_address, split_addresses
@@ -184,6 +184,9 @@ class SsoDispatchService(ConfigBackedService):
             "work1": str(item.get("work1") or ""),
             "category": str(item.get("category") or ""),
         }
+        # The campus ID the calling row was written for — read before AD
+        # overwrites extension_attribute3 below, so the two can be compared.
+        claimed_id = str(item.get("extension_attribute3") or item.get("student_id") or "").strip()
         if client is not None and row["distinguished_name"]:
             detail = client.get_user_detail(row["distinguished_name"])
             for key in (
@@ -199,27 +202,56 @@ class SsoDispatchService(ConfigBackedService):
                 if detail.get(key):
                     row[key] = detail[key]
             row["enabled"] = bool(detail.get("enabled"))
+        self._vet_carried_address(row, claimed_id)
         return row
 
-    def _person_keys(self, row: dict[str, Any]) -> set[str]:
-        return {
-            str(row.get(field) or "").strip().casefold()
-            for field in ("sam_account_name", "extension_attribute3", "distinguished_name",
-                          "user_principal_name", "mail")
-        } - {""}
+    @staticmethod
+    def _vet_carried_address(row: dict[str, Any], claimed_id: str) -> None:
+        """Keep a personal address from the calling row only if it is this account's.
+
+        A Jobs report row carries the FINAID its source row had, next to a DN.
+        On a CREATED row they are one person. On a collided row they are not —
+        the DN is the *existing* account the new person's row ran into, and the
+        FINAID is the new person's — so sending the existing account's handout
+        "to the personal address on the row" mailed a stranger. The address is
+        used only when the row's own campus ID is the account's campus ID in AD
+        now; otherwise it is dropped and the reason kept for the report.
+        """
+        if not (row.get("finaid") or row.get("work1")):
+            return
+        account_id = AuditLogger.campus_id_key(row.get("extension_attribute3")) if row.get("distinguished_name") else ""
+        if account_id and AuditLogger.campus_id_key(claimed_id) == account_id:
+            return
+        row["finaid"] = ""
+        row["work1"] = ""
+        if not row.get("distinguished_name"):
+            row["_personal_refused"] = (
+                "the row names no account, so there is nobody to match its personal address to"
+            )
+        elif not account_id:
+            row["_personal_refused"] = (
+                "the account has no campus ID in AD, so the row's personal address cannot be "
+                "confirmed as this person's"
+            )
+        else:
+            row["_personal_refused"] = (
+                f"the row's personal address was recorded for campus ID {claimed_id or '(none)'}, "
+                f"but this account is {row.get('extension_attribute3')} — not sent to a different person"
+            )
 
     def _recovered_address(self, row: dict[str, Any]) -> dict[str, Any] | None:
-        """The personal address a past job recorded for this account, if any.
+        """The personal address a past job recorded for this account's campus ID.
 
-        Built once per dispatch run and cached: a run of four hundred accounts
-        must read job history once, not four hundred times.
+        Looked up by the campus ID AD holds now, and only for an account read
+        from AD — never by username or address, which can belong to someone
+        else by now. Built once per dispatch run and cached: a run of four
+        hundred accounts must read job history once, not four hundred times.
         """
-        if self._recovered is None:
+        if self._recovered is None or not row.get("distinguished_name"):
             return None
-        for key in self._person_keys(row):
-            hit = self._recovered.get(key)
-            if hit:
-                return {"finaid": hit["finaid"], "work1": hit["work1"], "_job_id": hit["job_id"]}
+        hit = self._recovered.get(AuditLogger.campus_id_key(row.get("extension_attribute3")))
+        if hit:
+            return {"finaid": hit["finaid"], "work1": hit["work1"], "_job_id": hit["job_id"]}
         return None
 
     def _resolve_destination(
@@ -257,6 +289,8 @@ class SsoDispatchService(ConfigBackedService):
                     if resolved:
                         origin = recovered.get("_job_id") or "an earlier job"
                         return (resolved.address,), f"personal address on file (from job {origin})"
+                if row.get("_personal_refused"):
+                    return (), f"no personal address on file for this account — {row['_personal_refused']}"
                 return (), "no personal address on file for this account"
             if resolved.alternates:
                 # Say which of several was used, in the row's own details, so a

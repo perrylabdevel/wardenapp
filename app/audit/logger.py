@@ -604,70 +604,74 @@ class AuditLogger:
         page = items[start:] if limit <= 0 else items[start : start + limit]
         return page, len(items)
 
-    #: Row fields that identify the same person as an AD account does. A job
-    #: written by the importer carries the campus ID as `extension_attribute3`;
-    #: one written from a paste list calls it `student_id`.
-    PERSON_KEY_FIELDS = (
-        "sam_account_name",
-        "extension_attribute3",
-        "student_id",
-        "distinguished_name",
-        "user_principal_name",
-        "mail",
-    )
+    #: Job types whose rows record an account being issued from a source row,
+    #: so a FINAID on them is the export's address for that person.
+    PERSONAL_ADDRESS_RUN_TYPES = frozenset({"import", "user_create"})
+    #: Row outcomes where the row's campus ID and the account are known to be
+    #: the same person: the account was written for that row. A NEEDS_REVIEW or
+    #: SKIPPED import row is the opposite case — it is about a *collision*, and
+    #: carries one person's FINAID next to another person's derived address.
+    PERSONAL_ADDRESS_ROW_STATUSES = frozenset({"CREATED", "UPDATED", "LINKED", "FILLED", "MIGRATED"})
+
+    @staticmethod
+    def campus_id_key(value: Any) -> str:
+        return str(value or "").strip().casefold()
 
     def find_personal_addresses(
         self, keys: set[str] | None = None, *, max_jobs: int = 200
     ) -> dict[str, dict[str, Any]]:
-        """Recover the personal addresses a source export gave for these people.
+        """Recover the personal address a source export gave for each campus ID.
 
         Active Directory has no personal-address attribute, so `FINAID` exists in
         exactly one place after an import: the job row that created the account.
         That is why "the personal address on file" was offered on the Jobs screen
         and nowhere else — the account card had no way to know one.
 
-        This is that way. Jobs are read newest-first, so the newest record of an
-        address wins, and the return maps every casefolded identifier found to
-        `{finaid, work1, job_id, created_at}`.
+        **Keyed by campus ID and nothing else.** It used to match any row sharing
+        a username, mail, UPN or DN with the account, from any job, in any status
+        — and a collided import row for a *new* John Smith carries the existing
+        `john.smith@` next to the new person's personal email, so re-sending the
+        existing John Smith his handout mailed it to a stranger. A username or
+        address can pass to another person; the campus ID is the dedup key and
+        does not. Only live import / manual-create rows that wrote the account
+        count (`PERSONAL_ADDRESS_ROW_STATUSES`), never dry runs, and never an
+        SSO dispatch job's own copy of an address.
 
-        `keys` narrows the scan and lets it stop as soon as all of them are
-        answered. Pass `None` to index everything, which is what a dispatch run
-        does: it cannot know an account's `sAMAccountName` until it has read
-        Active Directory, and an import row does not reliably carry the
-        distinguished name the caller has — so the identifiers on either side of
-        the lookup do not overlap until both are in hand.
+        Jobs are read newest-first, so the newest record wins; the return maps
+        each casefolded campus ID to `{finaid, work1, job_id, created_at}`.
+        `keys` (campus IDs) narrows the scan and lets it stop early.
 
         A recovered address is a record of what the export said at import time.
-        It is not authoritative and can be stale — someone may have changed it —
-        which is why the interface names the job it came from rather than
-        presenting it as a fact about the account.
+        It is not authoritative and can be stale, which is why the interface
+        names the job it came from rather than presenting it as a fact.
         """
-        wanted = {key for key in (keys or set()) if key}
+        wanted = {self.campus_id_key(key) for key in (keys or set())} - {""}
         if keys is not None and not wanted:
             return {}
 
         found: dict[str, dict[str, Any]] = {}
         for item in self._sorted_items()[:max_jobs]:
             job_id = str(item.get("job_id") or "")
-            if not job_id:
+            if not job_id or item.get("dry_run"):
+                continue
+            if str(item.get("run_type") or "") not in self.PERSONAL_ADDRESS_RUN_TYPES:
                 continue
             for row in self._load_rows(job_id):
+                if str(row.get("status") or "") not in self.PERSONAL_ADDRESS_ROW_STATUSES:
+                    continue
                 finaid = str(row.get("finaid") or "").strip()
                 work1 = str(row.get("work1") or "").strip()
                 if not finaid and not work1:
                     continue
-                identifiers = {
-                    str(row.get(field) or "").strip().casefold()
-                    for field in self.PERSON_KEY_FIELDS
-                } - {""}
-                matched = identifiers & wanted if wanted else identifiers
-                for key in matched - set(found):
-                    found[key] = {
-                        "finaid": finaid,
-                        "work1": work1,
-                        "job_id": job_id,
-                        "created_at": str(item.get("created_at") or ""),
-                    }
+                campus_id = self.campus_id_key(row.get("extension_attribute3") or row.get("student_id"))
+                if not campus_id or campus_id in found or (wanted and campus_id not in wanted):
+                    continue
+                found[campus_id] = {
+                    "finaid": finaid,
+                    "work1": work1,
+                    "job_id": job_id,
+                    "created_at": str(item.get("created_at") or ""),
+                }
             if wanted and set(found) >= wanted:
                 break
         return found

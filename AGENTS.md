@@ -444,7 +444,14 @@ host. Host-specific keys when the Tailscale name or port differs:
   rather than trusting the calling screen's row, because a report records what an import *planned*.
   Addressing is `campus`, `custom` (typed), or `personal`, and **`personal` is only offered from a
   job report** — `FINAID` came off the source CSV and lives nowhere else; AD has no personal-address
-  attribute. **The message body is the handout** (`sso_document_html` / `sso_document_text` in
+  attribute. **A personal address is used only for the campus ID it was recorded for.** The
+  history lookup (`AuditLogger.find_personal_addresses`) is keyed by campus ID and reads only live
+  `import` / `user_create` rows that wrote the account (`CREATED`/`UPDATED`/`LINKED`/`FILLED`/
+  `MIGRATED`); a report row's own `finaid` is kept only when that row's ID equals the account's
+  `extensionAttribute3` in AD now (`_vet_carried_address`). It used to match any row sharing a
+  username, mail, UPN or DN — and a collided `NEEDS_REVIEW` row for a *new* John Smith carries the
+  existing `john.smith@` beside the new person's FINAID, so the existing John Smith's handout went
+  to a stranger. Covered at the end of `tests/test_sso_dispatch.py`. **The message body is the handout** (`sso_document_html` / `sso_document_text` in
   `notifications/message.py`), and **every account message Warden sends uses it** — the create-time
   notice included, since it was a 15px cover note pointing at an attachment nobody could read on a
   phone. `compose()` and `compose_sso_document()` are thin wrappers over one builder and differ in
