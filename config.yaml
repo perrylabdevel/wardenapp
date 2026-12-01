@@ -46,6 +46,9 @@ student_identity_pilot:
   allowlist_only: false
   # Accounts per "Migrate to @students" batch from the Directory selection.
   migration_bulk_max: 250
+  # Post each student to Banner (GOREMAL) as Verify in Entra reads them as
+  # VERIFIED. Off: post from the migration report instead (verified rows only).
+  banner_post_after_verify: false
 ous:
   student: OU=process,OU=MVSU Students,DC=mvsu,DC=edu
   staff: OU=process,OU=MVSU Employees,DC=mvsu,DC=edu

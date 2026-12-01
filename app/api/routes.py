@@ -61,7 +61,10 @@ from app.services.license_service import LicenseService
 from app.services.remediation_service import RemediationService
 from app.services.snapshot_service import SnapshotService
 from app.services.sso_dispatch_service import ADDRESS_CAMPUS, SsoDispatchService
-from app.services.student_pilot_migration_service import StudentPilotMigrationService
+from app.services.student_pilot_migration_service import (
+    StudentPilotMigrationService,
+    migration_banner_candidates,
+)
 from app.services.pilot_notice_service import PilotMigrationNoticeService
 from app.services.sync_health_service import SyncHealthService
 from app.services.user_editor_service import UserEditorService
@@ -2309,6 +2312,11 @@ def get_job_banner_candidates(job_id: str) -> dict[str, Any]:
     job = _get_audit().load_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
+    if run_type == "user_pilot_migration":
+        # Only students Verify has read as VERIFIED: until AD Connect carries the
+        # new aliases to Exchange, mail Banner sends to the new address bounces.
+        payload["candidates"], payload["held_back"] = migration_banner_candidates(job)
+        return payload
     payload["candidates"] = [
         {"student_id": number, "email_address": email}
         for number, email in student_email_entries(job.rows, run_type=run_type)

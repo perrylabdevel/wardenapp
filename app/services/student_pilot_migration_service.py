@@ -269,6 +269,86 @@ def _migration_row(user_dn: str, planned: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Banner, after Verify
+# ---------------------------------------------------------------------------
+#
+# A migrated student's new address exists in AD the moment the migration
+# returns, but mail to it is only delivered once AD Connect has carried the new
+# aliases to Exchange Online. Banner sends to whatever GOREMAL holds, so posting
+# before then risks bounces — while the old @mvsu.edu address keeps working
+# throughout (it is kept as an alias), so posting late costs nothing. Hence:
+# only rows Verify has read as VERIFIED are offered to Banner, each row records
+# what Banner answered, and the report counts what is still waiting.
+
+#: Banner answers that mean GOREMAL now holds the new address.
+BANNER_DONE = frozenset({"UPDATED", "NO_CHANGE"})
+
+
+def migration_banner_candidates(job: ImportJob) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    """(rows to post, what was held back and why) for a live migration job."""
+    candidates: list[dict[str, str]] = []
+    not_verified = already_posted = 0
+    for row in job.rows:
+        if row.get("status") != STATUS_MIGRATED:
+            continue
+        if str(row.get("banner_status") or "") in BANNER_DONE:
+            already_posted += 1
+            continue
+        if row.get("verify_status") != VERIFY_OK:
+            not_verified += 1
+            continue
+        student_id = str(row.get("extension_attribute3") or row.get("student_id") or "").strip()
+        address = str(row.get("mail") or "").strip()
+        if student_id and address:
+            candidates.append({"student_id": student_id, "email_address": address})
+    held: dict[str, Any] = {"not_verified": not_verified, "already_posted": already_posted}
+    if not_verified:
+        held["message"] = (
+            f"{not_verified} migrated student(s) are not offered yet: Verify in Entra has not "
+            "read them as VERIFIED, so their new mailbox may not receive mail. Verify again "
+            "after AD Connect has synced."
+        )
+    return candidates, held
+
+
+def stamp_banner_results(job: ImportJob, banner_job: ImportJob) -> int:
+    """Record each Banner answer on the migration row it was for; returns rows stamped."""
+    by_id = {
+        str(row.get("student_id") or "").strip().upper(): row
+        for row in banner_job.rows
+        if row.get("student_id")
+    }
+    stamped = 0
+    for row in job.rows:
+        if row.get("status") != STATUS_MIGRATED:
+            continue
+        key = str(row.get("extension_attribute3") or row.get("student_id") or "").strip().upper()
+        answer = by_id.get(key)
+        if answer is None:
+            continue
+        row["banner_status"] = str(answer.get("status") or "")
+        row["banner_job_id"] = banner_job.job_id
+        if answer.get("message"):
+            row["banner_details"] = str(answer["message"])
+        stamped += 1
+    refresh_banner_summary(job)
+    return stamped
+
+
+def refresh_banner_summary(job: ImportJob) -> None:
+    migrated = [row for row in job.rows if row.get("status") == STATUS_MIGRATED]
+    posted = sum(1 for row in migrated if str(row.get("banner_status") or "") in BANNER_DONE)
+    for key in ("BANNER_POSTED", "BANNER_PENDING"):
+        job.summary.pop(key, None)
+    if posted:
+        job.summary["BANNER_POSTED"] = posted
+    if len(migrated) - posted:
+        # Migrated but GOREMAL still holds the old address: the batch that
+        # slipped through is visible on the report rather than found later.
+        job.summary["BANNER_PENDING"] = len(migrated) - posted
+
+
 class CloudLicenseCheck:
     """The Entra reads a migration run makes once, and the per-account check.
 
@@ -483,8 +563,48 @@ class StudentPilotMigrationService(ConfigBackedService):
             job.summary.pop(key, None)
         for status, count in counts.items():
             job.summary[f"VERIFY_{status}"] = count
+        refresh_banner_summary(job)
+        job.banner = self._post_verified_to_banner(job)
         self.audit.save_job(job)
         return job
+
+    def _post_verified_to_banner(self, job: ImportJob) -> dict[str, Any] | None:
+        """With student_identity_pilot.banner_post_after_verify on, post what Verify just cleared.
+
+        Off by default, like banner.auto_post_after_import: Banner is the system
+        of record and an install turns this on deliberately. It never posts a
+        row Verify has not read as VERIFIED, and it is subject to the same
+        permissions as posting by hand — user.update and write.execute.
+        """
+        if not (self.config.get("student_identity_pilot") or {}).get("banner_post_after_verify"):
+            return None
+        from app.security.identity import current_operator
+        from app.security.permissions import USER_UPDATE, WRITE_EXECUTE
+        from app.services.banner_email_service import BannerEmailService
+
+        operator = current_operator()
+        if operator is not None and not (operator.has(USER_UPDATE) and operator.has(WRITE_EXECUTE)):
+            return {"status": "skipped", "reason": "Posting to Banner needs user.update and write.execute."}
+        candidates, held = migration_banner_candidates(job)
+        if not candidates:
+            return {"status": "skipped", "reason": "No newly verified students to post.", **held}
+        service = BannerEmailService()
+        if service.backend() == "unconfigured":
+            return {"status": "skipped", "reason": "Banner is not configured on this install."}
+        try:
+            banner_job = service.update_student_emails(candidates, dry_run=False)
+        except Exception as exc:  # noqa: BLE001 - verification already succeeded
+            return {"status": "failed", "message": str(exc), "requested": len(candidates)}
+        stamped = stamp_banner_results(job, banner_job)
+        return {
+            "status": "completed",
+            "job_id": banner_job.job_id,
+            "requested": len(candidates),
+            "posted": sum(1 for r in banner_job.rows if r.get("status") in BANNER_DONE),
+            "failed": sum(1 for r in banner_job.rows if r.get("status") == "FAILED"),
+            "stamped": stamped,
+            **held,
+        }
 
     @staticmethod
     def _verify_row(graph: Any, row: dict[str, Any]) -> tuple[str, str]:

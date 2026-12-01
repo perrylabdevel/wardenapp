@@ -171,6 +171,8 @@ PILOT_MIGRATION_COLUMNS = [
     "verify_status",
     "verify_details",
     "verified_at",
+    "banner_status",
+    "banner_job_id",
     "noticed_in_job",
     "details",
     "distinguished_name",

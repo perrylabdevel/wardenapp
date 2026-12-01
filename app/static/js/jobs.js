@@ -75,7 +75,7 @@ const COLUMN_PRESETS = {
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   // A migration report answers: who moved to what, did their licence come
   // with them, and has Entra caught up — the last two filled by Verify.
-  user_pilot_migration: ["status", "display_name", "previous_mail", "mail", "extension_attribute3", "license_summary", "verify_status", "verify_details", "details"],
+  user_pilot_migration: ["status", "display_name", "previous_mail", "mail", "extension_attribute3", "license_summary", "verify_status", "banner_status", "verify_details", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "notification_alternates", "details", "messages"],
   // A dispatch report answers one question — who was mailed, at what address —
   // so the address and its source lead, ahead of the identity columns that say
@@ -1697,6 +1697,15 @@ async function runBannerPostFromJobs(dryRun) {
     );
   }
   const { rows, excluded } = bannerPostRows(selection, answer.candidates);
+  // A migration report offers only students Verify has read as VERIFIED.
+  const heldNote = answer.held_back?.message || "";
+  if (!rows.length && answer.run_type === "user_pilot_migration") {
+    throw new Error(
+      heldNote
+        || "Nothing here is waiting for Banner: every migrated student is either posted already "
+        + "or not verified yet.",
+    );
+  }
   if (!rows.length) {
     throw new Error(
       `None of the ${selection.length} selected row(s) can be posted. This job has `
@@ -1707,6 +1716,7 @@ async function runBannerPostFromJobs(dryRun) {
   }
 
   const skipped = [];
+  if (heldNote) skipped.push(heldNote);
   if (excluded.length) {
     skipped.push(
       `${excluded.length} selected row(s) were skipped: not a completed student identity in `
@@ -1753,7 +1763,14 @@ async function runBannerPostFromJobs(dryRun) {
     { id: "run", label: dryRun ? "Check Banner" : "Post to Banner" },
   ]);
   setActivityPhase("run", "active", `${rows.length} student(s)…`);
-  const data = await postBannerStudentEmailBatch({ rows, dryRun, confirm: "CONFIRM" });
+  const sourceJobId = selectedJobId;
+  const sourceRunType = selectedMeta?.run_type || "";
+  const data = await postBannerStudentEmailBatch({
+    rows,
+    dryRun,
+    confirm: "CONFIRM",
+    sourceJobId,
+  });
 
   const summary = { insert: 0, update: 0, noChange: 0, failed: 0, ends: [] };
   for (const row of data.rows || []) {
@@ -1803,6 +1820,11 @@ async function runBannerPostFromJobs(dryRun) {
     // rows afterwards re-arms the button without re-running it, because the
     // plan is keyed to the rows rather than to the screen.
     appendActivityLog(`Full plan: job ${data.job_id} — Post to Banner is now armed.`);
+  } else if (sourceRunType === "user_pilot_migration") {
+    // Back to the migration report: its Banner column and pending count are
+    // what changed, and the Banner job is one click away in the list.
+    appendActivityLog(`Banner job ${data.job_id}`);
+    await openJob(sourceJobId);
   } else if (data.job_id) {
     await openJob(data.job_id);
   }
@@ -1822,7 +1844,18 @@ async function verifyMigrationFromJobs() {
     .filter(([key]) => summary[key])
     .map(([key, label]) => `${summary[key]} ${label}`);
   const bad = summary.VERIFY_LICENSE_MISSING || summary.VERIFY_VERIFY_FAILED;
-  showToast(`Verified in Entra: ${parts.join(" · ") || "nothing migrated to check"}`, bad ? "error" : "success");
+  const banner = job.banner;
+  if (banner?.status === "completed") {
+    parts.push(`${banner.posted} posted to Banner${banner.failed ? `, ${banner.failed} failed` : ""}`);
+  } else if (banner?.status === "failed") {
+    parts.push(`Banner post failed: ${banner.message}`);
+  } else if (summary.BANNER_PENDING) {
+    parts.push(`${summary.BANNER_PENDING} not yet in Banner`);
+  }
+  showToast(
+    `Verified in Entra: ${parts.join(" · ") || "nothing migrated to check"}`,
+    bad || banner?.status === "failed" ? "error" : "success",
+  );
   await openJob(selectedJobId);
 }
 

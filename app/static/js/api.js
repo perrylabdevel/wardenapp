@@ -1351,11 +1351,18 @@ export async function fetchJobBannerCandidates(jobId) {
  * handout: the route is confirmation-gated for both, and here "rehearse" and
  * "write 50 rows into the system of record" differ by one boolean.
  */
-export async function postBannerStudentEmailBatch({ rows = [], dryRun = true, confirm = "CONFIRM" }) {
+export async function postBannerStudentEmailBatch({
+  rows = [],
+  dryRun = true,
+  confirm = "CONFIRM",
+  // The job report the rows came from; a live post records Banner's answers
+  // on it (a pilot migration report then shows what is still pending).
+  sourceJobId = "",
+}) {
   const response = await fetch("/api/banner/student-email/batch", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...confirmHeaders(confirm) },
-    body: JSON.stringify({ rows, dry_run: dryRun }),
+    body: JSON.stringify({ rows, dry_run: dryRun, source_job_id: sourceJobId || null }),
   });
   return parseJson(response);
 }

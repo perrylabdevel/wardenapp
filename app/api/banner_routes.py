@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -30,6 +31,10 @@ class BannerStudentEmailRequest(BannerStudentEmailItem, DryRunnable):
 
 class BannerStudentEmailBatchRequest(DryRunnable):
     rows: list[BannerStudentEmailItem] = Field(min_length=1, max_length=MAX_BATCH_ROWS)
+    # The job report the rows were posted from. A live post records each
+    # Banner answer back on that job's rows, so a pilot migration report can
+    # say which students still need posting.
+    source_job_id: str | None = None
 
 
 def get_banner_email_service() -> BannerEmailService:
@@ -88,4 +93,27 @@ async def update_banner_student_email_batch(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if request.source_job_id and not request.dry_run:
+        _record_on_source_job(request.source_job_id, job)
     return _job_response(job)
+
+
+def _record_on_source_job(source_job_id: str, banner_job) -> None:
+    """Stamp Banner's answers onto the pilot migration job they were posted from.
+
+    Best effort: Banner has already been written, and failing the request over
+    a report annotation would invite posting the same batch twice.
+    """
+    from app.services.student_pilot_migration_service import stamp_banner_results
+
+    try:
+        audit = get_banner_email_service().audit
+        source = audit.load_job(source_job_id)
+        if source is None or source.run_type != "user_pilot_migration" or source.dry_run:
+            return
+        if stamp_banner_results(source, banner_job):
+            audit.save_job(source)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("warden.banner").exception(
+            "Could not record Banner results on job %s", source_job_id
+        )
