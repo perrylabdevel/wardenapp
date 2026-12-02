@@ -277,9 +277,10 @@ host. Host-specific keys when the Tailscale name or port differs:
 gitignored and deep-merged over `config.yaml` by `load_yaml_config` (mappings key
 by key, lists and scalars replace), so `git pull` never collides with it — edits
 made in place in the tracked file stopped every pull that touched it. The
-Settings UI writes each key to the file that owns it (`save_editable_updates`):
-a key the host overrides stays in `config.local.yaml`, never copied back into the
-tracked file. `scripts/split_local_config.py [--apply]` moves an existing host's
+Settings UI **only ever writes `config.local.yaml`** (`save_editable_updates`): a
+changed key is set there, a key set back to the committed value is removed from
+it, and the tracked file is never touched — writing keys the host did not already
+override into `config.yaml` kept dirtying it on the server. `scripts/split_local_config.py [--apply]` moves an existing host's
 in-place edits out. Tests: `tests/test_config_local.py`.
 
 ## When editing code

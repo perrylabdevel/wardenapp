@@ -340,33 +340,59 @@ def _has_path(data: dict[str, Any], dotted: str) -> bool:
     return True
 
 
-def save_editable_updates(updates: dict[str, Any], path: Path | None = None) -> list[str]:
-    """Apply Settings edits, each to the file that owns that key. Returns what changed.
+def _raw_path(data: dict[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        node = node[part]
+    return node
 
-    Validation runs against the effective config (both files merged), exactly
-    as before. The write is per key: a key this host overrides in
-    config.local.yaml is written there, everything else to config.yaml. Saving
-    the merged result to config.yaml — what this used to do — would copy every
-    host-specific value back into the tracked file and bring back the pull
-    conflict the override file exists to end.
+
+def _del_path(data: dict[str, Any], dotted: str) -> None:
+    """Remove a key, and any mapping it leaves empty on the way back up."""
+    parts = dotted.split(".")
+    trail: list[tuple[dict[str, Any], str]] = []
+    node: Any = data
+    for part in parts:
+        if not isinstance(node, dict) or part not in node:
+            return
+        trail.append((node, part))
+        node = node[part]
+    parent, key = trail.pop()
+    del parent[key]
+    while trail:
+        parent, key = trail.pop()
+        if parent[key] == {}:
+            del parent[key]
+        else:
+            break
+
+
+def save_editable_updates(updates: dict[str, Any], path: Path | None = None) -> list[str]:
+    """Apply Settings edits to this host's config.local.yaml. Returns what changed.
+
+    Validation runs against the effective config (both files merged). The write
+    never touches the tracked config.yaml: every Settings save used to land in
+    it for any key the host did not already override, and the next `git pull`
+    on the server stopped with "your local changes would be overwritten" — the
+    conflict the override file exists to end. Now a changed key is written to
+    config.local.yaml, and a key set back to the committed value is *removed*
+    from it, so the local file holds only what actually differs and a later
+    change to the committed default reaches this host.
     """
     from app.config import load_config_layers, local_config_path
 
     target = path or config_path()
     base, local = load_config_layers(target)
-    _merged, changed = apply_editable_updates(deep_merge(base, local), updates)
+    merged, changed = apply_editable_updates(deep_merge(base, local), updates)
     if not changed:
         return []
-    new_base = copy.deepcopy(base)
     new_local = copy.deepcopy(local)
     for dotted in changed:
-        value = _get_path(_merged, dotted)
-        if _has_path(local, dotted):
-            _set_path(new_local, dotted, value)
+        value = _get_path(merged, dotted)
+        if _has_path(base, dotted) and _raw_path(base, dotted) == value:
+            _del_path(new_local, dotted)
         else:
-            _set_path(new_base, dotted, value)
-    if new_base != base:
-        save_yaml_config(new_base, target)
+            _set_path(new_local, dotted, value)
     if new_local != local:
         save_yaml_config(new_local, local_config_path(target))
     return changed

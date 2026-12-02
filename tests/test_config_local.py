@@ -64,24 +64,35 @@ def test_an_edit_to_the_local_file_alone_is_picked_up(folder) -> None:
     clear_config_cache()
 
 
-def test_settings_write_each_key_to_the_file_that_owns_it(folder) -> None:
+def test_settings_never_write_the_tracked_file(folder) -> None:
+    """Every save goes to config.local.yaml, so `git pull` on the server never collides."""
+    tracked_before = (folder / "config.yaml").read_text(encoding="utf-8")
     _write(folder / "config.local.yaml", {"adsync": {"winrm_host": "AZURE-TEST"}})
     changed = save_editable_updates(
         {"adsync.winrm_host": "AZURE-NEW", "adsync.timeout_seconds": 600}, path=folder / "config.yaml"
     )
     assert sorted(changed) == ["adsync.timeout_seconds", "adsync.winrm_host"]
+    assert (folder / "config.yaml").read_text(encoding="utf-8") == tracked_before
     base, local = load_config_layers(folder / "config.yaml")
-    # The overridden key stays this host's...
-    assert local == {"adsync": {"winrm_host": "AZURE-NEW"}}
-    # ...and the tracked file gets only the key it owns, never a copy of the override.
-    assert base["adsync"] == {"winrm_host": "MVSU-AZURE", "timeout_seconds": 600}
-    assert base["server"] == BASE["server"]
+    assert base == BASE
+    assert local == {"adsync": {"winrm_host": "AZURE-NEW", "timeout_seconds": 600}}
+    assert load_yaml_config(folder / "config.yaml")["adsync"] == {"winrm_host": "AZURE-NEW", "timeout_seconds": 600}
 
 
-def test_a_settings_save_without_a_local_file_still_writes_config_yaml(folder) -> None:
+def test_a_first_settings_save_creates_the_local_file(folder) -> None:
+    tracked_before = (folder / "config.yaml").read_text(encoding="utf-8")
     save_editable_updates({"adsync.timeout_seconds": 120}, path=folder / "config.yaml")
-    assert not (folder / "config.local.yaml").exists()
-    assert load_config_layers(folder / "config.yaml")[0]["adsync"]["timeout_seconds"] == 120
+    assert (folder / "config.yaml").read_text(encoding="utf-8") == tracked_before
+    assert load_config_layers(folder / "config.yaml")[1] == {"adsync": {"timeout_seconds": 120}}
+
+
+def test_setting_a_key_back_to_the_committed_value_drops_the_override(folder) -> None:
+    """The local file keeps only what differs, so a later change to the default reaches this host."""
+    _write(folder / "config.local.yaml", {"adsync": {"timeout_seconds": 900}, "server": {"port": 8081}})
+    save_editable_updates({"adsync.timeout_seconds": 300}, path=folder / "config.yaml")
+    base, local = load_config_layers(folder / "config.yaml")
+    assert local == {"server": {"port": 8081}}, "the emptied adsync mapping is removed too"
+    assert load_yaml_config(folder / "config.yaml")["adsync"]["timeout_seconds"] == 300
 
 
 # ---------- scripts/split_local_config.py ----------

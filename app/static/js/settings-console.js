@@ -64,7 +64,7 @@ function annotateKeys(form) {
     const tag = document.createElement("code");
     tag.className = "settings-key";
     tag.textContent = key;
-    tag.title = `config.yaml → ${key}`;
+    tag.title = `config.local.yaml → ${key}`;
     row.appendChild(tag);
   }
 }

@@ -5,10 +5,10 @@ it is deliberately narrow and refuses far more often than it acts. Everything
 here answers one of two questions: is this working tree in a state where a
 fast-forward is safe, and what exactly would change.
 
-The hazard that shapes the whole module: ``config.yaml`` is tracked in git *and*
-written by the Settings screen (``PUT /api/config/settings`` calls
-``save_yaml_config``). So on any install where somebody has saved a setting, the
-working tree is dirty on a tracked file and a plain pull refuses. Stashing and
+The hazard that shapes the whole module: ``config.yaml`` is tracked in git, and
+until Settings saves moved to the untracked ``config.local.yaml`` it was written
+by the Settings screen too. An install that saved a setting before then, or
+whose file was edited by hand, has a dirty tracked file and a plain pull refuses. Stashing and
 reapplying handles the common case; a conflict means the update and the operator
 changed the same file, which is a real conflict and not something to guess at —
 so it is reported rather than resolved.
