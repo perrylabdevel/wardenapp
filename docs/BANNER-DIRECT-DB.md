@@ -222,6 +222,27 @@ Oracle identifiers before they reach a statement; every ID in the lookup is stil
 `scripts/check_banner_db.py <id>` prints the UCID it resolves, which is how you confirm
 the table is the right one before any account is written.
 
+## Reading a student's personal address
+
+The SSO handout's **personal address** mode asks Banner first. For each account it
+reads the student's **active** `GOREMAL` rows (`goremal_status_ind = 'A'`) whose code is
+in `banner.personal_email_codes` — `HOM1` then `HOM2` by default, in that order — and
+sends to the first that is not a campus address. Within one code a preferred row comes
+first, then the most recently changed. The whole selection is one query, every ID and
+code a bind variable, and nothing is written.
+
+Only where Banner has no such row — or cannot be read — does it fall back to the `FINAID`
+recorded by the import that created the account. Each report row's
+`notification_source` says which it used (`personal address from Banner HOM1`, or the
+import job plus `Banner has no active HOM1/HOM2 address`), and an unreadable Banner is
+recorded once on the job as `BANNER_PERSONAL_EMAIL_UNREAD`.
+
+To see the codes this Banner actually uses:
+
+```sql
+select gtvemal_code, gtvemal_desc from gtvemal order by gtvemal_code;
+```
+
 ## Endpoints
 
 Unchanged from the ORDS design — the backend swap is invisible to callers:

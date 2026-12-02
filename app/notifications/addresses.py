@@ -62,7 +62,13 @@ def is_deliverable(value: str, *, campus_domains: tuple[str, ...]) -> bool:
     if not _EMAIL.match(candidate):
         return False
     domain = candidate.rsplit("@", 1)[-1].casefold()
-    return domain not in {d.casefold() for d in campus_domains if d}
+    # A subdomain counts: students.mvsu.edu is as unreadable to someone who
+    # cannot sign in yet as mvsu.edu is.
+    for campus in campus_domains:
+        campus = (campus or "").strip().casefold()
+        if campus and (domain == campus or domain.endswith("." + campus)):
+            return False
+    return True
 
 
 def campus_domains_from_config(config: dict[str, Any]) -> tuple[str, ...]:

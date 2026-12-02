@@ -223,7 +223,7 @@ def test_the_recipient_list_shows_where_the_mail_will_land(page):
     destination."""
     rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu",
                                "finaid": "maria@gmail.com"}])
-    assert rows == ["maria@gmail.com"]
+    assert rows == ["Banner HOM1 / HOM2, else maria@gmail.com"]
 
 
 def test_every_address_on_the_row_is_shown_not_just_the_first(page):
@@ -231,7 +231,7 @@ def test_every_address_on_the_row_is_shown_not_just_the_first(page):
     other one."""
     rows = _recipients(page, [{"display_name": "Maria", "finaid": "maria@gmail.com",
                                "work1": "maria@work.example"}])
-    assert rows == ["maria@gmail.com — also maria@work.example (work)"]
+    assert rows == ["Banner HOM1 / HOM2, else maria@gmail.com — also maria@work.example (work)"]
 
 
 def test_several_addresses_in_one_cell_are_split_apart(page):
@@ -239,7 +239,7 @@ def test_several_addresses_in_one_cell_are_split_apart(page):
     it whole hides that there is a second one."""
     rows = _recipients(page, [{"display_name": "Maria",
                                "finaid": "maria@gmail.com; parent@example.org"}])
-    assert rows == ["maria@gmail.com — also parent@example.org (personal)"]
+    assert rows == ["Banner HOM1 / HOM2, else maria@gmail.com — also parent@example.org (personal)"]
 
 
 def test_a_row_with_no_address_says_so_before_the_send(page):
@@ -252,13 +252,13 @@ def test_a_row_with_no_address_says_so_before_the_send(page):
 def test_personal_mode_says_the_address_is_looked_up_rather_than_claiming_none(page):
     """The account card reads AD, which has no personal address.
 
-    The server recovers one from the job that created the account, so a row with
-    no `finaid` in front of it is not a row with no address — and telling the
-    operator "no address" before a send that will in fact find one is the wrong
-    thing to say.
+    The server reads Banner and then the job that created the account, so a row
+    with no `finaid` in front of it is not a row with no address — and telling
+    the operator "no address" before a send that will in fact find one is the
+    wrong thing to say.
     """
     rows = _recipients(page, [{"display_name": "Maria", "user_principal_name": "m@mvsu.edu"}])
-    assert rows == ["personal address looked up from job history at send time"]
+    assert rows == ["Banner HOM1 / HOM2, else the address recorded at import"]
 
 
 def test_campus_mode_still_shows_the_campus_mailbox(page):

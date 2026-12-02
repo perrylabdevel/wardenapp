@@ -403,3 +403,10 @@ banner:
   # dry run never posts. Connection settings live in .env (BANNER_DB_*), not
   # here — see docs/BANNER-DIRECT-DB.md.
   auto_post_after_import: false
+  # GOREMAL codes read, in this order, for a student's personal address when an
+  # SSO handout is sent "to the personal address". Active rows only; a campus
+  # address is skipped. Needs the direct connection (BANNER_DB_*); without it the
+  # address recorded at import (FINAID) is used instead.
+  personal_email_codes:
+  - HOM1
+  - HOM2

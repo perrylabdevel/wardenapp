@@ -459,9 +459,12 @@ in-place edits out. Tests: `tests/test_config_local.py`.
   path, three screens — the account card, the Directory selection, a job report — sharing one
   confirmation, one typed `SEND`, and one `sso_dispatch` job. The service re-reads each DN from AD
   rather than trusting the calling screen's row, because a report records what an import *planned*.
-  Addressing is `campus`, `custom` (typed), or `personal`, and **`personal` is only offered from a
-  job report** — `FINAID` came off the source CSV and lives nowhere else; AD has no personal-address
-  attribute. **A personal address is used only for the campus ID it was recorded for.** The
+  Addressing is `campus`, `custom` (typed), or `personal`. **`personal` reads Banner first** — the
+  student's active `GOREMAL` rows in `banner.personal_email_codes` order (HOM1, then HOM2), one
+  query per run, campus addresses skipped (`BannerOracleClient.fetch_personal_emails`) — and falls
+  back to the import-recorded `FINAID` only when Banner has none or cannot be read
+  (`BANNER_PERSONAL_EMAIL_UNREAD` on the job); `notification_source` names which. AD has no
+  personal-address attribute. **A recorded personal address is used only for the campus ID it was recorded for.** The
   history lookup (`AuditLogger.find_personal_addresses`) is keyed by campus ID and reads only live
   `import` / `user_create` rows that wrote the account (`CREATED`/`UPDATED`/`LINKED`/`FILLED`/
   `MIGRATED`); a report row's own `finaid` is kept only when that row's ID equals the account's

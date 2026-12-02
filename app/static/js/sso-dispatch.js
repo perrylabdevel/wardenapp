@@ -42,9 +42,9 @@ function destinationSentence(addressMode, toAddress, count) {
       : `Every document goes to ${toAddress}.`;
   }
   if (addressMode === ADDRESS_PERSONAL) {
-    return "Each document goes to the personal address on file — from the row itself, or "
-      + "recovered from the job that created the account. Accounts without one are "
-      + "reported, not sent.";
+    return "Each document goes to the student's personal address in Banner — HOM1, then HOM2. "
+      + "Only where Banner has neither does it use the address recorded at import. "
+      + "Accounts without either are reported, not sent.";
   }
   return count === 1
     ? "The document goes to the account's own campus mailbox."
@@ -108,25 +108,22 @@ export function recipientRows(accounts, addressMode, toAddress) {
       return { label: name, detail: typed.join(", ") || toAddress, tone: "warn" };
     }
     const found = rowAddresses(row);
-    if (!found.length) {
-      // The account card and the directory read AD, which has no personal
-      // address; the server recovers one from the job that created the account.
-      // This list cannot know the answer, so it says which it is rather than
-      // claiming there is none.
-      const detail = addressMode === ADDRESS_PERSONAL
-        ? "personal address looked up from job history at send time"
-        : "no address on this row — will be reported, not sent";
-      return { label: name, detail, tone: "warn" };
-    }
     // The first is the one that will be used; the rest are shown because they
     // exist and an operator may want the other one.
     const [first, ...rest] = found;
     const extra = rest.map((entry) => `${entry.address} (${entry.source})`).join(", ");
-    return {
-      label: name,
-      detail: extra ? `${first.address} — also ${extra}` : first.address,
-      tone: "warn",
-    };
+    const listed = first ? (extra ? `${first.address} — also ${extra}` : first.address) : "";
+    if (addressMode === ADDRESS_PERSONAL) {
+      // Banner is read at send time and wins over anything on this row, so the
+      // row's FINAID is only the fallback — naming it as the destination would
+      // name an address the mail may not go to. The dry run reports the real one.
+      const fallback = listed ? `, else ${listed}` : ", else the address recorded at import";
+      return { label: name, detail: `Banner HOM1 / HOM2${fallback}`, tone: "warn" };
+    }
+    if (!listed) {
+      return { label: name, detail: "no address on this row — will be reported, not sent", tone: "warn" };
+    }
+    return { label: name, detail: listed, tone: "warn" };
   });
 }
 

@@ -233,6 +233,79 @@ class BannerOracleClient:
             _quietly(connection.close)
         return found
 
+    def fetch_personal_emails(
+        self, student_ids: Iterable[str], codes: Iterable[str]
+    ) -> dict[str, list[tuple[str, str]]]:
+        """Campus ID -> [(email code, address)] from GOREMAL, best first.
+
+        Read-only. Only *active* rows (`goremal_status_ind = 'A'`) whose code is
+        one of `codes` are returned, ordered by the position of the code in
+        `codes` — HOM1 before HOM2 — then a preferred row before a
+        non-preferred one, then the most recently changed. An ID with no such
+        row is absent, which the caller reports as "Banner has none" rather
+        than as a failure.
+        """
+        order = [str(code or "").strip().upper() for code in codes if str(code or "").strip()]
+        wanted = sorted({str(value).strip().upper() for value in student_ids if str(value or "").strip()})
+        if not order or not wanted:
+            return {}
+        rank = {code: index for index, code in enumerate(order)}
+
+        rows: dict[str, list[tuple[int, int, str, str, str]]] = {}
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                code_binds = {f"code{index}": code for index, code in enumerate(order)}
+                code_placeholders = ", ".join(f":{name}" for name in code_binds)
+                for start in range(0, len(wanted), _MAX_IN_LIST):
+                    chunk = wanted[start : start + _MAX_IN_LIST]
+                    id_binds = {f"id{index}": value for index, value in enumerate(chunk)}
+                    id_placeholders = ", ".join(f":{name}" for name in id_binds)
+                    cursor.execute(
+                        "select spriden_id, goremal_emal_code, goremal_email_address, "
+                        "goremal_preferred_ind, to_char(goremal_activity_date, 'YYYYMMDDHH24MISS') "
+                        "from spriden join goremal on goremal_pidm = spriden_pidm "
+                        "where spriden_change_ind is null "
+                        "and goremal_status_ind = 'A' "
+                        f"and upper(goremal_emal_code) in ({code_placeholders}) "
+                        f"and upper(spriden_id) in ({id_placeholders})",
+                        {**code_binds, **id_binds},
+                    )
+                    for row in cursor.fetchall():
+                        campus_id = str(row[0] or "").strip().upper()
+                        code = str(row[1] or "").strip().upper()
+                        address = str(row[2] or "").strip()
+                        if not campus_id or not address or code not in rank:
+                            continue
+                        preferred = 0 if str(row[3] or "").strip().upper() == "Y" else 1
+                        changed = str(row[4] or "")
+                        rows.setdefault(campus_id, []).append((rank[code], preferred, changed, code, address))
+            finally:
+                _quietly(cursor.close)
+        except BannerOracleError:
+            raise
+        except Exception as exc:
+            raise BannerOracleError(f"Banner personal email lookup failed: {exc}") from exc
+        finally:
+            _quietly(connection.close)
+
+        found: dict[str, list[tuple[str, str]]] = {}
+        for campus_id, items in rows.items():
+            # Code order, then preferred first, then newest change first
+            # (two stable sorts: the second keeps the first's order on ties).
+            items.sort(key=lambda item: item[2], reverse=True)
+            items.sort(key=lambda item: (item[0], item[1]))
+            seen: set[str] = set()
+            ordered: list[tuple[str, str]] = []
+            for _rank, _preferred, _changed, code, address in items:
+                key = address.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    ordered.append((code, address))
+            found[campus_id] = ordered
+        return found
+
     # --- writes ----------------------------------------------------------
 
     @staticmethod

@@ -27,6 +27,10 @@ def allowed_student_email_domains(config: dict[str, Any]) -> set[str]:
     return domains
 
 
+#: GOREMAL codes read for a student's personal address, best first.
+DEFAULT_PERSONAL_EMAIL_CODES = ("HOM1", "HOM2")
+
+
 class BannerEmailService:
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -186,6 +190,30 @@ class BannerEmailService:
                 "Reading UCIDs needs the direct Banner connection (BANNER_DB_* in .env)."
             )
         return BannerOracleClient(self._oracle_config()).fetch_ucids(student_ids)
+
+    def personal_email_codes(self) -> list[str]:
+        """`banner.personal_email_codes`, in precedence order (HOM1, then HOM2, by default)."""
+        raw = (self.config.get("banner", {}) or {}).get("personal_email_codes")
+        if raw is None:
+            raw = list(DEFAULT_PERSONAL_EMAIL_CODES)
+        if isinstance(raw, str):
+            raw = [part for part in raw.replace(";", ",").split(",")]
+        return [str(code).strip().upper() for code in raw if str(code or "").strip()]
+
+    def lookup_personal_emails(self, student_ids: Iterable[str]) -> dict[str, list[tuple[str, str]]]:
+        """Campus ID (upper) -> [(code, address)] from GOREMAL, best first. Read-only; direct path only.
+
+        Refused rather than answered empty on the ORDS backend, for the same
+        reason as `lookup_ucids`: an empty answer would read as "no personal
+        address in Banner".
+        """
+        if self.backend() != "oracle":
+            raise ValueError(
+                "Reading personal addresses needs the direct Banner connection (BANNER_DB_* in .env)."
+            )
+        return BannerOracleClient(self._oracle_config()).fetch_personal_emails(
+            student_ids, self.personal_email_codes()
+        )
 
     def post_for_job(self, job: ImportJob) -> dict[str, Any]:
         """Post the identities a completed job just gave students.

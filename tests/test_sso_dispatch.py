@@ -109,6 +109,9 @@ def _service(tmp_path, *, config: dict | None = None, sender=None, details=None)
     # reload_config would re-read the install's real config.yaml mid-dispatch.
     service.reload_config = lambda: None  # type: ignore[method-assign]
     service._ad_client = lambda: FakeAdClient(details)  # type: ignore[method-assign]
+    # Banner answers "nothing on file" unless a test says otherwise, so a dev box
+    # with BANNER_DB_* in its .env never reaches the real database from a test.
+    service.banner_lookup = lambda ids: (["HOM1", "HOM2"], {})
     return service
 
 

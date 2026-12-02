@@ -25,12 +25,17 @@ from __future__ import annotations
 
 import logging
 from contextlib import ExitStack
-from typing import Any
+from typing import Any, Callable
 
 from app.audit.logger import AuditLogger, ImportJob
 from app.config_store import password_reset_url
 from app.documents.student_sso import StudentSsoDocumentService, document_from_row
-from app.notifications.addresses import is_deliverable, resolve_address, split_addresses
+from app.notifications.addresses import (
+    campus_domains_from_config,
+    is_deliverable,
+    resolve_address,
+    split_addresses,
+)
 from app.notifications.message import Attachment, compose_sso_document
 from app.notifications.sender import (
     CREDENTIALS_INCOMPLETE,
@@ -46,10 +51,11 @@ logger = logging.getLogger(__name__)
 #: Where the message goes.
 #:
 #: `campus` is the account's own mailbox — right for someone who can already
-#: sign in and simply lost the handout. `personal` reuses the import resolver
-#: over whatever the caller carried across from a source row (FINAID / WORK1),
-#: which is the only place Warden ever learns a personal address. `custom` is a
-#: typed address: the Help Desk taking a call, or an advisor collecting a batch.
+#: sign in and simply lost the handout. `personal` asks Banner first — the
+#: student's active GOREMAL rows in `banner.personal_email_codes` order (HOM1,
+#: then HOM2) — and falls back to the FINAID / WORK1 an import recorded only
+#: when Banner has none or cannot be read. `custom` is a typed address: the Help
+#: Desk taking a call, or an advisor collecting a batch.
 ADDRESS_CAMPUS = "campus"
 ADDRESS_PERSONAL = "personal"
 ADDRESS_CUSTOM = "custom"
@@ -146,12 +152,25 @@ def dispatch_status(config: dict[str, Any]) -> dict[str, Any]:
 
 
 class SsoDispatchService(ConfigBackedService):
-    def __init__(self, *, sender: NotificationSender | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        sender: NotificationSender | None = None,
+        banner_lookup: Callable[[set[str]], tuple[list[str], dict[str, list[tuple[str, str]]]]] | None = None,
+    ) -> None:
         super().__init__()
         self.sender = sender
+        #: (codes, campus ID -> [(code, address)]) for a set of campus IDs. A
+        #: seam for tests; the default reads GOREMAL over the direct connection.
+        self.banner_lookup = banner_lookup
         #: Personal addresses recovered from job history for this run, or None
         #: when the mode does not need them. Primed once in `dispatch`.
         self._recovered: dict[str, dict[str, Any]] | None = None
+        #: Banner's personal addresses for this run's accounts, or None when
+        #: they were not (or could not be) read; `_banner_problem` says why.
+        self._banner: dict[str, list[tuple[str, str]]] | None = None
+        self._banner_codes: list[str] = []
+        self._banner_problem = ""
 
     # ------------------------------------------------------------------
     # per-account preparation
@@ -254,6 +273,73 @@ class SsoDispatchService(ConfigBackedService):
             return {"finaid": hit["finaid"], "work1": hit["work1"], "_job_id": hit["job_id"]}
         return None
 
+    @staticmethod
+    def _default_banner_lookup(ids: set[str]) -> tuple[list[str], dict[str, list[tuple[str, str]]]]:
+        from app.services.banner_email_service import BannerEmailService
+
+        service = BannerEmailService()
+        return service.personal_email_codes(), service.lookup_personal_emails(ids)
+
+    def _load_banner(self, rows: list[dict[str, Any]], job: ImportJob) -> None:
+        """Read every account's personal addresses from Banner in one query.
+
+        Only accounts read from AD, by the campus ID AD holds now — the same
+        trust rule as the history lookup. A failure is recorded once on the job
+        and the run carries on with the fallback, rather than refusing: the
+        recorded FINAID is still a better answer than none, and every row says
+        which one it got.
+        """
+        self._banner = None
+        self._banner_codes = []
+        self._banner_problem = ""
+        ids = {
+            str(row.get("extension_attribute3") or "").strip().upper()
+            for row in rows
+            if row.get("distinguished_name") and str(row.get("extension_attribute3") or "").strip()
+        }
+        if not ids:
+            return
+        lookup = self.banner_lookup or self._default_banner_lookup
+        try:
+            self._banner_codes, self._banner = lookup(ids)
+        except Exception as exc:  # noqa: BLE001 - fall back, and say so
+            self._banner = None
+            self._banner_problem = str(exc)
+            self.audit.append_issue(
+                job,
+                {
+                    "code": "BANNER_PERSONAL_EMAIL_UNREAD",
+                    "message": (
+                        f"Could not read personal addresses from Banner ({exc}); "
+                        "used the address recorded at import where there was one."
+                    ),
+                },
+            )
+
+    def _banner_destination(self, row: dict[str, Any]) -> tuple[str, str, tuple[str, ...]] | None:
+        """(address, code, other addresses) from Banner, or None."""
+        if self._banner is None or not row.get("distinguished_name"):
+            return None
+        entries = self._banner.get(str(row.get("extension_attribute3") or "").strip().upper()) or []
+        campus = campus_domains_from_config(self.config)
+        usable = [(code, address) for code, address in entries if is_deliverable(address, campus_domains=campus)]
+        if not usable:
+            return None
+        code, address = usable[0]
+        others = tuple(other for _code, other in usable[1:])
+        return address, code, others
+
+    def _banner_miss_note(self, row: dict[str, Any]) -> str:
+        """Why Banner did not answer for this row, to append to the fallback's source."""
+        if not row.get("distinguished_name"):
+            return ""
+        if self._banner_problem:
+            return "Banner could not be read"
+        if self._banner is None:
+            return "Banner not read — the account has no campus ID" if not row.get("extension_attribute3") else ""
+        codes = "/".join(self._banner_codes) or "personal"
+        return f"Banner has no active {codes} address"
+
     def _resolve_destination(
         self,
         row: dict[str, Any],
@@ -275,30 +361,48 @@ class SsoDispatchService(ConfigBackedService):
             return (address,), "campus mailbox"
 
         if address_mode == ADDRESS_PERSONAL:
-            resolved = resolve_address(row, config=self.config, allow_work1=allow_work1)
-            if not resolved:
-                # Nothing on the row itself. That is every screen except Jobs:
-                # the account card and the directory read Active Directory, and
-                # AD has no personal-address attribute. The address exists in
-                # the job that created the account, so look there before giving
-                # up — otherwise "personal address" is an option only one screen
-                # can honour, which is how it started.
-                recovered = self._recovered_address(row)
-                if recovered:
-                    resolved = resolve_address(recovered, config=self.config, allow_work1=allow_work1)
-                    if resolved:
-                        origin = recovered.get("_job_id") or "an earlier job"
-                        return (resolved.address,), f"personal address on file (from job {origin})"
-                if row.get("_personal_refused"):
-                    return (), f"no personal address on file for this account — {row['_personal_refused']}"
-                return (), "no personal address on file for this account"
-            if resolved.alternates:
-                # Say which of several was used, in the row's own details, so a
-                # report of four hundred sends can be read afterwards.
-                others = ", ".join(resolved.alternates)
-                return (resolved.address,), f"personal address ({resolved.source}; not sent to {others})"
-            return (resolved.address,), f"personal address ({resolved.source})"
+            banner = self._banner_destination(row)
+            if banner:
+                address, code, others = banner
+                source = f"personal address from Banner {code}"
+                if others:
+                    source += f"; not sent to {', '.join(others)}"
+                return (address,), source
+            miss = self._banner_miss_note(row)
+            suffix = f"; {miss}" if miss else ""
+            addresses, source = self._resolve_recorded_personal(row, allow_work1=allow_work1)
+            return addresses, source + suffix
 
+        return self._resolve_typed(item, fallback_address)
+
+    def _resolve_recorded_personal(self, row: dict[str, Any], *, allow_work1: bool) -> tuple[tuple[str, ...], str]:
+        """The address an import recorded for this account: the row's own, then job history."""
+        resolved = resolve_address(row, config=self.config, allow_work1=allow_work1)
+        if not resolved:
+            # Nothing on the row itself. That is every screen except Jobs:
+            # the account card and the directory read Active Directory, and
+            # AD has no personal-address attribute. The address exists in
+            # the job that created the account, so look there before giving
+            # up — otherwise "personal address" is an option only one screen
+            # can honour, which is how it started.
+            recovered = self._recovered_address(row)
+            if recovered:
+                resolved = resolve_address(recovered, config=self.config, allow_work1=allow_work1)
+                if resolved:
+                    origin = recovered.get("_job_id") or "an earlier job"
+                    return (resolved.address,), f"personal address on file (from job {origin})"
+            if row.get("_personal_refused"):
+                return (), f"no personal address on file for this account — {row['_personal_refused']}"
+            return (), "no personal address on file for this account"
+        if resolved.alternates:
+            # Say which of several was used, in the row's own details, so a
+            # report of four hundred sends can be read afterwards.
+            others = ", ".join(resolved.alternates)
+            return (resolved.address,), f"personal address ({resolved.source}; not sent to {others})"
+        return (resolved.address,), f"personal address ({resolved.source})"
+
+    @staticmethod
+    def _resolve_typed(item: dict[str, Any], fallback_address: str) -> tuple[tuple[str, ...], str]:
         typed = str(item.get("to_address") or "").strip() or fallback_address
         if not typed:
             return (), "no address was given"
@@ -398,7 +502,21 @@ class SsoDispatchService(ConfigBackedService):
             # rather than unconditional — a dispatch to typed addresses should
             # not fail because AD happens to be unreachable.
             client = stack.enter_context(self._ad_client()) if needs_ad else None
+            # Every account is read from AD before any is sent to, so Banner can
+            # be asked about the whole selection in one query rather than once
+            # per student.
+            prepared: list[tuple[dict[str, Any], dict[str, Any] | None, Exception | None]] = []
             for item in accounts:
+                try:
+                    prepared.append((item, self._account_row(client, item), None))
+                except Exception as exc:  # reported on the row below
+                    prepared.append((item, None, exc))
+            self._banner = None
+            self._banner_problem = ""
+            if address_mode == ADDRESS_PERSONAL:
+                self._load_banner([row for _item, row, _error in prepared if row is not None], job)
+
+            for item, prepared_row, prepared_error in prepared:
                 if aborted:
                     self.audit.append_event(
                         job,
@@ -414,9 +532,8 @@ class SsoDispatchService(ConfigBackedService):
                     counts["skipped"] += 1
                     continue
 
-                try:
-                    row = self._account_row(client, item)
-                except Exception as exc:
+                if prepared_error is not None or prepared_row is None:
+                    exc = prepared_error or RuntimeError("could not read the account")
                     self.audit.append_event(
                         job,
                         {
@@ -430,6 +547,7 @@ class SsoDispatchService(ConfigBackedService):
                     )
                     counts["failed"] += 1
                     continue
+                row = prepared_row
 
                 operation = "create" if new_account else "reissue"
                 document = document_from_row(

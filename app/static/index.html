@@ -784,7 +784,7 @@
                   Send to
                   <select id="ue-dir-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
                     <option value="campus">Each campus mailbox</option>
-                    <option value="personal">Each personal address on file</option>
+                    <option value="personal">Each personal address (Banner HOM1/HOM2)</option>
                     <option value="custom">One address…</option>
                   </select>
                 </label>
@@ -1429,10 +1429,9 @@
                   <label class="field-label" for="ue-sso-mode">Send to</label>
                   <select id="ue-sso-mode" class="field-input field-input-compact" aria-label="Where to send the SSO document">
                     <option value="campus">This account's campus mailbox</option>
-                    <!-- Recovered from the job that created the account: AD has
-                         no personal-address attribute, so this is the only
-                         record of what the source export gave. -->
-                    <option value="personal">Personal address on file</option>
+                    <!-- Banner's HOM1 / HOM2, falling back to the address
+                         recorded by the import that created the account. -->
+                    <option value="personal">Personal address (Banner HOM1/HOM2)</option>
                     <option value="custom">Another address…</option>
                   </select>
                   <div id="ue-sso-address-wrap" class="mt-2 hidden items-center gap-2">
@@ -1768,14 +1767,13 @@
                   <button type="button" id="jobs-action-ad-delete-btn" class="btn btn-danger hidden">Delete in AD</button>
                   <!--
                     Re-sending the handout for the run that created these
-                    accounts. This is the only screen that can offer the
-                    personal address: it came off the source row and lives on
-                    the report, nowhere else.
+                    accounts. Personal mode reads Banner's HOM1 / HOM2
+                    first; the FINAID on the report is the fallback.
                   -->
                   <label id="jobs-action-sso-mode-wrap" class="hidden items-center gap-1.5 text-[11px] text-slate-400" title="Where the SSO handout should be emailed for each selected row">
                     SSO doc to
                     <select id="jobs-action-sso-mode" class="field-input field-input-compact max-w-[16rem]" aria-label="Where to send the SSO document">
-                      <option value="personal">Personal address on file</option>
+                      <option value="personal">Personal address (Banner HOM1/HOM2)</option>
                       <option value="campus">Each campus mailbox</option>
                       <option value="custom">One address…</option>
                     </select>
