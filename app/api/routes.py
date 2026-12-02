@@ -1327,6 +1327,26 @@ async def verify_pilot_migration(job_id: str) -> dict[str, Any]:
     return _job_response(job)
 
 
+class PilotAliasFixRequest(DryRunnable):
+    """No rows: the mailboxes and the alias to add come from the job's own Verify results."""
+
+
+@router.post("/jobs/{job_id}/fix-pilot-aliases")
+async def fix_pilot_aliases(job_id: str, request: PilotAliasFixRequest) -> dict[str, Any]:
+    """Add the new onmicrosoft alias to migrated mailboxes Verify found without one. Add-only."""
+    try:
+        job, alias_fix = await asyncio.to_thread(
+            get_student_pilot_migration_service().fix_cloud_aliases, job_id, dry_run=request.dry_run
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {**_job_response(job), "alias_fix": alias_fix}
+
+
 @router.post("/notifications/pilot-migration-notice")
 async def send_pilot_migration_notice(request: PilotMigrationNoticeRequest) -> dict[str, Any]:
     """Email each selected student their new address before the switch."""

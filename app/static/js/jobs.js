@@ -1,5 +1,6 @@
 import {
   assignJobLicensesUntilComplete,
+  fixPilotAliases,
   verifyPilotMigration,
   deleteAdAccounts,
   deleteJob,
@@ -20,7 +21,7 @@ import {
   runRemediation,
 } from "./api.js";
 import { restoreAdRecycle, waitForRecycleRestore } from "./api-recycle.js";
-import { CONFIRMED, accountRows, confirmAction } from "./confirm-dialog.js";
+import { CONFIRMED, DRY_RUN, accountRows, confirmAction } from "./confirm-dialog.js";
 import { initShell } from "./shell.js";
 import {
   $,
@@ -75,7 +76,7 @@ const COLUMN_PRESETS = {
   cloud_alias_batch_fix: ["status", "display_name", "mail", "user_principal_name", "cloud_id", "details"],
   // A migration report answers: who moved to what, did their licence come
   // with them, and has Entra caught up — the last two filled by Verify.
-  user_pilot_migration: ["status", "display_name", "previous_mail", "mail", "extension_attribute3", "license_summary", "verify_status", "banner_status", "verify_details", "details"],
+  user_pilot_migration: ["status", "display_name", "previous_mail", "mail", "extension_attribute3", "license_summary", "verify_status", "alias_status", "banner_status", "verify_details", "alias_add", "details"],
   user_create: ["status", "display_name", "sam_account_name", "mail", "user_principal_name", "notification_status", "notification_address", "notification_alternates", "details", "messages"],
   // A dispatch report answers one question — who was mailed, at what address —
   // so the address and its source lead, ahead of the identity columns that say
@@ -734,6 +735,16 @@ function updateActionVisibility() {
     applyPermissionGate($("jobs-action-verify-migration-btn"), "user.update", {
       enabledTitle: "Read each migrated account in Entra: new sign-in synced, licenses still held",
       roleHint: "Operator and above",
+    });
+  }
+  // Exchange keeps the onmicrosoft alias it made from the old name; Verify
+  // finds the mailboxes without one for the new name, and this adds it.
+  const aliasFixable = verifiable && (selectedMeta?.summary?.ALIAS_MISSING || 0) > 0;
+  show("jobs-action-fix-pilot-aliases-btn", aliasFixable);
+  if (aliasFixable) {
+    applyPermissionGate($("jobs-action-fix-pilot-aliases-btn"), "cloud.remediate", {
+      enabledTitle: "Add the onmicrosoft alias for the new name to each mailbox Verify found without one — the old alias is kept",
+      roleHint: "Admin",
     });
   }
   // Any live job that gave a student their campus identity, not just an import
@@ -1859,6 +1870,45 @@ async function verifyMigrationFromJobs() {
   await openJob(selectedJobId);
 }
 
+async function fixPilotAliasesFromJobs() {
+  if (!selectedJobId) return;
+  const missing = Number(selectedMeta?.summary?.ALIAS_MISSING || 0);
+  const choice = await confirmAction({
+    title: `Add the new onmicrosoft alias to ${missing} mailbox${missing === 1 ? "" : "es"}`,
+    tier: "medium",
+    intent: "Each mailbox Verify in Entra found without an alias for its new name gets one, through Exchange Online.",
+    notes: [
+      "Add-only: the pre-migration onmicrosoft alias stays on the mailbox and nothing is removed.",
+      "The addresses come from the last Verify — run it again first if it is old.",
+    ],
+    confirmLabel: `Add ${missing} alias${missing === 1 ? "" : "es"}`,
+    dryRunLabel: "Dry-run instead",
+  });
+  if (choice !== CONFIRMED && choice !== DRY_RUN) return;
+  const dryRun = choice === DRY_RUN;
+  resetActivityPane(dryRun ? "Jobs · dry-run alias fix" : "Jobs · add onmicrosoft aliases", [
+    { id: "run", label: dryRun ? "Plan the alias additions" : "Add aliases in Exchange Online" },
+  ]);
+  setActivityPhase("run", "active", `${missing} mailbox(es)…`);
+  const data = await fixPilotAliases(selectedJobId, { dryRun });
+  const fix = data.alias_fix || {};
+  const outcome = Object.entries(fix.outcome || {})
+    .map(([status, count]) => `${count} ${status}`)
+    .join(" · ");
+  const failed = Number(fix.outcome?.FAILED || 0);
+  setActivityPhase("run", failed ? "warn" : "done", outcome || "Complete");
+  for (const id of fix.job_ids || []) appendActivityLog(`Cloud alias job ${id}`);
+  showToast(
+    `${dryRun ? "Dry run" : "Alias fix"}: ${outcome || "nothing to do"}`,
+    failed ? "error" : "success",
+  );
+  await refreshJobsList();
+  // A dry run's answer is the alias job (the script it would run); a live
+  // run's is the migration report with ALIAS_ADDED stamped on it.
+  if (dryRun && fix.job_ids?.length) await openJob(fix.job_ids[0]);
+  else await openJob(selectedJobId);
+}
+
 async function assignLicensesFromJobs(button) {
   if (!selectedJobId) return;
   const licenceChoice = await confirmAction({
@@ -2082,6 +2132,7 @@ export function wireJobsDashboard() {
   bindAction("jobs-action-ad-disable-btn", () => runAdDisableFromJobs(false));
   registerRestoreOuSelect($("jobs-action-enable-ou"));
   bindAction("jobs-action-verify-migration-btn", () => verifyMigrationFromJobs());
+  bindAction("jobs-action-fix-pilot-aliases-btn", () => fixPilotAliasesFromJobs());
   bindAction("jobs-action-ad-enable-dry-btn", () => runAdEnableFromJobs(true));
   bindAction("jobs-action-ad-enable-btn", () => runAdEnableFromJobs(false));
   bindAction("jobs-action-ad-delete-dry-btn", () => runAdDeleteFromJobs(true));

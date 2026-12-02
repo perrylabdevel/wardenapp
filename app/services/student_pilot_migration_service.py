@@ -13,6 +13,7 @@ from typing import Any, Callable
 from app.audit.logger import ImportJob
 from app.audit.pilot_reservations import PilotReservationStore
 from app.documents.student_sso import StudentSsoDocumentService
+from app.transform.exo_script import plan_cloud_alias_fix
 from app.transform.names import primary_first_name, primary_last_name, sanitize_account_part
 from app.transform.pilot_license_guard import assess_licenses, compare_licenses, pilot_domain_problem
 from app.transform.student_pilot_migration import build_migration_plan
@@ -40,6 +41,13 @@ VERIFY_NOT_SYNCED = "NOT_SYNCED_YET"
 VERIFY_LICENSE_MISSING = "LICENSE_MISSING"
 VERIFY_NO_CLOUD = "NO_CLOUD_ACCOUNT"
 VERIFY_ERROR = "VERIFY_FAILED"
+
+#: Whether the migrated mailbox carries an onmicrosoft alias for its new name.
+#: Exchange Online made the old one from the pre-migration alias and does not
+#: regenerate it, so a migrated student is missing the new one until it is added.
+ALIAS_OK = "OK"
+ALIAS_MISSING = "MISSING"
+ALIAS_ADDED = "ADDED"
 
 
 def pilot_settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -349,6 +357,18 @@ def refresh_banner_summary(job: ImportJob) -> None:
         job.summary["BANNER_PENDING"] = len(migrated) - posted
 
 
+def refresh_alias_summary(job: ImportJob) -> None:
+    """ALIAS_MISSING / ALIAS_ADDED on the summary, from the rows' alias_status."""
+    for key in ("ALIAS_MISSING", "ALIAS_ADDED"):
+        job.summary.pop(key, None)
+    for status in (ALIAS_MISSING, ALIAS_ADDED):
+        count = sum(
+            1 for row in job.rows if row.get("status") == STATUS_MIGRATED and row.get("alias_status") == status
+        )
+        if count:
+            job.summary[f"ALIAS_{status}"] = count
+
+
 class CloudLicenseCheck:
     """The Entra reads a migration run makes once, and the per-account check.
 
@@ -554,15 +574,17 @@ class StudentPilotMigrationService(ConfigBackedService):
         for row in job.rows:
             if row.get("status") != STATUS_MIGRATED:
                 continue
-            status, details = self._verify_row(graph, row)
+            status, details, cloud_user = self._verify_row(graph, row)
             row["verify_status"] = status
             row["verify_details"] = details
             row["verified_at"] = checked_at
             counts[status] = counts.get(status, 0) + 1
+            self._check_cloud_alias(row, cloud_user if status != VERIFY_NOT_SYNCED else None)
         for key in [k for k in job.summary if k.startswith("VERIFY_")]:
             job.summary.pop(key, None)
         for status, count in counts.items():
             job.summary[f"VERIFY_{status}"] = count
+        refresh_alias_summary(job)
         refresh_banner_summary(job)
         job.banner = self._post_verified_to_banner(job)
         self.audit.save_job(job)
@@ -606,22 +628,145 @@ class StudentPilotMigrationService(ConfigBackedService):
             **held,
         }
 
+    def _onmicrosoft_domain(self) -> str:
+        editor_cfg = self.config.get("user_editor", {}) or {}
+        return str(editor_cfg.get("onmicrosoft_domain") or "mvsu.onmicrosoft.com")
+
+    def _check_cloud_alias(self, row: dict[str, Any], cloud_user: dict[str, Any] | None) -> None:
+        """Record whether the mailbox has an onmicrosoft alias for the new name.
+
+        Only once Entra shows the new sign-in: before that the old alias is
+        still the right one. A user with no proxy addresses has no mailbox to
+        add one to, and is left unchecked rather than reported missing. The
+        pre-migration alias is kept (`is_pilot_legacy_cloud_alias`), so the
+        only change this can call for is an addition.
+        """
+        if not cloud_user or "proxyAddresses" not in cloud_user:
+            return
+        proxies = [str(item) for item in cloud_user.get("proxyAddresses") or [] if item]
+        if not proxies:
+            row.pop("alias_status", None)
+            row.pop("alias_add", None)
+            return
+        upn = str(row.get("user_principal_name") or "").strip()
+        plan = plan_cloud_alias_fix(
+            proxies,
+            mail=str(row.get("mail") or upn),
+            upn=upn,
+            onmicrosoft_domain=self._onmicrosoft_domain(),
+        )
+        if cloud_user.get("id") and not row.get("cloud_id"):
+            row["cloud_id"] = cloud_user["id"]
+        if plan.add:
+            row["alias_status"] = ALIAS_MISSING
+            row["alias_add"] = plan.add[0].partition(":")[2]
+        else:
+            row["alias_status"] = ALIAS_OK
+            row.pop("alias_add", None)
+
+    def fix_cloud_aliases(self, job_id: str, *, dry_run: bool = True) -> tuple[ImportJob, dict[str, Any]]:
+        """Add the missing onmicrosoft alias to every migrated mailbox Verify flagged.
+
+        Add-only: the plan is built here from what Verify recorded, never taken
+        from the browser, and it removes nothing — the old alias stays. Runs
+        through the cloud alias batch fix (same EXO script, precheck and cap),
+        one `cloud_alias_batch_fix` job per `ad_audit.cloud_alias.batch_max`
+        mailboxes, and stamps the result back on the migration report.
+        """
+        from app.services.cloud_alias_service import CloudAliasService
+
+        self.reload_config()
+        job = self.audit.load_job(job_id)
+        if job is None:
+            raise LookupError("Job not found")
+        if job.run_type != "user_pilot_migration" or job.dry_run:
+            raise ValueError("The alias fix reads a live pilot migration job; this is not one.")
+        targets = [
+            row
+            for row in job.rows
+            if row.get("status") == STATUS_MIGRATED
+            and row.get("alias_status") == ALIAS_MISSING
+            and row.get("alias_add")
+            and row.get("user_principal_name")
+        ]
+        if not targets:
+            raise ValueError(
+                "No migrated mailbox is recorded as missing its new onmicrosoft alias. "
+                "Run Verify in Entra first — it is what finds them."
+            )
+        findings = []
+        for row in targets:
+            upn = str(row["user_principal_name"])
+            address = f"smtp:{row['alias_add']}"
+            findings.append(
+                {
+                    "category": "MISSING_ONMICROSOFT",
+                    "status": "MISSING_ONMICROSOFT",
+                    "display_name": row.get("display_name") or "",
+                    "mail": row.get("mail") or upn,
+                    "user_principal_name": upn,
+                    "cloud_id": row.get("cloud_id") or "",
+                    "extension_attribute3": row.get("extension_attribute3") or "",
+                    "stale_alias": "",
+                    "correct_alias": address,
+                    "plan": {"identity": upn, "add": [address], "remove": [], "has_changes": True},
+                    "actionable": True,
+                    "migration_job_id": job.job_id,
+                    "details": f"Add {row['alias_add']} beside the pre-migration alias",
+                }
+            )
+        service = CloudAliasService()
+        batch_max = max(1, int(service.cloud_cfg.get("batch_max", 50)))
+        alias_jobs: list[ImportJob] = []
+        for start in range(0, len(findings), batch_max):
+            alias_jobs.append(service.remediate(findings[start : start + batch_max], dry_run=dry_run))
+
+        outcome: dict[str, int] = {}
+        by_upn = {str(row["user_principal_name"]).casefold(): row for row in targets}
+        for alias_job in alias_jobs:
+            for alias_row in alias_job.rows:
+                status = str(alias_row.get("status") or "")
+                outcome[status] = outcome.get(status, 0) + 1
+                if dry_run:
+                    continue
+                row = by_upn.get(str(alias_row.get("user_principal_name") or "").casefold())
+                if row is None:
+                    continue
+                row["alias_fix_job_id"] = alias_job.job_id
+                if status == "FIXED":
+                    row["alias_status"] = ALIAS_ADDED
+                elif status == "EXO_OK_SKIPPED":
+                    # Exchange already had it; Entra had not caught up yet.
+                    row["alias_status"] = ALIAS_OK
+                    row.pop("alias_add", None)
+        if not dry_run:
+            refresh_alias_summary(job)
+            self.audit.save_job(job)
+        return job, {
+            "dry_run": dry_run,
+            "requested": len(findings),
+            "job_ids": [item.job_id for item in alias_jobs],
+            "outcome": outcome,
+        }
+
     @staticmethod
-    def _verify_row(graph: Any, row: dict[str, Any]) -> tuple[str, str]:
+    def _verify_row(graph: Any, row: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
         new_upn = str(row.get("user_principal_name") or "").lower()
+        user: dict[str, Any] | None = None
         try:
             user = graph.get_user_by_id(row["cloud_id"]) if row.get("cloud_id") else None
             if user is None:
                 user = graph.get_user_by_identity(upn=new_upn, mail=str(row.get("previous_mail") or ""))
             if not user or not user.get("id"):
                 if not row.get("licenses_before"):
-                    return VERIFY_NO_CLOUD, "No Entra account found, and none was found before the migration either"
-                return VERIFY_NO_CLOUD, "The Entra account seen before the migration can no longer be found"
+                    return VERIFY_NO_CLOUD, "No Entra account found, and none was found before the migration either", None
+                return VERIFY_NO_CLOUD, "The Entra account seen before the migration can no longer be found", None
             if str(user.get("userPrincipalName") or "").lower() != new_upn:
                 return (
                     VERIFY_NOT_SYNCED,
                     f"Entra still shows {user.get('userPrincipalName')}; AD Connect has not carried the "
                     "new sign-in yet. Run a sync or wait for the next cycle, then verify again.",
+                    user,
                 )
             held = {
                 str(state.get("skuId") or "").lower()
@@ -629,7 +774,7 @@ class StudentPilotMigrationService(ConfigBackedService):
                 if str(state.get("state") or "Active").lower() in {"active", "activewithwarning"}
             }
         except Exception as exc:
-            return VERIFY_ERROR, f"Could not read this account in Entra: {exc}"
+            return VERIFY_ERROR, f"Could not read this account in Entra: {exc}", user
         missing = compare_licenses(row.get("licenses_before") or [], held)
         if missing:
             names = ", ".join(f"{item['sku']} (was {item['source']})" for item in missing)
@@ -637,9 +782,10 @@ class StudentPilotMigrationService(ConfigBackedService):
                 VERIFY_LICENSE_MISSING,
                 f"Signs in as {new_upn} but no longer holds {names}. Re-license from the Licensing "
                 "workspace, and check that group's rule before migrating more students.",
+                user,
             )
         kept = ", ".join(item["sku"] for item in row.get("licenses_before") or []) or "none to keep"
-        return VERIFY_OK, f"Signs in as {new_upn}; licenses kept: {kept}"
+        return VERIFY_OK, f"Signs in as {new_upn}; licenses kept: {kept}", user
 
     def migrate_batch(
         self,

@@ -541,7 +541,11 @@ in-place edits out. Tests: `tests/test_config_local.py`.
   `LICENSE_AT_RISK`, and so does being unable to read it. The identity change is **one** LDAP modify
   (`update_user_attributes` takes a list for a multi-valued replace). `POST
   /api/jobs/{job_id}/verify-pilot-migration` (Jobs → **Verify in Entra**) compares Entra with the
-  `licenses_before` snapshot: `VERIFIED` / `NOT_SYNCED_YET` / `LICENSE_MISSING`. Rollout runbook in
+  `licenses_before` snapshot: `VERIFIED` / `NOT_SYNCED_YET` / `LICENSE_MISSING`. It also records
+  `alias_status` — EXO never regenerates the onmicrosoft alias on a rename, so the pre-migration one
+  is **kept** everywhere (`is_pilot_legacy_cloud_alias`: cloud check `kept`, heal preserves, alias
+  fix never removes) and the new one is added from the report with **Add missing aliases**
+  (`POST /api/jobs/{job_id}/fix-pilot-aliases`, `cloud.remediate`, add-only, server-built plans). Rollout runbook in
   docs/design/STUDENTS-DOMAIN-PILOT.md. Tests: `tests/test_pilot_license_guard.py`.
 - **One migration plan.** `transform/student_pilot_migration.build_migration_plan` is used by the Directory batch, the single migration and an Import MIGRATE row, so an account gets the same aliases whichever screen moved it (heal rules: every old `@mvsu.edu` address kept, stale cloud aliases dropped).
 - **A refused AD bind is tried once.** `ADClient.connect()` used to retry a wrong password on every

@@ -1437,6 +1437,16 @@ export async function createAdUser({ plannedRow, dryRun, runAdsync, assignLicens
 }
 
 /** Check a live pilot migration job's accounts in Entra; returns the updated job. */
+/** Add the new onmicrosoft alias to migrated mailboxes Verify flagged — add-only, rows chosen server-side. */
+export async function fixPilotAliases(jobId, { dryRun = true } = {}) {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/fix-pilot-aliases`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dry_run: dryRun }),
+  });
+  return parseJson(response);
+}
+
 export async function verifyPilotMigration(jobId) {
   const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/verify-pilot-migration`, {
     method: "POST",

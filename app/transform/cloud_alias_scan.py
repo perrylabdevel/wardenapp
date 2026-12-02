@@ -66,10 +66,20 @@ def analyze_cloud_user_for_stale_alias(
             if ":" in item
         }
     )
-    category = categories[0] if len(categories) == 1 else "MIXED"
+    if not categories:
+        # Nothing to remove, only an alias to add — a pilot-migrated student
+        # whose old onmicrosoft alias is kept, or a mailbox that never had one.
+        category = "MISSING_ONMICROSOFT"
+    else:
+        category = categories[0] if len(categories) == 1 else "MIXED"
     correct = plan.add[0] if plan.add else ""
     stale_text = ", ".join(plan.remove)
     correct_text = correct or "—"
+    details = (
+        f"Stale: {stale_text}; expected: {correct_text}"
+        if plan.remove
+        else f"Missing: {correct_text} (add only — nothing is removed)"
+    )
     synced = user.get("onPremisesSyncEnabled", user.get("on_premises_sync_enabled"))
     cloud_id = str(user.get("id") or user.get("cloud_id") or "").strip()
 
@@ -87,7 +97,7 @@ def analyze_cloud_user_for_stale_alias(
         "correct_alias": correct_text,
         "plan": plan.to_dict(),
         "audit_row_key": cloud_id or upn,
-        "details": f"Stale: {stale_text}; expected: {correct_text}",
+        "details": details,
         "sam_account_name": "",
         "extension_attribute3": "",
         "target_ou": "Entra ID",

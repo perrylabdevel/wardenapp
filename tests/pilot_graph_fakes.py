@@ -26,6 +26,8 @@ class FakePilotGraph:
         self.missing_users = {u.lower() for u in (missing_users or set())}
         self.license_error = license_error
         self.cloud_upns = {}
+        #: cloud id -> proxyAddresses Entra shows (absent: the read carries none)
+        self.cloud_proxies = {}
 
     def get_domain(self, name):
         return self.domain or None
@@ -47,7 +49,10 @@ class FakePilotGraph:
 
     def get_user_by_id(self, object_id):
         upn = self.cloud_upns.get(object_id, object_id.split("cloud:", 1)[-1])
-        return {"id": object_id, "userPrincipalName": upn}
+        user = {"id": object_id, "userPrincipalName": upn}
+        if object_id in self.cloud_proxies:
+            user["proxyAddresses"] = list(self.cloud_proxies[object_id])
+        return user
 
     def get_license_assignment_states(self, user_id):
         if self.license_error:

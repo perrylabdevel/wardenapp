@@ -87,6 +87,25 @@ def is_pilot_legacy_smtp_alias(address: str, *, mail: str, upn: str) -> bool:
     return _primary_identity_domain(mail, upn) == PILOT_STUDENT_DOMAIN
 
 
+def is_pilot_legacy_cloud_alias(address: str, *, mail: str, upn: str) -> bool:
+    """An *.onmicrosoft.com alias left from before an @students.mvsu.edu migration.
+
+    Exchange Online creates the onmicrosoft address from the mailbox alias when
+    the mailbox is made and does not regenerate it on a rename, so every
+    migrated student carries the old one (`Nora.Pruitt@mvsu.onmicrosoft.com`).
+    It is history, not drift: kept, and never removed by the alias fix — the
+    new one is *added* beside it. Callers apply this only after the alias has
+    failed to match the current identity.
+    """
+    text = _normalize_address(address)
+    if not text.startswith("smtp:"):
+        return False
+    _, _, email = text.partition(":")
+    if not email or not _has_reserved_cloud_suffix(email):
+        return False
+    return _primary_identity_domain(mail, upn) == PILOT_STUDENT_DOMAIN
+
+
 def is_preserved_proxy_address(address: str) -> bool:
     """Exchange/system proxy entries that should be kept on heal (not email aliases).
 
@@ -175,7 +194,10 @@ def merge_proxy_addresses(
         if not keep:
             prefix, email = key
             local = _email_local_part(email) if email else ""
-            keep = is_pilot_legacy_smtp_alias(normalized, mail=mail, upn=upn) or (
+            keep = (
+                is_pilot_legacy_smtp_alias(normalized, mail=mail, upn=upn)
+                or is_pilot_legacy_cloud_alias(normalized, mail=mail, upn=upn)
+            ) or (
                 prefix == "smtp"
                 and _has_reserved_cloud_suffix(email)
                 and (local in identity_locals or local in sanitized_locals)
@@ -283,6 +305,16 @@ def diff_proxy_addresses(
                     address=address,
                     status="kept",
                     detail="legacy @mvsu.edu alias preserved from pilot migration",
+                )
+            )
+            continue
+
+        if prefix == "smtp" and is_pilot_legacy_cloud_alias(address, mail=mail, upn=upn):
+            entries.append(
+                ProxyEntry(
+                    address=address,
+                    status="kept",
+                    detail="onmicrosoft alias from before the pilot migration — kept beside the new one",
                 )
             )
             continue

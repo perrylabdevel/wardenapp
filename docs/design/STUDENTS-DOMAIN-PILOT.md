@@ -368,6 +368,17 @@ A live run is refused until it is; a dry run still runs and names the problem
 old UPN — sync, then verify again), `LICENSE_MISSING` (names the SKU it lost), `NO_CLOUD_ACCOUNT`,
 or `VERIFY_FAILED`. Counts land on the summary as `VERIFY_*` badges, which filter the grid.
 
+**The onmicrosoft alias.** Exchange Online makes a mailbox's `@mvsu.onmicrosoft.com` address from the
+mailbox alias when the mailbox is created and does not regenerate it on a rename, so a migrated
+student keeps `Nora.Pruitt@mvsu.onmicrosoft.com` and has none for `npruitt1`. The old one is
+**kept** — the cloud check shows it as `kept`, heal preserves it, and no alias fix removes it
+(`is_pilot_legacy_cloud_alias`). Verify records `alias_status` per synced row (`OK` / `MISSING`,
+with the address in `alias_add`) and `ALIAS_MISSING` on the summary; it does not change
+`verify_status`, because mail delivery and sign-in do not depend on it. **Add missing aliases** on
+the same report (`POST /api/jobs/{job_id}/fix-pilot-aliases`, `cloud.remediate`, dry run first)
+adds exactly those addresses through the cloud alias batch fix — plans built server-side from the
+report, add-only, `ad_audit.cloud_alias.batch_max` per EXO job — and stamps `ALIAS_ADDED`.
+
 ### Rollout runbook — switching the student body
 
 1. **Tenant:** `students.mvsu.edu` verified, Email enabled. Warden refuses a live migration otherwise.
@@ -381,7 +392,8 @@ or `VERIFY_FAILED`. Counts land on the summary as `VERIFY_*` badges, which filte
 5. **Migrate** in slices of up to `migration_bulk_max` (250): dry run, then live with *Run AD sync*.
 6. **Verify:** once the sync has run, Jobs → the migration report → **Verify in Entra**. Repeat until
    nothing reads `NOT_SYNCED_YET`. Re-license any `LICENSE_MISSING` row from the Licensing workspace
-   and stop to fix the group rule before the next slice.
+   and stop to fix the group rule before the next slice. If the summary shows `ALIAS_MISSING`,
+   **Add missing aliases** (dry run, then live).
 7. **Banner:** *Post to Banner* from the same report (GOREMAL gets the new address).
 8. **Handout:** *Send SSO document* from the same report, to the new campus address.
 

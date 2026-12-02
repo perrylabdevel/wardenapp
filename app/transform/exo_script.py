@@ -24,6 +24,7 @@ from app.transform.proxy import (
     _identity_local_parts,
     _normalize_address,
     _sanitized_identity_locals,
+    is_pilot_legacy_cloud_alias,
     sanitize_moera_local,
 )
 
@@ -89,6 +90,10 @@ def plan_cloud_alias_fix(
         if local in identity_locals or local in sanitized_locals:
             if local in identity_locals:
                 have_expected = True
+            continue
+        if is_pilot_legacy_cloud_alias(address, mail=mail, upn=upn):
+            # A migrated student's pre-migration alias: add the new one beside
+            # it, never take it away — something may still know the student by it.
             continue
         plan.remove.append(address)
 
