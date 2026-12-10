@@ -308,8 +308,8 @@ class BannerOracleClient:
 
     # --- writes ----------------------------------------------------------
 
-    @staticmethod
     def _execute_checked(
+        self,
         cursor: Any,
         statement: str,
         binds: dict[str, Any],
@@ -335,7 +335,15 @@ class BannerOracleClient:
         longer describes the database — which is exactly when to stop, not to
         write anyway. Either way the caller rolls back.
         """
-        cursor.execute(statement, binds)
+        try:
+            cursor.execute(statement, binds)
+        except Exception as exc:
+            if "ORA-01031" in str(exc):
+                raise BannerOracleError(
+                    _privilege_message(statement, what, self.config.user),
+                    oracle_code="ORA-01031",
+                ) from exc
+            raise
         affected = getattr(cursor, "rowcount", None)
         # Some drivers report no count; an unknown count is not a wrong one, and
         # inventing a failure from it would block writes that are fine.
@@ -513,6 +521,26 @@ class BannerOracleClient:
             raise BannerOracleError(f"Banner Oracle write failed: {exc}") from exc
         finally:
             _quietly(connection.close)
+
+
+def _privilege_message(statement: str, what: str, account: str) -> str:
+    """Name the refused statement and the grant that would allow it.
+
+    A bare ORA-01031 reads as "Banner is broken", and the dry run passing beside
+    it makes that worse: a dry run only reads, so it cannot see a missing write
+    grant. The common shape is an account granted INSERT but not UPDATE — every
+    student with no address on the code posts fine (one INSERT), and every
+    student who already has one fails, because ending the old row is an UPDATE.
+    """
+    verb = (statement.strip().split(None, 1) or ["write"])[0].upper()
+    who = account or "the Banner account"
+    return (
+        f"Banner refused {what}: the Oracle account {who} has no {verb} privilege on "
+        f"GOREMAL (ORA-01031). Nothing was written — the whole post was rolled back. "
+        f"A dry run only reads, so it cannot catch this. The DBA needs to run: "
+        f"grant select, insert, update on general.goremal to {who}; "
+        f"then run scripts/check_banner_db.py to confirm."
+    )
 
 
 def _plan_message(

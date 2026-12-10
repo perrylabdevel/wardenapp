@@ -469,3 +469,62 @@ def test_a_row_this_post_ends_does_lose_the_flag():
     ending = [s for s, _ in dml(connection) if "goremal_status_ind = 'i'" in s.lower()]
     assert len(ending) == 1
     assert "goremal_preferred_ind = 'n'" in ending[0].lower()
+
+
+class _NoUpdateGrant(FakeConnection):
+    """An account granted INSERT on GOREMAL but not UPDATE — the shape seen live."""
+
+    def cursor(self):
+        cursor = FakeCursor(self)
+        original = cursor.execute
+
+        def execute(statement, binds=None):
+            if statement.strip().lower().startswith("update"):
+                raise RuntimeError("ORA-01031: insufficient privileges")
+            return original(statement, binds)
+
+        cursor.execute = execute
+        return cursor
+
+
+def _no_update_client(goremal):
+    connection = _NoUpdateGrant([(123456,)], list(goremal))
+    return BannerOracleClient(CONFIG, connection_factory=lambda: connection), connection
+
+
+def test_a_missing_update_grant_names_the_statement_and_the_grant():
+    # A student who already has an SCH address: the new row is an INSERT, but
+    # ending the old one is an UPDATE, and that is what the account cannot do.
+    client, connection = _no_update_client([("SCH", "old.name@mvsu.edu", "A", "Y")])
+
+    with pytest.raises(BannerOracleError) as caught:
+        client.update_student_email(
+            student_id="200293426",
+            email_address="old.name@students.mvsu.edu",
+            dry_run=False,
+            requested_by="operator",
+            request_id="req-grant",
+        )
+
+    message = str(caught.value)
+    assert caught.value.oracle_code == "ORA-01031"
+    assert "ending the previous address(es)" in message
+    assert "no UPDATE privilege" in message
+    assert "grant select, insert, update on general.goremal to warden_int" in message
+    assert connection.commits == 0
+    assert connection.rollbacks >= 1
+
+
+def test_a_missing_update_grant_does_not_touch_a_first_address():
+    # The other half of the report: no address on file is a lone INSERT, which
+    # the same account can do. That is why only some students failed.
+    client, connection = _no_update_client([])
+    result = client.update_student_email(
+        student_id="200293426",
+        email_address="new.name@students.mvsu.edu",
+        dry_run=False,
+        requested_by="operator",
+        request_id="req-first",
+    )
+    assert result["status"] == "UPDATED"
+    assert connection.commits == 1

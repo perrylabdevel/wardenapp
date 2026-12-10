@@ -77,6 +77,26 @@ first live post.
 Exit codes: `0` fine, `1` a grant is missing or the ID failed, `2` not configured
 or could not connect.
 
+The INSERT and UPDATE checks run the real statements (every column Warden
+writes) against no rows and roll back, so they work in thin mode and catch a
+grant limited to some columns.
+
+### ORA-01031 on a live post when the dry run worked
+
+The account can insert into `GOREMAL` but not update it. A dry run only reads,
+so it passes. A student with no address on the email code posts fine, because
+that is a single INSERT. A student who already has one, such as every pilot
+migration from `@mvsu.edu`, fails, because ending the old row is an UPDATE.
+Warden's error names the refused statement and the grant. Nothing is written,
+because the whole post is rolled back. The fix is the DBA's:
+
+```sql
+grant select, insert, update on general.goremal to warden_int;
+```
+
+Then re-run `scripts/check_banner_db.py` and re-post those students from the
+job report.
+
 With the server running, the same wiring is visible over HTTP:
 
 ```http

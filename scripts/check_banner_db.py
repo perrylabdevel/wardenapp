@@ -13,7 +13,7 @@ Runs from anywhere without PYTHONPATH set; PowerShell has no `VAR=value cmd`
 prefix, and an operator running a preflight should not have to know that.
 
 Nothing here writes. The dry-run rolls back, and the grant probes are SELECTs
-plus one INSERT/UPDATE parse that is never executed.
+plus INSERT/UPDATE statements that match no row and are rolled back.
 """
 
 from __future__ import annotations
@@ -39,6 +39,33 @@ def _print_row(label: str, value: object) -> None:
     print(f"  {label:<26} {value}")
 
 
+#: The columns BannerOracleClient writes, in statements that match no row.
+_WRITE_PROBES = (
+    (
+        "insert on GOREMAL (new address)",
+        "insert into goremal ("
+        "goremal_pidm, goremal_emal_code, goremal_email_address, goremal_status_ind, "
+        "goremal_preferred_ind, goremal_activity_date, goremal_user_id, "
+        "goremal_disp_web_ind, goremal_data_origin) "
+        "select goremal_pidm, goremal_emal_code, goremal_email_address, goremal_status_ind, "
+        "goremal_preferred_ind, goremal_activity_date, goremal_user_id, "
+        "goremal_disp_web_ind, goremal_data_origin from goremal where 1 = 0",
+    ),
+    (
+        "update on GOREMAL (re-activate an address on file)",
+        "update goremal set goremal_status_ind = 'A', goremal_disp_web_ind = 'Y', "
+        "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30), "
+        "goremal_data_origin = 'Banner' where 1 = 0",
+    ),
+    (
+        "update on GOREMAL (end the previous address)",
+        "update goremal set goremal_status_ind = 'I', goremal_preferred_ind = 'N', "
+        "goremal_activity_date = sysdate, goremal_user_id = substr(user, 1, 30) "
+        "where 1 = 0",
+    ),
+)
+
+
 def check_grants(cursor) -> list[str]:
     """Probe each privilege separately so a failure names the missing grant."""
     problems: list[str] = []
@@ -56,30 +83,26 @@ def check_grants(cursor) -> list[str]:
             problems.append(label)
             print(f"  MISSING {label}: {str(exc).strip().splitlines()[0]}")
 
-    # INSERT and UPDATE are checked by parsing a statement rather than running
-    # one: Oracle resolves privileges at parse time, so a missing grant raises
-    # ORA-01031 here without any row being touched.
-    for label, statement in (
-        ("insert on GOREMAL", "insert into goremal (goremal_pidm) values (:pidm)"),
-        ("update on GOREMAL", "update goremal set goremal_status_ind = 'A' where 1 = 0"),
-    ):
+    # INSERT and UPDATE are checked by *running* them against no rows and rolling
+    # back. Oracle checks the privilege before it looks for rows, so a missing
+    # grant raises ORA-01031 while a granted one changes nothing. This used to be
+    # a parse, which thin mode (the default driver mode) cannot do — so it read
+    # UNKNOWN, and an account with INSERT but not UPDATE went unnoticed until a
+    # live post had an old address to end. Each probe names every column the real
+    # statement writes, so a grant limited to some columns fails here too.
+    for label, statement in _WRITE_PROBES:
         try:
-            cursor.parse(statement)
+            cursor.execute(statement)
             print(f"  OK      {label}")
         except Exception as exc:
             first = str(exc).strip().splitlines()[0]
-            if "ORA-01031" in first or "ORA-00942" in first:
-                problems.append(label)
-                print(f"  MISSING {label}: {first}")
-            elif "DPY-3001" in first or "not supported" in first.lower():
-                # Thin mode has no parse-without-execute. Reported as unknown
-                # rather than OK: claiming a grant we did not verify is worse
-                # than saying the check could not run.
-                print(f"  UNKNOWN {label}: cannot be checked without executing DML (thin mode)")
-            else:
-                # A parse can fail on the deliberately-incomplete column list
-                # rather than on privileges; that still proves the grant.
-                print(f"  OK      {label} (parsed; {first})")
+            problems.append(label)
+            print(f"  MISSING {label}: {first}")
+        finally:
+            try:
+                cursor.connection.rollback()
+            except Exception:  # noqa: BLE001 - a probe wrote nothing to undo
+                pass
     return problems
 
 
@@ -182,9 +205,6 @@ def main() -> int:
         _print_row("Current address", result["old_email"] or "(none on this code)")
         _print_row("Would become", result["new_email"])
         _print_row("Superseded", ", ".join(result["superseded_emails"]) or "(none)")
-        # A row under another code losing the preferred flag is the side effect
-        # least likely to be expected, so it is printed even when empty.
-        _print_row("Loses preferred flag", ", ".join(result["preferred_cleared"]) or "(none)")
         print(f"  {result['message']}")
 
         existing = result["existing_rows"]
