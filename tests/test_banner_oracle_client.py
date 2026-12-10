@@ -528,3 +528,31 @@ def test_a_missing_update_grant_does_not_touch_a_first_address():
     )
     assert result["status"] == "UPDATED"
     assert connection.commits == 1
+
+
+def test_insert_only_mode_keeps_the_old_address_and_says_so():
+    # BANNER_DB_DEACTIVATE_OTHER_ROWS=false: the DBA's insert-only policy. One
+    # INSERT, no UPDATE, and the plan must not promise to end the old row.
+    from dataclasses import replace
+
+    connection = FakeConnection([(123456,)], [("SCH", "old.name@mvsu.edu", "A", "Y")])
+    client = BannerOracleClient(
+        replace(CONFIG, deactivate_other_rows=False), connection_factory=lambda: connection
+    )
+
+    preview = client.update_student_email(
+        student_id="200293426", email_address="old.name@students.mvsu.edu",
+        dry_run=True, requested_by="op", request_id="r1",
+    )
+    assert preview["superseded_emails"] == []
+    assert preview["kept_active_emails"] == ["old.name@mvsu.edu"]
+    assert "made inactive" not in preview["message"]
+    assert "stays active" in preview["message"]
+
+    client.update_student_email(
+        student_id="200293426", email_address="old.name@students.mvsu.edu",
+        dry_run=False, requested_by="op", request_id="r2",
+    )
+    writes = [s.lower() for s, _ in dml(connection)]
+    assert len(writes) == 1 and writes[0].startswith("insert into goremal")
+    assert connection.commits == 1

@@ -460,6 +460,12 @@ class BannerOracleClient:
                     and row["status_ind"] != "I"
                 ]
                 old_email = superseded[0] if superseded else (match or {}).get("email_address", "")
+                # With deactivation off the post is a lone INSERT: the earlier
+                # addresses stay active beside the new one. They are reported as
+                # kept rather than superseded, so nothing promises to end them.
+                kept_active: list[str] = []
+                if not self.config.deactivate_other_rows:
+                    kept_active, superseded = superseded, []
 
                 if match is None:
                     action = "INSERT"
@@ -508,8 +514,9 @@ class BannerOracleClient:
                     "request_id": request_id,
                     "requested_by": requested_by,
                     "superseded_emails": superseded,
+                    "kept_active_emails": kept_active,
                     "existing_rows": rows,
-                    "message": _plan_message(action, dry_run, email_code, superseded),
+                    "message": _plan_message(action, dry_run, email_code, superseded, kept_active),
                 }
             finally:
                 _quietly(cursor.close)
@@ -548,6 +555,7 @@ def _plan_message(
     dry_run: bool,
     email_code: str,
     superseded: list[str],
+    kept_active: list[str] = (),
 ) -> str:
     if action == "NO_CHANGE":
         return f"Banner already carries this address as the active {email_code} email."
@@ -558,6 +566,11 @@ def _plan_message(
     if superseded:
         ended = "would be" if dry_run else "was"
         message += f" The previous {email_code} address ({', '.join(superseded)}) {ended} made inactive."
+    if kept_active:
+        message += (
+            f" The earlier {email_code} address ({', '.join(kept_active)}) stays active beside it"
+            " — nothing on file is changed."
+        )
     if dry_run:
         message += " No Banner data was changed."
     return message
